@@ -271,6 +271,62 @@ export const MAP_PROFILES: MapProfile[] = [
         notes: ['Mini-games', 'Social area', 'Events'],
         environment: 'normal'
     },
+    {
+        mapId: 'TheVolcano_WP',
+        mapName: 'The Volcano',
+        icon: '🌋',
+        color: '#ef4444',
+        description: 'Asian & volcanic overhaul map with active calderas and hot springs',
+        difficultyOffset: 1.0,
+        xpMultiplier: 1.0,
+        harvestMultiplier: 1.0,
+        tamingMultiplier: 1.0,
+        recommendedMods: ['1158003'],
+        notes: ['Active volcano craters', 'Unique Asian temples', 'Rich mineral resources'],
+        environment: 'varied'
+    },
+    {
+        mapId: 'Nyrandil_WP',
+        mapName: 'Nyrandil',
+        icon: '🌲',
+        color: '#10b981',
+        description: 'Lush fantasy world with ancient redwoods, mystical caves, and dungeons',
+        difficultyOffset: 1.0,
+        xpMultiplier: 1.0,
+        harvestMultiplier: 1.0,
+        tamingMultiplier: 1.0,
+        recommendedMods: ['965599'],
+        notes: ['Enchanted forests', 'Ancient dungeons', 'High fantasy biomes'],
+        environment: 'varied'
+    },
+    {
+        mapId: 'Bjarnheim_WP',
+        mapName: 'Bjarnheim',
+        icon: '❄️',
+        color: '#38bdf8',
+        description: '144km² Nordic fantasy map inspired by Skyrim with harsh winter biomes',
+        difficultyOffset: 1.0,
+        xpMultiplier: 1.0,
+        harvestMultiplier: 1.0,
+        tamingMultiplier: 1.0,
+        recommendedMods: ['1376189'],
+        notes: ['Skyrim-inspired biomes', 'Fimbulwinter cold', 'Custom Duneyrr boss'],
+        environment: 'nordic'
+    },
+    {
+        mapId: 'Dragontopia_WP',
+        mapName: 'Dragontopia',
+        icon: '🐉',
+        color: '#f59e0b',
+        description: 'Floating sky island kingdom high in the clouds ruled by dragons',
+        difficultyOffset: 1.2,
+        xpMultiplier: 1.5,
+        harvestMultiplier: 1.2,
+        tamingMultiplier: 1.5,
+        recommendedMods: [],
+        notes: ['Floating sky islands', 'Flying dragon mounts', 'Ancient sky temples'],
+        environment: 'space'
+    },
     // Modded presets mapped to MapProfile dynamically
     ...MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').map(p => ({
         mapId: p.mapArgument,
@@ -300,10 +356,10 @@ export function getProfilesByCategory() {
             ['TheIsland_WP', 'ScorchedEarth_WP', 'TheCenter_WP', 'Aberration_WP', 'Extinction_WP', 'Ragnarok_WP', 'Valguero_WP', 'LostColony_WP', 'ClubARK_WP', 'Genesis_WP'].includes(p.mapId)
         ),
         premiumMods: MAP_PROFILES.filter(p =>
-            ['Astraeos_WP', 'Forglar_WP', 'Svartalfheim_WP', 'Amissa_WP', 'Insaluna_WP', 'TemptressLagoon_WP', 'Reverence_WP'].includes(p.mapId)
+            ['Astraeos_WP', 'Forglar_WP', 'Svartalfheim_WP', 'Amissa_WP', 'Insaluna_WP', 'TemptressLagoon_WP', 'Reverence_WP', 'TheVolcano_WP', 'Nyrandil_WP', 'Bjarnheim_WP'].includes(p.mapId)
         ),
         upcoming: MAP_PROFILES.filter(p =>
-            ['Genesis2_WP'].includes(p.mapId)
+            ['Genesis2_WP', 'Dragontopia_WP', 'Fjordur_WP', 'CrystalIsles_WP', 'LostIsland_WP'].includes(p.mapId)
         ),
         moddedExpansions: MAP_PROFILES.filter(p =>
             MODDED_MAP_PRESETS.filter(mp => mp.serverType === 'ASA').map(mp => mp.mapArgument).includes(p.mapId)

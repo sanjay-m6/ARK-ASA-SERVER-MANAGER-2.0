@@ -1754,7 +1754,7 @@ impl ProcessManager {
 
                 mod_list.iter()
                     .map(|m| m.trim().to_string())
-                    .filter(|m| !m.is_empty() && m != "0" && m != "927083" && m.chars().all(|c| c.is_ascii_digit()))
+                    .filter(|m| !m.is_empty() && m != "0" && m.chars().all(|c| c.is_ascii_digit()))
                     .collect()
             }
             None => Vec::new(),
@@ -1799,7 +1799,7 @@ impl ProcessManager {
                 for part in custom.split_whitespace() {
                     if part.to_lowercase().starts_with("-mapmodid=") {
                         let id = part.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
-                        if !id.is_empty() && id != "0" && id != "927083" && id != "960144" && id != "982315" && id != "980421" && id.chars().all(|c| c.is_ascii_digit()) {
+                        if !id.is_empty() && id != "0" && id != "960144" && id != "982315" && id != "980421" && id.chars().all(|c| c.is_ascii_digit()) {
                             detected_map_mod = Some(id.to_string());
                             println!("  🔍 Detected custom map mod ID from launch args: {}", id);
                             break;
@@ -1915,7 +1915,7 @@ impl ProcessManager {
                 let mut cleaned = content.clone();
 
                 if let Some(ref map_mod_id) = detected_map_mod {
-                    // Ensure GameUserSettings.ini has the exact correct ActiveMapMod (and fix stale Turkey Trial 927083)
+                    // Ensure GameUserSettings.ini has the exact correct ActiveMapMod
                     let current_val = crate::services::ini_parser::IniParser::get_value(&cleaned, "ServerSettings", "ActiveMapMod");
                     if current_val.as_deref() != Some(map_mod_id.as_str()) {
                         cleaned = crate::services::ini_parser::IniParser::update_key(&cleaned, "ServerSettings", "ActiveMapMod", map_mod_id);
@@ -2018,6 +2018,14 @@ impl ProcessManager {
                     // Strip rogue mod IDs from custom launch args
                     if lower.contains("960144") || lower.contains("982315") || lower.contains("980421") {
                         println!("  🧹 Stripped rogue mod ID from launch arg: {}", s);
+                        continue;
+                    }
+                    // Strip legacy ASE -activeevent= arguments on ASA servers (ASA uses CurseForge event mods)
+                    if server_type == "ASA" && lower.starts_with("-activeevent=") {
+                        println!(
+                            "  ⚠️ Stripped legacy ASE argument '{}' from ASA launch args for server {} (ASA handles seasonal events via CurseForge mods in -mods=)",
+                            s, server_id
+                        );
                         continue;
                     }
                     if lower.starts_with("-mods=") {

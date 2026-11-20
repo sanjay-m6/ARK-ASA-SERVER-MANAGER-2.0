@@ -5,6 +5,28 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.35] — 2026-11-20
+
+### Fixed & Improved
+- **🐛 Fixed Issue #47: Official Event Mod IDs Silently Dropped from `-mods=` Parameter**:
+  - Resolved backend command-line compiler bug in `config_generator.rs` where official CurseForge event mods (e.g., Turkey Trial `927083`, Winter Wonderland, Summer Bash, Love Evolved) were filtered out when assembling the launch command.
+  - Eliminated legacy ASE `-activeEvent=` switch injection that is incompatible with ARK: Survival Ascended.
+  - Implemented dynamic active-mod preservation ensuring all enabled mods pass cleanly into the `-mods=` parameter in their configured load order without hardcoding mod IDs.
+- **🗺️ Newly Released & Upcoming Official/Community Maps Integration**:
+  - Added full support, official launch argument definitions, and CurseForge Mod ID auto-resolution for top community and upcoming official maps:
+    - **The Volcano** (`TheVolcano_WP`): By Sicco0803 (Mod ID `1158003` Free / `1263106` Premium).
+    - **Nyrandil** (`Nyrandil_WP`): By YuTayARKMods (Mod ID `965599` Free / `1027407` Premium).
+    - **Bjarnheim** (`Bjarnheim_WP`): 144km² Nordic fantasy map by Nekatus (Mod ID `1376189`).
+    - **Dragontopia** (`Dragontopia_WP`): Studio Wildcard's upcoming skyworld dragon expansion map.
+  - Generated and installed 1024×1024 high-resolution keyart badges in `src/assets/maps/` for all newly supported maps.
+  - Registered across `InstallServerDialog`, `ModMapHubModal`, `ConfigEditor`, `mapProfiles.ts`, `moddedMapRegistry.ts`, `configMappings.ts`, and backend `config_generator.rs`.
+- **📁 In-Place Server Directory Rename & Storage Migration (`INSTALLATIONSPFAD`)**:
+  - Added dedicated **Change / Rename** action button and click-to-edit capability directly on the `INSTALLATIONSPFAD` field in Server Details.
+  - Interactive `MoveServerDialog` enables renaming folder instances (e.g., changing `server1` to a custom name) with real-time path preview, folder browsing, and safe server status verification.
+  - Added complete localization support for storage migration in English (`en.json`) and German (`de.json`).
+
+---
+
 ## [4.6.34] — 2026-11-03
 
 ### Fixed & Improved

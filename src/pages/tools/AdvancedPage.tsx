@@ -5,9 +5,9 @@ import { updateServerSettings, optimizeMemory, setProcessPriority, toggleEcoMode
 import { 
   Cpu, Save, Loader2, AlertTriangle, Zap, Activity, Eraser, BarChart2, Leaf, Copy, 
   Flame, Shield, Check, Terminal, Sparkles, Filter, CheckCircle2, RotateCcw, 
-  Globe, Radio, Settings2, FileText, Play
+  Globe, Radio, Settings2, FileText, Play, Package
 } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { MODDED_MAP_PRESETS, buildLaunchArgs } from '../../data/moddedMapRegistry';
 import LaunchArgsEditor from '../../components/ui/LaunchArgsEditor';
@@ -53,21 +53,14 @@ const COMMON_FLAGS: FlagDefinition[] = [
   { flag: '-epiconly', label: 'Epic Players Only', desc: 'Restricts server connection exclusively to Epic Games clients.', category: 'network' },
   { flag: '-AllowSharedConnections', label: 'Shared Connections', desc: 'Allows multiple client connections from shared network adapters.', category: 'network' },
   { flag: '-exclusivejoin', label: 'Exclusive Join Only', desc: 'Only permits players listed in the exclusive join whitelist.', category: 'network' },
-
-  // Seasonal Events
-  { flag: '-activeevent=WinterWonderland', label: 'Winter Wonderland', desc: 'Activates the Winter Wonderland holiday event.', category: 'events' },
-  { flag: '-activeevent=Easter', label: 'Eggcellent Adventure', desc: 'Activates the Easter holiday event.', category: 'events' },
-  { flag: '-activeevent=vday', label: 'Love Evolved', desc: 'Activates the Valentine\'s Day event.', category: 'events' },
-  { flag: '-activeevent=Summer', label: 'Summer Bash', desc: 'Activates the Summer Bash event.', category: 'events' },
-  { flag: '-activeevent=FearEvolved', label: 'Fear Evolved', desc: 'Activates the Halloween Fear Evolved event.', category: 'events' },
-  { flag: '-activeevent=Thanksgiving', label: 'Turkey Trial', desc: 'Activates the Thanksgiving event.', category: 'events' },
 ];
 
-// i18n key slug for a launch flag (e.g. '-activeevent=Easter' -> 'activeevent_Easter')
+// i18n key slug for a launch flag (e.g. '-NoBattlEye' -> 'NoBattlEye')
 const flagSlug = (flag: string) => flag.replace(/^-/, '').replace(/=/g, '_');
 
 export default function AdvancedPage() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const flagLabel = (f: FlagDefinition) => t(`advanced.flagDefs.${flagSlug(f.flag)}.label`, f.label);
     const flagDesc = (f: FlagDefinition) => t(`advanced.flagDefs.${flagSlug(f.flag)}.desc`, f.desc);
     const categoryLabel = (cat: string) => t(`advanced.cat${cat.charAt(0).toUpperCase()}${cat.slice(1)}`, cat);
@@ -470,6 +463,36 @@ export default function AdvancedPage() {
                         </div>
                     )}
 
+                    {/* Legacy Events Warning Box */}
+                    {customArgs.toLowerCase().includes('-activeevent=') && (
+                        <div className="flex items-start justify-between gap-3 p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl">
+                            <div className="flex items-start gap-2.5 text-xs">
+                                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                                <div>
+                                    <p className="font-bold text-amber-400">{t('advanced.legacyEventTitle', 'Legacy -activeevent switch detected')}</p>
+                                    <p className="text-amber-500/90 mt-0.5">
+                                        {t('advanced.legacyEventDesc', 'ARK: Survival Ascended does not support -activeevent arguments. Official seasonal events (like Turkey Trial) are CurseForge mods that should be enabled in the Mod Manager.')}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const cleaned = customArgs
+                                        .split(/\s+/)
+                                        .filter(arg => !arg.toLowerCase().startsWith('-activeevent='))
+                                        .join(' ');
+                                    setCustomArgs(cleaned);
+                                    toast.success(t('advanced.cleanedLegacyEventFlags', 'Removed legacy -activeevent flags'));
+                                }}
+                                className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 rounded-lg text-xs font-bold shrink-0 cursor-pointer transition-all flex items-center gap-1.5"
+                            >
+                                <Eraser className="w-3.5 h-3.5" />
+                                {t('advanced.cleanNow', 'Clean Now')}
+                            </button>
+                        </div>
+                    )}
+
                     {/* Live Terminal Synthesizer Box */}
                     <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 space-y-2 relative overflow-hidden shadow-inner">
                         <div className="flex items-center justify-between pb-2 border-b border-[var(--border)]">
@@ -661,50 +684,99 @@ export default function AdvancedPage() {
 
                     {/* Flag Cards Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {filteredFlags.map(f => {
-                            const active = isFlagActive(f.flag);
-                            return (
-                                <button
-                                    key={f.flag}
-                                    onClick={() => toggleFlag(f.flag)}
-                                    className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-3 group relative overflow-hidden cursor-pointer shadow-sm ${
-                                        active 
-                                            ? 'bg-red-500/10 border-red-500/40 shadow-sm' 
-                                            : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
-                                    }`}
-                                >
-                                    {active && (
-                                        <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/10 rounded-bl-full pointer-events-none" />
+                        {selectedCategory === 'events' ? (
+                            <div className="col-span-full p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-500/10 via-purple-500/10 to-transparent flex flex-col gap-3 shadow-md">
+                                <div className="flex items-start gap-3">
+                                    <div className="p-2.5 bg-indigo-500/20 border border-indigo-500/30 rounded-xl text-indigo-400 mt-0.5 shrink-0">
+                                        <Sparkles className="w-5 h-5" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                                            {t('advanced.asaEventsNoticeTitle', 'ARK: Survival Ascended Seasonal Events')}
+                                        </h3>
+                                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                            {t('advanced.asaEventsNoticeDesc', 'Unlike legacy ARK: Survival Evolved, ARK: Survival Ascended does not use -activeevent command line arguments. Official holiday events (e.g. Turkey Trial, Winter Wonderland, Love Evolved) are distributed as CurseForge mods. Enable official event mods in the Mod Manager to include them in the server -mods= parameter.')}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-3 pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/mods')}
+                                        className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
+                                    >
+                                        <Package className="w-4 h-4" />
+                                        {t('advanced.goToModManager', 'Open Mod Manager')}
+                                    </button>
+                                    {customArgs.toLowerCase().includes('-activeevent=') && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const cleaned = customArgs
+                                                    .split(/\s+/)
+                                                    .filter(arg => !arg.toLowerCase().startsWith('-activeevent='))
+                                                    .join(' ');
+                                                setCustomArgs(cleaned);
+                                                toast.success(t('advanced.cleanedLegacyEventFlags', 'Removed legacy -activeevent flags'));
+                                            }}
+                                            className="px-4 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <Eraser className="w-4 h-4" />
+                                            {t('advanced.cleanLegacyEventFlags', 'Remove Legacy -activeevent Flags')}
+                                        </button>
                                     )}
+                                </div>
+                            </div>
+                        ) : filteredFlags.length === 0 ? (
+                            <div className="col-span-full p-8 text-center text-xs text-[var(--text-muted)]">
+                                {t('advanced.noFlagsFound', 'No flags match your filter criteria.')}
+                            </div>
+                        ) : (
+                            filteredFlags.map(f => {
+                                const active = isFlagActive(f.flag);
+                                return (
+                                    <button
+                                        key={f.flag}
+                                        onClick={() => toggleFlag(f.flag)}
+                                        className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-3 group relative overflow-hidden cursor-pointer shadow-sm ${
+                                            active 
+                                                ? 'bg-red-500/10 border-red-500/40 shadow-sm' 
+                                                : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
+                                        }`}
+                                    >
+                                        {active && (
+                                            <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/10 rounded-bl-full pointer-events-none" />
+                                        )}
 
-                                    <div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <code className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
-                                                active 
-                                                    ? 'bg-red-500/20 text-red-400 border-red-500/40' 
-                                                    : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)] group-hover:text-[var(--text-primary)]'
-                                            }`}>
-                                                {f.flag}
-                                            </code>
-                                            <div className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                                                active ? 'bg-red-500 text-white' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
-                                            }`}>
-                                                <Check className="w-3 h-3 stroke-[3]" />
+                                        <div>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <code className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                                    active 
+                                                        ? 'bg-red-500/20 text-red-400 border-red-500/40' 
+                                                        : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)] group-hover:text-[var(--text-primary)]'
+                                                }`}>
+                                                    {f.flag}
+                                                </code>
+                                                <div className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
+                                                    active ? 'bg-red-500 text-white' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
+                                                }`}>
+                                                    <Check className="w-3 h-3 stroke-[3]" />
+                                                </div>
                                             </div>
+                                            <h4 className="text-xs font-bold text-[var(--text-primary)] mt-2">{flagLabel(f)}</h4>
+                                            <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-snug">{flagDesc(f)}</p>
                                         </div>
-                                        <h4 className="text-xs font-bold text-[var(--text-primary)] mt-2">{flagLabel(f)}</h4>
-                                        <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-snug">{flagDesc(f)}</p>
-                                    </div>
 
-                                    <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-2 border-t border-[var(--border)] mt-1">
-                                        <span className="uppercase tracking-wider font-semibold">{categoryLabel(f.category)}</span>
-                                        <span className={`font-bold uppercase tracking-wider ${active ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
-                                            {active ? t('advanced.enabled', 'Enabled') : t('advanced.disabled', 'Disabled')}
-                                        </span>
-                                    </div>
-                                </button>
-                            );
-                        })}
+                                        <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-2 border-t border-[var(--border)] mt-1">
+                                            <span className="uppercase tracking-wider font-semibold">{categoryLabel(f.category)}</span>
+                                            <span className={`font-bold uppercase tracking-wider ${active ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
+                                                {active ? t('advanced.enabled', 'Enabled') : t('advanced.disabled', 'Disabled')}
+                                            </span>
+                                        </div>
+                                    </button>
+                                );
+                            })
+                        )}
                     </div>
                 </div>
 

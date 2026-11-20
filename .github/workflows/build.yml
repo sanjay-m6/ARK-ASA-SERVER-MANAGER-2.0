@@ -111,7 +111,28 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### 🆕 New Features & Bug Fixes in v4.6.34
+            ### 🆕 New Features & Bug Fixes in v4.6.35
+            - **🐛 Fixed Issue #47: Official Event Mod IDs Silently Dropped from `-mods=` Parameter**:
+              - Fixed command-line builder in backend `config_generator.rs` where official CurseForge event mods (e.g. Turkey Trial `927083`, Winter Wonderland, Summer Bash, Love Evolved) were filtered out.
+              - Removed legacy ASE `-activeEvent=` switch injection that does not work in ARK: Survival Ascended.
+              - Ensured all active CurseForge mod IDs are properly preserved in the `-mods=` parameter in load order without hardcoding.
+            - **🗺️ Newly Released & Upcoming Official/Community Maps Integration**:
+              - Added full support, official launch argument definitions, and CurseForge Mod ID auto-resolution for top community and upcoming official maps:
+                - **The Volcano** (`TheVolcano_WP`): By Sicco0803 (Mod ID `1158003` Free / `1263106` Premium).
+                - **Nyrandil** (`Nyrandil_WP`): By YuTayARKMods (Mod ID `965599` Free / `1027407` Premium).
+                - **Bjarnheim** (`Bjarnheim_WP`): 144km² Nordic fantasy map by Nekatus (Mod ID `1376189`).
+                - **Dragontopia** (`Dragontopia_WP`): Official upcoming skyworld dragon expansion map.
+              - Generated and bundled 1024×1024 high-resolution artwork keyart cards in `src/assets/maps/`.
+              - Integrated across `InstallServerDialog`, `ModMapHubModal`, `ConfigEditor`, `mapProfiles.ts`, `moddedMapRegistry.ts`, and `configMappings.ts`.
+            - **📁 In-Place Server Directory Rename & Storage Migration (`INSTALLATIONSPFAD`)**:
+              - Added dedicated **Change / Rename** action button and click-to-edit capability directly on the `INSTALLATIONSPFAD` field in Server Details.
+              - Interactive `MoveServerDialog` enables renaming folder instances (e.g., changing `server1` to a custom name) with real-time path preview, folder browsing, and safe server status verification.
+              - Added complete localization support in English (`en.json`) and German (`de.json`).
+
+            ### 🛠️ Previous Releases
+            <details>
+            <summary>v4.6.34 — Direct Server Folder Rename & Relocate Action, Instant Same-Drive Move, Smart Re-linking</summary>
+
             - **📁 Direct Server Folder Rename & Relocate Action (`INSTALLATIONSPFAD`)**:
               - Added an intuitive **Change / Rename** action button and click-to-edit directly beside `INSTALLATIONSPFAD` in both Card and List views (for both ASA and ASE).
               - Added a quick-launch button to open the installation directory directly in Windows Explorer.
@@ -127,8 +148,8 @@ jobs:
             - **🛡️ Bulk Migration Subfolder Isolation & Safety Safeguards**:
               - Fixed bulk migration so each selected server instance is moved into its own isolated subfolder, preventing file collision across servers.
               - Enforced clear user notifications requiring servers to be stopped before migration, avoiding file-lock corruption.
+            </details>
 
-            ### 🛠️ Previous Releases
             <details>
             <summary>v4.6.33 — Fix SteamCMD Update Failure & Error App 2430930 (State 0x6 / 0x406), Guardian Clean Exit & MapName Alignment</summary>
 

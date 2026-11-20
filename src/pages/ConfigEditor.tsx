@@ -54,6 +54,10 @@ import mapFjordur from '../assets/maps/fjordur.png';
 import mapCrystalIsles from '../assets/maps/crystal_isles.png';
 import mapLostIsland from '../assets/maps/lost_island.png';
 import mapArkClub from '../assets/maps/ark_club.png';
+import mapTheVolcano from '../assets/maps/the_volcano.png';
+import mapNyrandil from '../assets/maps/nyrandil.png';
+import mapBjarnheim from '../assets/maps/bjarnheim.png';
+import mapDragontopia from '../assets/maps/dragontopia.png';
 
 // Render-time translation helpers for map metadata (keys fall back to the English source text)
 const mapDescriptionLabel = (t: any, mapKey: string, description: string) =>
@@ -219,6 +223,24 @@ const MAP_METADATA: Record<string, MapInfo> = {
         image: mapReverence,
         dlcType: 'Premium Mod'
     },
+    'TheVolcano_WP': {
+        name: 'The Volcano',
+        description: 'Volcanic overhaul map featuring active craters, steaming calderas, and Asian-themed ruins.',
+        color: '#ef4444',
+        icon: '🌋',
+        size: 'Large (~8 GB)',
+        image: mapTheVolcano,
+        dlcType: 'Premium Mod'
+    },
+    'Nyrandil_WP': {
+        name: 'Nyrandil',
+        description: 'Enchanted fantasy realm with massive ancient redwoods, mystical caverns, and vibrant dungeons.',
+        color: '#10b981',
+        icon: '🌲',
+        size: 'Large (~10 GB)',
+        image: mapNyrandil,
+        dlcType: 'Premium Mod'
+    },
     'ScorchedEarthRM_WP': {
         name: 'Scorched Earth Reborn',
         description: 'Modded expansion of the Scorched Earth desert with custom biomes and expansions.',
@@ -234,8 +256,17 @@ const MAP_METADATA: Record<string, MapInfo> = {
         color: '#38bdf8',
         icon: '❄️',
         size: 'Large (~12 GB)',
-        image: mapFjordur,
+        image: mapBjarnheim,
         dlcType: 'CurseForge Mod'
+    },
+    'Dragontopia_WP': {
+        name: 'Dragontopia',
+        description: 'Floating sky island kingdom high above the clouds ruled by dragons and mythical beasts.',
+        color: '#f59e0b',
+        icon: '🐉',
+        size: 'Large (~10 GB)',
+        image: mapDragontopia,
+        dlcType: 'Upcoming (2026)'
     },
     'Genesis_WP': {
         name: 'Genesis Part 1',

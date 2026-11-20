@@ -170,6 +170,44 @@ export const MODDED_MAP_PRESETS: ModdedMapPreset[] = [
     mapModId: '953158',
     dlcType: 'CurseForge Mod',
     size: 'Large (~10 GB)'
+  },
+  {
+    id: 'asa_the_volcano',
+    serverType: 'ASA',
+    name: 'The Volcano',
+    author: 'Sicco0803',
+    description: 'Complete overhaul with active volcanic calderas, hot springs, Asian-themed shrines, and diverse biomes.',
+    icon: '🌋',
+    color: '#ef4444',
+    mapArgument: 'TheVolcano_WP',
+    mapModId: '1158003',
+    dlcType: 'CurseForge Mod',
+    size: 'Large (~8 GB)'
+  },
+  {
+    id: 'asa_nyrandil',
+    serverType: 'ASA',
+    name: 'Nyrandil',
+    author: 'YuTayARKMods',
+    description: 'Enchanted fantasy realm featuring massive ancient redwoods, mystical caverns, and vibrant dungeons.',
+    icon: '🌲',
+    color: '#10b981',
+    mapArgument: 'Nyrandil_WP',
+    mapModId: '965599',
+    dlcType: 'CurseForge Mod',
+    size: 'Large (~10 GB)'
+  },
+  {
+    id: 'asa_dragontopia',
+    serverType: 'ASA',
+    name: 'Dragontopia',
+    author: 'Studio Wildcard',
+    description: 'Floating sky island kingdom high in the clouds, ruled by mythical dragons and sky creatures.',
+    icon: '🐉',
+    color: '#f59e0b',
+    mapArgument: 'Dragontopia_WP',
+    dlcType: 'Official Expansion',
+    size: 'Large (~10 GB)'
   }
 ];
 
@@ -288,6 +326,8 @@ export const OFFICIAL_MAP_ARGUMENTS = [
   'LostIsland_WP',
   'Astraeos_WP',
   'Astraeos',
+  'Dragontopia_WP',
+  'Dragontopia',
 ];
 
 export function isOfficialMap(mapName?: string): boolean {

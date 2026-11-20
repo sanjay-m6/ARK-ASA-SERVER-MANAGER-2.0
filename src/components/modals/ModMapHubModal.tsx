@@ -36,10 +36,14 @@ import mapReverence from '../../assets/maps/reverence.png';
 import mapLostColony from '../../assets/maps/lost_colony.png';
 import mapArkClub from '../../assets/maps/ark_club.png';
 import mapTheIsland from '../../assets/maps/the_island.png';
+import mapTheVolcano from '../../assets/maps/the_volcano.png';
+import mapNyrandil from '../../assets/maps/nyrandil.png';
+import mapBjarnheim from '../../assets/maps/bjarnheim.png';
+import mapDragontopia from '../../assets/maps/dragontopia.png';
 
 const PRESET_IMAGE_MAP: Record<string, string> = {
     'ScorchedEarthRM_WP': mapScorchedEarth,
-    'Bjarnheim_WP': mapFjordur,
+    'Bjarnheim_WP': mapBjarnheim,
     'Svartalfheim_WP': mapSvartalfheim,
     'Amissa_WP': mapAmissa,
     'Insaluna_WP': mapInsaluna,
@@ -49,6 +53,9 @@ const PRESET_IMAGE_MAP: Record<string, string> = {
     'Reverence_WP': mapReverence,
     'LostColony_WP': mapLostColony,
     'ClubARK_WP': mapArkClub,
+    'TheVolcano_WP': mapTheVolcano,
+    'Nyrandil_WP': mapNyrandil,
+    'Dragontopia_WP': mapDragontopia,
     'Althemia_WP': mapAstraeos,
     'Tharat_WP': mapReverence
 };

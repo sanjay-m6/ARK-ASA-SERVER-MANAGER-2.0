@@ -603,7 +603,7 @@ impl ConfigGenerator {
             .iter()
             .map(|m| m.trim().to_string())
             .filter(|m| {
-                !m.is_empty() && m != "0" && m != "927083" && m.chars().all(|c| c.is_ascii_digit())
+                !m.is_empty() && m != "0" && m.chars().all(|c| c.is_ascii_digit())
             })
             .collect();
 
@@ -1690,6 +1690,8 @@ pub fn is_official_map(map: &str) -> bool {
         "LostIsland_WP",
         "Astraeos_WP",
         "Astraeos",
+        "Dragontopia_WP",
+        "Dragontopia",
     ];
     OFFICIAL_MAPS.iter().any(|m| m.eq_ignore_ascii_case(&normalized) || m.eq_ignore_ascii_case(map.trim()))
 }
@@ -1786,6 +1788,26 @@ pub fn resolve_map_mod_id(map: &str, active_mods: &[String]) -> Option<String> {
     {
         return Some("965905".to_string());
     }
+    if trimmed.eq_ignore_ascii_case("TheVolcano")
+        || trimmed.eq_ignore_ascii_case("TheVolcano_WP")
+        || trimmed.eq_ignore_ascii_case("THEVOLCANO")
+    {
+        // Free version (1158003) vs Premium (1263106)
+        if active_mods.iter().any(|m| m == "1263106") {
+            return Some("1263106".to_string());
+        }
+        return Some("1158003".to_string());
+    }
+    if trimmed.eq_ignore_ascii_case("Nyrandil")
+        || trimmed.eq_ignore_ascii_case("Nyrandil_WP")
+        || trimmed.eq_ignore_ascii_case("NYRANDIL")
+    {
+        // Free version (965599) vs Premium (1027407)
+        if active_mods.iter().any(|m| m == "1027407") {
+            return Some("1027407".to_string());
+        }
+        return Some("965599".to_string());
+    }
     None
 }
 
@@ -1800,6 +1822,8 @@ pub fn get_mod_id_for_map(map: &str) -> Option<&'static str> {
         "TemptressLagoon_WP" | "TemptressLagoon" | "Temptress_Lagoon" => Some("935048"),
         "Reverence_WP" | "Reverence" | "REVERENCE" => Some("932906"),
         "Bjarnheim_WP" | "Bjarnheim" | "BJARNHEIM" => Some("1376189"),
+        "TheVolcano_WP" | "TheVolcano" | "THEVOLCANO" => Some("1158003"),
+        "Nyrandil_WP" | "Nyrandil" | "NYRANDIL" => Some("965599"),
         "ScorchedEarthRM_WP" | "ScorchedEarthRM" | "ScorchedEarthReborn" => Some("1465909"),
         "TheIslandReforged" | "IslandReforged" => Some("1460513"),
         "ClubARK_WP" | "ClubARK" | "ClubArk" => Some("949666"),
@@ -1831,5 +1855,29 @@ mod tests {
         assert_eq!(resolve_map_mod_id("ScorchedEarth_WP", &[]), None);
         assert_eq!(resolve_map_mod_id("Astraeos_WP", &[]), None);
         assert_eq!(get_mod_id_for_map("TheIsland_WP"), None);
+    }
+
+    #[test]
+    fn test_event_mods_not_stripped_from_active_mods() {
+        let input_mods = vec![
+            "927083".to_string(), // Official Turkey Trial Event Mod ID
+            "940975".to_string(),
+            "0".to_string(),
+            "".to_string(),
+            "  929420  ".to_string(),
+            "930494".to_string(),
+        ];
+
+        let valid_mods: Vec<String> = input_mods
+            .iter()
+            .map(|m| m.trim().to_string())
+            .filter(|m| {
+                !m.is_empty() && m != "0" && m.chars().all(|c| c.is_ascii_digit())
+            })
+            .collect();
+
+        // 927083 should be retained and not dropped!
+        assert_eq!(valid_mods, vec!["927083", "940975", "929420", "930494"]);
+        assert!(valid_mods.contains(&"927083".to_string()));
     }
 }

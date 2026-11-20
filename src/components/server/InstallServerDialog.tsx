@@ -41,6 +41,10 @@ import mapFjordur from '../../assets/maps/fjordur.png';
 import mapCrystalIsles from '../../assets/maps/crystal_isles.png';
 import mapLostIsland from '../../assets/maps/lost_island.png';
 import mapArkClub from '../../assets/maps/ark_club.png';
+import mapTheVolcano from '../../assets/maps/the_volcano.png';
+import mapNyrandil from '../../assets/maps/nyrandil.png';
+import mapBjarnheim from '../../assets/maps/bjarnheim.png';
+import mapDragontopia from '../../assets/maps/dragontopia.png';
 import { NumberInput } from '../ui/NumberInput';
 
 interface Props {
@@ -81,6 +85,9 @@ export default function InstallServerDialog({ onClose }: Props) {
             { id: 'Insaluna_WP', name: t('dialogs.installServer.maps.insaluna', 'Insaluna'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#818cf8', icon: '🌙', size: 'Large', image: mapInsaluna },
             { id: 'TemptressLagoon_WP', name: t('dialogs.installServer.maps.temptressLagoon', 'Temptress Lagoon'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#0ea5e9', icon: '🏝️', size: 'Medium', image: mapTemptressLagoon },
             { id: 'Reverence_WP', name: t('dialogs.installServer.maps.reverence', 'Reverence'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#d97706', icon: '🏛️', size: 'Large', image: mapReverence },
+            { id: 'TheVolcano_WP', name: t('dialogs.installServer.maps.theVolcano', 'The Volcano'), description: t('dialogs.installServer.mapDescriptions.theVolcano', 'Volcanic overhaul with active calderas & hot springs'), color: '#ef4444', icon: '🌋', size: 'Large', image: mapTheVolcano },
+            { id: 'Nyrandil_WP', name: t('dialogs.installServer.maps.nyrandil', 'Nyrandil'), description: t('dialogs.installServer.mapDescriptions.nyrandil', 'Enchanted fantasy realm with massive redwoods & dungeons'), color: '#10b981', icon: '🌲', size: 'Large', image: mapNyrandil },
+            { id: 'Bjarnheim_WP', name: t('dialogs.installServer.maps.bjarnheim', 'Bjarnheim'), description: t('dialogs.installServer.mapDescriptions.bjarnheim', '144km² Nordic fantasy map inspired by Skyrim'), color: '#38bdf8', icon: '❄️', size: 'Large', image: mapBjarnheim },
         ],
         moddedMaps: MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').map(p => ({
             id: p.mapArgument,
@@ -89,11 +96,16 @@ export default function InstallServerDialog({ onClose }: Props) {
             color: p.color,
             icon: p.icon,
             size: p.size === 'Large (~6 GB)' ? 'Large' : 'Medium',
-            image: p.mapArgument === 'ScorchedEarthRM_WP' ? mapScorchedEarth : mapTheIsland,
+            image: p.mapArgument === 'TheVolcano_WP' ? mapTheVolcano :
+                   p.mapArgument === 'Nyrandil_WP' ? mapNyrandil :
+                   p.mapArgument === 'Bjarnheim_WP' ? mapBjarnheim :
+                   p.mapArgument === 'Dragontopia_WP' ? mapDragontopia :
+                   p.mapArgument === 'ScorchedEarthRM_WP' ? mapScorchedEarth : mapTheIsland,
             author: p.author
         })),
         upcoming: [
             { id: 'Genesis2_WP', name: t('dialogs.installServer.maps.genesis2', 'Genesis Part 2'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#6366f1', icon: '🛸', size: 'Large', image: mapGenesis2 },
+            { id: 'Dragontopia_WP', name: t('dialogs.installServer.maps.dragontopia', 'Dragontopia'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#f59e0b', icon: '🐉', size: 'Large', image: mapDragontopia },
             { id: 'Fjordur_WP', name: t('dialogs.installServer.maps.fjordur', 'Fjordur'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#0ea5e9', icon: '❄️', size: 'Large', image: mapFjordur },
             { id: 'CrystalIsles_WP', name: t('dialogs.installServer.maps.crystalIsles', 'Crystal Isles'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026-2027 TBC', defaultValue: 'Coming 2026-2027' }), color: '#c084fc', icon: '💎', size: 'Large', image: mapCrystalIsles },
             { id: 'LostIsland_WP', name: t('dialogs.installServer.maps.lostIsland', 'Lost Island'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026-2027 TBC', defaultValue: 'Coming 2026-2027' }), color: '#fb923c', icon: '🌋', size: 'Large', image: mapLostIsland },

@@ -549,6 +549,26 @@
       "changeFolder": "Ordner ändern / umbenennen",
       "clickToChangeFolder": "Klicken, um den Ordnernamen zu ändern oder den Server zu verschieben",
       "moveFolderTooltip": "Serverordner umbenennen oder in ein anderes Verzeichnis verschieben"
+    },
+    "move": {
+      "storageMigration": "SPEICHER-MIGRATION",
+      "dialogTitle": "Serverordner umbenennen / verschieben",
+      "dialogTitleBulk": "Mehrere Server verschieben",
+      "dialogDesc": "Ändern Sie den Ordnernamen oder verlegen Sie das Installationsverzeichnis für „{{name}}“.",
+      "dialogDescBulk": "Möchten Sie wirklich {{count}} Server an den neuen Speicherort verschieben?",
+      "currentLocation": "Aktueller Ordnerpfad",
+      "targetFolderName": "Ordnername",
+      "newLocation": "Vorschau des neuen Pfads",
+      "destinationDirectory": "Zielverzeichnis",
+      "warningTitle": "Sichere Migration",
+      "warningDesc": "Das Umbenennen auf demselben Laufwerk erfolgt sofort. Bei unterschiedlichen Laufwerken werden die Dateien sicher kopiert. Bitte stellen Sie sicher, dass der Server währenddessen gestoppt ist.",
+      "confirmMove": "Verschieben / Umbenennen bestätigen",
+      "mustBeStopped": "Der Server muss gestoppt sein, bevor der Ordner umbenannt oder verschoben werden kann.",
+      "started": "Server wird verschoben...",
+      "success": "Serverordner erfolgreich umbenannt / verschoben!",
+      "failed": "Fehler beim Verschieben des Servers.",
+      "startedBulk": "Verschiebe {{count}} Server...",
+      "bulkSuccess": "{{count}} Server erfolgreich verschoben!"
     }
   },
   "configEditor": {
@@ -3051,6 +3071,10 @@
         "insaluna": "Insaluna",
         "temptressLagoon": "Temptress Lagoon",
         "reverence": "Reverence",
+        "theVolcano": "The Volcano",
+        "nyrandil": "Nyrandil",
+        "bjarnheim": "Bjarnheim",
+        "dragontopia": "Dragontopia",
         "clubArk": "Club ARK",
         "crystalIsles": "Kristallinseln",
         "lostIsland": "Verlorene Insel"

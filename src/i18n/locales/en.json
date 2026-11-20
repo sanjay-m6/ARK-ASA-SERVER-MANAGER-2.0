@@ -725,6 +725,26 @@
       "clickToChangeFolder": "Click to change folder name or move server",
       "moveFolderTooltip": "Change folder name or move server to a new directory"
     },
+    "move": {
+      "storageMigration": "STORAGE MIGRATION",
+      "dialogTitle": "Move / Rename Server Folder",
+      "dialogTitleBulk": "Move Multiple Servers",
+      "dialogDesc": "Change the folder name or relocate the server installation for \"{{name}}\".",
+      "dialogDescBulk": "Are you sure you want to move {{count}} servers to the new location?",
+      "currentLocation": "Current Folder Path",
+      "targetFolderName": "Folder Name",
+      "newLocation": "New Path Preview",
+      "destinationDirectory": "Destination Directory",
+      "warningTitle": "Safe Migration",
+      "warningDesc": "Renaming on the same drive is instant. Across different drives, files will be copied safely. Please ensure the server remains stopped during this process.",
+      "confirmMove": "Confirm Move / Rename",
+      "mustBeStopped": "Server must be stopped before moving or changing folder.",
+      "started": "Moving server...",
+      "success": "Server folder moved / renamed successfully!",
+      "failed": "Failed to move server.",
+      "startedBulk": "Moving {{count}} servers...",
+      "bulkSuccess": "Successfully moved {{count}} servers!"
+    },
     "guide": {
       "and": "and",
       "checkbox": "checkbox.",
@@ -4845,6 +4865,10 @@
         "insaluna": "Insaluna",
         "temptressLagoon": "Temptress Lagoon",
         "reverence": "Reverence",
+        "theVolcano": "The Volcano",
+        "nyrandil": "Nyrandil",
+        "bjarnheim": "Bjarnheim",
+        "dragontopia": "Dragontopia",
         "crystalIsles": "Crystal Isles",
         "lostIsland": "Lost Island"
       },

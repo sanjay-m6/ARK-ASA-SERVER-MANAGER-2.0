@@ -2903,11 +2903,50 @@ export default function ServerManager() {
                              <div className="mt-6 p-5 bg-[var(--surface-hover)] backdrop-blur-md rounded-2xl border border-[var(--border)] shadow-md transition-all duration-300">
                                  <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-sm">
                                      <div className="space-y-2 group/field">
-                                         <div className="flex items-center gap-2 text-[var(--text-muted)] group-hover/field:text-[var(--text-primary)] transition-colors">
-                                             <FolderOpen className="w-4 h-4 text-sky-500" />
-                                             <p className="text-[11px] uppercase tracking-wider font-bold select-none">{t('serverManager.serverDetails.installPath')}</p>
+                                         <div className="flex items-center justify-between text-[var(--text-muted)] group-hover/field:text-[var(--text-primary)] transition-colors">
+                                             <div className="flex items-center gap-2">
+                                                 <FolderOpen className="w-4 h-4 text-sky-500" />
+                                                 <p className="text-[11px] uppercase tracking-wider font-bold select-none">{t('serverManager.serverDetails.installPath')}</p>
+                                             </div>
+                                             <div className="flex items-center gap-1">
+                                                 <button
+                                                     type="button"
+                                                     onClick={(e) => {
+                                                         e.stopPropagation();
+                                                         handleMoveServer(server.id);
+                                                     }}
+                                                     className="text-[10px] text-sky-400 hover:text-sky-300 flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 transition-all font-semibold cursor-pointer"
+                                                     title={t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')}
+                                                 >
+                                                     <FolderInput className="w-3 h-3" />
+                                                     <span>{t('serverManager.actions.changeFolder', 'Change / Rename')}</span>
+                                                 </button>
+                                                 <button
+                                                     type="button"
+                                                     onClick={async (e) => {
+                                                         e.stopPropagation();
+                                                         try {
+                                                             await openInExplorer(server.installPath);
+                                                             toast.success(t('dashboard.openedFolder', 'Opened server directory in Explorer'));
+                                                         } catch (err) {
+                                                             toast.error(t('dashboard.cannotOpenFolder', { error: String(err), defaultValue: `Cannot open folder: ${err}` }));
+                                                         }
+                                                     }}
+                                                     className="text-[var(--text-muted)] hover:text-sky-400 p-0.5 rounded hover:bg-white/5 transition-colors cursor-pointer"
+                                                     title={t('serverManager.labels.openInExplorer', 'Open in Explorer')}
+                                                 >
+                                                     <ExternalLink className="w-3 h-3" />
+                                                 </button>
+                                             </div>
                                          </div>
-                                         <p className="text-[var(--text-secondary)] font-mono text-xs truncate bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] transition-colors shadow-inner" title={server.installPath}>{server.installPath}</p>
+                                         <div
+                                             onClick={() => handleMoveServer(server.id)}
+                                             className="flex items-center justify-between text-[var(--text-secondary)] font-mono text-xs bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] hover:border-sky-500/40 hover:bg-[var(--surface-hover)] transition-all shadow-inner cursor-pointer group/path"
+                                             title={t('serverManager.actions.clickToChangeFolder', 'Click to change folder name or move server')}
+                                         >
+                                             <span className="truncate" title={server.installPath}>{server.installPath}</span>
+                                             <Edit2 className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover/path:text-sky-400 shrink-0 ml-2 transition-colors" />
+                                         </div>
                                      </div>
                                      <div className="space-y-2 group/field">
                                          <div className="flex items-center gap-2 text-[var(--text-muted)] group-hover/field:text-[var(--text-primary)] transition-colors">

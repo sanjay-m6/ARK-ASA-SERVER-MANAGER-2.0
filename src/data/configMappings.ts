@@ -90,6 +90,8 @@ export const GAME_USER_SETTINGS_SCHEMA: ConfigGroup[] = [
 
                     // Premium Mod Maps
                     { value: 'LostColony_WP', label: 'Lost Colony', group: 'premium' },
+                    { value: 'TheVolcano_WP', label: 'The Volcano', group: 'premium' },
+                    { value: 'Nyrandil_WP', label: 'Nyrandil', group: 'premium' },
                     { value: 'Forglar_WP', label: 'Forglar', group: 'premium' },
                     { value: 'TemptressLagoon_WP', label: 'Temptress Lagoon', group: 'premium' },
                     { value: 'Reverence_WP', label: 'Reverence', group: 'premium' },
@@ -110,6 +112,7 @@ export const GAME_USER_SETTINGS_SCHEMA: ConfigGroup[] = [
                     { value: 'Fjordur_WP', label: 'Fjordur', group: 'upcoming' },
                     { value: 'CrystalIsles_WP', label: 'Crystal Isles', group: 'upcoming' },
                     { value: 'LostIsland_WP', label: 'Lost Island', group: 'upcoming' },
+                    { value: 'Dragontopia_WP', label: 'Dragontopia', group: 'upcoming' },
 
                     // Custom / Mod Map
                     { value: '__CUSTOM__', label: 'Custom Map / Mod Map...', group: 'custom' },
