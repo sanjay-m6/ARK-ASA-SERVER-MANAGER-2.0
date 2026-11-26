@@ -25,7 +25,6 @@ import toast from 'react-hot-toast';
 
 // Fallback images
 import mapScorchedEarth from '../../assets/maps/scorched_earth.png';
-import mapFjordur from '../../assets/maps/fjordur.png';
 import mapSvartalfheim from '../../assets/maps/svartalfheim.png';
 import mapAmissa from '../../assets/maps/amissa.png';
 import mapInsaluna from '../../assets/maps/insaluna.png';
