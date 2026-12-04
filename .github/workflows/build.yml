@@ -111,83 +111,39 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### 🆕 New Features & Bug Fixes in v4.6.35
-            - **🐛 Fixed Issue #47: Official Event Mod IDs Silently Dropped from `-mods=` Parameter**:
-              - Fixed command-line builder in backend `config_generator.rs` where official CurseForge event mods (e.g. Turkey Trial `927083`, Winter Wonderland, Summer Bash, Love Evolved) were filtered out.
-              - Removed legacy ASE `-activeEvent=` switch injection that does not work in ARK: Survival Ascended.
-              - Ensured all active CurseForge mod IDs are properly preserved in the `-mods=` parameter in load order without hardcoding.
-            - **🗺️ Newly Released & Upcoming Official/Community Maps Integration**:
-              - Added full support, official launch argument definitions, and CurseForge Mod ID auto-resolution for top community and upcoming official maps:
-                - **The Volcano** (`TheVolcano_WP`): By Sicco0803 (Mod ID `1158003` Free / `1263106` Premium).
-                - **Nyrandil** (`Nyrandil_WP`): By YuTayARKMods (Mod ID `965599` Free / `1027407` Premium).
-                - **Bjarnheim** (`Bjarnheim_WP`): 144km² Nordic fantasy map by Nekatus (Mod ID `1376189`).
-                - **Dragontopia** (`Dragontopia_WP`): Official upcoming skyworld dragon expansion map.
-              - Generated and bundled 1024×1024 high-resolution artwork keyart cards in `src/assets/maps/`.
-              - Integrated across `InstallServerDialog`, `ModMapHubModal`, `ConfigEditor`, `mapProfiles.ts`, `moddedMapRegistry.ts`, and `configMappings.ts`.
-            - **📁 In-Place Server Directory Rename & Storage Migration (`INSTALLATIONSPFAD`)**:
-              - Added dedicated **Change / Rename** action button and click-to-edit capability directly on the `INSTALLATIONSPFAD` field in Server Details.
-              - Interactive `MoveServerDialog` enables renaming folder instances (e.g., changing `server1` to a custom name) with real-time path preview, folder browsing, and safe server status verification.
-              - Added complete localization support in English (`en.json`) and German (`de.json`).
-            - **🛡️ Fix Cloned / Duplicated Servers Starting Multiple Instances & Crashing/Restarting on Shutdown**:
-              - Hardened server cloning (`clone_server` & `clone_ase_server`) to enforce unique `install_path` (database + disk checks), non-colliding Game/Query/RCON ports across ASA and ASE, synchronized `[ServerSettings]`/`[URL]`/`[SessionSettings]`, cloned mod lists, and sanitized launch args.
-              - Replaced substring path matching with boundary-safe directory checks and command-line port guards so sibling server folders never adopt or terminate each other's processes.
-              - Added port/PID exclusion guards on startup & shutdown cleanup and synchronized Guardian watchdog stopping marks before termination to eliminate shutdown-triggered crash/restart loops.
-            - **📝 Fix Raw INI Editor (`GameUserSettings.ini` & `Game.ini`) Not Saving & Reverting Across Tabs**:
-              - Added raw overwrite persistence so deleting lines/keys, emptying values, and editing comments save cleanly instead of reporting *"No changes to save"* or restoring deleted keys via INI merge.
-              - Preserved raw text, comments, formatting, and pending edits across Raw <-> Visual / Levels / Stats tab switches.
-            - **🌐 Community Localization**:
-              - Includes Khmer (`ភាសាខ្មែរ`) UI language support.
+            ### 🆕 New Features & Bug Fixes in v4.6.36
+            - **🗺️ Official ASA Map Catalog, Genuine Steam Artwork & Automatic DLC Discovery**:
+              - Replaced generated placeholder artwork with bundled genuine Steam Store `.jpg` artwork for all 12 released official maps (`TheIsland_WP`, `ScorchedEarth_WP`, `TheCenter_WP`, `Aberration_WP`, `Extinction_WP`, `Astraeos_WP`, `Ragnarok_WP`, `Valguero_WP`, `LostColony_WP`, `Genesis_WP`, `Dragontopia_WP`, and `ClubARK_WP` / `BobsMissions_WP`).
+              - Reclassified **Dragontopia**, **Astraeos**, and **Lost Colony** into Official DLC Expansions, removed duplicate `asa_dragontopia` from mod presets, and added `BobsMissions_WP` alias support.
+              - Added automatic Steam Store official DLC discovery (`official_maps.rs`), SQLite `official_maps` persistence, local image caching, startup sync, `*_WP.umap` map detection, and **Sync Official Maps** UI controls.
+            - **📁 Server Folder Rename & Storage Relocation Hardening (`move_server` & Install Wizards)**:
+              - Hardened `move_server` (ASA & ASE) with leaf folder validation, Windows reserved name checks, active PID/update guards, OS watcher stop/restart, two-step NTFS case-only rename without data loss, same-volume atomic rename retries, cross-drive disk space/symlink/rollback guards, DB uniqueness checks, and `is_ase` progress filtering.
+              - Improved `MoveServerDialog` (`Browse Folder...` preserves custom folder names, independent Base Directory & Folder Name fields, live validation, instant same-drive indicator, bulk path preview), added **Server Folder Name** fields in ASA/ASE install wizards, prevented card-collapse bubbling, added Dashboard folder rename access, added ASE move progress UI, and updated EN/DE locales.
+            - **🔧 Fix SteamCMD Auto-Updater Hangs, Stall Watchdogs & Process Manager**:
+              - Fixed ASA auto-updater hangs at *"Starting SteamCMD wrapper process..."* by scoping process cleanup to managed SteamCMD paths and tracked PIDs, preserving `AppData/steamcmd` unless disk space is critically low, bootstrapping SteamCMD cleanly (`+quit` with null stdin), adding `StreamChunkSplitter`, overall + 360s disk/log stall watchdogs, timed-out Windows process tree cleanup, non-blocking backups, and `process_manager.rs` mutex-drop shutdown synchronization.
+              - Fixed ASE scheduled update AppID (`376030`) & `perform_ase_server_update`, plus improved update error & install stage UI formatting.
 
             ### 🛠️ Previous Releases
             <details>
+            <summary>v4.6.35 — Official Event Mods Fix, Server Cloning Hardening, Raw INI Persistence & Community Maps</summary>
+
+            - **🐛 Fixed Official Event Mod IDs & Legacy `-activeevent=` Handling**: Preserved official CurseForge event mods in `-mods=` and stripped legacy ASE flags at ASA launch.
+            - **🗺️ Community Maps & Localization**: Integrated The Volcano, Nyrandil, Bjarnheim presets and Khmer (`ភាសាខ្មែរ`) UI language support.
+            - **🛡️ Cloned Server & Raw INI Fixes**: Hardened `clone_server` / `clone_ase_server` port/PID isolation, Guardian stop synchronization, and raw INI overwrite persistence across tab switches.
+            </details>
+            <details>
             <summary>v4.6.34 — Direct Server Folder Rename & Relocate (INSTALLATIONSPFAD), Instant Same-Drive Migration & Bulk Subfolder Isolation</summary>
 
-            - **📁 Direct Server Folder Rename & Relocate Action (`INSTALLATIONSPFAD`)**:
-              - Added an intuitive **Change / Rename** action button and click-to-edit directly beside `INSTALLATIONSPFAD` in both Card and List views (for both ASA and ASE), plus an Explorer quick-launch button.
-            - **⚡ Fast Instant Rename on Same Drive (Zero-Downtime Migration)**:
-              - Implemented atomic same-volume filesystem rename in the Rust backend (`move_server`), completing folder renames in milliseconds instead of slow 20-minute disk copies, with streaming copy fallback across drives.
-            - **🔄 Smart Re-linking for Manually Renamed Folders & 🗂️ Interactive Move & Rename Modal (`MoveServerDialog`)**:
-              - Auto-relinks externally renamed folders cleanly and adds an interactive destination folder editor, folder browser, isolated bulk migration subfolders, and running-server safety guards.
+            - **📁 Direct Server Folder Rename & Relocate Action (`INSTALLATIONSPFAD`)**: Added **Change / Rename** buttons beside `INSTALLATIONSPFAD` in Card/List views (ASA & ASE) and an Explorer quick-launch button.
+            - **⚡ Fast Instant Rename on Same Drive**: Atomic same-volume filesystem rename in `move_server` with streaming copy fallback across drives.
+            - **🔄 Smart Re-linking & Interactive `MoveServerDialog`**: Auto-relinks externally renamed folders and isolates bulk migration subfolders with running-server guards.
             </details>
             <details>
             <summary>v4.6.33 — Fix SteamCMD Update Failure & Error App 2430930 (State 0x6 / 0x406), Guardian Clean Exit & MapName Alignment</summary>
 
-            - **🛠️ Fix SteamCMD Update Failure & Error App 2430930 (State 0x6 / 0x406 / Disk Write Failure)**:
-              - Clarified that `2430930` is the official Steam App ID for the ARK: Survival Ascended Dedicated Server (not an error code).
-              - Resolved disk write failures during server updates by waiting up to 12s for active `ArkAscendedServer.exe` processes to fully release binary and DLL file locks before SteamCMD starts.
-              - Implemented automated self-healing for corrupted SteamCMD manifests: actively detects `State 0x6` and `State 0x406` (corrupted manifest / incomplete staging), automatically purges the poisoned `appmanifest_2430930.acf` and invalid downloading staging cache, and avoids restoring corrupt backups so SteamCMD validates and repairs existing game files cleanly on retry.
-              - Enhanced diagnostic error reporting with clear root-cause breakdown and tailored actionable fix steps.
-            - **🛡️ Guardian Watchdog Clean Exit & Duplicate Process Protection**:
-              - Added clean exit detection (`exit code 0` / status stopped) in the watchdog monitor to prevent unnecessary auto-restart loops when servers terminate intentionally or perform launcher handoffs.
-              - Added safety guard to prevent redundant restart attempts when the server is already verified as running.
-            - **💾 Data Integrity Hardening for Intelligent Auto-Repair**:
-              - Ensured Intelligent Mode auto-repair never purges active installed mods or launches without mods (which could wipe modded structures/items from world saves); now only cleans `.temp` compiler caches and safely restarts with all configured mods intact.
-            - **🗺️ MapName Normalization in GameUserSettings.ini & Insaluna Mod ID Alignment**:
-              - Enforced `MapName` and `ServerMap` alignment in `GameUserSettings.ini` under `[ServerSettings]` to prevent duplicate save directories or blank day-1 worlds.
-              - Corrected Insaluna mod map ID to official CurseForge package `939532`.
-            </details>
-            <details>
-            <summary>v4.6.32 — Fix Linux Root Installation, Cryo Fridge Requirement #41 & React Error #310</summary>
-
-            - **🐧 Fix Linux Server Installation Under Root User**:
-              - Added root user detection, automatic user isolation, permission normalization, and SteamCMD invocation flags so server installations complete reliably without manual user switching.
-            - **🧊 Fix "Disable Cryo Fridge Requirement" Setting Having No Effect (#41)**:
-              - Corrected config mapping and INI key alignment (`DisableCryopodFridgeRequirement` in `GameUserSettings.ini` under `[ServerSettings]`).
-            - **⚛️ Fix React Error #310 in Server Overview Modal ("View Full Server Overview & Details")**:
-              - Declared all hooks unconditionally at the top level of `ServerOverviewModal`, and guarded modal mounting.
-            - **🧠 AI Assistant & Cross-Platform File Management Hardening**:
-              - Enhanced error resilience, cross-platform path handling, and assistant prompt stability.
-            </details>
-
-            <details>
-            <summary>v4.6.31 — Fix React Error #310, Release Asset Download URLs & Watchdog Resilience</summary>
-
-            - **⚛️ Fix React Error #310 in Server Overview Modal**:
-              - Lifted `useServerStore` and `useAseServerStore` hooks to the top level of `ServerOverviewModal`.
-            - **🔗 Fix Release Asset Download & Rollback URL Alignment (`ARK.Server.Manager`)**:
-              - Aligned all manual fallback and rollback links to canonical GitHub release binary naming `ARK.Server.Manager_${version}_x64-setup.exe`.
-            - **🛡️ Guardian Watchdog Crash Auto-Restart Resilience**:
-              - Hardened auto-restart retry loop to gracefully handle transient startup failures following unexpected server exits.
+            - **🛠️ Fix SteamCMD Update Failure (App 2430930)**: Waits for server file lock release and self-heals poisoned manifests on State `0x6` / `0x406`.
+            - **🛡️ Guardian Clean Exit & Auto-Repair Safety**: Clean exit detection prevents restart loops and protects active mods during repair.
+            - **🗺️ MapName Normalization**: Enforced `MapName`/`ServerMap` alignment and Insaluna mod ID `939532`.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

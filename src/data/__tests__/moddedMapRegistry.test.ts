@@ -20,6 +20,9 @@ describe('moddedMapRegistry - Insaluna and Map Presets', () => {
   it('should accurately classify official vs custom map arguments', () => {
     expect(isOfficialMap('TheIsland_WP')).toBe(true);
     expect(isOfficialMap('Astraeos_WP')).toBe(true);
+    expect(isOfficialMap('Dragontopia_WP')).toBe(true);
+    expect(isOfficialMap('BobsMissions_WP')).toBe(true);
     expect(isOfficialMap('Insaluna_WP')).toBe(false);
+    expect(isOfficialMap('Elysium_WP', ['Elysium_WP'])).toBe(true);
   });
 });

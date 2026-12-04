@@ -1547,4 +1547,16 @@ export async function repairAndRecoverServer(
     return await invoke('repair_and_recover_server', { serverId, options });
 }
 
+// Official Maps Auto-Sync Commands
+export async function getOfficialMaps(): Promise<import('../data/officialMapsMerge').OfficialMapRecord[]> {
+    return await invoke('get_official_maps');
+}
+
+export async function syncOfficialMaps(
+    force = true
+): Promise<import('../data/officialMapsMerge').OfficialMapSyncResult> {
+    return await invoke('sync_official_maps', { force });
+}
+
+
 

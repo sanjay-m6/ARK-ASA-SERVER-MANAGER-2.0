@@ -196,18 +196,6 @@ export const MODDED_MAP_PRESETS: ModdedMapPreset[] = [
     mapModId: '965599',
     dlcType: 'CurseForge Mod',
     size: 'Large (~10 GB)'
-  },
-  {
-    id: 'asa_dragontopia',
-    serverType: 'ASA',
-    name: 'Dragontopia',
-    author: 'Studio Wildcard',
-    description: 'Floating sky island kingdom high in the clouds, ruled by mythical dragons and sky creatures.',
-    icon: '🐉',
-    color: '#f59e0b',
-    mapArgument: 'Dragontopia_WP',
-    dlcType: 'Official Expansion',
-    size: 'Large (~10 GB)'
   }
 ];
 
@@ -320,6 +308,8 @@ export const OFFICIAL_MAP_ARGUMENTS = [
   'Genesis_WP',
   'Genesis2_WP',
   'ClubARK_WP',
+  'BobsMissions_WP',
+  'BobsMissions',
   'LostColony_WP',
   'Fjordur_WP',
   'CrystalIsles_WP',
@@ -330,9 +320,11 @@ export const OFFICIAL_MAP_ARGUMENTS = [
   'Dragontopia',
 ];
 
-export function isOfficialMap(mapName?: string): boolean {
+export function isOfficialMap(mapName?: string, extraOfficialIds: string[] = []): boolean {
   if (!mapName) return false;
-  return OFFICIAL_MAP_ARGUMENTS.some(
-    m => m.toLowerCase() === mapName.trim().toLowerCase()
-  );
+  const target = mapName.trim().toLowerCase();
+  if (OFFICIAL_MAP_ARGUMENTS.some(m => m.toLowerCase() === target)) {
+    return true;
+  }
+  return extraOfficialIds.some(id => id.trim().toLowerCase() === target);
 }

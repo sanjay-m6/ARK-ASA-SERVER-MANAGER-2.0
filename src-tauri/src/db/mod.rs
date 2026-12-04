@@ -159,6 +159,9 @@ impl Database {
         // Servers table process_id migration
         Self::run_servers_process_id_migration(conn)?;
 
+        // Official maps cache migration
+        Self::run_official_maps_migration(conn)?;
+
         Ok(())
     }
 
@@ -1856,6 +1859,29 @@ impl Database {
             conn.execute("ALTER TABLE servers ADD COLUMN process_id INTEGER", [])?;
             println!("  ✅ Added missing process_id column to servers table.");
         }
+        Ok(())
+    }
+
+    fn run_official_maps_migration(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS official_maps (
+                map_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                aliases TEXT NOT NULL DEFAULT '[]',
+                description TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'released',
+                dlc_type TEXT NOT NULL DEFAULT 'Official Release',
+                steam_app_id INTEGER,
+                release_date TEXT,
+                image_url TEXT,
+                local_image_path TEXT,
+                color TEXT NOT NULL DEFAULT '#38bdf8',
+                icon TEXT NOT NULL DEFAULT '🗺️',
+                size TEXT NOT NULL DEFAULT 'Large (~10 GB)',
+                source TEXT NOT NULL DEFAULT 'steam_dlc',
+                last_synced_at TEXT
+            );"
+        )?;
         Ok(())
     }
 }

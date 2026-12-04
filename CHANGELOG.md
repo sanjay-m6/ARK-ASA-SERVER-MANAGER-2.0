@@ -5,6 +5,37 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.36] — 2026-12-04
+
+### Added & Fixed
+- **🗺️ Official ASA Map Catalog, Genuine Steam Artwork & Automatic DLC Discovery**:
+  - Replaced generated placeholder artwork with bundled genuine Steam Store artwork (`.jpg`) for all 12 released official maps (`TheIsland_WP`, `ScorchedEarth_WP`, `TheCenter_WP`, `Aberration_WP`, `Extinction_WP`, `Astraeos_WP`, `Ragnarok_WP`, `Valguero_WP`, `LostColony_WP`, `Genesis_WP`, `Dragontopia_WP`, and `ClubARK_WP` / `BobsMissions_WP`).
+  - Reclassified **Dragontopia** (`Dragontopia_WP`), **Astraeos** (`Astraeos_WP`), and **Lost Colony** (`LostColony_WP`) into Official DLC Expansions, removed duplicate `asa_dragontopia` from mod presets, and added `BobsMissions_WP` alias support.
+  - Added automatic Steam Store official DLC discovery (`official_maps.rs`), SQLite `official_maps` persistence, local `official_maps_cache` image caching, startup background sync (`official-maps-updated`), local `*_WP.umap` detection, Rust `DYNAMIC_OFFICIAL_MAPS` registry lookup, `useOfficialMapStore`, and **Sync Official Maps** UI controls across Config Editor, Install Server Dialog, Visual Cluster Builder, and Mod Map Hub.
+- **📁 Server Folder Rename & Storage Relocation Hardening (`move_server` / `MoveServerDialog` / Install Wizards)**:
+  - Hardened backend `move_server` (ASA & ASE) with leaf folder validation, Windows reserved filename checks, active PID and install/update guards, OS file/log watcher stop & restart, two-step NTFS case-only rename without data loss, same-volume atomic rename retries (avoiding slow cross-drive copy fallbacks), cross-drive disk space checks/symlink/empty-dir/rollback handling, DB path uniqueness checks, and `is_ase` progress filtering.
+  - Improved `MoveServerDialog` so `Browse Folder...` preserves custom folder names, added independent Base Directory and Folder Name fields with live validation and instant vs. cross-drive feedback, added independent **Server Folder Name** fields in ASA `InstallServerDialog` and ASE `ASEInstallWizard`, prevented card-collapse click bubbling, added Dashboard folder rename access, added ASE move progress UI, and updated English (`en.json`) and German (`de.json`) translations.
+- **🔧 Fix SteamCMD Auto-Updater Hangs, Stall Watchdogs & Process Manager**:
+  - Fixed ASA auto-updater hanging at *"Starting SteamCMD wrapper process..."* by scoping process cleanup to managed SteamCMD paths and tracked PIDs, preserving `AppData/steamcmd` unless disk space is critically low, bootstrapping SteamCMD cleanly (`+quit` with null stdin), adding `StreamChunkSplitter` progress parsing, adding overall and 360s disk/log stall watchdogs, terminating timed-out Windows process trees, offloading pre-update backups off the async runtime, and fixing `process_manager.rs` mutex-drop shutdown synchronization.
+  - Fixed ASE scheduled update AppID (`376030`) and added `perform_ase_server_update`, along with `isUpdateInProgressError` and `formatInstallStage` UI error/stage formatting.
+
+---
+
+## [4.6.35] — 2026-11-26
+
+### Fixed & Improved
+- **🧩 Fix Official Event Mods & Remove Legacy ASE `-activeevent=` Flags**:
+  - Fixed filtering that excluded official CurseForge event mods (such as Turkey Trial `927083` and Love Ascended `927084`) from `ActiveMods` and `-mods=`.
+  - Replaced legacy ASE `-activeevent=` toggles in ASA Boot Launch Parameters with official Studio Wildcard CurseForge event mod toggles and stripped legacy flags at launch.
+- **🛡️ Fix Cloned Servers Starting Multiple Instances & Shutdown Restart Loops**:
+  - Hardened `clone_server` and `clone_ase_server` with unique `install_path` checks, non-colliding Game/Query/RCON ports across ASA and ASE, synchronized `[ServerSettings]`/`[URL]`/`[SessionSettings]`, boundary-safe path matching, port/PID exclusion guards, and Guardian intentional-stop synchronization.
+- **📝 Fix Raw INI Editor Saving & Tab-Switch Persistence**:
+  - Added raw overwrite persistence to `save_config` and preserved raw edits across Raw / Visual / Levels / Stats tab switches.
+- **🌐 Community Maps & Localization**:
+  - Added community map presets (`TheVolcano_WP`, `Nyrandil_WP`, `Bjarnheim_WP`), direct `INSTALLATIONSPFAD` rename/move support, and Khmer (`ភាសាខ្មែរ`) UI language support.
+
+---
+
 ## [4.6.34] — 2026-11-03
 
 ### Fixed & Improved

@@ -5,16 +5,24 @@ use crate::services::backup_service::BackupService;
 use crate::AppState;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use rusqlite::params;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tokio::time::sleep;
-use crate::platform::CommandNoWindowExt;
 
 static LAST_ADVANCED_RUN: LazyLock<Mutex<HashMap<i64, DateTime<Local>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static AUTO_UPDATE_COOLDOWNS: LazyLock<Mutex<HashMap<i64, (DateTime<Local>, u32)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_AUTO_UPDATES: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(crate) fn steam_app_id_for_server_type(server_type: &str) -> &'static str {
+    if server_type.eq_ignore_ascii_case("ASE") {
+        "376030"
+    } else {
+        "2430930"
+    }
+}
 
 pub struct SchedulerService {
     app_handle: AppHandle,
@@ -276,65 +284,18 @@ impl SchedulerService {
                         let _ = crate::ase::commands::backup::create_ase_backup(task.server_id, state.clone()).await;
                     }
                     "update" => {
-                        // 1. Stop server first
-                        let _ = crate::ase::commands::server::stop_ase_server(task.server_id, state.clone()).await;
-                        sleep(Duration::from_secs(5)).await;
-
-                        // 2. Set status to updating
-                        if let Ok(db) = state.db.lock() {
-                            if let Ok(conn) = db.get_connection() {
-                                let now = chrono::Utc::now().to_rfc3339();
-                                let _ = conn.execute(
-                                    "UPDATE ase_servers SET status = 'updating', updated_at = ?1 WHERE id = ?2",
-                                    rusqlite::params![now, task.server_id],
-                                );
-                            }
-                        }
-
-                        // 3. Run SteamCMD
                         let app = (*app_handle).clone();
                         let server_id = task.server_id;
                         tauri::async_runtime::spawn(async move {
                             let state = app.state::<AppState>();
-                            if let Ok(app_dir) = app.path().app_data_dir() {
-                                let steamcmd_exe = app_dir.join("steamcmd").join(crate::platform::Platform::steamcmd_executable_name());
-                                if steamcmd_exe.exists() {
-                                    // Get install path
-                                    let install_path: Option<String> = if let Ok(db) = state.db.lock() {
-                                        if let Ok(conn) = db.get_connection() {
-                                            conn.query_row(
-                                                "SELECT install_path FROM ase_servers WHERE id = ?1",
-                                                [server_id],
-                                                |row| row.get(0),
-                                            ).ok()
-                                        } else { None }
-                                    } else { None };
+                            // 1. Stop ASE server cleanly first to release binary file locks
+                            let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
+                            sleep(Duration::from_secs(4)).await;
 
-                                    if let Some(path) = install_path {
-                                        let _ = tokio::process::Command::new(&steamcmd_exe)
-                                            .args([
-                                                "+force_install_dir", &path,
-                                                "+login", "anonymous",
-                                                "+app_update", "376030", "validate",
-                                                "+quit",
-                                            ])
-                                            .no_window()
-                                            .output()
-                                            .await;
-                                    }
-                                }
+                            // 2. Run through unified ServerInstaller ASE update pipeline (streamed progress, timeouts, SteamCMD path resolution)
+                            if let Err(e) = crate::ase::commands::server::perform_ase_server_update(app.clone(), server_id).await {
+                                log::warn!("⚠️ Scheduled ASE update failed for server {}: {}", server_id, e);
                             }
-
-                            // 4. Set back to stopped
-                            if let Ok(db) = state.db.lock() {
-                                if let Ok(conn) = db.get_connection() {
-                                    let now = chrono::Utc::now().to_rfc3339();
-                                    let _ = conn.execute(
-                                        "UPDATE ase_servers SET status = 'stopped', updated_at = ?1 WHERE id = ?2",
-                                        rusqlite::params![now, server_id],
-                                    );
-                                }
-                            };
                         });
                     }
                     _ => {
@@ -660,7 +621,7 @@ impl SchedulerService {
 
                 if update {
                     log::info!("  [Advanced ASA] Step 3/5: Updating server");
-                    let _ = crate::commands::server::update_server(app.clone(), state.clone(), server_id).await;
+                    let _ = crate::commands::server::update_server_with_options(app.clone(), server_id, backup).await;
                     sleep(Duration::from_secs(3)).await;
                 }
 
@@ -937,32 +898,8 @@ impl SchedulerService {
 
                 if update {
                     log::info!("  [Advanced ASE] Step 3/5: SteamCMD mod/server update");
-                    let install_path: Option<String> = if let Ok(db) = state.db.lock() {
-                        if let Ok(conn) = db.get_connection() {
-                            conn.query_row(
-                                "SELECT install_path FROM ase_servers WHERE id = ?1",
-                                [server_id],
-                                |row| row.get(0),
-                            ).ok()
-                        } else { None }
-                    } else { None };
-
-                    if let Some(path) = install_path {
-                        if let Ok(app_dir) = app.path().app_data_dir() {
-                            let steamcmd_exe = app_dir.join("steamcmd").join(crate::platform::Platform::steamcmd_executable_name());
-                            if steamcmd_exe.exists() {
-                                let _ = tokio::process::Command::new(&steamcmd_exe)
-                                    .args([
-                                        "+force_install_dir", &path,
-                                        "+login", "anonymous",
-                                        "+app_update", "376030", "validate",
-                                        "+quit",
-                                    ])
-                                    .no_window()
-                                    .output()
-                                    .await;
-                            }
-                        }
+                    if let Err(e) = crate::ase::commands::server::perform_ase_server_update(app.clone(), server_id).await {
+                        log::warn!("  ⚠️ [Advanced ASE] Server {} update failed: {}", server_id, e);
                     }
                 }
 
@@ -2168,15 +2105,20 @@ impl SchedulerService {
             return;
         }
 
+        let mut remote_builds: HashMap<&'static str, Option<String>> = HashMap::new();
+
         for (server_id, name, install_path_str, server_type) in auto_update_servers {
-            // 1. Concurrency Check: Skip if this server is actively updating right now
+            // 1. Concurrency Check: Skip if this server is updating or already running an auto-update countdown
             {
                 let active = crate::services::server_installer::ACTIVE_SERVER_UPDATES
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                if active.contains(&server_id) {
+                let pending = PENDING_AUTO_UPDATES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if active.contains(&server_id) || pending.contains(&server_id) {
                     log::debug!(
-                        "⏳ [AutoUpdate] Server {} ({}) is currently updating. Skipping scheduler tick.",
+                        "⏳ [AutoUpdate] Server {} ({}) already has an active or pending update. Skipping scheduler tick.",
                         server_id,
                         name
                     );
@@ -2277,7 +2219,7 @@ impl SchedulerService {
                 }
             }
 
-            let app_id = if server_type == "ASE" { "237090" } else { "2430930" };
+            let app_id = steam_app_id_for_server_type(&server_type);
             let install_path = PathBuf::from(&install_path_str);
 
             let local_build = match crate::services::server_installer::get_local_build_id(&install_path, app_id) {
@@ -2285,9 +2227,18 @@ impl SchedulerService {
                 None => continue,
             };
 
-            let remote_build = match crate::services::server_installer::get_remote_build_id(app_id).await {
-                Some(b) => b,
-                None => continue,
+            let remote_build = if let Some(cached) = remote_builds.get(app_id) {
+                match cached {
+                    Some(b) => b.clone(),
+                    None => continue,
+                }
+            } else {
+                let fetched = crate::services::server_installer::get_remote_build_id(app_id).await;
+                remote_builds.insert(app_id, fetched.clone());
+                match fetched {
+                    Some(b) => b,
+                    None => continue,
+                }
             };
 
             let local_num = local_build.trim().parse::<u64>().ok();
@@ -2298,102 +2249,176 @@ impl SchedulerService {
             };
 
             if is_outdated {
-                log::warn!("🚀 [AutoUpdate] New Steam build detected for server {} ({})! Local {} vs Remote {}", server_id, name, local_build, remote_build);
+                log::warn!(
+                    "🚀 [AutoUpdate] New Steam build detected for server {} ({})! Local {} vs Remote {}",
+                    server_id,
+                    name,
+                    local_build,
+                    remote_build
+                );
 
                 let is_running = state.process_manager.is_running(server_id);
-                let is_online = is_running || matches!(db_status.as_deref().map(|s| s.to_lowercase()).as_deref(), Some("running" | "online" | "starting"));
+                let was_online = is_running
+                    || matches!(
+                        db_status.as_deref().map(|s| s.to_lowercase()).as_deref(),
+                        Some("running" | "online" | "starting")
+                    );
 
-                if is_online {
-                    log::info!("📢 [AutoUpdate] Server {} is online. Broadcasting maintenance & update notice...", server_id);
-
-                    // Step 1: 3-Minute Warning Broadcast
-                    if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                        let rcon = &rcon_state.inner().0;
-                        let msg = "⚠️ NEW GAME UPDATE DETECTED! Server will perform a graceful save, update & restart in 3 minutes.";
-                        let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
-                        let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
-                    }
-
-                    let app_clone = app_handle.clone();
-                    let server_name = name.clone();
-                    tauri::async_runtime::spawn(async move {
-                        crate::services::discord::send_discord_webhook(
-                            &app_clone,
-                            "autoUpdate",
-                            crate::services::discord::DiscordEmbed::scheduled_task(
-                                &server_name,
-                                "Steam Auto-Update",
-                                "New Steam update detected! Server updating & restarting in **3 minutes**.",
-                            ),
-                        ).await;
-                    });
-
-                    sleep(Duration::from_secs(120)).await;
-
-                    // Step 2: 1-Minute Warning Broadcast & Save World
-                    if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                        let rcon = &rcon_state.inner().0;
-                        let msg = "⚠️ SERVER UPDATE IN 1 MINUTE! Saving world data...";
-                        let _ = rcon.send_command(server_id, "SaveWorld").await;
-                        let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
-                        let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
-                    }
-
-                    sleep(Duration::from_secs(60)).await;
-
-                    // Step 3: Shutdown, Backup, Update, Restart
-                    if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                        let rcon = &rcon_state.inner().0;
-                        let _ = rcon.send_command(server_id, "Broadcast ⚠️ RESTARTING FOR GAME UPDATE NOW!").await;
-                        sleep(Duration::from_secs(3)).await;
-                    }
-
-                    log::info!("  [AutoUpdate] Stopping server {}", server_id);
-                    let _ = crate::commands::server::stop_server(state.clone(), server_id).await;
-
-                    log::info!("  [AutoUpdate] Creating pre-update backup for server {}", server_id);
-                    let _ = Self::create_preupdate_backup_for_server(app_handle, server_id);
-
-                    log::info!("  [AutoUpdate] Executing update for server {}", server_id);
-                    let app = (*app_handle).clone();
-                    let update_res = crate::commands::server::update_server(app, state.clone(), server_id).await;
-
-                    match update_res {
-                        Ok(was_updated) => {
-                            log::info!("  ✅ [AutoUpdate] Server {} update completed successfully (was_updated={})", server_id, was_updated);
-                            let mut cooldowns = AUTO_UPDATE_COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-                            cooldowns.remove(&server_id);
-                        }
-                        Err(e) => {
-                            log::warn!("  ⚠️ [AutoUpdate] Server {} update failed or paused: {}. Entering failure cooldown.", server_id, e);
-                            let mut cooldowns = AUTO_UPDATE_COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-                            let count = cooldowns.get(&server_id).map(|(_, c)| c + 1).unwrap_or(1);
-                            cooldowns.insert(server_id, (Local::now(), count));
-                        }
-                    }
-
-                    log::info!("  [AutoUpdate] Restarting server {}", server_id);
-                    let app = (*app_handle).clone();
-                    let _ = crate::commands::server::start_server(app, server_id, false).await;
-                } else {
-                    log::info!("  [AutoUpdate] Server {} is offline. Updating server files...", server_id);
-                    let app = (*app_handle).clone();
-                    let update_res = crate::commands::server::update_server(app, state.clone(), server_id).await;
-
-                    match update_res {
-                        Ok(was_updated) => {
-                            log::info!("  ✅ [AutoUpdate] Server {} update completed successfully (was_updated={})", server_id, was_updated);
-                            let mut cooldowns = AUTO_UPDATE_COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-                            cooldowns.remove(&server_id);
-                        }
-                        Err(e) => {
-                            log::warn!("  ⚠️ [AutoUpdate] Server {} update failed or paused: {}. Entering failure cooldown.", server_id, e);
-                            let mut cooldowns = AUTO_UPDATE_COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-                            let count = cooldowns.get(&server_id).map(|(_, c)| c + 1).unwrap_or(1);
-                            cooldowns.insert(server_id, (Local::now(), count));
-                        }
+                {
+                    let mut pending = PENDING_AUTO_UPDATES
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if !pending.insert(server_id) {
+                        continue;
                     }
                 }
+
+                // Spawn each auto-update asynchronously so countdown sleeps and downloads
+                // do not freeze the 60-second scheduler loop or other servers.
+                let app_spawn = app_handle.clone();
+                let name_spawn = name.clone();
+                tauri::async_runtime::spawn(async move {
+                    Self::run_auto_update_job(app_spawn, server_id, name_spawn, was_online).await;
+                });
+            }
+        }
+    }
+
+    async fn run_auto_update_job(
+        app_handle: AppHandle,
+        server_id: i64,
+        name: String,
+        was_online: bool,
+    ) {
+        struct PendingGuard(i64);
+        impl Drop for PendingGuard {
+            fn drop(&mut self) {
+                if let Ok(mut pending) = PENDING_AUTO_UPDATES.lock() {
+                    pending.remove(&self.0);
+                }
+            }
+        }
+        let _pending_guard = PendingGuard(server_id);
+
+        if was_online {
+            log::info!(
+                "📢 [AutoUpdate] Server {} is online. Broadcasting maintenance & update notice...",
+                server_id
+            );
+
+            // Step 1: 3-Minute Warning Broadcast
+            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
+                let rcon = &rcon_state.inner().0;
+                let msg = "⚠️ NEW GAME UPDATE DETECTED! Server will perform a graceful save, update & restart in 3 minutes.";
+                let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
+                let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
+            }
+
+            let app_clone = app_handle.clone();
+            let server_name = name.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::services::discord::send_discord_webhook(
+                    &app_clone,
+                    "autoUpdate",
+                    crate::services::discord::DiscordEmbed::scheduled_task(
+                        &server_name,
+                        "Steam Auto-Update",
+                        "New Steam update detected! Server updating & restarting in **3 minutes**.",
+                    ),
+                )
+                .await;
+            });
+
+            sleep(Duration::from_secs(120)).await;
+
+            // Step 2: 1-Minute Warning Broadcast & Save World
+            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
+                let rcon = &rcon_state.inner().0;
+                let msg = "⚠️ SERVER UPDATE IN 1 MINUTE! Saving world data...";
+                let _ = rcon.send_command(server_id, "SaveWorld").await;
+                let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
+                let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
+            }
+
+            sleep(Duration::from_secs(60)).await;
+
+            // Step 3: Shutdown announcement before unified update pipeline stops & backs up
+            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
+                let rcon = &rcon_state.inner().0;
+                let _ = rcon
+                    .send_command(server_id, "Broadcast ⚠️ RESTARTING FOR GAME UPDATE NOW!")
+                    .await;
+                sleep(Duration::from_secs(3)).await;
+            }
+
+            log::info!("  [AutoUpdate] Stopping server {}", server_id);
+            let state = app_handle.state::<AppState>();
+            let _ = crate::commands::server::stop_server(state, server_id).await;
+        } else {
+            log::info!(
+                "  [AutoUpdate] Server {} is offline. Updating server files...",
+                server_id
+            );
+        }
+
+        // Delegate to unified update_server pipeline (handles stop verification, backup_before_update policy,
+        // streamed SteamCMD execution, timeouts, and progress telemetry without duplicate backups).
+        log::info!("  [AutoUpdate] Executing update for server {}", server_id);
+        let state = app_handle.state::<AppState>();
+        let update_res =
+            crate::commands::server::update_server(app_handle.clone(), state, server_id).await;
+
+        match update_res {
+            Ok(was_updated) => {
+                log::info!(
+                    "  ✅ [AutoUpdate] Server {} update completed successfully (was_updated={})",
+                    server_id,
+                    was_updated
+                );
+                {
+                    let mut cooldowns = AUTO_UPDATE_COOLDOWNS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    cooldowns.remove(&server_id);
+                }
+
+                if was_online {
+                    log::info!("  [AutoUpdate] Restarting server {} after successful update", server_id);
+                    let _ = crate::commands::server::start_server(app_handle.clone(), server_id, false).await;
+                }
+            }
+            Err(e) => {
+                log::warn!(
+                    "  ⚠️ [AutoUpdate] Server {} update failed or paused: {}. Skipping automatic restart and entering failure cooldown.",
+                    server_id,
+                    e
+                );
+                {
+                    let mut cooldowns = AUTO_UPDATE_COOLDOWNS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    let count = cooldowns.get(&server_id).map(|(_, c)| c + 1).unwrap_or(1);
+                    cooldowns.insert(server_id, (Local::now(), count));
+                }
+
+                let app_clone = app_handle.clone();
+                let server_name = name.clone();
+                let err_msg = e.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::services::discord::send_discord_webhook(
+                        &app_clone,
+                        "autoUpdate",
+                        crate::services::discord::DiscordEmbed::scheduled_task(
+                            &server_name,
+                            "Steam Auto-Update Failed",
+                            &format!(
+                                "❌ Auto-update failed (server kept stopped for safety): **{}**",
+                                err_msg
+                            ),
+                        ),
+                    )
+                    .await;
+                });
             }
         }
     }
@@ -2464,5 +2489,24 @@ pub fn parse_db_datetime_local(s: &str) -> Option<DateTime<Local>> {
         return naive.and_local_timezone(Local).single();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_steam_app_id_for_server_type() {
+        assert_eq!(steam_app_id_for_server_type("ASE"), "376030");
+        assert_eq!(steam_app_id_for_server_type("ase"), "376030");
+        assert_eq!(steam_app_id_for_server_type("ASA"), "2430930");
+        assert_eq!(steam_app_id_for_server_type(""), "2430930");
+    }
+
+    #[test]
+    fn test_parse_time_str() {
+        assert_eq!(parse_time_str("06:30"), Some([6, 30]));
+        assert_eq!(parse_time_str("6.15 PM"), Some([18, 15]));
+    }
 }
 

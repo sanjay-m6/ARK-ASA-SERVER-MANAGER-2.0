@@ -1,8 +1,99 @@
-use std::path::PathBuf;
+use anyhow::{Context, Result};
+use std::collections::HashSet;
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use tauri::AppHandle;
 use tauri::Manager;
-use anyhow::{Result, Context};
+
+/// Tracks SteamCMD child PIDs actively spawned by ServerInstaller so cancellations/timeouts
+/// can terminate managed process trees without affecting external command-line SteamCMD runs.
+pub(crate) static ACTIVE_STEAMCMD_PIDS: LazyLock<Mutex<HashSet<u32>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(crate) fn register_active_steamcmd_pid(pid: u32) {
+    if let Ok(mut set) = ACTIVE_STEAMCMD_PIDS.lock() {
+        set.insert(pid);
+    }
+}
+
+pub(crate) fn unregister_active_steamcmd_pid(pid: u32) {
+    if let Ok(mut set) = ACTIVE_STEAMCMD_PIDS.lock() {
+        set.remove(&pid);
+    }
+}
+
+fn normalize_cmp_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let forward = stripped.replace('\\', "/");
+    let trimmed = forward.trim_end_matches('/');
+    if cfg!(target_os = "windows") {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn exe_belongs_to_steamcmd_dir(exe_path: &Path, target_dir: &Path) -> bool {
+    let exe_norm = normalize_cmp_path(exe_path);
+    let dir_norm = normalize_cmp_path(target_dir);
+    if dir_norm.is_empty() {
+        return false;
+    }
+    exe_norm == dir_norm || exe_norm.starts_with(&format!("{}/", dir_norm))
+}
+
+/// Kill only SteamCMD processes owned by this manager (tracked PIDs or running inside `target_dir`).
+fn kill_scoped_steamcmd_processes(target_dir: &Path) {
+    let tracked_pids: HashSet<u32> = ACTIVE_STEAMCMD_PIDS
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+
+    let mut matching_pids: Vec<u32> = Vec::new();
+    for (pid, proc_info) in sys.processes() {
+        let pid_u32 = pid.as_u32();
+        let name = proc_info.name().to_string_lossy().to_lowercase();
+        let is_steamcmd_proc = name.starts_with("steamcmd") || tracked_pids.contains(&pid_u32);
+        if !is_steamcmd_proc {
+            continue;
+        }
+        let in_managed_dir = proc_info
+            .exe()
+            .map(|exe| exe_belongs_to_steamcmd_dir(exe, target_dir))
+            .unwrap_or(false);
+        if tracked_pids.contains(&pid_u32) || in_managed_dir {
+            matching_pids.push(pid_u32);
+        }
+    }
+
+    if matching_pids.is_empty() {
+        return;
+    }
+
+    println!(
+        "Killing {} managed/orphaned steamcmd process(es) scoped to {:?}...",
+        matching_pids.len(),
+        target_dir
+    );
+    for pid_u32 in matching_pids {
+        #[cfg(target_os = "windows")]
+        let killed = crate::platform::windows::WindowsPlatform::kill_process_tree(pid_u32).is_ok();
+        #[cfg(not(target_os = "windows"))]
+        let killed = false;
+
+        if !killed {
+            if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid_u32)) {
+                p.kill();
+            }
+        }
+        unregister_active_steamcmd_pid(pid_u32);
+    }
+}
 
 pub struct SteamCmdService {
     app_handle: AppHandle,
@@ -139,32 +230,44 @@ impl SteamCmdService {
         self.install().await
     }
 
-    /// Terminate any running steamcmd processes to release file locks on cache files
-    pub fn kill_existing_processes(&self) -> Result<()> {
+    /// Returns true when SteamCMD has completed its first-run self-update extraction
+    /// (so `+app_update` can run directly without an extra `+quit` bootstrap).
+    pub fn is_dir_bootstrapped(dir: &Path) -> bool {
+        let package_ok = dir.join("package").is_dir();
+        if !package_ok {
+            return false;
+        }
         #[cfg(target_os = "windows")]
         {
-            use std::process::Command;
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            println!("Killing any existing steamcmd.exe processes...");
-            let _ = Command::new("taskkill")
-                .args(["/F", "/IM", "steamcmd.exe"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            dir.join("steamcmd.exe").exists()
+                && (dir.join("public").is_dir()
+                    || dir.join("steamclient.dll").exists()
+                    || dir.join("steam.dll").exists()
+                    || dir.join("crashhandler.dll").exists())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            use std::process::Command;
-            println!("Killing any existing steamcmd processes...");
-            let _ = Command::new("pkill")
-                .args(["-9", "steamcmd"])
-                .output();
-            let _ = Command::new("pkill")
-                .args(["-9", "steamcmd.sh"])
-                .output();
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            dir.join("linux32").join("steamcmd").exists()
+                || dir.join("steamcmd").exists()
         }
+    }
+
+    /// Terminate only managed or directory-scoped steamcmd processes (never unrelated CLI runs).
+    pub fn kill_existing_processes(&self) -> Result<()> {
+        let target_dir = self.get_steamcmd_dir()?;
+        kill_scoped_steamcmd_processes(&target_dir);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(())
+    }
+
+    /// Async variant of `kill_existing_processes` that avoids blocking the Tokio runtime.
+    pub async fn kill_existing_processes_async(&self) -> Result<()> {
+        let target_dir = self.get_steamcmd_dir()?;
+        let _ = tokio::task::spawn_blocking(move || {
+            kill_scoped_steamcmd_processes(&target_dir);
+        })
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         Ok(())
     }
 
@@ -385,5 +488,22 @@ pub fn get_available_disk_space(path: &PathBuf) -> f64 {
         }
 
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_exe_belongs_to_steamcmd_dir_scopes_strictly() {
+        let managed = Path::new(r"C:\Users\Admin\AppData\Local\ASM\steamcmd");
+        let managed_exe = Path::new(r"\\?\c:\users\admin\appdata\local\asm\steamcmd\steamcmd.exe");
+        let cli_exe = Path::new(r"C:\Tools\steamcmd\steamcmd.exe");
+        let sibling_exe = Path::new(r"C:\Users\Admin\AppData\Local\ASM\steamcmd_other\steamcmd.exe");
+
+        assert!(exe_belongs_to_steamcmd_dir(managed_exe, managed));
+        assert!(!exe_belongs_to_steamcmd_dir(cli_exe, managed));
+        assert!(!exe_belongs_to_steamcmd_dir(sibling_exe, managed));
     }
 }

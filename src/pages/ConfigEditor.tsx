@@ -2,7 +2,7 @@
 import { useState, useEffect, useMemo, memo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
-import { Save, Loader2, Search, Sliders, ExternalLink, FileText, Copy, Check, RotateCcw, AlertTriangle, GraduationCap, BarChart3, Shield, X, ChevronDown, ChevronUp, MapPin, Compass, Clock, Sparkles, Globe, Package, Download, Terminal } from 'lucide-react';
+import { Save, Loader2, Search, Sliders, ExternalLink, FileText, Copy, Check, RotateCcw, AlertTriangle, GraduationCap, BarChart3, Shield, X, ChevronDown, ChevronUp, MapPin, Compass, Clock, Sparkles, Globe, Package, Download, Terminal, RefreshCw } from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { readConfig, saveConfig, updateServerSettings, getInstalledMods, installMod } from '../utils/tauri';
 import toast from 'react-hot-toast';
@@ -26,38 +26,26 @@ import StatMultiplierEditor from '../components/config/StatMultiplierEditor';
 import AntiCheatDashboard from '../components/server/AntiCheatDashboard';
 import AdvancedConfigDashboard from '../components/server/AdvancedConfigDashboard';
 import { MODDED_MAP_PRESETS, ASA_MODDED_MAP_PRESETS, buildLaunchArgs, getModdedMapByMapArg, isModLikelyMap, detectMapArgumentFromMod, isOfficialMap, type ModdedMapPreset } from '../data/moddedMapRegistry';
+import { BUILTIN_OFFICIAL_MAPS } from '../data/officialMapsCatalog';
+import { useOfficialMapStore } from '../stores/officialMapStore';
 import PlatformSelector from '../components/config/PlatformSelector';
 import ServerSelect from '../components/ui/ServerSelect';
 import ServerPresetModal from '../components/presets/ServerPresetModal';
 import ModMapHubModal from '../components/modals/ModMapHubModal';
 import type { ModInfo } from '../types';
 
-// Map images
-import mapTheIsland from '../assets/maps/the_island.png';
-import mapScorchedEarth from '../assets/maps/scorched_earth.png';
-import mapTheCenter from '../assets/maps/the_center.png';
-import mapAberration from '../assets/maps/aberration.png';
-import mapExtinction from '../assets/maps/extinction.png';
-import mapRagnarok from '../assets/maps/ragnarok.png';
-import mapValguero from '../assets/maps/valguero.png';
-import mapLostColony from '../assets/maps/lost_colony.png';
-import mapAstraeos from '../assets/maps/astraeos.png';
+// Local mod map artwork
+import mapTheIsland from '../assets/maps/the_island.jpg';
+import mapScorchedEarth from '../assets/maps/scorched_earth.jpg';
 import mapForglar from '../assets/maps/forglar.png';
 import mapSvartalfheim from '../assets/maps/svartalfheim.png';
 import mapAmissa from '../assets/maps/amissa.png';
 import mapInsaluna from '../assets/maps/insaluna.png';
 import mapTemptressLagoon from '../assets/maps/temptress_lagoon.png';
 import mapReverence from '../assets/maps/reverence.png';
-import mapGenesis from '../assets/maps/genesis.png';
-import mapGenesis2 from '../assets/maps/genesis2.png';
-import mapFjordur from '../assets/maps/fjordur.png';
-import mapCrystalIsles from '../assets/maps/crystal_isles.png';
-import mapLostIsland from '../assets/maps/lost_island.png';
-import mapArkClub from '../assets/maps/ark_club.png';
 import mapTheVolcano from '../assets/maps/the_volcano.png';
 import mapNyrandil from '../assets/maps/nyrandil.png';
 import mapBjarnheim from '../assets/maps/bjarnheim.png';
-import mapDragontopia from '../assets/maps/dragontopia.png';
 
 // Render-time translation helpers for map metadata (keys fall back to the English source text)
 const mapDescriptionLabel = (t: any, mapKey: string, description: string) =>
@@ -78,255 +66,50 @@ interface MapInfo {
     author?: string;
 }
 
+const MOD_FALLBACK_IMAGES: Record<string, string> = {
+    'Forglar_WP': mapForglar,
+    'Svartalfheim_WP': mapSvartalfheim,
+    'Amissa_WP': mapAmissa,
+    'Insaluna_WP': mapInsaluna,
+    'TemptressLagoon_WP': mapTemptressLagoon,
+    'Reverence_WP': mapReverence,
+    'TheVolcano_WP': mapTheVolcano,
+    'Nyrandil_WP': mapNyrandil,
+    'ScorchedEarthRM_WP': mapScorchedEarth,
+    'Bjarnheim_WP': mapBjarnheim,
+};
+
 const MAP_METADATA: Record<string, MapInfo> = {
-    'TheIsland_WP': {
-        name: 'The Island',
-        description: 'The original ARK experience — tropical island with diverse biomes.',
-        color: '#22c55e',
-        icon: '🏝️',
-        size: 'Large (~8 GB)',
-        image: mapTheIsland,
-        dlcType: 'Official Release'
-    },
-    'ScorchedEarth_WP': {
-        name: 'Scorched Earth',
-        description: 'Harsh desert survival. Find water, shield from heat, and tame the desert beasts.',
-        color: '#f59e0b',
-        icon: '🏜️',
-        size: 'Medium (~5 GB)',
-        image: mapScorchedEarth,
-        dlcType: 'Official Release'
-    },
-    'TheCenter_WP': {
-        name: 'The Center',
-        description: 'Massive open-world map with floating islands, lava biomes, and deep oceans.',
-        color: '#3b82f6',
-        icon: '🌊',
-        size: 'Large (~9 GB)',
-        image: mapTheCenter,
-        dlcType: 'Official Release'
-    },
-    'Aberration_WP': {
-        name: 'Aberration',
-        description: 'Bioluminescent underground cave system. Watch out for radiation and hazardous creatures.',
-        color: '#a855f7',
-        icon: '🍄',
-        size: 'Medium (~6 GB)',
-        image: mapAberration,
-        dlcType: 'Official Release'
-    },
-    'Extinction_WP': {
-        name: 'Extinction',
-        description: 'Post-apocalyptic Earth overrun by element-corrupted creatures. Discover proto-ARKs.',
-        color: '#64748b',
-        icon: '🏚️',
-        size: 'Large (~10 GB)',
-        image: mapExtinction,
-        dlcType: 'Official Release'
-    },
-    'Ragnarok_WP': {
-        name: 'Ragnarok',
-        description: 'Viking-themed mega map featuring active volcanoes, hot springs, and high-altitude biomes.',
-        color: '#ef4444',
-        icon: '⚔️',
-        size: 'Large (~11 GB)',
-        image: mapRagnarok,
-        dlcType: 'Official Release'
-    },
-    'Valguero_WP': {
-        name: 'Valguero',
-        description: 'Dramatically diverse terrain featuring valleys, gorges, and a massive underground ocean.',
-        color: '#10b981',
-        icon: '🦖',
-        size: 'Large (~9 GB)',
-        image: mapValguero,
-        dlcType: 'Official Release'
-    },
-    'ClubARK_WP': {
-        name: 'Club ARK',
-        description: 'Social hub featuring mini-games, arenas, and dinosaur racing.',
-        color: '#e11d48',
-        icon: '🌴',
-        size: 'Large (~2 GB)',
-        image: mapArkClub,
-        dlcType: 'Official Release'
-    },
-    'LostColony_WP': {
-        name: 'Lost Colony',
-        description: 'Paid DLC expansion. Explore forgotten celestial outposts and sci-fi hazards.',
-        color: '#8b5cf6',
-        icon: '🚀',
-        size: 'Large (~8 GB)',
-        image: mapLostColony,
-        dlcType: 'Paid DLC'
-    },
-    'Astraeos_WP': {
-        name: 'Astraeos',
-        description: 'Premium community mod map. Dynamic stargates and custom ruins.',
-        color: '#ec4899',
-        icon: '✨',
-        size: 'Large (~7 GB)',
-        image: mapAstraeos,
-        dlcType: 'Premium Mod'
-    },
-    'Forglar_WP': {
-        name: 'Forglar',
-        description: 'Premium community mod map featuring dense fantasy forests and mythical caves.',
-        color: '#06b6d4',
-        icon: '🌿',
-        size: 'Medium (~6 GB)',
-        image: mapForglar,
-        dlcType: 'Premium Mod'
-    },
-    'Svartalfheim_WP': {
-        name: 'Svartalfheim',
-        description: 'Premium dwarf-themed community mod map. Resource rich, no flyers allowed.',
-        color: '#0284c7',
-        icon: '⛰️',
-        size: 'Medium (~5 GB)',
-        image: mapSvartalfheim,
-        dlcType: 'Premium Mod'
-    },
-    'Amissa_WP': {
-        name: 'Amissa',
-        description: 'Premium community mod map. Bounded by majestic floating shrines.',
-        color: '#16a34a',
-        icon: '🍃',
-        size: 'Large (~8 GB)',
-        image: mapAmissa,
-        dlcType: 'Premium Mod'
-    },
-    'Insaluna_WP': {
-        name: 'Insaluna',
-        description: 'Premium community mod map. Deep craters and celestial bioluminescence.',
-        color: '#818cf8',
-        icon: '🌙',
-        size: 'Large (~7 GB)',
-        image: mapInsaluna,
-        dlcType: 'Premium Mod'
-    },
-    'TemptressLagoon_WP': {
-        name: 'Temptress Lagoon',
-        description: 'Premium community mod map. Tropical paradise with volcanic sand beaches.',
-        color: '#0ea5e9',
-        icon: '🏝️',
-        size: 'Medium (~5 GB)',
-        image: mapTemptressLagoon,
-        dlcType: 'Premium Mod'
-    },
-    'Reverence_WP': {
-        name: 'Reverence',
-        description: 'Premium community mod map featuring ancient coliseums and massive arches.',
-        color: '#d97706',
-        icon: '🏛️',
-        size: 'Large (~9 GB)',
-        image: mapReverence,
-        dlcType: 'Premium Mod'
-    },
-    'TheVolcano_WP': {
-        name: 'The Volcano',
-        description: 'Volcanic overhaul map featuring active craters, steaming calderas, and Asian-themed ruins.',
-        color: '#ef4444',
-        icon: '🌋',
-        size: 'Large (~8 GB)',
-        image: mapTheVolcano,
-        dlcType: 'Premium Mod'
-    },
-    'Nyrandil_WP': {
-        name: 'Nyrandil',
-        description: 'Enchanted fantasy realm with massive ancient redwoods, mystical caverns, and vibrant dungeons.',
-        color: '#10b981',
-        icon: '🌲',
-        size: 'Large (~10 GB)',
-        image: mapNyrandil,
-        dlcType: 'Premium Mod'
-    },
-    'ScorchedEarthRM_WP': {
-        name: 'Scorched Earth Reborn',
-        description: 'Modded expansion of the Scorched Earth desert with custom biomes and expansions.',
-        color: '#f97316',
-        icon: '🔥',
-        size: 'Large (~6 GB)',
-        image: mapScorchedEarth,
-        dlcType: 'Modded Expansion'
-    },
-    'Bjarnheim_WP': {
-        name: 'Bjarnheim',
-        description: '144km² Nordic fantasy map by Nekatus inspired by Skyrim, featuring Fimbulwinter, custom bosses, and harsh winter biomes.',
-        color: '#38bdf8',
-        icon: '❄️',
-        size: 'Large (~12 GB)',
-        image: mapBjarnheim,
-        dlcType: 'CurseForge Mod'
-    },
-    'Dragontopia_WP': {
-        name: 'Dragontopia',
-        description: 'Floating sky island kingdom high above the clouds ruled by dragons and mythical beasts.',
-        color: '#f59e0b',
-        icon: '🐉',
-        size: 'Large (~10 GB)',
-        image: mapDragontopia,
-        dlcType: 'Upcoming (2026)'
-    },
-    'Genesis_WP': {
-        name: 'Genesis Part 1',
-        description: 'Virtual simulation with extreme environments and unique mission biomes.',
-        color: '#14b8a6',
-        icon: '🧬',
-        size: 'Medium (~7 GB)',
-        image: mapGenesis,
-        dlcType: 'Official Release'
-    },
-    'Genesis2_WP': {
-        name: 'Genesis Part 2',
-        description: 'Massive colony spaceship with distinct rings. Coming 2026.',
-        color: '#6366f1',
-        icon: '🛸',
-        size: 'Large (~12 GB)',
-        image: mapGenesis2,
-        dlcType: 'Upcoming (2026)'
-    },
-    'Fjordur_WP': {
-        name: 'Fjordur',
-        description: 'Cold Norse realms with multiple dimensions. Coming 2026.',
-        color: '#0ea5e9',
-        icon: '❄️',
-        size: 'Large (~10 GB)',
-        image: mapFjordur,
-        dlcType: 'Upcoming (2026)'
-    },
-    'CrystalIsles_WP': {
-        name: 'Crystal Isles',
-        description: 'Crystal-infused peaks and colorful floating islands. Coming 2026-2027.',
-        color: '#c084fc',
-        icon: '💎',
-        size: 'Large (~9 GB)',
-        image: mapCrystalIsles,
-        dlcType: 'Upcoming (2026-2027)'
-    },
-    'LostIsland_WP': {
-        name: 'Lost Island',
-        description: 'Massive map featuring diverse biomes and ruins. Coming 2026-2027.',
-        color: '#fb923c',
-        icon: '🌋',
-        size: 'Large (~10 GB)',
-        image: mapLostIsland,
-        dlcType: 'Upcoming (2026-2027)'
-    }
+    ...Object.fromEntries(
+        BUILTIN_OFFICIAL_MAPS.map(m => [
+            m.id,
+            {
+                name: m.name,
+                description: m.description,
+                color: m.color,
+                icon: m.icon,
+                size: m.size,
+                image: m.image,
+                dlcType: m.dlcType,
+            },
+        ])
+    ),
 };
 
 // Add modded map entries to MAP_METADATA dynamically
 MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').forEach(p => {
-    MAP_METADATA[p.mapArgument] = {
-        name: p.name,
-        description: p.description,
-        color: p.color,
-        icon: p.icon,
-        size: p.size,
-        image: p.mapArgument === 'ScorchedEarthRM_WP' ? mapScorchedEarth : mapTheIsland, // Use fallback images
-        dlcType: p.dlcType,
-        author: p.author
-    };
+    if (!MAP_METADATA[p.mapArgument]) {
+        MAP_METADATA[p.mapArgument] = {
+            name: p.name,
+            description: p.description,
+            color: p.color,
+            icon: p.icon,
+            size: p.size,
+            image: MOD_FALLBACK_IMAGES[p.mapArgument] || mapTheIsland,
+            dlcType: p.dlcType,
+            author: p.author
+        };
+    }
 });
 
 const TextAreaFieldInput = ({
@@ -763,6 +546,7 @@ const MapSelectorDropdown = ({
     groupedOptions,
     handleChange,
     matchedInstalledMod,
+    mapMetadata = MAP_METADATA,
 }: {
     value: string;
     dropdownValue: string;
@@ -771,6 +555,7 @@ const MapSelectorDropdown = ({
     groupedOptions: Record<string, any[]>;
     handleChange: (val: string) => void;
     matchedInstalledMod?: ModInfo;
+    mapMetadata?: Record<string, MapInfo>;
 }) => {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
@@ -883,7 +668,7 @@ const MapSelectorDropdown = ({
                                 {groupedOptions.installed.map(opt => {
                                     const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
                                     const mod = opt.mod as ModInfo | undefined;
-                                    const meta = MAP_METADATA[opt.value];
+                                    const meta = mapMetadata[opt.value];
                                     const thumbnail = mod?.thumbnailUrl || meta?.image;
                                     return (
                                         <button
@@ -961,7 +746,7 @@ const MapSelectorDropdown = ({
                             <div className="space-y-1">
                                 {groupedOptions.released.map(opt => {
                                     const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = MAP_METADATA[opt.value];
+                                    const meta = mapMetadata[opt.value];
                                     return (
                                         <button
                                             key={opt.value}
@@ -1028,7 +813,7 @@ const MapSelectorDropdown = ({
                             <div className="space-y-1">
                                 {groupedOptions.premium.map(opt => {
                                     const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = MAP_METADATA[opt.value];
+                                    const meta = mapMetadata[opt.value];
                                     return (
                                         <button
                                             key={opt.value}
@@ -1095,7 +880,7 @@ const MapSelectorDropdown = ({
                             <div className="space-y-1">
                                 {groupedOptions.modded.map(opt => {
                                     const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = MAP_METADATA[opt.value];
+                                    const meta = mapMetadata[opt.value];
                                     return (
                                         <button
                                             key={opt.value}
@@ -1162,7 +947,7 @@ const MapSelectorDropdown = ({
                             <div className="space-y-1">
                                 {groupedOptions.upcoming.map(opt => {
                                     const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = MAP_METADATA[opt.value];
+                                    const meta = mapMetadata[opt.value];
                                     return (
                                         <button
                                             key={opt.value}
@@ -1443,6 +1228,25 @@ const ConfigInput = memo(({
 }) => {
     const { t } = useTranslation();
     const [isInstallingMap, setIsInstallingMap] = useState(false);
+    const liveOfficialMaps = useOfficialMapStore(s => s.maps);
+    const syncOfficialMaps = useOfficialMapStore(s => s.syncNow);
+    const isSyncingOfficialMaps = useOfficialMapStore(s => s.isSyncing);
+
+    const resolvedMapMetadata = useMemo(() => {
+        const next: Record<string, MapInfo> = { ...MAP_METADATA };
+        liveOfficialMaps.forEach(m => {
+            next[m.id] = {
+                name: m.name,
+                description: m.description,
+                color: m.color,
+                icon: m.icon,
+                size: m.size,
+                image: m.image || m.fallbackImage,
+                dlcType: m.dlcType,
+            };
+        });
+        return next;
+    }, [liveOfficialMaps]);
 
     // Edited in the UI but different from what is saved in the file (numbers compared numerically,
     // booleans case-insensitively). A key absent from the file counts as its default value.
@@ -1599,12 +1403,16 @@ const ConfigInput = memo(({
                         if (p.mapArgument) values.add(p.mapArgument.toLowerCase().trim());
                         if (p.mapModId) values.add(p.mapModId.toLowerCase().trim());
                     });
-                    Object.keys(MAP_METADATA).forEach(k => {
+                    Object.keys(resolvedMapMetadata).forEach(k => {
                         values.add(k.toLowerCase().trim());
+                    });
+                    liveOfficialMaps.forEach(m => {
+                        values.add(m.id.toLowerCase().trim());
+                        m.aliases.forEach(a => values.add(a.toLowerCase().trim()));
                     });
                 }
                 return values;
-            }, [isMapField, field.options, installedMods]);
+            }, [isMapField, field.options, installedMods, resolvedMapMetadata, liveOfficialMaps]);
 
             const isValueKnown = useCallback((val: string) => {
                 if (!val) return false;
@@ -1651,7 +1459,7 @@ const ConfigInput = memo(({
                 );
 
                 // Find currently selected map metadata
-                const selectedMapMeta = MAP_METADATA[value];
+                const selectedMapMeta = resolvedMapMetadata[value];
                 const selectedOption = field.options?.find(o => o.value === dropdownValue);
 
                 // Group options by their group property for premium organization
@@ -1665,11 +1473,17 @@ const ConfigInput = memo(({
                     custom: []
                 };
 
+                const officialDynamicIds = liveOfficialMaps
+                    .filter(m => m.category !== 'upcoming')
+                    .map(m => m.id);
+                const liveOfficialStatus = new Map<string, string>();
+                liveOfficialMaps.forEach(m => liveOfficialStatus.set(m.id.toLowerCase(), m.category));
+
                 // Add detected installed mod maps to groupedOptions.installed
                 const addedInstalledValues = new Set<string>();
                 installedModMaps.forEach(mod => {
                     const mapArg = detectMapArgumentFromMod(mod);
-                    if (isOfficialMap(mapArg)) return;
+                    if (isOfficialMap(mapArg, officialDynamicIds)) return;
                     addedInstalledValues.add(mapArg.toLowerCase());
                     groupedOptions.installed.push({
                         value: mapArg,
@@ -1679,16 +1493,35 @@ const ConfigInput = memo(({
                     });
                 });
 
+                const addedOptionValues = new Set<string>();
                 field.options?.forEach(opt => {
-                    // Don't duplicate if already in installed mod maps unless custom
-                    if (addedInstalledValues.has(opt.value.toLowerCase()) && opt.group !== 'custom') {
+                    const lowerVal = opt.value.toLowerCase();
+                    if (addedInstalledValues.has(lowerVal) && opt.group !== 'custom') {
                         return;
                     }
-                    const g = opt.group || 'released';
+                    const liveCat = liveOfficialStatus.get(lowerVal);
+                    const g = liveCat
+                        ? (liveCat === 'upcoming' ? 'upcoming' : 'released')
+                        : (opt.group || 'released');
+                    addedOptionValues.add(lowerVal);
                     if (groupedOptions[g]) {
-                        groupedOptions[g].push(opt);
+                        groupedOptions[g].push({ ...opt, group: g });
                     } else {
-                        groupedOptions[g] = [opt];
+                        groupedOptions[g] = [{ ...opt, group: g }];
+                    }
+                });
+
+                // Inject any dynamically synced official maps discovered via Steam/disk scan
+                liveOfficialMaps.forEach(m => {
+                    const lowerId = m.id.toLowerCase();
+                    if (!addedOptionValues.has(lowerId)) {
+                        const targetGroup = m.category === 'upcoming' ? 'upcoming' : 'released';
+                        groupedOptions[targetGroup].push({
+                            value: m.id,
+                            label: m.name,
+                            group: targetGroup,
+                        });
+                        addedOptionValues.add(lowerId);
                     }
                 });
 
@@ -1697,7 +1530,7 @@ const ConfigInput = memo(({
                 ) || getModdedMapByMapArg(value, 'ASA');
 
                 const isModdedMapNotInstalled = Boolean(
-                    !isOfficialMap(value) && !isOfficialMap(dropdownValue) && knownModPreset && !matchedInstalledMod && (installedMods || []).every(m => m.id !== knownModPreset.mapModId && detectMapArgumentFromMod(m).toLowerCase() !== value.toLowerCase())
+                    !isOfficialMap(value, officialDynamicIds) && !isOfficialMap(dropdownValue, officialDynamicIds) && knownModPreset && !matchedInstalledMod && (installedMods || []).every(m => m.id !== knownModPreset.mapModId && detectMapArgumentFromMod(m).toLowerCase() !== value.toLowerCase())
                 );
 
                 return (
@@ -1706,17 +1539,29 @@ const ConfigInput = memo(({
                             <div className="flex-1 min-w-0">
                                 {labelContent}
                             </div>
-                            {onOpenMapHub && (
+                            <div className="flex items-center gap-2 shrink-0">
                                 <button
                                     type="button"
-                                    onClick={onOpenMapHub}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/40 hover:border-violet-400 rounded-xl text-xs font-semibold text-violet-300 hover:text-white transition-all shadow-sm active:scale-95 cursor-pointer shrink-0"
-                                    title={t('configEditor.map.hubTitle', 'Open Curated Modded Maps Hub: browse popular maps, search CurseForge & 1-click install')}
+                                    onClick={() => syncOfficialMaps(true)}
+                                    disabled={isSyncingOfficialMaps}
+                                    className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700 rounded-xl text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-all cursor-pointer disabled:opacity-50"
+                                    title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and real artwork')}
                                 >
-                                    <Sparkles className="w-3.5 h-3.5 text-violet-400 animate-pulse" />
-                                    <span>✨ {t('configEditor.map.hub', 'Modded Maps Hub')}</span>
+                                    <RefreshCw className={cn("w-3.5 h-3.5", isSyncingOfficialMaps && "animate-spin")} />
+                                    <span className="hidden sm:inline">{t('dialogs.installServer.syncShort', 'Sync')}</span>
                                 </button>
-                            )}
+                                {onOpenMapHub && (
+                                    <button
+                                        type="button"
+                                        onClick={onOpenMapHub}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/40 hover:border-violet-400 rounded-xl text-xs font-semibold text-violet-300 hover:text-white transition-all shadow-sm active:scale-95 cursor-pointer shrink-0"
+                                        title={t('configEditor.map.hubTitle', 'Open Curated Modded Maps Hub: browse popular maps, search CurseForge & 1-click install')}
+                                    >
+                                        <Sparkles className="w-3.5 h-3.5 text-violet-400 animate-pulse" />
+                                        <span>✨ {t('configEditor.map.hub', 'Modded Maps Hub')}</span>
+                                    </button>
+                                )}
+                            </div>
                         </div>
 
                         <MapSelectorDropdown
@@ -1727,6 +1572,7 @@ const ConfigInput = memo(({
                             groupedOptions={groupedOptions}
                             handleChange={handleDropdownSelect}
                             matchedInstalledMod={matchedInstalledMod}
+                            mapMetadata={resolvedMapMetadata}
                         />
 
                         {/* Custom Map Text Input when custom selection or non-predefined map name */}
@@ -2145,6 +1991,10 @@ export default function ConfigEditor() {
     const { t, i18n } = useTranslation();
     const location = useLocation();
     const { servers, activeServer } = useServerStore();
+    const initOfficialMaps = useOfficialMapStore(s => s.initOfficialMaps);
+    useEffect(() => {
+        initOfficialMaps();
+    }, [initOfficialMaps]);
     const [selectedServerId, setSelectedServerId] = useState<number | null>(() => activeServer?.id || null);
 
     // Follow the active server only when its *id* changes. Depending on the object itself made the

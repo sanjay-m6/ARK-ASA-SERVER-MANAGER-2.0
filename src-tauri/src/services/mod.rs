@@ -14,6 +14,7 @@ pub mod ini_parser;
 pub mod ini_sync;
 pub mod mod_scraper;
 pub mod network;
+pub mod official_maps;
 pub mod player_intelligence;
 pub mod plugin_manager;
 pub mod process_manager;
@@ -47,9 +48,64 @@ pub fn resolve_steamcmd_dir(
     resolve_steamcmd_dir_for_target(db, app_handle, None)
 }
 
+fn dir_has_steamcmd_binary(dir: &std::path::Path) -> bool {
+    if cfg!(target_os = "windows") {
+        dir.join("steamcmd.exe").exists()
+    } else {
+        dir.join("steamcmd.sh").exists()
+            || dir.join("steamcmd").exists()
+            || dir.join("steamcmd.exe").exists()
+    }
+}
+
+/// Pure helper that picks the SteamCMD directory given disk free-space metrics and install presence.
+fn choose_steamcmd_dir(
+    default_path: PathBuf,
+    default_free_gb: f64,
+    default_exe_exists: bool,
+    target_install_path: Option<&std::path::Path>,
+    target_free_gb: Option<f64>,
+    fallback_exe_exists: bool,
+) -> PathBuf {
+    if let Some(target) = target_install_path {
+        let fallback_dir = fallback_steamcmd_dir_for_target(target);
+        // Keep using an already-relocated installation if default drive has < 50 GB
+        if fallback_exe_exists && default_free_gb < 50.0 {
+            return fallback_dir;
+        }
+        // Only relocate away from an already-working default installation when default drive is critically low (< 5 GB)
+        // or when SteamCMD is not yet installed on a low-space default drive (< 20 GB).
+        let should_relocate = default_free_gb < 5.0 || (!default_exe_exists && default_free_gb < 20.0);
+        if should_relocate {
+            if let Some(t_free) = target_free_gb {
+                if t_free > default_free_gb && t_free >= 10.0 {
+                    println!(
+                        "[SteamCMD Path Resolver] ⚠️ Default AppData drive has low free space ({:.1} GB). Auto-relocating SteamCMD folder to target drive: {:?}",
+                        default_free_gb, fallback_dir
+                    );
+                    return fallback_dir;
+                }
+            }
+        }
+    }
+    default_path
+}
+
+fn fallback_steamcmd_dir_for_target(target: &std::path::Path) -> PathBuf {
+    if let Some(parent) = target.parent() {
+        if let Some(grandparent) = parent.parent() {
+            grandparent.join("steamcmd")
+        } else {
+            parent.join("steamcmd")
+        }
+    } else {
+        target.join("steamcmd")
+    }
+}
+
 /// Target-aware SteamCMD path resolver.
-/// If `custom_steamcmd_path` is not set and the default AppData drive (C:) has insufficient disk space (< 50GB)
-/// for SteamCMD's temporary download staging cache, this automatically relocates SteamCMD to the target server drive.
+/// Preserves existing bootstrapped SteamCMD installs unless free space is critically low,
+/// preventing surprise mid-update relocations that would spawn unbootstrapped binaries.
 pub fn resolve_steamcmd_dir_for_target(
     db: &crate::db::Database,
     app_handle: &tauri::AppHandle,
@@ -99,34 +155,27 @@ pub fn resolve_steamcmd_dir_for_target(
         return Ok(safe_fallback);
     }
 
-    // Disk space fallback: If default AppData drive has low space (< 50 GB) and target drive is available with more space
     let default_free_gb = crate::services::steamcmd::get_available_disk_space(&default_path);
-    if default_free_gb < 50.0 {
-        if let Some(target) = target_install_path {
-            let target_buf = target.to_path_buf();
-            let target_free_gb = crate::services::steamcmd::get_available_disk_space(&target_buf);
-            if target_free_gb > default_free_gb && target_free_gb >= 30.0 {
-                // Determine target drive root or base folder
-                let fallback_dir = if let Some(parent) = target.parent() {
-                    if parent.parent().is_some() {
-                        parent.parent().unwrap().join("steamcmd")
-                    } else {
-                        parent.join("steamcmd")
-                    }
-                } else {
-                    target.join("steamcmd")
-                };
+    let default_exe_exists = dir_has_steamcmd_binary(&default_path);
+    let (target_free_gb, fallback_exe_exists) = if let Some(target) = target_install_path {
+        let target_buf = target.to_path_buf();
+        let fallback_dir = fallback_steamcmd_dir_for_target(target);
+        (
+            Some(crate::services::steamcmd::get_available_disk_space(&target_buf)),
+            dir_has_steamcmd_binary(&fallback_dir),
+        )
+    } else {
+        (None, false)
+    };
 
-                println!(
-                    "[SteamCMD Path Resolver] ⚠️ Default AppData drive (C:) has low free space ({:.1} GB < 50 GB). Auto-relocating SteamCMD staging folder to target drive: {:?}",
-                    default_free_gb, fallback_dir
-                );
-                return Ok(fallback_dir);
-            }
-        }
-    }
-
-    Ok(default_path)
+    Ok(choose_steamcmd_dir(
+        default_path,
+        default_free_gb,
+        default_exe_exists,
+        target_install_path,
+        target_free_gb,
+        fallback_exe_exists,
+    ))
 }
 
 /// Resolve the SteamCMD directory using AppState (convenience wrapper).
@@ -145,4 +194,48 @@ pub fn resolve_steamcmd_dir_from_state_for_target(
 ) -> Result<PathBuf, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     resolve_steamcmd_dir_for_target(&db, app_handle, target_install_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_choose_steamcmd_dir_preserves_existing_install_unless_critical() {
+        let default_dir = PathBuf::from(r"C:\AppData\ASM\steamcmd");
+        let target_server = PathBuf::from(r"E:\Steam\ASA\Servers\server1");
+
+        // Working default install on a drive with 35 GB free must NOT be abandoned mid-update
+        let picked = choose_steamcmd_dir(
+            default_dir.clone(),
+            35.0,
+            true,
+            Some(&target_server),
+            Some(200.0),
+            false,
+        );
+        assert_eq!(picked, default_dir);
+
+        // Fresh install with < 20 GB on default drive relocates to target drive
+        let relocated = choose_steamcmd_dir(
+            default_dir.clone(),
+            12.0,
+            false,
+            Some(&target_server),
+            Some(200.0),
+            false,
+        );
+        assert_eq!(relocated, PathBuf::from(r"E:\Steam\ASA\steamcmd"));
+
+        // Existing relocated install stays pinned while default < 50 GB
+        let pinned_relocated = choose_steamcmd_dir(
+            default_dir,
+            35.0,
+            true,
+            Some(&target_server),
+            Some(200.0),
+            true,
+        );
+        assert_eq!(pinned_relocated, PathBuf::from(r"E:\Steam\ASA\steamcmd"));
+    }
 }

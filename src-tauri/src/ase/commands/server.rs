@@ -1,6 +1,6 @@
 use crate::ase::models::AseServer;
 use crate::AppState;
-use tauri::{AppHandle, State, Emitter};
+use tauri::{AppHandle, Emitter, Manager, State};
 use std::path::PathBuf;
 use crate::ase::services::launcher::AseLauncher;
 
@@ -231,15 +231,48 @@ pub async fn install_ase_server(
 pub async fn update_ase_server_install(
     app_handle: AppHandle,
     server_id: i64,
-    state: State<'_, AppState>,
+    _state: State<'_, AppState>,
 ) -> Result<(), String> {
+    perform_ase_server_update(app_handle, server_id).await
+}
+
+/// Shared ASE server updater used by both manual ASE updates and scheduler tasks.
+/// Uses negative IDs in `ACTIVE_SERVER_UPDATES` to namespace ASE IDs from ASA server IDs.
+pub(crate) async fn perform_ase_server_update(
+    app_handle: AppHandle,
+    server_id: i64,
+) -> Result<(), String> {
+    let state = app_handle.state::<AppState>();
+    let ase_guard_key = -server_id.abs();
+
+    {
+        let mut active = crate::services::server_installer::ACTIVE_SERVER_UPDATES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !active.insert(ase_guard_key) {
+            return Err(format!("Update already in progress for ASE server {}.", server_id));
+        }
+    }
+
+    struct AseUpdateGuard(i64);
+    impl Drop for AseUpdateGuard {
+        fn drop(&mut self) {
+            if let Ok(mut active) = crate::services::server_installer::ACTIVE_SERVER_UPDATES.lock() {
+                active.remove(&self.0);
+            }
+        }
+    }
+    let _ase_guard = AseUpdateGuard(ase_guard_key);
+
     let srv = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
         conn.query_row(
             &format!("SELECT {} FROM ase_servers WHERE id = ?1", SELECT_COLS),
-            [server_id], |row| AseLauncher::read_server_row(row),
-        ).map_err(|e| e.to_string())?
+            [server_id],
+            |row| AseLauncher::read_server_row(row),
+        )
+        .map_err(|e| e.to_string())?
     };
 
     {
@@ -248,38 +281,66 @@ pub async fn update_ase_server_install(
         conn.execute(
             "UPDATE ase_servers SET status = 'updating' WHERE id = ?1",
             [server_id],
-        ).map_err(|e| e.to_string())?;
+        )
+        .map_err(|e| e.to_string())?;
     }
 
-    let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating" }));
+    let _ = app_handle.emit(
+        "server-status-change",
+        serde_json::json!({ "server_id": server_id, "status": "updating" }),
+    );
+    crate::services::server_installer::emit_install_step(
+        &app_handle,
+        &srv.install_path,
+        "preparing",
+        5.0,
+        "Preparing ASE SteamCMD update...",
+        Some("info"),
+    );
 
     let install_dir = PathBuf::from(&srv.install_path);
-    let installer = crate::services::server_installer::ServerInstaller::new(app_handle.clone(), srv.install_path.clone());
-    
+    let installer = crate::services::server_installer::ServerInstaller::new(
+        app_handle.clone(),
+        srv.install_path.clone(),
+    );
+
     let branch_opt = if srv.branch.is_empty() || srv.branch == "default" {
         None
     } else {
         Some(srv.branch.clone())
     };
 
-    match installer.install_server_ext(&install_dir, "ASE", branch_opt, true).await {
+    let normalized_path =
+        crate::services::server_installer::normalize_install_path_for_display(&srv.install_path);
+
+    match installer
+        .install_server_ext(&install_dir, "ASE", branch_opt, true)
+        .await
+    {
         Ok(_) => {
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
             conn.execute(
                 "UPDATE ase_servers SET status = 'stopped' WHERE id = ?1",
                 [server_id],
-            ).map_err(|e| e.to_string())?;
-            let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped" }));
-            
-            let _ = app_handle.emit("install-progress", crate::services::server_installer::InstallProgress {
-                install_path: srv.install_path.clone(),
-                stage: "complete".to_string(),
-                progress: 100.0,
-                message: "Server files updated successfully!".to_string(),
-                is_complete: true,
-                is_error: false,
-            });
+            )
+            .map_err(|e| e.to_string())?;
+            let _ = app_handle.emit(
+                "server-status-change",
+                serde_json::json!({ "server_id": server_id, "status": "stopped" }),
+            );
+
+            let _ = app_handle.emit(
+                "install-progress",
+                crate::services::server_installer::InstallProgress {
+                    install_path: normalized_path,
+                    stage: "complete".to_string(),
+                    progress: 100.0,
+                    message: "Server files updated successfully!".to_string(),
+                    is_complete: true,
+                    is_error: false,
+                },
+            );
             Ok(())
         }
         Err(e) => {
@@ -288,17 +349,24 @@ pub async fn update_ase_server_install(
             conn.execute(
                 "UPDATE ase_servers SET status = 'stopped' WHERE id = ?1",
                 [server_id],
-            ).map_err(|e| e.to_string())?;
-            let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped" }));
-            
-            let _ = app_handle.emit("install-progress", crate::services::server_installer::InstallProgress {
-                install_path: srv.install_path.clone(),
-                stage: "error".to_string(),
-                progress: 0.0,
-                message: e.clone(),
-                is_complete: false,
-                is_error: true,
-            });
+            )
+            .map_err(|e| e.to_string())?;
+            let _ = app_handle.emit(
+                "server-status-change",
+                serde_json::json!({ "server_id": server_id, "status": "stopped" }),
+            );
+
+            let _ = app_handle.emit(
+                "install-progress",
+                crate::services::server_installer::InstallProgress {
+                    install_path: normalized_path,
+                    stage: "error".to_string(),
+                    progress: 0.0,
+                    message: e.clone(),
+                    is_complete: false,
+                    is_error: true,
+                },
+            );
             Err(e)
         }
     }

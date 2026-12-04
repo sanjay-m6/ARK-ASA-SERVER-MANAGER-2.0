@@ -10,41 +10,34 @@ import {
 import { useServerStore } from '../../stores/serverStore';
 import { useInstallStore } from '../../stores/installStore';
 import { installServer, InstallServerParams, selectFolder, updateServerSettings } from '../../utils/tauri';
-import { generateAutoServerName } from '../../utils/helpers';
+import {
+    generateAutoServerName,
+    deriveDefaultFolderName,
+    sanitizeFolderNameInput,
+    validateFolderName,
+    splitInstallPath,
+} from '../../utils/helpers';
 import { allocateNextAvailablePorts } from '../../utils/portAllocator';
 import toast from 'react-hot-toast';
 import type { ServerType } from '../../types';
 import { MODDED_MAP_PRESETS, getModdedMapByMapArg, buildLaunchArgs, isOfficialMap } from '../../data/moddedMapRegistry';
+import { useOfficialMapStore } from '../../stores/officialMapStore';
 
 import { useTranslation } from 'react-i18next';
 import { getPlatformInfo, getDefaultServerDir, joinPlatformPath, isWindowsOS } from '../../platform/platform';
 
-// Map images
-import mapTheIsland from '../../assets/maps/the_island.png';
-import mapScorchedEarth from '../../assets/maps/scorched_earth.png';
-import mapTheCenter from '../../assets/maps/the_center.png';
-import mapAberration from '../../assets/maps/aberration.png';
-import mapExtinction from '../../assets/maps/extinction.png';
-import mapRagnarok from '../../assets/maps/ragnarok.png';
-import mapValguero from '../../assets/maps/valguero.png';
-import mapLostColony from '../../assets/maps/lost_colony.png';
-import mapAstraeos from '../../assets/maps/astraeos.png';
+// Local fallback images for community / mod maps
+import mapTheIsland from '../../assets/maps/the_island.jpg';
+import mapScorchedEarth from '../../assets/maps/scorched_earth.jpg';
 import mapForglar from '../../assets/maps/forglar.png';
 import mapSvartalfheim from '../../assets/maps/svartalfheim.png';
 import mapAmissa from '../../assets/maps/amissa.png';
 import mapInsaluna from '../../assets/maps/insaluna.png';
 import mapTemptressLagoon from '../../assets/maps/temptress_lagoon.png';
 import mapReverence from '../../assets/maps/reverence.png';
-import mapGenesis from '../../assets/maps/genesis.png';
-import mapGenesis2 from '../../assets/maps/genesis2.png';
-import mapFjordur from '../../assets/maps/fjordur.png';
-import mapCrystalIsles from '../../assets/maps/crystal_isles.png';
-import mapLostIsland from '../../assets/maps/lost_island.png';
-import mapArkClub from '../../assets/maps/ark_club.png';
 import mapTheVolcano from '../../assets/maps/the_volcano.png';
 import mapNyrandil from '../../assets/maps/nyrandil.png';
 import mapBjarnheim from '../../assets/maps/bjarnheim.png';
-import mapDragontopia from '../../assets/maps/dragontopia.png';
 import { NumberInput } from '../ui/NumberInput';
 
 interface Props {
@@ -54,6 +47,11 @@ interface Props {
 export default function InstallServerDialog({ onClose }: Props) {
     const { t } = useTranslation();
     const { addServer } = useServerStore();
+    const { maps: officialMaps, initOfficialMaps, syncNow: syncOfficialMaps, isSyncing: isSyncingOfficialMaps } = useOfficialMapStore();
+
+    useEffect(() => {
+        initOfficialMaps();
+    }, [initOfficialMaps]);
 
     const STEPS = useMemo(() => [
         { id: 1, title: t('dialogs.installServer.steps.map'), icon: MapPin, description: t('dialogs.installServer.steps.mapDesc') },
@@ -62,55 +60,55 @@ export default function InstallServerDialog({ onClose }: Props) {
         { id: 4, title: t('dialogs.installServer.steps.install'), icon: Download, description: t('dialogs.installServer.steps.installDesc') },
     ], [t]);
 
-    const MAPS_ASA = useMemo(() => ({
-        released: [
-            { id: 'TheIsland_WP', name: t('dialogs.installServer.maps.theIsland', 'The Island'), description: t('dialogs.installServer.mapDescriptions.original', 'The original ARK experience'), color: '#22c55e', icon: '🏝️', size: 'Large', image: mapTheIsland },
-            { id: 'ScorchedEarth_WP', name: t('dialogs.installServer.maps.scorchedEarth', 'Scorched Earth'), description: t('dialogs.installServer.mapDescriptions.desert', 'Harsh desert survival'), color: '#f59e0b', icon: '🏜️', size: 'Medium', image: mapScorchedEarth },
-            { id: 'TheCenter_WP', name: t('dialogs.installServer.maps.theCenter', 'The Center'), description: t('dialogs.installServer.mapDescriptions.massive', 'Massive open-world map'), color: '#3b82f6', icon: '🌊', size: 'Large', image: mapTheCenter },
-            { id: 'Aberration_WP', name: t('dialogs.installServer.maps.aberration', 'Aberration'), description: t('dialogs.installServer.mapDescriptions.underground', 'Underground bioluminescent world'), color: '#a855f7', icon: '🍄', size: 'Medium', image: mapAberration },
-            { id: 'Extinction_WP', name: t('dialogs.installServer.maps.extinction', 'Extinction'), description: t('dialogs.installServer.mapDescriptions.postApoc', 'Post-apocalyptic Earth'), color: '#64748b', icon: '🏚️', size: 'Large', image: mapExtinction },
-            { id: 'Ragnarok_WP', name: t('dialogs.installServer.maps.ragnarok', 'Ragnarok'), description: t('dialogs.installServer.mapDescriptions.viking', 'Viking-themed mega map'), color: '#ef4444', icon: '⚔️', size: 'Large', image: mapRagnarok },
-            { id: 'Valguero_WP', name: t('dialogs.installServer.maps.valguero', 'Valguero'), description: t('dialogs.installServer.mapDescriptions.community', 'Diverse biomes & underground'), color: '#10b981', icon: '🦖', size: 'Large', image: mapValguero },
-            { id: 'Genesis_WP', name: t('dialogs.installServer.maps.genesis1', 'Genesis Part 1'), description: t('dialogs.installServer.mapDescriptions.genesis1', 'Simulation with unique biomes and missions'), color: '#14b8a6', icon: '🧬', size: 'Medium', image: mapGenesis },
-            { id: 'ClubARK_WP', name: t('dialogs.installServer.maps.clubArk', 'Club ARK'), description: t('dialogs.installServer.mapDescriptions.clubArk', 'Social hub with mini-games'), color: '#e11d48', icon: '🌴', size: 'Large', image: mapArkClub },
-        ],
-        dlc: [
-            { id: 'LostColony_WP', name: t('dialogs.installServer.maps.lostColony', 'Lost Colony'), description: t('dialogs.installServer.mapDescriptions.dlc', 'Paid DLC expansion'), color: '#8b5cf6', icon: '🚀', size: 'Large', image: mapLostColony },
-        ],
-        premiumMods: [
-            { id: 'Astraeos_WP', name: t('dialogs.installServer.maps.astraeos', 'Astraeos'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#ec4899', icon: '✨', size: 'Large', image: mapAstraeos },
-            { id: 'Forglar_WP', name: t('dialogs.installServer.maps.forglar', 'Forglar'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#06b6d4', icon: '🌿', size: 'Medium', image: mapForglar },
-            { id: 'Svartalfheim_WP', name: t('dialogs.installServer.maps.svartalfheim', 'Svartalfheim'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#0284c7', icon: '⛰️', size: 'Medium', image: mapSvartalfheim },
-            { id: 'Amissa_WP', name: t('dialogs.installServer.maps.amissa', 'Amissa'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#16a34a', icon: '🍃', size: 'Large', image: mapAmissa },
-            { id: 'Insaluna_WP', name: t('dialogs.installServer.maps.insaluna', 'Insaluna'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#818cf8', icon: '🌙', size: 'Large', image: mapInsaluna },
-            { id: 'TemptressLagoon_WP', name: t('dialogs.installServer.maps.temptressLagoon', 'Temptress Lagoon'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#0ea5e9', icon: '🏝️', size: 'Medium', image: mapTemptressLagoon },
-            { id: 'Reverence_WP', name: t('dialogs.installServer.maps.reverence', 'Reverence'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#d97706', icon: '🏛️', size: 'Large', image: mapReverence },
-            { id: 'TheVolcano_WP', name: t('dialogs.installServer.maps.theVolcano', 'The Volcano'), description: t('dialogs.installServer.mapDescriptions.theVolcano', 'Volcanic overhaul with active calderas & hot springs'), color: '#ef4444', icon: '🌋', size: 'Large', image: mapTheVolcano },
-            { id: 'Nyrandil_WP', name: t('dialogs.installServer.maps.nyrandil', 'Nyrandil'), description: t('dialogs.installServer.mapDescriptions.nyrandil', 'Enchanted fantasy realm with massive redwoods & dungeons'), color: '#10b981', icon: '🌲', size: 'Large', image: mapNyrandil },
-            { id: 'Bjarnheim_WP', name: t('dialogs.installServer.maps.bjarnheim', 'Bjarnheim'), description: t('dialogs.installServer.mapDescriptions.bjarnheim', '144km² Nordic fantasy map inspired by Skyrim'), color: '#38bdf8', icon: '❄️', size: 'Large', image: mapBjarnheim },
-        ],
-        moddedMaps: MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').map(p => ({
-            id: p.mapArgument,
-            name: p.name,
-            description: t(`dialogs.installServer.moddedMapDesc.${p.mapArgument}`, p.description),
-            color: p.color,
-            icon: p.icon,
-            size: p.size === 'Large (~6 GB)' ? 'Large' : 'Medium',
-            image: p.mapArgument === 'TheVolcano_WP' ? mapTheVolcano :
-                   p.mapArgument === 'Nyrandil_WP' ? mapNyrandil :
-                   p.mapArgument === 'Bjarnheim_WP' ? mapBjarnheim :
-                   p.mapArgument === 'Dragontopia_WP' ? mapDragontopia :
-                   p.mapArgument === 'ScorchedEarthRM_WP' ? mapScorchedEarth : mapTheIsland,
-            author: p.author
-        })),
-        upcoming: [
-            { id: 'Genesis2_WP', name: t('dialogs.installServer.maps.genesis2', 'Genesis Part 2'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#6366f1', icon: '🛸', size: 'Large', image: mapGenesis2 },
-            { id: 'Dragontopia_WP', name: t('dialogs.installServer.maps.dragontopia', 'Dragontopia'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#f59e0b', icon: '🐉', size: 'Large', image: mapDragontopia },
-            { id: 'Fjordur_WP', name: t('dialogs.installServer.maps.fjordur', 'Fjordur'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026 TBC', defaultValue: 'Coming 2026' }), color: '#0ea5e9', icon: '❄️', size: 'Large', image: mapFjordur },
-            { id: 'CrystalIsles_WP', name: t('dialogs.installServer.maps.crystalIsles', 'Crystal Isles'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026-2027 TBC', defaultValue: 'Coming 2026-2027' }), color: '#c084fc', icon: '💎', size: 'Large', image: mapCrystalIsles },
-            { id: 'LostIsland_WP', name: t('dialogs.installServer.maps.lostIsland', 'Lost Island'), description: t('dialogs.installServer.mapDescriptions.comingSoon', { date: '2026-2027 TBC', defaultValue: 'Coming 2026-2027' }), color: '#fb923c', icon: '🌋', size: 'Large', image: mapLostIsland },
-        ],
-    }), [t]);
+    const MAPS_ASA = useMemo(() => {
+        const formatOfficial = (m: (typeof officialMaps)[number]) => ({
+            id: m.id,
+            name: m.i18nKey ? t(`dialogs.installServer.maps.${m.i18nKey}`, m.name) : m.name,
+            description: m.i18nDescKey === 'comingSoon'
+                ? t('dialogs.installServer.mapDescriptions.comingSoon', { date: m.releaseDate || 'TBC', defaultValue: m.shortDescription || 'Coming Soon' })
+                : m.i18nDescKey
+                    ? t(`dialogs.installServer.mapDescriptions.${m.i18nDescKey}`, m.shortDescription || m.description)
+                    : (m.shortDescription || m.description),
+            color: m.color,
+            icon: m.icon,
+            size: m.sizeTier,
+            image: m.image,
+            fallbackImage: m.fallbackImage,
+            isNewRelease: m.isNewRelease,
+            releaseDate: m.releaseDate,
+        });
+
+        return {
+            released: officialMaps.filter(m => m.category === 'released').map(formatOfficial),
+            dlc: officialMaps.filter(m => m.category === 'dlc').map(formatOfficial),
+            premiumMods: [
+                { id: 'Forglar_WP', name: t('dialogs.installServer.maps.forglar', 'Forglar'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#06b6d4', icon: '🌿', size: 'Medium', image: mapForglar, fallbackImage: mapForglar },
+                { id: 'Svartalfheim_WP', name: t('dialogs.installServer.maps.svartalfheim', 'Svartalfheim'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#0284c7', icon: '⛰️', size: 'Medium', image: mapSvartalfheim, fallbackImage: mapSvartalfheim },
+                { id: 'Amissa_WP', name: t('dialogs.installServer.maps.amissa', 'Amissa'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#16a34a', icon: '🍃', size: 'Large', image: mapAmissa, fallbackImage: mapAmissa },
+                { id: 'Insaluna_WP', name: t('dialogs.installServer.maps.insaluna', 'Insaluna'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#818cf8', icon: '🌙', size: 'Large', image: mapInsaluna, fallbackImage: mapInsaluna },
+                { id: 'TemptressLagoon_WP', name: t('dialogs.installServer.maps.temptressLagoon', 'Temptress Lagoon'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#0ea5e9', icon: '🏝️', size: 'Medium', image: mapTemptressLagoon, fallbackImage: mapTemptressLagoon },
+                { id: 'Reverence_WP', name: t('dialogs.installServer.maps.reverence', 'Reverence'), description: t('dialogs.installServer.mapDescriptions.premium', 'Premium community mod map'), color: '#d97706', icon: '🏛️', size: 'Large', image: mapReverence, fallbackImage: mapReverence },
+                { id: 'TheVolcano_WP', name: t('dialogs.installServer.maps.theVolcano', 'The Volcano'), description: t('dialogs.installServer.mapDescriptions.theVolcano', 'Volcanic overhaul with active calderas & hot springs'), color: '#ef4444', icon: '🌋', size: 'Large', image: mapTheVolcano, fallbackImage: mapTheVolcano },
+                { id: 'Nyrandil_WP', name: t('dialogs.installServer.maps.nyrandil', 'Nyrandil'), description: t('dialogs.installServer.mapDescriptions.nyrandil', 'Enchanted fantasy realm with massive redwoods & dungeons'), color: '#10b981', icon: '🌲', size: 'Large', image: mapNyrandil, fallbackImage: mapNyrandil },
+                { id: 'Bjarnheim_WP', name: t('dialogs.installServer.maps.bjarnheim', 'Bjarnheim'), description: t('dialogs.installServer.mapDescriptions.bjarnheim', '144km² Nordic fantasy map inspired by Skyrim'), color: '#38bdf8', icon: '❄️', size: 'Large', image: mapBjarnheim, fallbackImage: mapBjarnheim },
+            ],
+            moddedMaps: MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').map(p => ({
+                id: p.mapArgument,
+                name: p.name,
+                description: t(`dialogs.installServer.moddedMapDesc.${p.mapArgument}`, p.description),
+                color: p.color,
+                icon: p.icon,
+                size: p.size === 'Large (~6 GB)' ? 'Large' : 'Medium',
+                image: p.mapArgument === 'TheVolcano_WP' ? mapTheVolcano :
+                       p.mapArgument === 'Nyrandil_WP' ? mapNyrandil :
+                       p.mapArgument === 'Bjarnheim_WP' ? mapBjarnheim :
+                       p.mapArgument === 'ScorchedEarthRM_WP' ? mapScorchedEarth : mapTheIsland,
+                fallbackImage: mapTheIsland,
+                author: p.author
+            })),
+            upcoming: officialMaps.filter(m => m.category === 'upcoming').map(formatOfficial),
+        };
+    }, [t, officialMaps]);
 
     const ALL_MAPS = useMemo(() => [...MAPS_ASA.released, ...MAPS_ASA.dlc, ...MAPS_ASA.premiumMods, ...MAPS_ASA.moddedMaps, ...MAPS_ASA.upcoming], [MAPS_ASA]);
     // Connect to global concurrent installation store
@@ -187,8 +185,17 @@ export default function InstallServerDialog({ onClose }: Props) {
         }
     }, [autoServerName, draftSetup?.formData]);
 
-    // Base directory state (platform-aware default)
+    // Base directory & server folder name state (decoupled from profile name)
     const [baseDir, setBaseDir] = useState(draftSetup?.baseDir || getDefaultServerDir());
+    const [folderName, setFolderName] = useState<string>(() => {
+        if (draftSetup?.formData?.installPath) {
+            return splitInstallPath(draftSetup.formData.installPath).folderName;
+        }
+        return deriveDefaultFolderName(draftSetup?.formData?.name || autoServerName);
+    });
+    const [folderManuallyEdited, setFolderManuallyEdited] = useState<boolean>(
+        Boolean(draftSetup?.formData?.installPath)
+    );
 
     useEffect(() => {
         if (!draftSetup?.baseDir) {
@@ -200,21 +207,26 @@ export default function InstallServerDialog({ onClose }: Props) {
         }
     }, [draftSetup?.baseDir]);
 
-    const sanitizeFolderName = (name: string) => {
-        return name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    };
-
-    // Effect: Update final install path whenever baseDir or name changes
+    // Sync default folder name from profile name unless manually overridden
     useEffect(() => {
-        const sanitizedArg = sanitizeFolderName(formData.name);
-        const finalPath = joinPlatformPath(baseDir, sanitizedArg);
+        if (!folderManuallyEdited) {
+            setFolderName(deriveDefaultFolderName(formData.name));
+        }
+    }, [formData.name, folderManuallyEdited]);
+
+    const folderNameError = validateFolderName(folderName);
+
+    // Effect: Update final install path whenever baseDir or folderName changes
+    useEffect(() => {
+        const effectiveFolder = folderName.trim() || deriveDefaultFolderName(formData.name);
+        const finalPath = joinPlatformPath(baseDir, effectiveFolder);
 
         setFormData(prev => {
             // Only update if changed to avoid loops
             if (prev.installPath === finalPath) return prev;
             return { ...prev, installPath: finalPath };
         });
-    }, [baseDir, formData.name]);
+    }, [baseDir, folderName, formData.name]);
 
     const selectedMap = useMemo(() =>
         ALL_MAPS.find(m => m.id === formData.mapName) || ALL_MAPS[0],
@@ -314,7 +326,8 @@ export default function InstallServerDialog({ onClose }: Props) {
             const server = await installServer(formData);
 
             // If it is a modded map, auto-inject launch arguments (never for official maps)
-            if (!isOfficialMap(formData.mapName)) {
+            const officialDynamicIds = officialMaps.filter(m => m.category !== 'upcoming').map(m => m.id);
+            if (!isOfficialMap(formData.mapName, officialDynamicIds)) {
                 const moddedPreset = getModdedMapByMapArg(formData.mapName, 'ASA');
                 if (moddedPreset?.mapModId) {
                     const newCustomArgs = buildLaunchArgs(moddedPreset, '');
@@ -359,7 +372,7 @@ export default function InstallServerDialog({ onClose }: Props) {
 
     const canProceed = () => {
         if (step === 1) return !!formData.mapName;
-        if (step === 2) return formData.name.length > 0 && formData.installPath.length > 0;
+        if (step === 2) return formData.name.trim().length > 0 && baseDir.trim().length > 0 && formData.installPath.length > 0 && !folderNameError;
         if (step === 3) return formData.gamePort > 0 && formData.queryPort > 0 && formData.rconPort > 0;
         return true;
     };
@@ -509,9 +522,21 @@ export default function InstallServerDialog({ onClose }: Props) {
                         {/* Step 1: Map Selection */}
                         {step === 1 && !isInstalling && (
                             <div className="space-y-6">
-                                <div className="text-center mb-6">
-                                    <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.chooseMap', 'Choose Your Map')}</h3>
-                                    <p className="text-slate-400 mt-1">{t('dialogs.installServer.chooseMapDesc', 'Select the world you want to host')}</p>
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+                                    <div>
+                                        <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.chooseMap', 'Choose Your Map')}</h3>
+                                        <p className="text-slate-400 mt-1">{t('dialogs.installServer.chooseMapDesc', 'Select the world you want to host')}</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => syncOfficialMaps(true)}
+                                        disabled={isSyncingOfficialMaps}
+                                        className="self-start sm:self-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/70 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer disabled:opacity-50"
+                                        title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and real artwork')}
+                                    >
+                                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOfficialMaps ? 'animate-spin' : ''}`} />
+                                        <span>{isSyncingOfficialMaps ? t('dialogs.installServer.syncingMaps', 'Syncing...') : t('dialogs.installServer.syncOfficialMaps', 'Sync Official Maps')}</span>
+                                    </button>
                                 </div>
 
                                 {/* Released Official Maps */}
@@ -532,9 +557,23 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                     }`}
                                                 style={{ minHeight: '140px' }}
                                             >
-                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110" />
+                                                <img
+                                                    src={map.image}
+                                                    alt={map.name}
+                                                    onError={(e) => {
+                                                        if (map.fallbackImage && e.currentTarget.src !== map.fallbackImage) {
+                                                            e.currentTarget.src = map.fallbackImage;
+                                                        }
+                                                    }}
+                                                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
+                                                />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
-                                                <div className="absolute top-2 right-2">
+                                                <div className="absolute top-2 right-2 flex items-center gap-1">
+                                                    {map.isNewRelease && (
+                                                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/80 text-white font-bold uppercase tracking-wider">
+                                                            {t('dialogs.installServer.badgeNew', 'NEW')}
+                                                        </span>
+                                                    )}
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-sm text-slate-300 font-medium">{map.size}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
@@ -555,7 +594,8 @@ export default function InstallServerDialog({ onClose }: Props) {
                                 <div>
                                     <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
                                         <span className="w-2 h-2 bg-violet-500 rounded-full"></span>
-                                        {t('dialogs.installServer.dlcMaps', 'DLC Expansions')}
+                                        {t('dialogs.installServer.dlcMaps', 'Official DLC Expansions')}
+                                        <span className="text-xs font-normal text-violet-400/70 normal-case">({MAPS_ASA.dlc.length})</span>
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.dlc.map((map) => (
@@ -568,9 +608,23 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                     }`}
                                                 style={{ minHeight: '140px' }}
                                             >
-                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110" />
+                                                <img
+                                                    src={map.image}
+                                                    alt={map.name}
+                                                    onError={(e) => {
+                                                        if (map.fallbackImage && e.currentTarget.src !== map.fallbackImage) {
+                                                            e.currentTarget.src = map.fallbackImage;
+                                                        }
+                                                    }}
+                                                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
+                                                />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
-                                                <div className="absolute top-2 right-2">
+                                                <div className="absolute top-2 right-2 flex items-center gap-1">
+                                                    {map.isNewRelease && (
+                                                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/80 text-white font-bold uppercase tracking-wider">
+                                                            {t('dialogs.installServer.badgeNew', 'NEW')}
+                                                        </span>
+                                                    )}
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-violet-500/40 backdrop-blur-sm text-violet-200 font-medium">{t('dialogs.installServer.badgeDlc', 'DLC')}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
@@ -776,6 +830,44 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 <Folder className="w-5 h-5 text-white" />
                                             </button>
                                         </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="flex items-center justify-between text-sm font-medium text-slate-300 mb-2">
+                                            <span className="flex items-center gap-2">
+                                                <Folder className="w-4 h-4 text-sky-400" />
+                                                {t('dialogs.installServer.folderName', 'Server Folder Name')}
+                                            </span>
+                                            {folderManuallyEdited && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setFolderManuallyEdited(false);
+                                                        setFolderName(deriveDefaultFolderName(formData.name));
+                                                    }}
+                                                    className="text-xs text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+                                                >
+                                                    {t('dialogs.installServer.syncFromProfile', 'Sync with profile name')}
+                                                </button>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={folderName}
+                                            onChange={(e) => {
+                                                setFolderManuallyEdited(true);
+                                                setFolderName(sanitizeFolderNameInput(e.target.value));
+                                            }}
+                                            className={`w-full px-4 py-3 bg-slate-800/50 border rounded-xl text-sky-300 font-mono text-sm focus:outline-none focus:ring-2 transition-all ${
+                                                folderNameError
+                                                    ? 'border-rose-500/60 focus:ring-rose-500/30 focus:border-rose-500'
+                                                    : 'border-slate-700/50 focus:ring-sky-500/30 focus:border-sky-500/50'
+                                            }`}
+                                            placeholder="server1"
+                                        />
+                                        {folderNameError && (
+                                            <p className="text-xs text-rose-400 mt-1">{folderNameError}</p>
+                                        )}
 
                                         {/* Path Preview */}
                                         <div className="mt-2 p-3 bg-slate-900/50 rounded-lg border border-slate-800 flex items-start gap-2">

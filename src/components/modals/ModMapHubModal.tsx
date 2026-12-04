@@ -24,21 +24,18 @@ import {
 import toast from 'react-hot-toast';
 
 // Fallback images
-import mapScorchedEarth from '../../assets/maps/scorched_earth.png';
+import mapScorchedEarth from '../../assets/maps/scorched_earth.jpg';
 import mapSvartalfheim from '../../assets/maps/svartalfheim.png';
 import mapAmissa from '../../assets/maps/amissa.png';
 import mapInsaluna from '../../assets/maps/insaluna.png';
 import mapForglar from '../../assets/maps/forglar.png';
-import mapAstraeos from '../../assets/maps/astraeos.png';
+import mapAstraeos from '../../assets/maps/astraeos.jpg';
 import mapTemptressLagoon from '../../assets/maps/temptress_lagoon.png';
 import mapReverence from '../../assets/maps/reverence.png';
-import mapLostColony from '../../assets/maps/lost_colony.png';
-import mapArkClub from '../../assets/maps/ark_club.png';
-import mapTheIsland from '../../assets/maps/the_island.png';
+import mapTheIsland from '../../assets/maps/the_island.jpg';
 import mapTheVolcano from '../../assets/maps/the_volcano.png';
 import mapNyrandil from '../../assets/maps/nyrandil.png';
 import mapBjarnheim from '../../assets/maps/bjarnheim.png';
-import mapDragontopia from '../../assets/maps/dragontopia.png';
 
 const PRESET_IMAGE_MAP: Record<string, string> = {
     'ScorchedEarthRM_WP': mapScorchedEarth,
@@ -47,14 +44,10 @@ const PRESET_IMAGE_MAP: Record<string, string> = {
     'Amissa_WP': mapAmissa,
     'Insaluna_WP': mapInsaluna,
     'Forglar_WP': mapForglar,
-    'Astraeos_WP': mapAstraeos,
     'TemptressLagoon_WP': mapTemptressLagoon,
     'Reverence_WP': mapReverence,
-    'LostColony_WP': mapLostColony,
-    'ClubARK_WP': mapArkClub,
     'TheVolcano_WP': mapTheVolcano,
     'Nyrandil_WP': mapNyrandil,
-    'Dragontopia_WP': mapDragontopia,
     'Althemia_WP': mapAstraeos,
     'Tharat_WP': mapReverence
 };

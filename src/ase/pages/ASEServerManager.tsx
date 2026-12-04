@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import { useAseServerStore } from '../stores/aseServerStore';
 import { useInstallStore, normalizePath } from '../../stores/installStore';
 import { suggestNextAsePorts } from '../utils/aseLaunchArgs';
-import { cn } from '../../utils/helpers';
+import { cn, formatInstallStage, isUpdateInProgressError, joinFolderPath, splitInstallPath } from '../../utils/helpers';
 import { startAseServer, stopAseServer, restartAseServer, deleteAseServer, updateAseServer, updateAseServerInstall, cloneAseServer, transferAseSettings, extractAseSaveData, joinAseServer, getAseServerVersion } from '../utils/aseCommands';
 import { getAseMapDisplayName, ASE_BRANCHES } from '../data/aseMaps';
 import ASEResetDialog from '../components/server/ASEResetDialog';
@@ -69,6 +69,7 @@ export default function ASEServerManager() {
   const [moveServerTarget, setMoveServerTarget] = useState<AseServer | null>(null);
   const [moveServerPath, setMoveServerPath] = useState<string>('');
   const [isBulkMove, setIsBulkMove] = useState(false);
+  const [moveProgress, setMoveProgress] = useState<Record<number, { status: string; progress: number; isError?: boolean }>>({});
   
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -187,11 +188,41 @@ export default function ASEServerManager() {
         refreshServers();
       });
 
+      const unlistenMoveProgress = await listen<{
+        server_id: number;
+        is_ase?: boolean;
+        status: string;
+        progress: number;
+        is_complete?: boolean;
+        is_error?: boolean;
+      }>('server-move-progress', (event) => {
+        const payload = event.payload;
+        if (!payload.is_ase) return;
+        setMoveProgress(prev => ({
+          ...prev,
+          [payload.server_id]: {
+            status: payload.status,
+            progress: payload.progress,
+            isError: payload.is_error,
+          }
+        }));
+        if (payload.is_complete || payload.is_error || payload.progress >= 100) {
+          setTimeout(() => {
+            setMoveProgress(prev => {
+              const next = { ...prev };
+              delete next[payload.server_id];
+              return next;
+            });
+          }, 2500);
+        }
+      });
+
       return () => {
         unlistenStatus();
         unlistenProgress();
         unlistenConsole();
         unlistenConfigSync();
+        unlistenMoveProgress();
       };
     };
     let unlistenPromise = setupListener();
@@ -367,19 +398,20 @@ export default function ASEServerManager() {
     }
   };
 
-  const handleBrowseMoveFolder = async () => {
+  const handleBrowseMoveFolder = async (): Promise<string | null> => {
     try {
       const selectedPath = await open({
         directory: true,
         multiple: false,
-        title: t('serverManager.move.selectFolder', 'Select New Server Directory')
+        title: t('serverManager.move.selectFolder', 'Select Base Directory')
       });
       if (selectedPath && !Array.isArray(selectedPath)) {
-        setMoveServerPath(selectedPath as string);
+        return selectedPath as string;
       }
     } catch (error) {
       console.error('Failed to browse folder:', error);
     }
+    return null;
   };
 
   const confirmMoveServer = async (customPath?: string) => {
@@ -388,7 +420,20 @@ export default function ASEServerManager() {
 
     if (isBulkMove) {
       try {
-        toast.success(t('serverManager.move.startedBulk', { count: selectedServers.length, defaultValue: `Moving ${selectedServers.length} servers...` }));
+        const seenTargets = new Set<string>();
+        for (const serverId of selectedServers) {
+          const server = servers.find(s => s.id === serverId);
+          if (!server) continue;
+          const folderName = splitInstallPath(server.installPath).folderName || `server_${server.id}`;
+          const key = folderName.toLowerCase();
+          if (seenTargets.has(key)) {
+            toast.error(t('serverManager.move.bulkDuplicateFolder', { folder: folderName, defaultValue: `Multiple selected servers share the folder name "${folderName}". Rename one individually first.` }));
+            return;
+          }
+          seenTargets.add(key);
+        }
+
+        toast.loading(t('serverManager.move.startedBulk', { count: selectedServers.length, defaultValue: `Moving ${selectedServers.length} servers...` }), { id: 'bulk-move-ase' });
         
         let successCount = 0;
         for (const serverId of selectedServers) {
@@ -396,14 +441,14 @@ export default function ASEServerManager() {
             const server = servers.find(s => s.id === serverId);
             if (server) {
               toast.loading(t('serverManager.move.movingServer', { name: server.name, defaultValue: `Moving ${server.name}...` }), { id: 'bulk-move-ase' });
-              const folderName = server.installPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || `server_${server.id}`;
-              const serverTargetDir = `${finalPath.replace(/\\/g, '/').replace(/\/+$/, '')}/${folderName}`;
+              const folderName = splitInstallPath(server.installPath).folderName || `server_${server.id}`;
+              const serverTargetDir = joinFolderPath(finalPath, folderName);
               await moveServer(serverId, serverTargetDir, true); // true for isAse
               successCount++;
             }
           } catch (err) {
             console.error(`Failed to move server ${serverId}:`, err);
-            toast.error(t('serverManager.move.bulkFailedOne', { defaultValue: 'Failed to move a server.' }));
+            toast.error(String(err) || t('serverManager.move.bulkFailedOne', { defaultValue: 'Failed to move a server.' }));
           }
         }
         
@@ -417,20 +462,20 @@ export default function ASEServerManager() {
         setSelectedServers([]);
       } catch (error) {
         console.error('Failed to bulk move servers:', error);
-        toast.error(t('serverManager.move.failed', 'Failed to move servers.'));
-        toast.dismiss('bulk-move-ase');
+        toast.error(t('serverManager.move.failed', 'Failed to move servers.'), { id: 'bulk-move-ase' });
       }
     } else if (moveServerTarget) {
+      const toastId = `move-ase-server-${moveServerTarget.id}`;
       try {
-        toast.success(t('serverManager.move.started', 'Moving server...'));
+        toast.loading(t('serverManager.move.started', 'Moving / renaming server folder...'), { id: toastId });
         
         await moveServer(moveServerTarget.id, finalPath, true); // true for isAse
         
-        toast.success(t('serverManager.move.success', 'Server moved successfully!'));
+        toast.success(t('serverManager.move.success', 'Server folder updated successfully!'), { id: toastId });
         refreshServers();
       } catch (error) {
         console.error('Failed to move server:', error);
-        toast.error(String(error) || t('serverManager.move.failed', 'Failed to move server.'));
+        toast.error(String(error) || t('serverManager.move.failed', 'Failed to move server.'), { id: toastId });
         refreshServers();
       }
     }
@@ -978,12 +1023,13 @@ export default function ASEServerManager() {
                         <button
                             onClick={(e) => { e.stopPropagation(); handleMoveServer(srv.id); }}
                             disabled={srv.status !== 'stopped' && srv.status !== 'crashed'}
+                            title={srv.status !== 'stopped' && srv.status !== 'crashed' ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.') : undefined}
                             className="w-full text-left px-3 py-2 hover:bg-purple-500/15 text-[var(--text-secondary)] hover:text-purple-700 dark:hover:text-purple-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-medium group/item cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
                         >
                             <div className="w-6 h-6 rounded-lg bg-purple-500/15 flex items-center justify-center text-purple-500 group-hover/item:scale-110 transition-transform">
                                 <FolderOpen className="w-3.5 h-3.5" />
                             </div>
-                            <span>{t('serverManager.actions.moveServer', 'Move Server')}</span>
+                            <span>{t('serverManager.actions.moveServer', 'Move / Rename Folder')}</span>
                         </button>
                         <button
                             onClick={() => setResetServer({id: srv.id, name: srv.name})}
@@ -1041,8 +1087,13 @@ export default function ASEServerManager() {
                                             e.stopPropagation();
                                             handleMoveServer(srv.id);
                                         }}
-                                        className="text-[10px] text-amber-500 hover:text-amber-400 flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition-all font-semibold cursor-pointer"
-                                        title={t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')}
+                                        disabled={srv.status !== 'stopped' && srv.status !== 'crashed'}
+                                        className="text-[10px] text-amber-500 hover:text-amber-400 flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 transition-all font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                        title={
+                                            srv.status !== 'stopped' && srv.status !== 'crashed'
+                                                ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.')
+                                                : t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')
+                                        }
                                     >
                                         <FolderInput className="w-3 h-3" />
                                         <span>{t('serverManager.actions.changeFolder', 'Change / Rename')}</span>
@@ -1066,7 +1117,10 @@ export default function ASEServerManager() {
                                 </div>
                             </div>
                             <div 
-                                onClick={() => handleMoveServer(srv.id)}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleMoveServer(srv.id);
+                                }}
                                 className="flex items-center justify-between text-[var(--text-secondary)] font-mono text-xs bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] hover:border-amber-500/30 hover:bg-[var(--surface-hover)] transition-all shadow-inner cursor-pointer group/path"
                                 title={t('serverManager.actions.clickToChangeFolder', 'Click to change folder name or move server')}
                             >
@@ -1140,7 +1194,12 @@ export default function ASEServerManager() {
                                             toast.success(t('serverManager.updateSuccess', 'Server updated successfully!'));
                                             refreshServers();
                                         } catch (err) {
+                                            if (isUpdateInProgressError(err)) {
+                                                toast(String(err), { icon: 'ℹ️' });
+                                                return;
+                                            }
                                             console.error('Failed to update server:', err);
+                                            setShowUpdateConsole(prev => ({ ...prev, [srv.id]: true }));
                                             toast.error(t('serverManager.updateFailed', `Update failed: ${err}`));
                                             refreshServers();
                                         }
@@ -1162,14 +1221,39 @@ export default function ASEServerManager() {
                     </div>
                   </div>
 
+                  {/* Move / Rename Progress */}
+                  {moveProgress[srv.id] && (
+                    <div className="mt-4 bg-[var(--surface-hover)] backdrop-blur-sm rounded-xl border border-sky-500/30 p-4 shadow-inner">
+                      <div className="flex justify-between items-center mb-1.5">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">{t('serverManager.actions.movingServer', 'Moving / Renaming Folder...')}</span>
+                        <span className="text-[11px] text-[var(--text-muted)] truncate max-w-[55%]">
+                          {moveProgress[srv.id].status}
+                        </span>
+                      </div>
+                      <div className="w-full bg-[var(--surface)] rounded-full h-2 overflow-hidden border border-[var(--border)]">
+                        <div
+                          className="bg-sky-500 h-2 rounded-full transition-all duration-300 shadow-[0_0_10px_rgba(14,165,233,0.5)]"
+                          style={{ width: `${Math.max(5, moveProgress[srv.id].progress)}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[10px] text-[var(--text-muted)] font-mono mt-1">
+                        <span>{Math.round(moveProgress[srv.id].progress)}%</span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Real-time Update Progress Panel */}
                   {(srv.status === 'updating' || activeUpdates[srv.id]) && (
                     <div className="mt-4 bg-[var(--surface-hover)] backdrop-blur-sm rounded-xl border border-sky-500/30 p-4 shadow-inner animate-in slide-in-from-top-2 duration-300">
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
-                          <Loader2 className="w-4 h-4 text-sky-500 animate-spin" />
+                          {activeUpdates[srv.id]?.isError ? (
+                            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                          ) : (
+                            <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0" />
+                          )}
                           <span className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider">
-                            {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {activeUpdates[srv.id]?.stage || t('ase.serverManager.connecting', 'Connecting')}
+                            {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {formatInstallStage(activeUpdates[srv.id]?.stage)}
                           </span>
                         </div>
                         <span className="text-xs font-mono font-bold text-sky-600 dark:text-sky-400">
@@ -1186,7 +1270,7 @@ export default function ASEServerManager() {
                       </div>
 
                       <p className="text-xs text-[var(--text-muted)] mt-2 italic">
-                        {activeUpdates[srv.id]?.message || 'Starting SteamCMD wrapper process...'}
+                        {activeUpdates[srv.id]?.message || t('serverManager.statusBar.preparingUpdate', 'Preparing server update pipeline...')}
                       </p>
 
                       {/* Collapsible Console View */}
@@ -1378,6 +1462,9 @@ export default function ASEServerManager() {
         serverName={moveServerTarget?.name}
         currentPath={moveServerTarget?.installPath}
         targetPath={moveServerPath}
+        bulkServers={servers
+          .filter(s => selectedServers.includes(s.id))
+          .map(s => ({ id: s.id, name: s.name, currentPath: s.installPath }))}
         onBrowseFolder={handleBrowseMoveFolder}
       />
 

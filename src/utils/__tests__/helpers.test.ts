@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { cn, formatBytes, formatDuration, generateAutoServerName } from '../helpers';
+import {
+    cn,
+    formatBytes,
+    formatDuration,
+    formatInstallStage,
+    generateAutoServerName,
+    isUpdateInProgressError,
+    normalizePath,
+    splitInstallPath,
+    joinFolderPath,
+    deriveDefaultFolderName,
+    validateFolderName,
+    arePathsIdentical,
+    isCaseOnlyPathChange,
+    isSameDriveOrVolume,
+} from '../helpers';
 
 describe('helpers utility functions', () => {
     describe('cn (classNames merger)', () => {
@@ -61,6 +76,70 @@ describe('helpers utility functions', () => {
                 { name: 'server_2' },
             ];
             expect(generateAutoServerName(existing)).toBe('server3');
+        });
+    });
+
+    describe('normalizePath', () => {
+        it('strips Windows verbatim prefixes, whitespace, mixed slashes, and multiple trailing slashes', () => {
+            expect(normalizePath('  \\\\?\\E:\\Steam\\ASA\\Servers\\server1\\\\  ')).toBe('e:/steam/asa/servers/server1');
+            expect(normalizePath('E:/Steam/ASA/Servers/server1/')).toBe('e:/steam/asa/servers/server1');
+            expect(normalizePath('\\\\?\\UNC\\nas\\ark\\server1\\')).toBe('//nas/ark/server1');
+            expect(normalizePath('')).toBe('');
+        });
+    });
+
+    describe('isUpdateInProgressError & formatInstallStage', () => {
+        it('detects concurrent update errors accurately', () => {
+            expect(isUpdateInProgressError('Update already in progress for server 1.')).toBe(true);
+            expect(isUpdateInProgressError(new Error('SteamCMD exited with code: 8'))).toBe(false);
+        });
+
+        it('formats pre-SteamCMD and SteamCMD stages cleanly', () => {
+            expect(formatInstallStage('stopping')).toBe('Stopping Server');
+            expect(formatInstallStage('backing_up')).toBe('Creating Backup');
+            expect(formatInstallStage('queued')).toBe('Queued');
+            expect(formatInstallStage('bootstrapping')).toBe('Initializing SteamCMD');
+        });
+    });
+
+    describe('folder path helpers', () => {
+        it('splits Windows and POSIX paths into baseDir and folderName', () => {
+            expect(splitInstallPath('E:\\Steam\\ASA\\Servers\\server1')).toEqual({
+                baseDir: 'E:\\Steam\\ASA\\Servers',
+                folderName: 'server1',
+            });
+            expect(splitInstallPath('/opt/ark/servers/island/')).toEqual({
+                baseDir: '/opt/ark/servers',
+                folderName: 'island',
+            });
+            expect(splitInstallPath('E:\\server1')).toEqual({
+                baseDir: 'E:\\',
+                folderName: 'server1',
+            });
+        });
+
+        it('joins base directory and folder name preserving separator style', () => {
+            expect(joinFolderPath('E:\\Steam\\ASA\\Servers', 'TheIsland')).toBe('E:\\Steam\\ASA\\Servers\\TheIsland');
+            expect(joinFolderPath('/opt/ark/servers/', 'TheIsland')).toBe('/opt/ark/servers/TheIsland');
+            expect(deriveDefaultFolderName('My Island Server!')).toBe('My_Island_Server');
+        });
+
+        it('validates folder names against Windows & filesystem rules', () => {
+            expect(validateFolderName('TheIsland_01')).toBeNull();
+            expect(validateFolderName('')).not.toBeNull();
+            expect(validateFolderName('..')).not.toBeNull();
+            expect(validateFolderName('server1.')).not.toBeNull();
+            expect(validateFolderName('bad:name')).not.toBeNull();
+            expect(validateFolderName('CON')).not.toBeNull();
+            expect(validateFolderName('nul.txt')).not.toBeNull();
+        });
+
+        it('distinguishes identical, case-only rename, and cross-drive paths', () => {
+            expect(arePathsIdentical('E:\\Servers\\server1', 'E:/Servers/server1/')).toBe(true);
+            expect(arePathsIdentical('E:\\Servers\\server1', 'E:\\Servers\\Server1')).toBe(false);
+            expect(isCaseOnlyPathChange('E:\\Servers\\server1', 'E:\\Servers\\Server1')).toBe(true);
+            expect(isSameDriveOrVolume('E:\\Servers\\server1', 'e:\\ASA\\TheIsland')).toBe(true);
+            expect(isSameDriveOrVolume('E:\\Servers\\server1', 'D:\\ASA\\TheIsland')).toBe(false);
         });
     });
 });

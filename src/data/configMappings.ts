@@ -82,14 +82,16 @@ export const GAME_USER_SETTINGS_SCHEMA: ConfigGroup[] = [
                     { value: 'TheCenter_WP', label: 'The Center', group: 'released' },
                     { value: 'Aberration_WP', label: 'Aberration', group: 'released' },
                     { value: 'Extinction_WP', label: 'Extinction', group: 'released' },
-                    { value: 'Astraeos_WP', label: 'Astraeos', group: 'released' },
                     { value: 'Ragnarok_WP', label: 'Ragnarok', group: 'released' },
                     { value: 'Valguero_WP', label: 'Valguero', group: 'released' },
                     { value: 'Genesis_WP', label: 'Genesis Part 1', group: 'released' },
                     { value: 'ClubARK_WP', label: 'Club ARK', group: 'released' },
+                    // Official Paid DLC Maps
+                    { value: 'Astraeos_WP', label: 'Astraeos', group: 'released' },
+                    { value: 'LostColony_WP', label: 'Lost Colony', group: 'released' },
+                    { value: 'Dragontopia_WP', label: 'Dragontopia', group: 'released' },
 
                     // Premium Mod Maps
-                    { value: 'LostColony_WP', label: 'Lost Colony', group: 'premium' },
                     { value: 'TheVolcano_WP', label: 'The Volcano', group: 'premium' },
                     { value: 'Nyrandil_WP', label: 'Nyrandil', group: 'premium' },
                     { value: 'Forglar_WP', label: 'Forglar', group: 'premium' },
@@ -107,12 +109,11 @@ export const GAME_USER_SETTINGS_SCHEMA: ConfigGroup[] = [
                     { value: 'Vanna_WP', label: 'Vanna', group: 'modded' },
                     { value: 'TaeniaStella_WP', label: 'TaeniaStella', group: 'modded' },
 
-                    // Upcoming Official Maps (Roadmap)
+                    // Upcoming Official Maps (Auto-promoted on Steam release)
                     { value: 'Genesis2_WP', label: 'Genesis Part 2', group: 'upcoming' },
                     { value: 'Fjordur_WP', label: 'Fjordur', group: 'upcoming' },
                     { value: 'CrystalIsles_WP', label: 'Crystal Isles', group: 'upcoming' },
                     { value: 'LostIsland_WP', label: 'Lost Island', group: 'upcoming' },
-                    { value: 'Dragontopia_WP', label: 'Dragontopia', group: 'upcoming' },
 
                     // Custom / Mod Map
                     { value: '__CUSTOM__', label: 'Custom Map / Mod Map...', group: 'custom' },

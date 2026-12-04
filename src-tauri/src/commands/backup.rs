@@ -140,14 +140,19 @@ pub async fn create_backup(
 
     let backup_options = options.unwrap_or_default();
     let backup_dir = BackupService::get_backup_dir(&app_data_dir, server_id);
+    let install_path_buf = PathBuf::from(&install_path);
 
-    let backup_res = BackupService::create_backup(
-        &PathBuf::from(&install_path),
-        &backup_dir,
-        server_id,
-        backup_type_enum,
-        &backup_options,
-    );
+    let backup_res = tokio::task::spawn_blocking(move || {
+        BackupService::create_backup(
+            &install_path_buf,
+            &backup_dir,
+            server_id,
+            backup_type_enum,
+            &backup_options,
+        )
+    })
+    .await
+    .map_err(|e| format!("Backup worker failed: {}", e))?;
 
     let mut backup = match backup_res {
         Ok(b) => b,

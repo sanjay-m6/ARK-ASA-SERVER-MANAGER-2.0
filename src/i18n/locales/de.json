@@ -419,7 +419,7 @@
       "serverVersion": "umzubenennen Lokale Serverversion",
       "updateAvailable": "Neue Version auf Steam verfügbar!",
       "updateRequired": "Neues Update verfügbar! Klicken Sie zum Installieren.",
-      "move": "Server verschieben"
+      "move": "Ordner umbenennen / verschieben"
     },
     "emptyState": {
       "title": "Keine Server installiert",
@@ -468,30 +468,6 @@
     "startingParallelOutdatedUpdates": "Veraltete {{count}}-Server werden parallel aktualisiert...",
     "errors": {
       "emptyName": "Der Servername darf nicht leer sein."
-    },
-    "move": {
-      "mustBeStopped": "Der Server muss vor dem Umzug gestoppt werden.",
-      "selectFolder": "Wählen Sie Neues Serververzeichnis",
-      "failed": "Fehler beim Vorbereiten des Verschiebungsservers.",
-      "startedBulk": "{{count}}-Server verschieben...",
-      "movingServer": "{{name}} verschieben...",
-      "bulkFailedOne": "Ein Server konnte nicht verschoben werden.",
-      "bulkSuccess": "{{count}}-Server erfolgreich verschoben!",
-      "started": "Server umziehen...",
-      "success": "Server erfolgreich umgezogen!",
-      "bulkMustBeStopped": "Alle ausgewählten Server müssen vor dem Verschieben gestoppt werden.",
-      "bulkTitle": "Ausgewählte Server in ein neues Verzeichnis verschieben",
-      "dialogTitleBulk": "Mehrere Server verschieben",
-      "dialogTitle": "Server verschieben",
-      "dialogDescBulk": "Sind Sie sicher, dass Sie {{count}}-Server an den neuen Standort verschieben möchten?",
-      "dialogDesc": "Sind Sie sicher, dass Sie {{name}} an den neuen Speicherort verschieben möchten?",
-      "warningTitle": "Zeitaufwändiger Vorgang",
-      "warningDesc": "Abhängig von der Größe der Speicherdaten und Serverdateien kann dieser Vorgang mehrere Minuten dauern. Bitte schließen Sie die Anwendung während dieses Vorgangs nicht.",
-      "confirmMove": "Bestätigen Sie das Verschieben",
-      "targetFolderName": "Ordnername",
-      "currentLocation": "Aktueller Pfad",
-      "newLocation": "Neuer Zielpfad (Vorschau)",
-      "destinationDirectory": "Zielverzeichnis"
     },
     "conflicts": {
       "hardTitle": "Kritischer Portkonflikt",
@@ -546,6 +522,8 @@
       "updateAvailable": "Update verfügbar"
     },
     "actions": {
+      "moveServer": "Ordner umbenennen / verschieben",
+      "movingServer": "Ordner wird verschoben / umbenannt...",
       "changeFolder": "Ordner ändern / umbenennen",
       "clickToChangeFolder": "Klicken, um den Ordnernamen zu ändern oder den Server zu verschieben",
       "moveFolderTooltip": "Serverordner umbenennen oder in ein anderes Verzeichnis verschieben"
@@ -554,20 +532,33 @@
       "storageMigration": "SPEICHER-MIGRATION",
       "dialogTitle": "Serverordner umbenennen / verschieben",
       "dialogTitleBulk": "Mehrere Server verschieben",
-      "dialogDesc": "Ändern Sie den Ordnernamen oder verlegen Sie das Installationsverzeichnis für „{{name}}“.",
-      "dialogDescBulk": "Möchten Sie wirklich {{count}} Server an den neuen Speicherort verschieben?",
+      "dialogDesc": "Ändern Sie den Ordnernamen oder wählen Sie ein neues Basisverzeichnis für „{{name}}“.",
+      "dialogDescBulk": "Wählen Sie ein Basisverzeichnis für {{count}} ausgewählte Server. Jeder Server behält seinen eigenen Ordnernamen.",
       "currentLocation": "Aktueller Ordnerpfad",
-      "targetFolderName": "Ordnername",
+      "baseDirectory": "Basisverzeichnis",
+      "baseRequired": "Das Basisverzeichnis darf nicht leer sein.",
+      "targetFolderName": "Server-Ordnername",
       "newLocation": "Vorschau des neuen Pfads",
       "destinationDirectory": "Zielverzeichnis",
+      "bulkPreview": "Zielpfade",
+      "bulkTitle": "Ausgewählte Server in ein neues Verzeichnis verschieben",
+      "selectFolder": "Basisverzeichnis auswählen",
+      "unchangedHint": "Der Zielpfad entspricht dem aktuellen Pfad — ändern Sie den Ordnernamen oder das Basisverzeichnis.",
+      "caseRenameHint": "Sofortige Umbenennung (Groß-/Kleinschreibung) auf demselben Laufwerk",
+      "instantRenameHint": "Sofortiges Umbenennen / Verschieben auf demselben Laufwerk (ohne Kopieren)",
+      "crossDriveHint": "Laufwerksübergreifendes Kopieren mit Verifizierung (erfordert freien Speicherplatz)",
       "warningTitle": "Sichere Migration",
       "warningDesc": "Das Umbenennen auf demselben Laufwerk erfolgt sofort. Bei unterschiedlichen Laufwerken werden die Dateien sicher kopiert. Bitte stellen Sie sicher, dass der Server währenddessen gestoppt ist.",
       "confirmMove": "Verschieben / Umbenennen bestätigen",
       "mustBeStopped": "Der Server muss gestoppt sein, bevor der Ordner umbenannt oder verschoben werden kann.",
-      "started": "Server wird verschoben...",
+      "bulkMustBeStopped": "Alle ausgewählten Server müssen vor dem Verschieben gestoppt werden.",
+      "started": "Serverordner wird verschoben / umbenannt...",
       "success": "Serverordner erfolgreich umbenannt / verschoben!",
       "failed": "Fehler beim Verschieben des Servers.",
       "startedBulk": "Verschiebe {{count}} Server...",
+      "movingServer": "Verschiebe {{name}}...",
+      "bulkFailedOne": "Ein Server konnte nicht verschoben werden.",
+      "bulkDuplicateFolder": "Mehrere ausgewählte Server verwenden denselben Ordnernamen „{{folder}}“. Bitte einen davon zuerst einzeln umbenennen.",
       "bulkSuccess": "{{count}} Server erfolgreich verschoben!"
     }
   },
@@ -3104,6 +3095,9 @@
       "sessionNameDesc": "Sichtbar für Spieler im ARK-Serverbrowser",
       "baseFolder": "Basisinstallationsordner",
       "selectFolder": "Wählen Sie Basisordner",
+      "selectBaseFolder": "Basisordner auswählen",
+      "folderName": "Server-Ordnername",
+      "syncFromProfile": "Mit Profilnamen synchronisieren",
       "willInstallTo": "Wird installiert auf:",
       "uniqueFolder": "Für diesen Server wird automatisch ein eindeutiger Ordner erstellt.",
       "gameMode": "Spielmodus",
@@ -3146,7 +3140,12 @@
       "cancelPurgeCacheDesc": "Stoppt den Prozess, löscht den Download-Cache und setzt ihn zurück.",
       "minimize": "Auf Hintergrund minimieren",
       "minimizeBtn": "Minimieren",
-      "dlcMaps": "DLC-Erweiterungen",
+      "dlcMaps": "Offizielle DLC-Erweiterungen",
+      "syncOfficialMaps": "Offizielle Karten synchronisieren",
+      "syncOfficialMapsTooltip": "Auf Steam nach neu veröffentlichten offiziellen ASA-Karten und Originalbildern suchen",
+      "syncingMaps": "Synchronisiere...",
+      "syncShort": "Sync",
+      "badgeNew": "NEU",
       "moddedMaps": "Modifizierte Erweiterungskarten",
       "moddedMapSuccess": "✓ Die Startkonfiguration wird automatisch festgelegt",
       "upcomingMaps": "Demnächst erhältlich",
@@ -3776,5 +3775,13 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "ase": {
+    "installWizard": {
+      "serverName": "Server-Profilname",
+      "baseDir": "Basisverzeichnis",
+      "folderName": "Server-Ordnername",
+      "installDir": "Installationsverzeichnis"
+    }
   }
 }

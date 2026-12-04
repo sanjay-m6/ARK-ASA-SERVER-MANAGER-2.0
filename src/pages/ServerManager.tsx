@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useServerStore } from '../stores/serverStore';
 import { useInstallStore, normalizePath } from '../stores/installStore';
-import { cn } from '../utils/helpers';
+import { cn, formatInstallStage, isUpdateInProgressError, joinFolderPath, splitInstallPath } from '../utils/helpers';
 import ImportServerDialog from '../components/server/ImportServerDialog';
 import ImportNonDedicatedDialog from '../components/server/ImportNonDedicatedDialog';
 import ExportProfileModal from '../components/server/ExportProfileModal';
@@ -424,19 +424,20 @@ export default function ServerManager() {
         }
     };
 
-    const handleBrowseMoveFolder = async () => {
+    const handleBrowseMoveFolder = async (): Promise<string | null> => {
         try {
             const selectedPath = await open({
                 directory: true,
                 multiple: false,
-                title: t('serverManager.move.selectFolder', 'Select New Server Directory')
+                title: t('serverManager.move.selectFolder', 'Select Base Directory')
             });
             if (selectedPath && !Array.isArray(selectedPath)) {
-                setMoveServerPath(selectedPath as string);
+                return selectedPath as string;
             }
         } catch (error) {
             console.error('Failed to browse folder:', error);
         }
+        return null;
     };
 
     const handleClearModCache = async (serverId: number) => {
@@ -464,7 +465,20 @@ export default function ServerManager() {
 
         if (isBulkMove) {
             try {
-                toast.success(t('serverManager.move.startedBulk', { count: selectedServers.length, defaultValue: `Moving ${selectedServers.length} servers...` }));
+                const seenTargets = new Set<string>();
+                for (const serverId of selectedServers) {
+                    const server = servers.find(s => s.id === serverId);
+                    if (!server) continue;
+                    const folderName = splitInstallPath(server.installPath).folderName || `server_${server.id}`;
+                    const key = folderName.toLowerCase();
+                    if (seenTargets.has(key)) {
+                        toast.error(t('serverManager.move.bulkDuplicateFolder', { folder: folderName, defaultValue: `Multiple selected servers share the folder name "${folderName}". Rename one individually first.` }));
+                        return;
+                    }
+                    seenTargets.add(key);
+                }
+
+                toast.loading(t('serverManager.move.startedBulk', { count: selectedServers.length, defaultValue: `Moving ${selectedServers.length} servers...` }), { id: 'bulk-move' });
                 
                 let successCount = 0;
                 for (const serverId of selectedServers) {
@@ -472,14 +486,14 @@ export default function ServerManager() {
                         const server = servers.find(s => s.id === serverId);
                         if (server) {
                             toast.loading(t('serverManager.move.movingServer', { name: server.name, defaultValue: `Moving ${server.name}...` }), { id: 'bulk-move' });
-                            const folderName = server.installPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || `server_${server.id}`;
-                            const serverTargetDir = `${finalPath.replace(/\\/g, '/').replace(/\/+$/, '')}/${folderName}`;
+                            const folderName = splitInstallPath(server.installPath).folderName || `server_${server.id}`;
+                            const serverTargetDir = joinFolderPath(finalPath, folderName);
                             await moveServer(serverId, serverTargetDir, false);
                             successCount++;
                         }
                     } catch (err) {
                         console.error(`Failed to move server ${serverId}:`, err);
-                        toast.error(t('serverManager.move.bulkFailedOne', { defaultValue: 'Failed to move a server.' }));
+                        toast.error(String(err) || t('serverManager.move.bulkFailedOne', { defaultValue: 'Failed to move a server.' }));
                     }
                 }
                 
@@ -493,20 +507,20 @@ export default function ServerManager() {
                 setSelectedServers([]);
             } catch (error) {
                 console.error('Failed to bulk move servers:', error);
-                toast.error(t('serverManager.move.failed', 'Failed to move servers.'));
-                toast.dismiss('bulk-move');
+                toast.error(t('serverManager.move.failed', 'Failed to move servers.'), { id: 'bulk-move' });
             }
         } else if (moveServerTarget) {
+            const toastId = `move-server-${moveServerTarget.id}`;
             try {
-                toast.success(t('serverManager.move.started', 'Moving server...'));
+                toast.loading(t('serverManager.move.started', 'Moving / renaming server folder...'), { id: toastId });
                 
                 await moveServer(moveServerTarget.id, finalPath, false);
                 
-                toast.success(t('serverManager.move.success', 'Server moved successfully!'));
+                toast.success(t('serverManager.move.success', 'Server folder updated successfully!'), { id: toastId });
                 refreshServers();
             } catch (error) {
                 console.error('Failed to move server:', error);
-                toast.error(String(error) || t('serverManager.move.failed', 'Failed to move server.'));
+                toast.error(String(error) || t('serverManager.move.failed', 'Failed to move server.'), { id: toastId });
                 refreshServers();
             }
         }
@@ -541,9 +555,10 @@ export default function ServerManager() {
         }, [])
     );
 
-    useTauriEvent<{ server_id: number, status: string, progress: number }>(
+    useTauriEvent<{ server_id: number; is_ase?: boolean; status: string; progress: number; is_complete?: boolean; is_error?: boolean }>(
         'server-move-progress',
         useCallback((payload) => {
+            if (payload.is_ase) return;
             setMoveProgress(prev => ({
                 ...prev,
                 [payload.server_id]: {
@@ -551,6 +566,15 @@ export default function ServerManager() {
                     progress: payload.progress
                 }
             }));
+            if (payload.is_complete || payload.is_error || payload.progress >= 100) {
+                setTimeout(() => {
+                    setMoveProgress(prev => {
+                        const next = { ...prev };
+                        delete next[payload.server_id];
+                        return next;
+                    });
+                }, 2500);
+            }
         }, [])
     );
 
@@ -727,7 +751,7 @@ export default function ServerManager() {
         }
 
         try {
-            updateServerStatus(serverId, 'starting');
+            updateServerStatus(serverId, updateOnStart ? 'updating' : 'starting');
             // Set baseline marker — will be updated to actual line count after initial fetch
             setLogBaseline(prev => ({ ...prev, [serverId]: 0 }));
             setLogsFetched(prev => ({ ...prev, [serverId]: false }));
@@ -740,9 +764,14 @@ export default function ServerManager() {
             toast.success(updateOnStart ? t('serverManager.updatingAndStarting') : t('serverManager.serverStarted'));
             setUpdateOnStart(false); // Reset toggle
         } catch (error: any) {
+            const errorMsg = String(error);
+            if (isUpdateInProgressError(error)) {
+                updateServerStatus(serverId, 'updating');
+                toast(errorMsg, { icon: 'ℹ️', id: `update-status-${serverId}` });
+                return;
+            }
             updateServerStatus(serverId, 'stopped');
             // Log error to the in-app console so it persists
-            const errorMsg = String(error);
             setServerLogs(prev => ({
                 ...prev,
                 [serverId]: [...(prev[serverId] || []), `❌ STARTUP FAILED: ${errorMsg}`]
@@ -838,6 +867,16 @@ export default function ServerManager() {
     };
 
     const handleUpdateServer = async (serverId: number) => {
+        const current = servers.find(s => s.id === serverId);
+        if (current?.status === 'updating') {
+            setCollapsedServers(prev => ({ ...prev, [serverId]: false }));
+            toast(
+                t('serverManager.toast.updateAlreadyInProgress', 'Server update is already in progress.'),
+                { icon: 'ℹ️', id: `update-status-${serverId}` }
+            );
+            return;
+        }
+
         try {
             // Auto-expand the card details when starting an update
             setCollapsedServers(prev => ({ ...prev, [serverId]: false }));
@@ -855,8 +894,17 @@ export default function ServerManager() {
                 toast.success(t('serverManager.toast.serverUpdatedVersion', { version: newVer.split(' (')[0], defaultValue: `Server updated successfully! (${newVer.split(' (')[0]})` }), { id: `update-status-${serverId}` });
             }
         } catch (error) {
+            if (isUpdateInProgressError(error)) {
+                updateServerStatus(serverId, 'updating');
+                toast(
+                    t('serverManager.toast.updateAlreadyInProgress', 'Server update is already in progress.'),
+                    { icon: 'ℹ️', id: `update-status-${serverId}` }
+                );
+                return;
+            }
             updateServerStatus(serverId, 'stopped');
-            toast.error(t('serverManager.updateFailed', { error }));
+            setShowUpdateConsole(prev => ({ ...prev, [serverId]: true }));
+            toast.error(t('serverManager.updateFailed', { error }), { id: `update-status-${serverId}` });
         }
     };
 
@@ -1547,11 +1595,16 @@ export default function ServerManager() {
                                 <span>{t('serverManager.actions.fileManager', 'File Manager')}</span>
                             </button>
                             <button
-                                onClick={() => handleMoveServer(server.id)}
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded-lg transition-colors flex items-center gap-2 border-t border-[var(--border)]"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleMoveServer(server.id);
+                                }}
+                                disabled={server.status !== 'stopped' && server.status !== 'crashed'}
+                                className="w-full text-left px-3 py-2 text-xs hover:bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded-lg transition-colors flex items-center gap-2 border-t border-[var(--border)] disabled:opacity-40 disabled:pointer-events-none"
+                                title={server.status !== 'stopped' && server.status !== 'crashed' ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or renaming folder.') : undefined}
                             >
                                 <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
-                                <span>{t('serverManager.actions.moveServer', 'Move Server')}</span>
+                                <span>{t('serverManager.actions.moveServer', 'Move / Rename Folder')}</span>
                             </button>
                             <button
                                 onClick={() => openCloneModal(server)}
@@ -1615,8 +1668,13 @@ export default function ServerManager() {
                                                     e.stopPropagation();
                                                     handleMoveServer(server.id);
                                                 }}
-                                                className="text-[10px] text-sky-400 hover:text-sky-300 flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 transition-all font-semibold cursor-pointer"
-                                                title={t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')}
+                                                disabled={server.status !== 'stopped' && server.status !== 'crashed'}
+                                                className="text-[10px] text-sky-400 hover:text-sky-300 flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 transition-all font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                                title={
+                                                    server.status !== 'stopped' && server.status !== 'crashed'
+                                                        ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.')
+                                                        : t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')
+                                                }
                                             >
                                                 <FolderInput className="w-3 h-3" />
                                                 <span>{t('serverManager.actions.changeFolder', 'Change / Rename')}</span>
@@ -1640,7 +1698,10 @@ export default function ServerManager() {
                                         </div>
                                     </div>
                                     <div 
-                                        onClick={() => handleMoveServer(server.id)}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleMoveServer(server.id);
+                                        }}
                                         className="flex items-center justify-between text-slate-300 font-mono text-[11px] bg-slate-950/40 p-2 rounded-lg border border-white/5 hover:border-sky-500/30 hover:bg-slate-950/60 transition-all shadow-inner cursor-pointer group/path"
                                         title={t('serverManager.actions.clickToChangeFolder', 'Click to change folder name or move server')}
                                     >
@@ -1800,9 +1861,13 @@ export default function ServerManager() {
                             <div className="mt-3 bg-slate-900/60 backdrop-blur-sm rounded-xl border border-blue-500/20 p-4 shadow-inner animate-in slide-in-from-top-2 duration-300">
                                 <div className="flex items-center justify-between mb-2">
                                     <div className="flex items-center gap-2">
-                                        <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+                                        {activeInstall?.isError ? (
+                                            <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                        ) : (
+                                            <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
+                                        )}
                                         <span className="text-xs font-bold text-white uppercase tracking-wider">
-                                            {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {activeInstall?.stage || t('serverManager.labels.connecting', 'Connecting')}
+                                            {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {formatInstallStage(activeInstall?.stage)}
                                         </span>
                                     </div>
                                     <span className="text-[10px] font-mono font-bold text-blue-400">
@@ -1818,7 +1883,7 @@ export default function ServerManager() {
                                 </div>
 
                                 <p className="text-[10px] text-slate-400 mt-1.5 italic truncate">
-                                    {activeInstall?.message || t('serverManager.statusBar.startingUpdate', 'Starting SteamCMD wrapper process...')}
+                                    {activeInstall?.message || t('serverManager.statusBar.preparingUpdate', 'Preparing server update pipeline...')}
                                 </p>
 
                                 {/* Error state with recovery actions */}
@@ -2847,13 +2912,18 @@ export default function ServerManager() {
                                                                           <span>{t('serverManager.buttons.fileManager', 'File Manager (Browse)')}</span>
                                                                       </button>
                                                                       <button
-                                                                          onClick={() => handleMoveServer(server.id)}
-                                                                          className="w-full text-left px-3 py-2 hover:bg-amber-500/15 text-[var(--text-secondary)] hover:text-amber-600 dark:hover:text-amber-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-medium group/item cursor-pointer border-t border-[var(--border)]"
+                                                                          onClick={(e) => {
+                                                                              e.stopPropagation();
+                                                                              handleMoveServer(server.id);
+                                                                          }}
+                                                                          disabled={server.status !== 'stopped' && server.status !== 'crashed'}
+                                                                          className="w-full text-left px-3 py-2 hover:bg-amber-500/15 text-[var(--text-secondary)] hover:text-amber-600 dark:hover:text-amber-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-medium group/item cursor-pointer border-t border-[var(--border)] disabled:opacity-40 disabled:pointer-events-none"
+                                                                          title={server.status !== 'stopped' && server.status !== 'crashed' ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.') : undefined}
                                                                       >
                                                                           <div className="w-6 h-6 rounded-lg bg-amber-500/15 flex items-center justify-center text-amber-500 group-hover/item:scale-110 transition-transform">
                                                                               <FolderOpen className="w-3.5 h-3.5" />
                                                                           </div>
-                                                                          <span>{t('serverManager.tooltips.move', 'Move Server')}</span>
+                                                                          <span>{t('serverManager.tooltips.move', 'Move / Rename Folder')}</span>
                                                                       </button>
                                                                       <button
                                                                           onClick={() => handleClearModCache(server.id)}
@@ -2915,8 +2985,13 @@ export default function ServerManager() {
                                                          e.stopPropagation();
                                                          handleMoveServer(server.id);
                                                      }}
-                                                     className="text-[10px] text-sky-400 hover:text-sky-300 flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 transition-all font-semibold cursor-pointer"
-                                                     title={t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')}
+                                                     disabled={server.status !== 'stopped' && server.status !== 'crashed'}
+                                                     className="text-[10px] text-sky-400 hover:text-sky-300 flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 transition-all font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                                     title={
+                                                         server.status !== 'stopped' && server.status !== 'crashed'
+                                                             ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.')
+                                                             : t('serverManager.actions.moveFolderTooltip', 'Change folder name or move server')
+                                                     }
                                                  >
                                                      <FolderInput className="w-3 h-3" />
                                                      <span>{t('serverManager.actions.changeFolder', 'Change / Rename')}</span>
@@ -2940,7 +3015,10 @@ export default function ServerManager() {
                                              </div>
                                          </div>
                                          <div
-                                             onClick={() => handleMoveServer(server.id)}
+                                             onClick={(e) => {
+                                                 e.stopPropagation();
+                                                 handleMoveServer(server.id);
+                                             }}
                                              className="flex items-center justify-between text-[var(--text-secondary)] font-mono text-xs bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] hover:border-sky-500/40 hover:bg-[var(--surface-hover)] transition-all shadow-inner cursor-pointer group/path"
                                              title={t('serverManager.actions.clickToChangeFolder', 'Click to change folder name or move server')}
                                          >
@@ -3126,9 +3204,13 @@ export default function ServerManager() {
                                     <div className="mt-5 bg-slate-900/60 backdrop-blur-sm rounded-xl border border-blue-500/20 p-5 shadow-inner animate-in slide-in-from-top-2 duration-300">
                                         <div className="flex items-center justify-between mb-2">
                                             <div className="flex items-center gap-2">
-                                                <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
+                                                {activeInstall?.isError ? (
+                                                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                                                ) : (
+                                                    <Loader2 className="w-4 h-4 text-blue-400 animate-spin shrink-0" />
+                                                )}
                                                 <span className="text-sm font-bold text-white uppercase tracking-wider">
-                                                    {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {activeInstall?.stage || t('serverManager.labels.connecting', 'Connecting')}
+                                                    {t('serverManager.statusBar.updateMode', 'SteamCMD Update Mode')}: {formatInstallStage(activeInstall?.stage)}
                                                 </span>
                                             </div>
                                             <span className="text-xs font-mono font-bold text-blue-400">
@@ -3145,7 +3227,7 @@ export default function ServerManager() {
                                         </div>
 
                                         <p className="text-xs text-slate-400 mt-2 italic">
-                                            {activeInstall?.message || t('serverManager.statusBar.startingUpdate', 'Starting SteamCMD wrapper process...')}
+                                            {activeInstall?.message || t('serverManager.statusBar.preparingUpdate', 'Preparing server update pipeline...')}
                                         </p>
 
                                         {/* Error state with recovery actions */}
@@ -3468,6 +3550,9 @@ export default function ServerManager() {
                 serverName={moveServerTarget?.name}
                 currentPath={moveServerTarget?.installPath}
                 targetPath={moveServerPath}
+                bulkServers={servers
+                    .filter(s => selectedServers.includes(s.id))
+                    .map(s => ({ id: s.id, name: s.name, currentPath: s.installPath }))}
                 onBrowseFolder={handleBrowseMoveFolder}
             />
 

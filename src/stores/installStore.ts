@@ -4,11 +4,9 @@ import type { ServerType } from '../types';
 import { toast } from 'react-hot-toast';
 import i18n from '../i18n';
 import { useServerStore } from './serverStore';
+import { normalizePath } from '../utils/helpers';
 
-export const normalizePath = (path: string): string => {
-    if (!path) return '';
-    return path.replace(/\\/g, '/').replace(/\/$/, '').trim().toLowerCase();
-};
+export { normalizePath };
 
 export interface InstallProgressData {
     installPath: string;

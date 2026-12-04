@@ -9,7 +9,14 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
-import { cn, generateAutoServerName } from '../../../utils/helpers';
+import {
+  cn,
+  generateAutoServerName,
+  deriveDefaultFolderName,
+  sanitizeFolderNameInput,
+  validateFolderName,
+  splitInstallPath,
+} from '../../../utils/helpers';
 import { ASE_MAPS, ASE_BRANCHES } from '../../data/aseMaps';
 import { installAseServer } from '../../utils/aseCommands';
 import { getModdedMapByMapArg, buildLaunchArgs } from '../../../data/moddedMapRegistry';
@@ -78,6 +85,14 @@ export default function ASEInstallWizard({ onClose }: Props) {
   const [installPath, setInstallPath] = useState(draftSetup?.formData?.installPath || '');
   const [maxPlayers, setMaxPlayers] = useState(draftSetup?.formData?.maxPlayers || 70);
   const [baseDir, setBaseDir] = useState(draftSetup?.baseDir || getDefaultServerDir());
+  const [folderName, setFolderName] = useState(() =>
+    draftSetup?.formData?.installPath
+      ? splitInstallPath(draftSetup.formData.installPath).folderName
+      : deriveDefaultFolderName(draftSetup?.formData?.name || autoServerName)
+  );
+  const [folderManuallyEdited, setFolderManuallyEdited] = useState(
+    Boolean(draftSetup?.formData?.installPath)
+  );
 
   useEffect(() => {
     if (!draftSetup?.baseDir) {
@@ -111,14 +126,20 @@ export default function ASEInstallWizard({ onClose }: Props) {
     }
   }, [currentlyViewingPath, activeInstalls]);
 
+  // Keep default folder name in sync with profile name unless manually overridden
+  useEffect(() => {
+    if (!folderManuallyEdited) {
+      setFolderName(deriveDefaultFolderName(name));
+    }
+  }, [name, folderManuallyEdited]);
+
+  const folderNameError = validateFolderName(folderName);
+
   // Handle auto path generation
   useEffect(() => {
-    if (name && !draftSetup?.formData?.installPath) {
-      const sanitized = name.replace(/\s+/g, '_');
-      const path = joinPlatformPath(baseDir, sanitized);
-      setInstallPath(path);
-    }
-  }, [name, baseDir, draftSetup]);
+    const effectiveFolder = folderName.trim() || deriveDefaultFolderName(name);
+    setInstallPath(joinPlatformPath(baseDir, effectiveFolder));
+  }, [baseDir, folderName, name]);
 
   // Window exit warnings
   useEffect(() => {
@@ -145,7 +166,7 @@ export default function ASEInstallWizard({ onClose }: Props) {
   }, [isInstalling, name, adminPassword, installPath, baseDir, mapName, branch, gamePort, queryPort, rconPort, sessionName, maxPlayers]);
 
   const canNext = () => {
-    if (step === 'name') return name.trim().length > 0;
+    if (step === 'name') return name.trim().length > 0 && baseDir.trim().length > 0 && !folderNameError;
     if (step === 'version') return true;
     if (step === 'map') return true;
     if (step === 'ports') return gamePort > 0 && queryPort > 0 && rconPort > 0;
@@ -555,7 +576,7 @@ export default function ASEInstallWizard({ onClose }: Props) {
                     </div>
                     <div className="space-y-4">
                       <div>
-                        <span className="text-xs font-medium text-slate-400 mb-1.5 block uppercase tracking-wider">{t('ase.installWizard.folderName', 'Server Folder Name')}</span>
+                        <span className="text-xs font-medium text-slate-400 mb-1.5 block uppercase tracking-wider">{t('ase.installWizard.serverName', 'Server Profile Name')}</span>
                         <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="server1"
                           className="w-full px-4 py-3 bg-slate-800/60 border border-white/10 rounded-xl text-amber-400 font-mono text-sm placeholder-slate-600 focus:outline-none focus:border-amber-500/40 transition-all" />
                       </div>
@@ -564,13 +585,48 @@ export default function ASEInstallWizard({ onClose }: Props) {
                           className="w-full px-4 py-3 bg-slate-800/60 border border-white/10 rounded-xl text-white placeholder-slate-600 focus:outline-none focus:border-amber-500/40 transition-all text-sm" />
                       </label>
                       <div>
-                        <span className="text-xs font-medium text-slate-400 mb-1.5 block uppercase tracking-wider">{t('ase.installWizard.installDir', 'Installation Directory')}</span>
+                        <span className="text-xs font-medium text-slate-400 mb-1.5 block uppercase tracking-wider">{t('ase.installWizard.baseDir', 'Base Directory')}</span>
                         <div className="flex gap-2">
-                          <input type="text" value={installPath} onChange={e => setInstallPath(e.target.value)} placeholder={joinPlatformPath(baseDir, (name || 'server').replace(/\s+/g, '_'))}
+                          <input type="text" value={baseDir} onChange={e => setBaseDir(e.target.value)} placeholder={getDefaultServerDir()}
                             className="flex-1 px-4 py-3 bg-slate-800/60 border border-white/10 rounded-xl text-white placeholder-slate-600 focus:outline-none focus:border-amber-500/40 transition-all font-mono text-xs" />
-                          <button onClick={handleBrowse} className="px-4 py-3 bg-slate-800 hover:bg-slate-700 border border-white/10 rounded-xl transition-all text-slate-400 hover:text-white">
+                          <button type="button" onClick={handleBrowse} className="px-4 py-3 bg-slate-800 hover:bg-slate-700 border border-white/10 rounded-xl transition-all text-slate-400 hover:text-white" title={t('common.browse', 'Browse Folder...')}>
                             <FolderOpen className="w-4 h-4" />
                           </button>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-xs font-medium text-slate-400 uppercase tracking-wider">{t('ase.installWizard.folderName', 'Server Folder Name')}</span>
+                          {folderManuallyEdited && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFolderManuallyEdited(false);
+                                setFolderName(deriveDefaultFolderName(name));
+                              }}
+                              className="text-[11px] text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
+                            >
+                              {t('dialogs.installServer.syncFromProfile', 'Sync with profile name')}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={folderName}
+                          onChange={e => {
+                            setFolderManuallyEdited(true);
+                            setFolderName(sanitizeFolderNameInput(e.target.value));
+                          }}
+                          placeholder="server1"
+                          className={`w-full px-4 py-3 bg-slate-800/60 border rounded-xl text-sky-300 font-mono text-sm placeholder-slate-600 focus:outline-none transition-all ${
+                            folderNameError ? 'border-rose-500/60 focus:border-rose-400' : 'border-white/10 focus:border-amber-500/40'
+                          }`}
+                        />
+                        {folderNameError && (
+                          <p className="text-xs text-rose-400 mt-1">{folderNameError}</p>
+                        )}
+                        <div className="mt-2 p-2.5 bg-slate-900/60 rounded-lg border border-white/5 text-xs font-mono text-slate-400 break-all">
+                          ↳ {t('ase.installWizard.installDir', 'Installation Directory')}: <span className="text-emerald-400">{installPath}</span>
                         </div>
                       </div>
                       <label className="block"><span className="text-xs font-medium text-slate-400 mb-1.5 block uppercase tracking-wider">{t('dialogs.installServer.maxPlayers', 'Max Players')}</span>

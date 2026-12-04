@@ -19,7 +19,7 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
 const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 
 /// Reason why a server stop was initiated. Every stop must provide a reason.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum StopReason {
     UserAction,
     RestartRequested,
@@ -2970,14 +2970,24 @@ impl ProcessManager {
             }
         }
 
-        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        let other_tracked_pids: Vec<u32> = processes
-            .iter()
-            .filter(|(&sid, _)| sid != server_id)
-            .map(|(_, p)| p.pid)
-            .collect();
+        let (other_tracked_pids, removed_proc) = {
+            let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+            let others: Vec<u32> = processes
+                .iter()
+                .filter(|(&sid, _)| sid != server_id)
+                .map(|(_, p)| p.pid)
+                .collect();
+            let removed = processes.remove(&server_id);
+            (others, removed)
+        };
 
-        if let Some(server_proc) = processes.remove(&server_id) {
+        let preserve_updating_status = reason == StopReason::UpdateRequired
+            && crate::services::server_installer::ACTIVE_SERVER_UPDATES
+                .lock()
+                .map(|set| set.contains(&server_id))
+                .unwrap_or(false);
+
+        if let Some(server_proc) = removed_proc {
             let uptime = server_proc.started_at.elapsed().as_secs();
 
             // Signal log watcher to stop
@@ -3017,12 +3027,17 @@ impl ProcessManager {
             // Kill any lingering background process on ports (never touching other running servers)
             Self::kill_processes_on_ports_for_server_with_pids(&self.app_handle, server_id, &target_ports, &other_tracked_pids);
 
-            // Clear process_id and update status in DB
+            // Clear process_id and update status in DB (preserve 'updating' when stopping mid-update)
             if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
                 if let Ok(db_guard) = state.db.lock() {
                     if let Ok(conn) = db_guard.get_connection() {
-                        let _ = conn.execute("UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
-                        let _ = conn.execute("UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
+                        if preserve_updating_status {
+                            let _ = conn.execute("UPDATE servers SET process_id = NULL WHERE id = ?1", [server_id]);
+                            let _ = conn.execute("UPDATE ase_servers SET process_id = NULL WHERE id = ?1", [server_id]);
+                        } else {
+                            let _ = conn.execute("UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
+                            let _ = conn.execute("UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
+                        }
                     }
                 }
             }
@@ -3040,8 +3055,9 @@ impl ProcessManager {
                 },
             );
 
-            // Emit stopped status
-            self.emit_status_change(server_id, "stopped");
+            if !preserve_updating_status {
+                self.emit_status_change(server_id, "stopped");
+            }
 
             // Send Discord webhook for server stop
             let wh_handle = self.app_handle.clone();
@@ -3109,9 +3125,14 @@ impl ProcessManager {
                         // Also kill any process listening on ports (never touching other running servers)
                         Self::kill_processes_on_ports_for_server_with_pids(&self.app_handle, server_id, &target_ports, &other_tracked_pids);
 
-                        // Update status in DB
-                        let update_query = format!("UPDATE {} SET status = 'stopped', process_id = NULL WHERE id = ?1", table);
-                        let _ = conn.execute(&update_query, [server_id]);
+                        // Update status in DB (preserve 'updating' when stopping mid-update)
+                        if preserve_updating_status {
+                            let update_query = format!("UPDATE {} SET process_id = NULL WHERE id = ?1", table);
+                            let _ = conn.execute(&update_query, [server_id]);
+                        } else {
+                            let update_query = format!("UPDATE {} SET status = 'stopped', process_id = NULL WHERE id = ?1", table);
+                            let _ = conn.execute(&update_query, [server_id]);
+                        }
                     }
                 }
             }
@@ -3129,8 +3150,9 @@ impl ProcessManager {
                 },
             );
 
-            // Emit stopped status
-            self.emit_status_change(server_id, "stopped");
+            if !preserve_updating_status {
+                self.emit_status_change(server_id, "stopped");
+            }
         }
 
         // Clean up the reason after stop completes

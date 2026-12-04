@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Server, Activity, Zap, Copy, Puzzle,
   Play, Square, RotateCw, FileEdit, Edit2, Check, X,
-  Folder, FolderOpen, Heart, Bookmark, Search,
+  Folder, FolderOpen, FolderInput, Heart, Bookmark, Search,
   GitBranch, AlertTriangle, RefreshCw, Timer, CheckCheck
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -15,11 +15,13 @@ import { useInstallStore } from '../stores/installStore';
 import { useServerOrganizationStore } from '../stores/serverOrganizationStore';
 import { updateServerCustomization as apiUpdateServerCustomization } from '../utils/serverOrganization';
 import { cn } from '../utils/helpers';
-import { getAllServers, getSystemInfo, startServer, stopServer, restartServer, cloneServer, transferSettings, extractSaveData, openInExplorer } from '../utils/tauri';
+import { getAllServers, getSystemInfo, startServer, stopServer, restartServer, cloneServer, transferSettings, extractSaveData, openInExplorer, moveServer } from '../utils/tauri';
 import { useTauriEvent } from '../hooks/useTauriEvent';
 import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
 import PerformanceMonitor from '../components/performance/PerformanceMonitor';
 import CloneOptionsModal from '../components/server/CloneOptionsModal';
+import MoveServerDialog from '../components/server/MoveServerDialog';
 import SponsorBanner from '../components/ui/SponsorBanner';
 import ServerOrganizationBar from '../components/server/ServerOrganizationBar';
 import { TimedShutdownModal } from '../components/server/TimedShutdownModal';
@@ -189,6 +191,47 @@ export default function Dashboard() {
   const { customizations, updateServerCustomization } = useServerOrganizationStore();
   const [editingServerId, setEditingServerId] = useState<number | null>(null);
   const [editServerName, setEditServerName] = useState("");
+  const [moveModalServer, setMoveModalServer] = useState<ServerType | null>(null);
+
+  const handleOpenMoveModal = (server: ServerType, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (server.status !== 'stopped' && server.status !== 'crashed') {
+      toast.error(t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.'));
+      return;
+    }
+    setMoveModalServer(server);
+  };
+
+  const handleBrowseMoveFolder = async (): Promise<string | null> => {
+    try {
+      const selectedPath = await open({
+        directory: true,
+        multiple: false,
+        title: t('serverManager.move.selectFolder', 'Select Base Directory'),
+      });
+      if (selectedPath && !Array.isArray(selectedPath)) {
+        return selectedPath as string;
+      }
+    } catch (err) {
+      console.error('Failed to browse folder:', err);
+    }
+    return null;
+  };
+
+  const handleConfirmMoveModal = async (destinationPath?: string) => {
+    if (!moveModalServer || !destinationPath) return;
+    const toastId = `dashboard-move-${moveModalServer.id}`;
+    try {
+      toast.loading(t('serverManager.move.started', 'Moving / renaming server folder...'), { id: toastId });
+      await moveServer(moveModalServer.id, destinationPath, false);
+      toast.success(t('serverManager.move.success', 'Server folder updated successfully!'), { id: toastId });
+      refreshServers();
+    } catch (err) {
+      console.error('Failed to move server folder:', err);
+      toast.error(String(err) || t('serverManager.move.failed', 'Failed to move server.'), { id: toastId });
+      refreshServers();
+    }
+  };
 
   const handleRenameStart = (server: ServerType, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -959,23 +1002,37 @@ export default function Dashboard() {
                                 </button>
                               </div>
 
-                              {/* Explorer Folder Shortcut */}
+                              {/* Explorer Folder Shortcut & Folder Rename/Move */}
                               {server.installPath && (
-                                <button
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    try {
-                                      await openInExplorer(server.installPath);
-                                      toast.success(t('dashboard.openedFolder', 'Opened server directory in Explorer'));
-                                    } catch (err) {
-                                      toast.error(t('dashboard.cannotOpenFolder', { error: String(err), defaultValue: `Cannot open folder: ${err}` }));
+                                <>
+                                  <button
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      try {
+                                        await openInExplorer(server.installPath);
+                                        toast.success(t('dashboard.openedFolder', 'Opened server directory in Explorer'));
+                                      } catch (err) {
+                                        toast.error(t('dashboard.cannotOpenFolder', { error: String(err), defaultValue: `Cannot open folder: ${err}` }));
+                                      }
+                                    }}
+                                    className="p-1.5 bg-[var(--surface)] hover:bg-sky-500/20 text-[var(--text-muted)] hover:text-sky-500 border border-[var(--border)] hover:border-sky-500/30 rounded-lg transition-all shrink-0 cursor-pointer shadow-sm"
+                                    title={t('dashboard.openInstallFolder', { path: server.installPath, defaultValue: `Open server install folder:\n${server.installPath}` })}
+                                  >
+                                    <FolderOpen className="w-3 h-3 text-sky-500" />
+                                  </button>
+                                  <button
+                                    onClick={(e) => handleOpenMoveModal(server, e)}
+                                    disabled={server.status !== 'stopped' && server.status !== 'crashed'}
+                                    className="p-1.5 bg-[var(--surface)] hover:bg-amber-500/20 text-[var(--text-muted)] hover:text-amber-500 border border-[var(--border)] hover:border-amber-500/30 rounded-lg transition-all shrink-0 cursor-pointer shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                                    title={
+                                      server.status !== 'stopped' && server.status !== 'crashed'
+                                        ? t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.')
+                                        : t('serverManager.actions.moveFolderTooltip', 'Rename server folder or move to another location')
                                     }
-                                  }}
-                                  className="p-1.5 bg-[var(--surface)] hover:bg-sky-500/20 text-[var(--text-muted)] hover:text-sky-500 border border-[var(--border)] hover:border-sky-500/30 rounded-lg transition-all shrink-0 cursor-pointer shadow-sm"
-                                  title={t('dashboard.openInstallFolder', { path: server.installPath, defaultValue: `Open server install folder:\n${server.installPath}` })}
-                                >
-                                  <FolderOpen className="w-3 h-3 text-sky-500" />
-                                </button>
+                                  >
+                                    <FolderInput className="w-3 h-3 text-amber-500" />
+                                  </button>
+                                </>
                               )}
 
                               {/* Favorite & Pin Badges */}
@@ -1324,6 +1381,16 @@ export default function Dashboard() {
           onImmediateStop={() => handleStopServer(timedShutdownServer.id)}
         />
       )}
+
+      <MoveServerDialog
+        isOpen={!!moveModalServer}
+        onClose={() => setMoveModalServer(null)}
+        onConfirm={handleConfirmMoveModal}
+        serverName={moveModalServer?.name}
+        currentPath={moveModalServer?.installPath}
+        targetPath={moveModalServer?.installPath}
+        onBrowseFolder={handleBrowseMoveFolder}
+      />
     </motion.div>
   );
 }

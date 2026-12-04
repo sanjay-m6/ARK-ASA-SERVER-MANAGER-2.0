@@ -222,7 +222,7 @@ impl ConfigGenerator {
 
     /// Get all available map profiles
     pub fn get_map_profiles() -> Vec<MapProfile> {
-        return vec![
+        let profiles = vec![
             MapProfile {
                 map_id: "TheIsland_WP".to_string(),
                 map_name: "The Island".to_string(),
@@ -413,7 +413,38 @@ impl ConfigGenerator {
                 recommended_mods: vec!["1376189".to_string()],
                 custom_settings: HashMap::new(),
             },
+            MapProfile {
+                map_id: "Dragontopia_WP".to_string(),
+                map_name: "Dragontopia".to_string(),
+                difficulty_offset: 1.2,
+                xp_multiplier: 1.5,
+                harvest_multiplier: 1.2,
+                taming_multiplier: 1.5,
+                recommended_mods: vec![],
+                custom_settings: HashMap::new(),
+            },
         ];
+
+        let mut all_profiles = profiles;
+        for dyn_map in crate::services::official_maps::get_dynamic_official_maps() {
+            if dyn_map.category != "upcoming"
+                && !all_profiles
+                    .iter()
+                    .any(|p| p.map_id.eq_ignore_ascii_case(&dyn_map.map_id))
+            {
+                all_profiles.push(MapProfile {
+                    map_id: dyn_map.map_id,
+                    map_name: dyn_map.name,
+                    difficulty_offset: 1.0,
+                    xp_multiplier: 1.0,
+                    harvest_multiplier: 1.0,
+                    taming_multiplier: 1.0,
+                    recommended_mods: vec![],
+                    custom_settings: HashMap::new(),
+                });
+            }
+        }
+        all_profiles
     }
 
     /// Get profile for a specific map
@@ -1667,6 +1698,17 @@ pub fn normalize_map_name(map: &str) -> String {
     if trimmed.eq_ignore_ascii_case("Bjarnheim") || trimmed.eq_ignore_ascii_case("Bjarnheim_WP") {
         return "Bjarnheim_WP".to_string();
     }
+    if trimmed.eq_ignore_ascii_case("Dragontopia") || trimmed.eq_ignore_ascii_case("Dragontopia_WP") {
+        return "Dragontopia_WP".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("BobsMissions")
+        || trimmed.eq_ignore_ascii_case("BobsMissions_WP")
+    {
+        return "BobsMissions_WP".to_string();
+    }
+    if let Some(dyn_id) = crate::services::official_maps::normalize_dynamic_map_name(trimmed) {
+        return dyn_id;
+    }
     trimmed.to_string()
 }
 
@@ -1684,6 +1726,8 @@ pub fn is_official_map(map: &str) -> bool {
         "Genesis_WP",
         "Genesis2_WP",
         "ClubARK_WP",
+        "BobsMissions_WP",
+        "BobsMissions",
         "LostColony_WP",
         "Fjordur_WP",
         "CrystalIsles_WP",
@@ -1693,7 +1737,11 @@ pub fn is_official_map(map: &str) -> bool {
         "Dragontopia_WP",
         "Dragontopia",
     ];
-    OFFICIAL_MAPS.iter().any(|m| m.eq_ignore_ascii_case(&normalized) || m.eq_ignore_ascii_case(map.trim()))
+    OFFICIAL_MAPS
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(&normalized) || m.eq_ignore_ascii_case(map.trim()))
+        || crate::services::official_maps::is_dynamic_official_map(&normalized)
+        || crate::services::official_maps::is_dynamic_official_map(map)
 }
 
 pub fn resolve_map_mod_id(map: &str, active_mods: &[String]) -> Option<String> {
@@ -1880,5 +1928,32 @@ mod tests {
         // 927083 should be retained and not dropped!
         assert_eq!(valid_mods, vec!["927083", "940975", "929420", "930494"]);
         assert!(valid_mods.contains(&"927083".to_string()));
+    }
+
+    #[test]
+    fn test_dynamic_official_map_registration() {
+        use crate::services::official_maps::{set_dynamic_official_maps, OfficialMapRecord};
+        set_dynamic_official_maps(vec![OfficialMapRecord {
+            map_id: "Elysium_WP".to_string(),
+            aliases: vec!["Elysium".to_string()],
+            name: "Elysium".to_string(),
+            description: "Future official expansion".to_string(),
+            category: "dlc".to_string(),
+            dlc_type: "Paid DLC".to_string(),
+            steam_app_id: Some(9000003),
+            release_date: Some("2027".to_string()),
+            image_url: None,
+            local_image_path: None,
+            color: "#38bdf8".to_string(),
+            icon: "🗺️".to_string(),
+            size: "Large".to_string(),
+            source: "steam_dlc".to_string(),
+            last_synced_at: None,
+        }]);
+        assert!(is_official_map("Elysium_WP"));
+        assert!(is_official_map("elysium"));
+        assert_eq!(normalize_map_name("elysium"), "Elysium_WP");
+        assert_eq!(resolve_map_mod_id("Elysium_WP", &[]), None);
+        set_dynamic_official_maps(Vec::new());
     }
 }
