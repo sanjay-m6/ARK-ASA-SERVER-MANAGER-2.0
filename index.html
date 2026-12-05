@@ -31,19 +31,48 @@
   </script>
   <style>
     html, body, #root {
-      background-color: #06090f;
+      background-color: #0a0d14;
       color: #f8fafc;
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .boot-shell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      background-color: #0a0d14;
+      color: #94a3b8;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .boot-spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      border: 2px solid rgba(56, 189, 248, 0.2);
+      border-top-color: #38bdf8;
+      animation: bootSpin 0.8s linear infinite;
+    }
+    @keyframes bootSpin {
+      to { transform: rotate(360deg); }
     }
   </style>
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div class="boot-shell">
+      <div class="boot-spinner"></div>
+      <span>Starting ARK Server Manager...</span>
+    </div>
+  </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

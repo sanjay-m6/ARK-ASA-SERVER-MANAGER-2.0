@@ -43,8 +43,26 @@ export type {
 // System Commands
 // ============================================================================
 
+export interface SystemHardwareSpecs {
+    osName: string;
+    osVersion: string;
+    cpuBrand: string;
+    cpuCores: number;
+    ramTotalGb: number;
+    ramFreeGb: number;
+    activeAdapter: string;
+    macAddress: string;
+    localIp: string;
+    destinationFreeGb: number;
+    destinationTotalGb: number;
+}
+
 export async function getSystemInfo(): Promise<SystemInfo> {
     return await invoke('get_system_info');
+}
+
+export async function getInstallSystemSpecs(installPath: string): Promise<SystemHardwareSpecs> {
+    return await invoke('get_install_system_specs', { installPath });
 }
 
 export async function selectFolder(title: string): Promise<string | null> {
@@ -273,6 +291,9 @@ export interface ImportPreview {
     tribeCount: number;
     saveFileSize: number;
     saveLastModified: string | null;
+    // Steam game client folder guard
+    isGameClientInstall?: boolean;
+    clientInstallMessage?: string | null;
 }
 
 export async function previewImportSettings(installPath: string, serverType: 'ASA' | 'ASE'): Promise<ImportPreview> {

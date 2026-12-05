@@ -286,6 +286,15 @@ export const GAME_USER_SETTINGS_SCHEMA: ConfigGroup[] = [
                 max: 15,
                 step: 0.5,
                 description: 'Override max wild dino level (5.0 = level 150)'
+            },
+            {
+                section: 'ServerSettings',
+                key: 'MaxDifficulty',
+                label: 'Max Difficulty (Lvl 150 Cap)',
+                type: 'boolean',
+                defaultValue: 'False',
+                description: 'Forces max wild dino level to 150 (overrides OverrideOfficialDifficulty when enabled)',
+                wikiLink: 'https://ark.wiki.gg/wiki/Server_configuration#ServerSettings'
             }
         ]
     },

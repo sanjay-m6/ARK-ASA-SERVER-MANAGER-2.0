@@ -429,6 +429,93 @@ impl IniParser {
         }
         res
     }
+
+    /// Normalizes drifted lowercase/mixed-case INI boolean literals (`true` / `false`) to ARK
+    /// PascalCase (`True` / `False`) for non-text settings in `[ServerSettings]` and
+    /// `[/Script/ShooterGame.ShooterGameMode]`, leaving string/password/struct keys untouched.
+    pub fn normalize_known_bool_entries(content: &str) -> String {
+        const TEXT_VALUE_KEYS: &[&str] = &[
+            "sessionname",
+            "servername",
+            "serverpassword",
+            "serveradminpassword",
+            "spectatorpassword",
+            "message",
+            "servermessage",
+            "activemods",
+            "activemapmod",
+            "activemodmap",
+            "activemapmods",
+            "modids",
+            "mapname",
+            "servermap",
+            "culture",
+            "adminlist",
+            "badwordfilter",
+            "goodwordfilter",
+            "ipaddress",
+            "multihome",
+            "clusterdiroverride",
+            "clusterid",
+            "servercrosshaircolor",
+            "altsavedirectoryname",
+            "baseurl",
+            "serverplatform",
+        ];
+
+        let line_sep = if content.contains("\r\n") { "\r\n" } else { "\n" };
+        let trailing_newline = content.ends_with('\n');
+        let mut current_section = String::new();
+        let mut out_lines: Vec<String> = Vec::new();
+
+        for raw_line in content.lines() {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let trimmed = line.trim();
+
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                current_section = trimmed[1..trimmed.len() - 1].trim().to_string();
+                out_lines.push(line.to_string());
+                continue;
+            }
+
+            let in_target_section = current_section.eq_ignore_ascii_case("ServerSettings")
+                || current_section.eq_ignore_ascii_case("/Script/ShooterGame.ShooterGameMode");
+
+            if !in_target_section
+                || trimmed.is_empty()
+                || trimmed.starts_with(';')
+                || trimmed.starts_with('#')
+                || trimmed.starts_with("//")
+            {
+                out_lines.push(line.to_string());
+                continue;
+            }
+
+            if let Some((raw_key, raw_val)) = line.split_once('=') {
+                let key_lower = raw_key.trim().to_ascii_lowercase();
+                let val_trimmed = raw_val.trim();
+
+                if !TEXT_VALUE_KEYS.contains(&key_lower.as_str()) {
+                    if val_trimmed.eq_ignore_ascii_case("true") && val_trimmed != "True" {
+                        out_lines.push(format!("{}=True", raw_key));
+                        continue;
+                    }
+                    if val_trimmed.eq_ignore_ascii_case("false") && val_trimmed != "False" {
+                        out_lines.push(format!("{}=False", raw_key));
+                        continue;
+                    }
+                }
+            }
+
+            out_lines.push(line.to_string());
+        }
+
+        let mut res = out_lines.join(line_sep);
+        if trailing_newline && !res.is_empty() {
+            res.push_str(line_sep);
+        }
+        res
+    }
 }
 
 #[cfg(test)]
@@ -646,5 +733,36 @@ SessionName=My Server
         assert!(updated.contains("CrossARKAllowForeignDinoDownloads=False"));
         assert!(updated.contains("SessionName=AberrationServerNew"));
         assert!(!updated.contains("CrossARKAllowForeignDinoDownloads=True"));
+    }
+
+    #[test]
+    fn test_normalize_known_bool_entries_fixes_casing_safely() {
+        let input = "\
+[ServerSettings]\r
+MaxDifficulty=true\r
+ServerPVE=FALSE\r
+SessionName=true\r
+ServerPassword=false\r
+OverrideOfficialDifficulty=5.000000\r
+\r
+[/Script/ShooterGame.ShooterGameMode]\r
+bDisableFriendlyFire=true\r
+ConfigOverrideSupplyCrateItems=(SupplyCrateClassString=\"Test\",bSetsRandomWithoutReplacement=false)\r
+\r
+[MessageOfTheDay]\r
+Message=true\r
+";
+        let normalized = IniParser::normalize_known_bool_entries(input);
+        assert!(normalized.contains("MaxDifficulty=True\r\n"));
+        assert!(normalized.contains("ServerPVE=False\r\n"));
+        assert!(normalized.contains("SessionName=true\r\n"), "Free-text SessionName must not be altered");
+        assert!(normalized.contains("ServerPassword=false\r\n"), "Password value must not be altered");
+        assert!(normalized.contains("OverrideOfficialDifficulty=5.000000\r\n"));
+        assert!(normalized.contains("bDisableFriendlyFire=True\r\n"));
+        assert!(
+            normalized.contains("bSetsRandomWithoutReplacement=false)"),
+            "Struct/array literals must remain untouched"
+        );
+        assert!(normalized.contains("[MessageOfTheDay]\r\nMessage=true\r\n"));
     }
 }

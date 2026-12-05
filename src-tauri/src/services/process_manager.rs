@@ -135,6 +135,337 @@ pub struct ModLoadFailureEvent {
     pub suggestions: Vec<String>,
 }
 
+const OS_CMD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct StopTargetInfo {
+    is_ase: Option<bool>,
+    target_ports: Vec<u16>,
+    stored_pid: Option<u32>,
+}
+
+/// Runs a `Command` with piped stdout/stderr and a wall-clock timeout.
+/// Drains both pipes on scoped threads so large outputs never deadlock on full OS buffers.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn run_command_output_with_timeout(
+    cmd: &mut Command,
+    timeout: std::time::Duration,
+) -> Option<std::process::Output> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    std::thread::scope(|s| {
+        let out_handle = s.spawn(|| -> Vec<u8> {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            if let Some(mut reader) = stdout {
+                let _ = reader.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_handle = s.spawn(|| -> Vec<u8> {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            if let Some(mut reader) = stderr {
+                let _ = reader.read_to_end(&mut buf);
+            }
+            buf
+        });
+
+        let start = std::time::Instant::now();
+        let exit_status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {
+                    if start.elapsed() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+
+        let stdout_bytes = out_handle.join().unwrap_or_default();
+        let stderr_bytes = err_handle.join().unwrap_or_default();
+
+        exit_status.map(|status| std::process::Output {
+            status,
+            stdout: stdout_bytes,
+            stderr: stderr_bytes,
+        })
+    })
+}
+
+/// Checks whether a running OS PID is an ARK server executable before sending termination signals.
+fn is_ark_pid(pid: u32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(task_out) = run_command_output_with_timeout(
+            Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
+                .no_window(),
+            OS_CMD_TIMEOUT,
+        ) {
+            let task_str = String::from_utf8_lossy(&task_out.stdout).to_lowercase();
+            return is_ark_executable_name(&task_str);
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let target_pid = sysinfo::Pid::from_u32(pid);
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
+        if let Some(proc) = sys.process(target_pid) {
+            let name = proc.name().to_string_lossy().to_lowercase();
+            let exe = proc
+                .exe()
+                .map(|p| p.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            return is_ark_executable_name(&name) || is_ark_executable_name(&exe);
+        }
+        false
+    }
+}
+
+/// Verifies `pid` belongs to an ARK server executable and terminates its process tree with bounded timeout.
+fn kill_ark_pid_if_verified(pid: u32, server_id: i64, context_label: &str) -> bool {
+    if !is_ark_pid(pid) {
+        println!(
+            "  🛡️ [{}] PID {} for server {} is NOT an ARK server. Skipping termination to protect external processes.",
+            context_label, pid, server_id
+        );
+        return false;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = run_command_output_with_timeout(
+            Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .no_window(),
+            OS_CMD_TIMEOUT,
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = run_command_output_with_timeout(
+            Command::new("kill").args(["-9", &pid.to_string()]),
+            OS_CMD_TIMEOUT,
+        );
+    }
+    true
+}
+
+/// Waits up to `max_wait` for any killed OS PIDs to leave the process table and release file locks.
+fn wait_for_pids_exit(pids: &[u32], max_wait: std::time::Duration) {
+    let candidates: Vec<u32> = pids.iter().copied().filter(|&p| p > 4).collect();
+    if candidates.is_empty() {
+        return;
+    }
+
+    let target_pids: Vec<sysinfo::Pid> = candidates.iter().map(|&p| sysinfo::Pid::from_u32(p)).collect();
+    let deadline = std::time::Instant::now() + max_wait;
+    let mut sys = sysinfo::System::new();
+
+    loop {
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&target_pids), true);
+        let any_alive = target_pids.iter().any(|pid| sys.process(*pid).is_some());
+        if !any_alive || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+fn resolve_server_table(
+    conn: &rusqlite::Connection,
+    server_id: i64,
+    is_ase_hint: Option<bool>,
+) -> Option<(&'static str, i64)> {
+    let actual_id = server_id.abs();
+    match is_ase_hint {
+        Some(true) => Some(("ase_servers", actual_id)),
+        Some(false) => Some(("servers", actual_id)),
+        None => {
+            if server_id < 0 {
+                return Some(("ase_servers", actual_id));
+            }
+            let in_servers = conn
+                .query_row("SELECT 1 FROM servers WHERE id = ?1", [actual_id], |_| Ok(true))
+                .unwrap_or(false);
+            if in_servers {
+                Some(("servers", actual_id))
+            } else {
+                let in_ase = conn
+                    .query_row("SELECT 1 FROM ase_servers WHERE id = ?1", [actual_id], |_| Ok(true))
+                    .unwrap_or(false);
+                if in_ase {
+                    Some(("ase_servers", actual_id))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Reads ports and stored PID for `server_id` in one tight non-nested `db.lock()` scope.
+fn fetch_stop_target_info(
+    db: &Mutex<crate::db::Database>,
+    server_id: i64,
+    is_ase_hint: Option<bool>,
+) -> StopTargetInfo {
+    let mut info = StopTargetInfo::default();
+    if let Ok(db_guard) = db.lock() {
+        if let Ok(conn) = db_guard.get_connection() {
+            if let Some((table, actual_id)) = resolve_server_table(&conn, server_id, is_ase_hint) {
+                let is_ase = table == "ase_servers";
+                info.is_ase = Some(is_ase);
+                let port_col = if is_ase { "port" } else { "game_port" };
+                let query = format!(
+                    "SELECT {}, query_port, rcon_port, process_id FROM {} WHERE id = ?1",
+                    port_col, table
+                );
+                if let Ok((g, q, r, pid_opt)) = conn.query_row(&query, [actual_id], |row| {
+                    Ok((
+                        row.get::<_, u16>(0).unwrap_or(0),
+                        row.get::<_, u16>(1).unwrap_or(0),
+                        row.get::<_, u16>(2).unwrap_or(0),
+                        row.get::<_, Option<i64>>(3).unwrap_or(None),
+                    ))
+                }) {
+                    if g > 0 {
+                        info.target_ports.push(g);
+                    }
+                    if q > 0 {
+                        info.target_ports.push(q);
+                    }
+                    if r > 0 {
+                        info.target_ports.push(r);
+                    }
+                    info.stored_pid = pid_opt.and_then(|v| if v > 0 { Some(v as u32) } else { None });
+                }
+            }
+        }
+    }
+    info
+}
+
+/// Reads active ports and PIDs belonging to other servers in a single tight `db.lock()` scope.
+fn fetch_protected_ports_and_pids(
+    db: &Mutex<crate::db::Database>,
+    server_id: i64,
+    is_ase_target: Option<bool>,
+    other_pids: &[u32],
+) -> (Vec<u16>, Vec<u32>) {
+    let mut protected_pids: Vec<u32> = other_pids.to_vec();
+    let mut protected_ports: Vec<u16> = Vec::new();
+    let actual_id = server_id.abs();
+
+    if let Ok(db_guard) = db.lock() {
+        if let Ok(conn) = db_guard.get_connection() {
+            let asa_exclude_id = if is_ase_target == Some(true) { -1 } else { actual_id };
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT game_port, query_port, rcon_port, COALESCE(rcon_enabled, 1), process_id
+                 FROM servers WHERE id != ?1 AND status IN ('running', 'online', 'starting', 'restarting')",
+            ) {
+                if let Ok(mut rows) = stmt.query([asa_exclude_id]) {
+                    while let Ok(Some(row)) = rows.next() {
+                        if let Ok(gp) = row.get::<_, u16>(0) { if gp > 0 { protected_ports.push(gp); } }
+                        if let Ok(qp) = row.get::<_, u16>(1) { if qp > 0 { protected_ports.push(qp); } }
+                        let rcon_en = row.get::<_, i32>(3).unwrap_or(1) != 0;
+                        if rcon_en {
+                            if let Ok(rp) = row.get::<_, u16>(2) { if rp > 0 { protected_ports.push(rp); } }
+                        }
+                        if let Ok(Some(pid)) = row.get::<_, Option<i64>>(4) {
+                            if pid > 0 && !protected_pids.contains(&(pid as u32)) {
+                                protected_pids.push(pid as u32);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let ase_exclude_id = if is_ase_target == Some(false) { -1 } else { actual_id };
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT port, query_port, rcon_port, process_id
+                 FROM ase_servers WHERE id != ?1 AND status IN ('running', 'online', 'starting', 'restarting')",
+            ) {
+                if let Ok(mut rows) = stmt.query([ase_exclude_id]) {
+                    while let Ok(Some(row)) = rows.next() {
+                        if let Ok(gp) = row.get::<_, u16>(0) { if gp > 0 { protected_ports.push(gp); } }
+                        if let Ok(qp) = row.get::<_, u16>(1) { if qp > 0 { protected_ports.push(qp); } }
+                        if let Ok(rp) = row.get::<_, u16>(2) { if rp > 0 { protected_ports.push(rp); } }
+                        if let Ok(Some(pid)) = row.get::<_, Option<i64>>(3) {
+                            if pid > 0 && !protected_pids.contains(&(pid as u32)) {
+                                protected_pids.push(pid as u32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (protected_ports, protected_pids)
+}
+
+/// Filters candidate kill ports down to non-zero ports not actively owned by any other server.
+fn filter_safe_ports(ports: &[u16], protected_ports: &[u16]) -> Vec<u16> {
+    ports
+        .iter()
+        .copied()
+        .filter(|p| *p > 0 && !protected_ports.contains(p))
+        .collect()
+}
+
+/// Updates DB state after a server stop completes (clearing `process_id` and setting `'stopped'` unless updating).
+fn update_stopped_server_db(
+    db: &Mutex<crate::db::Database>,
+    server_id: i64,
+    is_ase_hint: Option<bool>,
+    preserve_updating_status: bool,
+) {
+    if let Ok(db_guard) = db.lock() {
+        if let Ok(conn) = db_guard.get_connection() {
+            if let Some((table, actual_id)) = resolve_server_table(&conn, server_id, is_ase_hint) {
+                if preserve_updating_status {
+                    let _ = conn.execute(
+                        &format!("UPDATE {} SET process_id = NULL WHERE id = ?1", table),
+                        [actual_id],
+                    );
+                } else {
+                    let _ = conn.execute(
+                        &format!("UPDATE {} SET status = 'stopped', process_id = NULL WHERE id = ?1", table),
+                        [actual_id],
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn fetch_startup_timeout_limit(db: &Mutex<crate::db::Database>) -> u64 {
+    if let Ok(guard) = db.lock() {
+        if let Ok(Some(val)) = guard.get_setting("startup_timeout") {
+            if let Ok(parsed) = val.parse::<u64>() {
+                return parsed;
+            }
+        }
+    }
+    1200
+}
+
 #[cfg(target_os = "windows")]
 fn find_child_pid_via_toolhelp(parent_pid: u32, is_ase: bool) -> Option<u32> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -544,11 +875,12 @@ pub fn find_game_server_pid_by_install_path(
         }
 
         if !target_ports.is_empty() {
-            if let Ok(output) = Command::new("netstat")
-                .args(["-ano", "-p", "UDP"])
-                .no_window()
-                .output()
-            {
+            if let Some(output) = run_command_output_with_timeout(
+                Command::new("netstat")
+                    .args(["-ano", "-p", "UDP"])
+                    .no_window(),
+                OS_CMD_TIMEOUT,
+            ) {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 for line in stdout.lines() {
                     let parts: Vec<&str> = line.split_whitespace().collect();
@@ -579,11 +911,12 @@ pub fn find_game_server_pid_by_install_path(
                                                 }
                                             }
                                         } else {
-                                            if let Ok(task_out) = Command::new("tasklist")
-                                                .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
-                                                .no_window()
-                                                .output()
-                                            {
+                                            if let Some(task_out) = run_command_output_with_timeout(
+                                                Command::new("tasklist")
+                                                    .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
+                                                    .no_window(),
+                                                OS_CMD_TIMEOUT,
+                                            ) {
                                                 let task_str = String::from_utf8_lossy(&task_out.stdout).to_lowercase();
                                                 is_ark_executable_name(&task_str)
                                             } else {
@@ -749,390 +1082,476 @@ impl ProcessManager {
                 std::thread::sleep(std::time::Duration::from_secs(3)); // Check every 3s
                 tick_counter = tick_counter.wrapping_add(1);
 
-                // Collect servers that need querying (running processes)
+                // Collect servers that need querying (running processes) without holding `processes`
+                // across blocking OS commands, sleeps, `pending_stop_reasons`, or `state.db` locks.
+                let stopping_ids_snapshot: std::collections::HashSet<i64> = monitor_stop_reasons
+                    .lock()
+                    .map(|r| r.keys().copied().collect())
+                    .unwrap_or_default();
+
+                struct HandoffProbe {
+                    id: i64,
+                    exit_code: i32,
+                    install_path: PathBuf,
+                    server_type: String,
+                    old_pid: u32,
+                    query_port: u16,
+                    game_port: u16,
+                    other_pids: Vec<u32>,
+                }
+
+                struct PidProbe {
+                    id: i64,
+                    pid: u32,
+                    install_path: PathBuf,
+                    server_type: String,
+                    query_port: u16,
+                    game_port: u16,
+                    other_pids: Vec<u32>,
+                    is_stopping: bool,
+                }
+
+                struct ExitedProbe {
+                    id: i64,
+                    expected_pid: Option<u32>,
+                    exit_code: i32,
+                }
+
+                struct SwappedPid {
+                    id: i64,
+                    old_pid: u32,
+                    new_pid: u32,
+                    clear_child_and_loader: bool,
+                }
+
                 let mut servers_to_query: Vec<(i64, String, u16)> = Vec::new();
-                // 1. Check process status (Fast, holds lock)
-                let crashed_servers = {
+                let mut handoff_probes: Vec<HandoffProbe> = Vec::new();
+                let mut pid_probes: Vec<PidProbe> = Vec::new();
+                let mut direct_exits: Vec<ExitedProbe> = Vec::new();
+
+                // 1A. Fast in-memory snapshot of active processes (no blocking OS calls or DB locks).
+                {
                     let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut to_remove: Vec<(i64, i32, u16, Option<String>, bool, bool)> = Vec::new();
-                    let current_server_pids: Vec<(i64, u32)> = p_lock.iter().map(|(&sid, p)| (sid, p.pid)).collect();
+                    let current_server_pids: Vec<(i64, u32)> =
+                        p_lock.iter().map(|(&sid, p)| (sid, p.pid)).collect();
 
                     for (id, proc) in p_lock.iter_mut() {
-                        let mut has_exited = false;
-                        let mut status_code = -1;
-                        let other_pids: Vec<u32> = current_server_pids.iter().filter(|(sid, _)| sid != id).map(|(_, pid)| *pid).collect();
+                        let other_pids: Vec<u32> = current_server_pids
+                            .iter()
+                            .filter(|(sid, _)| sid != id)
+                            .map(|(_, pid)| *pid)
+                            .collect();
+                        let is_stopping_server = stopping_ids_snapshot.contains(id);
 
                         if let Some(ref mut child) = proc.child {
                             match child.try_wait() {
                                 Ok(Some(status)) => {
-                                    // Parent exited. Only search for child handoff if launched via an API loader
-                                    // and no intentional stop was requested for this server.
-                                    let is_stopping_server = monitor_stop_reasons
-                                        .lock()
-                                        .map(|r| r.contains_key(id))
-                                        .unwrap_or(false);
-                                    let mut handoff_pid = None;
+                                    let status_code = status.code().unwrap_or(-1);
                                     if proc.is_loader && !is_stopping_server {
-                                        for _ in 0..10 {
-                                            if let Some(new_pid) = find_game_server_pid_by_install_path(
-                                                &proc.install_path.to_string_lossy(),
-                                                &proc.server_type,
-                                                Some(proc.pid),
-                                                Some(proc.query_port),
-                                                Some(proc.game_port),
-                                                Some(&other_pids),
-                                            ) {
-                                                if !other_pids.contains(&new_pid) {
-                                                    handoff_pid = Some(new_pid);
-                                                    break;
-                                                }
-                                            }
-                                            std::thread::sleep(std::time::Duration::from_millis(250));
-                                        }
-                                    }
-
-                                    if let Some(new_pid) = handoff_pid {
-                                        println!("  🔄 [Handoff] Monitor: Handoff detected for server {}! Swapping tracking to PID {}.", id, new_pid);
-                                        proc.pid = new_pid;
-                                        proc.child = None;
-                                        proc.is_loader = false;
-
-                                        // Update process_id in DB
-                                        if let Some(state) = monitor_handle.try_state::<AppState>() {
-                                            if let Ok(db) = state.db.lock() {
-                                                if let Ok(conn) = db.get_connection() {
-                                                    let table = if proc.server_type == "ASE" { "ase_servers" } else { "servers" };
-                                                    let _ = conn.execute(
-                                                        &format!("UPDATE {} SET process_id = ?1 WHERE id = ?2", table),
-                                                        rusqlite::params![new_pid, *id],
-                                                    );
-                                                }
-                                            }
-                                            // Update Guardian Watchdog
-                                            if let Some(guardian) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
-                                                let guardian_inner = guardian.0.clone();
-                                                let app_clone = monitor_handle.clone();
-                                                let is_ase = proc.server_type == "ASE";
-                                                let server_id = *id;
-                                                tauri::async_runtime::spawn(async move {
-                                                    let guard = guardian_inner.lock().await;
-                                                    if is_ase {
-                                                        guard.register_ase_server(app_clone, server_id, new_pid).await;
-                                                    } else {
-                                                        guard.register_server(app_clone, server_id, new_pid).await;
-                                                    }
-                                                });
-                                            }
-                                        }
+                                        handoff_probes.push(HandoffProbe {
+                                            id: *id,
+                                            exit_code: status_code,
+                                            install_path: proc.install_path.clone(),
+                                            server_type: proc.server_type.clone(),
+                                            old_pid: proc.pid,
+                                            query_port: proc.query_port,
+                                            game_port: proc.game_port,
+                                            other_pids,
+                                        });
                                     } else {
-                                        has_exited = true;
-                                        status_code = status.code().unwrap_or(-1);
+                                        direct_exits.push(ExitedProbe {
+                                            id: *id,
+                                            expected_pid: Some(proc.pid),
+                                            exit_code: status_code,
+                                        });
                                     }
                                 }
-                                Ok(None) => {}
+                                Ok(None) => {
+                                    let query_ip = proc.ip_address.clone().unwrap_or_else(|| "127.0.0.1".to_string());
+                                    servers_to_query.push((*id, query_ip, proc.query_port));
+                                }
                                 Err(e) => {
                                     println!("  ❌ Monitor failed to check server {}: {}", id, e);
                                 }
                             }
                         } else {
-                            // Tracking by system PID (child is None)
-                            // Use targeted single-PID refresh instead of scanning all processes
-                            let mut is_alive = {
-                                let target_pid = sysinfo::Pid::from_u32(proc.pid);
-                                let mut sys = sysinfo::System::new();
-                                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
-                                sys.process(target_pid).is_some()
-                            };
-
-                            // If targeted PID not found, try to locate game server via install path/ports before declaring dead
-                            // unless an intentional stop was already requested for this server.
-                            let is_stopping_server = monitor_stop_reasons
-                                .lock()
-                                .map(|r| r.contains_key(id))
-                                .unwrap_or(false);
-                            if !is_alive && !is_stopping_server {
-                                if let Some(new_pid) = find_game_server_pid_by_install_path(
-                                    &proc.install_path.to_string_lossy(),
-                                    &proc.server_type,
-                                    None,
-                                    Some(proc.query_port),
-                                    Some(proc.game_port),
-                                    Some(&other_pids),
-                                ) {
-                                    if !other_pids.contains(&new_pid) {
-                                        println!("  🔄 [Handoff] Monitor: Re-discovered running server {} with PID {}", id, new_pid);
-                                        proc.pid = new_pid;
-                                        is_alive = true;
-                                    }
-                                }
-                            }
-
-                            if !is_alive {
-                                has_exited = true;
-                                status_code = -1;
-                            }
-                        }
-
-                        if has_exited {
-                            let uptime = proc.started_at.elapsed().as_secs();
-
-                            // Check if this was an authorized stop
-                            let stop_reason = {
-                                let mut reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                                reasons.remove(id)
-                            };
-                            let is_authorized = stop_reason.is_some();
-                            let reason_str = stop_reason
-                                .as_ref()
-                                .map(|r| format!("{}", r))
-                                .unwrap_or_else(|| "UNAUTHORIZED_TERMINATION".to_string());
-
-                            println!(
-                                "  [LIFECYCLE] Server {} exited | code: {} | uptime: {}s | reason: {}",
-                                id, status_code, uptime, reason_str
-                            );
-
-                            // Emit lifecycle event for frontend audit trail
-                            let _ = monitor_handle.emit(
-                                "server-lifecycle-event",
-                                ServerLifecycleEvent {
-                                    server_id: *id,
-                                    event: if is_authorized { "STOP".to_string() } else { "CRASH".to_string() },
-                                    reason: Some(reason_str),
-                                    exit_code: Some(status_code),
-                                    uptime_seconds: Some(uptime),
-                                    timestamp: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                                },
-                            );
-
-                            to_remove.push((*id, status_code, proc.query_port, proc.ip_address.clone(), proc.has_been_online, is_authorized));
-
-                            // Signal log watcher to stop
-                            proc.stop_flag.store(true, Ordering::SeqCst);
-                        } else {
-                            // Process is running. Add to query list.
-                            let query_ip = proc.ip_address.clone().unwrap_or_else(|| "127.0.0.1".to_string());
-                            servers_to_query.push((*id, query_ip, proc.query_port));
+                            pid_probes.push(PidProbe {
+                                id: *id,
+                                pid: proc.pid,
+                                install_path: proc.install_path.clone(),
+                                server_type: proc.server_type.clone(),
+                                query_port: proc.query_port,
+                                game_port: proc.game_port,
+                                other_pids,
+                                is_stopping: is_stopping_server,
+                            });
                         }
                     }
+                } // `p_lock` released before any sleep, sysinfo, tasklist/netstat, or DB work
 
-                    // Remove exited servers from the process list
-                    for (id, _, _, _, _, _) in &to_remove {
-                        p_lock.remove(id);
-                    }
-                    to_remove
-                }; // Lock released
+                // 1B. Resolve loader handoffs & PID liveness off-lock.
+                let mut swaps: Vec<SwappedPid> = Vec::new();
+                let mut alive_pid_ids: Vec<i64> = Vec::new();
+                let mut all_exits: Vec<ExitedProbe> = direct_exits;
 
-                // 2. Query Servers (Slow, NO lock)
-                let mut status_updates: Vec<(i64, String)> = Vec::new();
-                
-                for (id, ip, port) in servers_to_query {
-                    let mut is_reachable_query = network::query_server(&ip, port);
-                    
-                    // Fallback: If query failed and IP is not localhost, try localhost
-                    if !is_reachable_query && ip != "127.0.0.1" && ip != "0.0.0.0" {
-                         is_reachable_query = network::query_server("127.0.0.1", port);
-                         if is_reachable_query {
-                             println!("  ⚠️ Server {} reachable on localhost (fallback) but not on configured IP {}", id, ip);
-                         }
+                for probe in handoff_probes {
+                    let mut handoff_pid = None;
+                    for _ in 0..10 {
+                        let stopped_now = monitor_stop_reasons
+                            .lock()
+                            .map(|r| r.contains_key(&probe.id))
+                            .unwrap_or(false);
+                        if stopped_now {
+                            break;
+                        }
+                        if let Some(new_pid) = find_game_server_pid_by_install_path(
+                            &probe.install_path.to_string_lossy(),
+                            &probe.server_type,
+                            Some(probe.old_pid),
+                            Some(probe.query_port),
+                            Some(probe.game_port),
+                            Some(&probe.other_pids),
+                        ) {
+                            if !probe.other_pids.contains(&new_pid) {
+                                handoff_pid = Some(new_pid);
+                                break;
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
-                    
-                    // Re-acquire lock to update state
-                    // We must check if the process still exists (it might have been stopped/crashed in the meantime)
+
+                    if let Some(new_pid) = handoff_pid {
+                        swaps.push(SwappedPid {
+                            id: probe.id,
+                            old_pid: probe.old_pid,
+                            new_pid,
+                            clear_child_and_loader: true,
+                        });
+                    } else {
+                        all_exits.push(ExitedProbe {
+                            id: probe.id,
+                            expected_pid: Some(probe.old_pid),
+                            exit_code: probe.exit_code,
+                        });
+                    }
+                }
+
+                for probe in pid_probes {
+                    let mut is_alive = {
+                        let target_pid = sysinfo::Pid::from_u32(probe.pid);
+                        let mut sys = sysinfo::System::new();
+                        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
+                        sys.process(target_pid).is_some()
+                    };
+
+                    let stopped_now = probe.is_stopping
+                        || monitor_stop_reasons
+                            .lock()
+                            .map(|r| r.contains_key(&probe.id))
+                            .unwrap_or(false);
+                    let mut rediscovered_pid = None;
+
+                    if !is_alive && !stopped_now {
+                        if let Some(new_pid) = find_game_server_pid_by_install_path(
+                            &probe.install_path.to_string_lossy(),
+                            &probe.server_type,
+                            None,
+                            Some(probe.query_port),
+                            Some(probe.game_port),
+                            Some(&probe.other_pids),
+                        ) {
+                            if !probe.other_pids.contains(&new_pid) {
+                                rediscovered_pid = Some(new_pid);
+                                is_alive = true;
+                            }
+                        }
+                    }
+
+                    if let Some(new_pid) = rediscovered_pid {
+                        swaps.push(SwappedPid {
+                            id: probe.id,
+                            old_pid: probe.pid,
+                            new_pid,
+                            clear_child_and_loader: false,
+                        });
+                    } else if is_alive {
+                        alive_pid_ids.push(probe.id);
+                    } else {
+                        all_exits.push(ExitedProbe {
+                            id: probe.id,
+                            expected_pid: Some(probe.pid),
+                            exit_code: -1,
+                        });
+                    }
+                }
+
+                // 1C. Briefly re-lock `processes` to apply swaps, add alive PID servers to query list,
+                //     and remove exited entries.
+                let mut db_pid_updates: Vec<(i64, u32, String)> = Vec::new();
+                let mut raw_exits: Vec<(i64, i32, u16, Option<String>, bool, u64)> = Vec::new();
+
+                {
                     let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                    
-                    if let Some(proc) = p_lock.get_mut(&id) {
-                        let _message_startup_confirmed = proc.startup_confirmed.load(Ordering::Relaxed);
-                        
-                            // DETERMINE DESIRED STATUS
-                            // If reachable via network OR logs confirm startup -> online
-                            let startup_confirmed = proc.startup_confirmed.load(Ordering::Relaxed);
-                            let is_reachable = is_reachable_query || startup_confirmed;
-                        
-                            // STATE TRANSITION LOGIC
-                            if is_reachable && !proc.is_online {
-                                 // Transition: Starting -> Online
-                                 // Update DB first
-                                 if let Some(state) = monitor_handle.try_state::<AppState>() {
-                                    if let Ok(db) = state.db.lock() {
-                                        if let Ok(conn) = db.get_connection() {
-                                            match conn.execute(
-                                                "UPDATE servers SET status = 'online' WHERE id = ?1",
-                                                rusqlite::params![id],
-                                            ) {
-                                                Ok(_) => {
-                                                    println!("  🟢 Server {} state persisted: ONLINE (Reachable: {}, Startup Logs: {})", id, is_reachable_query, startup_confirmed);
-                                                    proc.is_online = true;
-                                                    proc.has_been_online = true;
-                                                    status_updates.push((id, "online".to_string()));
-                                                    
-                                                    // CRITICAL: Tell the dedicated webhook thread that we are online!
-                                                    // If we reached here via network query before the log printed, we still want the webhook to fire.
-                                                    if !startup_confirmed {
-                                                        proc.startup_confirmed.store(true, Ordering::SeqCst);
-                                                    }
-                                                    // Monitor loop only handles state transition.
-                                                },
-                                                Err(e) => println!("  ❌ DB Update Failed for Server {}: {}", id, e),
-                                            }
-                                        } else {
-                                            println!("  ❌ get_connection Failed for Server {}", id);
-                                        }
-                                    } else {
-                                        println!("  ❌ db.lock Failed for Server {}", id);
-                                    }
-                                 } else {
-                                     println!("  ❌ try_state Failed for Server {}", id);
-                                 }
-                            } else if !is_reachable && proc.is_online {
-                                // Transition: Online -> Connection Lost
-                                // CRITICAL: Only revert if startup was NOT confirmed (or if we want strict network checks).
-                                // For now, if logs said "I'm ready", we trust it for a while even if UDP fails.
-                                // BUT if the process is dead, it's handled by the crashed_servers block above.
-                                // If process is alive but query fails + logs confirmed startup -> Keep Online.
-                                if startup_confirmed {
-                                     // Do nothing, trust the logs.
-                                     // Maybe log a warning?
-                                     // println!("  ⚠️ Server {} query failed but startup confirmed. Keeping ONLINE.", id);
-                                } else if let Some(state) = monitor_handle.try_state::<AppState>() {
-                                   if let Ok(db) = state.db.lock() {
-                                       if let Ok(conn) = db.get_connection() {
-                                           match conn.execute(
-                                               "UPDATE servers SET status = 'running' WHERE id = ?1",
-                                               rusqlite::params![id],
-                                           ) {
-                                               Ok(_) => {
-                                                   println!("  ⚠️ Server {} lost connection and startup not confirmed", id);
-                                                   proc.is_online = false;
-                                                   status_updates.push((id, "running".to_string()));
-                                               },
-                                               Err(e) => println!("  ❌ DB Update Failed for Server {}: {}", id, e),
-                                           }
-                                       }
-                                   }
-                                }
-                            }
-                        
-                        // Stuck in "Starting" check with TIMEOUT
-                        // We only enforce timeout if the sever has NEVER been online. 
-                        // If it came online and then dropped, it's just "running"/disconnected, not stuck starting.
-                        if !proc.has_been_online {
-                            let uptime = proc.started_at.elapsed();
-                            let uptime_secs = uptime.as_secs();
-                            
-                            // Emit startup progress every 30 seconds
-                            if uptime_secs % 30 == 0 {
-                                let startup_confirmed = proc.startup_confirmed.load(Ordering::Relaxed);
-                                let _ = monitor_handle.emit(
-                                    "server-startup-progress",
-                                    ServerStartupProgressEvent {
-                                        server_id: id,
-                                        elapsed_seconds: uptime_secs,
-                                        startup_confirmed,
-                                    },
-                                );
-                            }
 
-                            // Timeout Logic
-                            let startup_confirmed = proc.startup_confirmed.load(Ordering::Relaxed);
-                            
-                            // Fetch timeout from DB (cached/fetched per loop for simplicity)
-                            let mut startup_timeout_limit = 1200; // Default 20m (ARK + mods can take very long)
-                            if let Some(state) = monitor_handle.try_state::<AppState>() {
-                                if let Ok(db) = state.db.lock() {
-                                    if let Ok(Some(val)) = db.get_setting("startup_timeout") {
-                                        if let Ok(v) = val.parse::<u64>() {
-                                            startup_timeout_limit = v;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // If startup confirmed, we allow much longer (1 hour) before considering it "stuck"
-                            // If not confirmed, we use the user-defined startup timeout
-                            let timeout_limit = if startup_confirmed { 3600 } else { startup_timeout_limit };
-
-                            if uptime_secs > timeout_limit {
-                                // SAFETY: Before killing, do a final network check.
-                                // If the server is actually responding, mark it online instead of killing.
-                                let query_port = proc.query_port;
-                                let final_check_reachable = crate::services::network::query_server("127.0.0.1", query_port);
-
-                                if final_check_reachable {
-                                    println!("  ✅ [LIFECYCLE] Server {} passed FINAL reachability check at {}s — marking online instead of killing.", id, uptime_secs);
-                                    proc.startup_confirmed.store(true, Ordering::SeqCst);
-                                    proc.is_online = true;
-                                    proc.has_been_online = true;
-                                    status_updates.push((id, "online".to_string()));
+                    for swap in swaps {
+                        if let Some(proc) = p_lock.get_mut(&swap.id) {
+                            if proc.pid == swap.old_pid {
+                                if swap.clear_child_and_loader {
+                                    println!(
+                                        "  🔄 [Handoff] Monitor: Handoff detected for server {}! Swapping tracking to PID {}.",
+                                        swap.id, swap.new_pid
+                                    );
+                                    proc.pid = swap.new_pid;
+                                    proc.child = None;
+                                    proc.is_loader = false;
+                                    db_pid_updates.push((swap.id, swap.new_pid, proc.server_type.clone()));
                                 } else {
-                                    println!("  [LIFECYCLE] Server {} STARTUP_TIMEOUT after {}s (final check also failed). Killing process.", id, uptime_secs);
-                                    // Register the stop reason before killing
-                                    {
-                                        let mut reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                                        reasons.insert(id, StopReason::StartupTimeout);
-                                    }
-                                    let _pid = proc.pid;
-                                    #[cfg(target_os = "windows")]
-                                    {
-                                        let is_ark = if let Ok(task_out) = Command::new("tasklist")
-                                            .args(["/FI", &format!("PID eq {}", _pid), "/FO", "CSV", "/NH"])
-                                            .no_window()
-                                            .output()
-                                        {
-                                            let task_str = String::from_utf8_lossy(&task_out.stdout).to_lowercase();
-                                            is_ark_executable_name(&task_str)
-                                        } else {
-                                            false
-                                        };
+                                    println!(
+                                        "  🔄 [Handoff] Monitor: Re-discovered running server {} with PID {}",
+                                        swap.id, swap.new_pid
+                                    );
+                                    proc.pid = swap.new_pid;
+                                }
+                                let query_ip = proc.ip_address.clone().unwrap_or_else(|| "127.0.0.1".to_string());
+                                servers_to_query.push((swap.id, query_ip, proc.query_port));
+                            }
+                        }
+                    }
 
-                                        if is_ark {
-                                            let _ = Command::new("taskkill")
-                                                .args(["/F", "/T", "/PID", &_pid.to_string()])
-                                                .no_window()
-                                                .output();
-                                        } else {
-                                            println!("  🛡️ [SAFETY] Server {} PID {} is NOT an ARK server. Skipping timeout taskkill.", id, _pid);
-                                        }
-                                    }
-                                    if let Some(ref mut child) = proc.child {
-                                        let _ = child.kill();
-                                    }
-                                    
-                                    // FORCE status update to 'startup_timeout' immediately so UI knows WHY it died
-                                    if let Some(state) = monitor_handle.try_state::<AppState>() {
-                                        if let Ok(db) = state.db.lock() {
-                                            if let Ok(conn) = db.get_connection() {
-                                                let _ = conn.execute(
-                                                    "UPDATE servers SET status = 'startup_timeout' WHERE id = ?1",
-                                                    rusqlite::params![id],
-                                                );
-                                            } else {
-                                                println!("  ❌ get_connection Failed format for timeout Server {}", id);
-                                            }
-                                        } else {
-                                            println!("  ❌ db.lock Failed for timeout Server {}", id);
-                                        }
-                                    } else {
-                                        println!("  ❌ try_state Failed for timeout Server {}", id);
-                                    }
+                    for alive_id in alive_pid_ids {
+                        if let Some(proc) = p_lock.get(&alive_id) {
+                            let query_ip = proc.ip_address.clone().unwrap_or_else(|| "127.0.0.1".to_string());
+                            servers_to_query.push((alive_id, query_ip, proc.query_port));
+                        }
+                    }
 
-                                    // Emit specific timeout event
-                                    let _ = monitor_handle.emit(
-                                        "server-status-change",
-                                        ServerStatusEvent {
-                                            server_id: id,
-                                            status: "startup_timeout".to_string(),
-                                        },
+                    for exit in all_exits {
+                        let should_remove = p_lock
+                            .get(&exit.id)
+                            .map(|proc| exit.expected_pid.map_or(true, |ep| proc.pid == ep))
+                            .unwrap_or(false);
+                        if should_remove {
+                            if let Some(proc) = p_lock.remove(&exit.id) {
+                                let uptime = proc.started_at.elapsed().as_secs();
+                                proc.stop_flag.store(true, Ordering::SeqCst);
+                                raw_exits.push((
+                                    exit.id,
+                                    exit.exit_code,
+                                    proc.query_port,
+                                    proc.ip_address,
+                                    proc.has_been_online,
+                                    uptime,
+                                ));
+                            }
+                        }
+                    }
+                } // Lock released
+
+                // 1D. Persist handoff PID updates and emit exit lifecycle events off-lock.
+                if !db_pid_updates.is_empty() {
+                    if let Some(state) = monitor_handle.try_state::<AppState>() {
+                        if let Ok(db) = state.db.lock() {
+                            if let Ok(conn) = db.get_connection() {
+                                for (id, new_pid, server_type) in &db_pid_updates {
+                                    let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
+                                    let _ = conn.execute(
+                                        &format!("UPDATE {} SET process_id = ?1 WHERE id = ?2", table),
+                                        rusqlite::params![new_pid, *id],
                                     );
                                 }
-                            } else if uptime_secs > 300 && uptime_secs % 60 == 0 {
-                                 println!("  ⏳ Server {} still starting... ({}s)", id, uptime_secs);
+                            }
+                        }
+                        if let Some(guardian) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
+                            for (server_id, new_pid, server_type) in db_pid_updates {
+                                let guardian_inner = guardian.0.clone();
+                                let app_clone = monitor_handle.clone();
+                                let is_ase = server_type == "ASE";
+                                tauri::async_runtime::spawn(async move {
+                                    let guard = guardian_inner.lock().await;
+                                    if is_ase {
+                                        guard.register_ase_server(app_clone, server_id, new_pid).await;
+                                    } else {
+                                        guard.register_server(app_clone, server_id, new_pid).await;
+                                    }
+                                });
                             }
                         }
                     }
-                } // Lock released after updating this server
+                }
 
-                // Emit status updates for Online/Running toggles
+                let mut crashed_servers: Vec<(i64, i32, u16, Option<String>, bool, bool)> = Vec::new();
+                for (id, status_code, query_port, ip_address, has_been_online, uptime) in raw_exits {
+                    let stop_reason = {
+                        let mut reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
+                        reasons.remove(&id)
+                    };
+                    let is_authorized = stop_reason.is_some();
+                    let reason_str = stop_reason
+                        .as_ref()
+                        .map(|r| format!("{}", r))
+                        .unwrap_or_else(|| "UNAUTHORIZED_TERMINATION".to_string());
+
+                    println!(
+                        "  [LIFECYCLE] Server {} exited | code: {} | uptime: {}s | reason: {}",
+                        id, status_code, uptime, reason_str
+                    );
+
+                    let _ = monitor_handle.emit(
+                        "server-lifecycle-event",
+                        ServerLifecycleEvent {
+                            server_id: id,
+                            event: if is_authorized { "STOP".to_string() } else { "CRASH".to_string() },
+                            reason: Some(reason_str),
+                            exit_code: Some(status_code),
+                            uptime_seconds: Some(uptime),
+                            timestamp: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                        },
+                    );
+
+                    crashed_servers.push((id, status_code, query_port, ip_address, has_been_online, is_authorized));
+                }
+
+                // 2. Query Servers (Slow, NO lock)
+                let startup_timeout_limit = if let Some(state) = monitor_handle.try_state::<AppState>() {
+                    fetch_startup_timeout_limit(&state.db)
+                } else {
+                    1200
+                };
+                let mut status_updates: Vec<(i64, String)> = Vec::new();
+                let mut progress_events: Vec<ServerStartupProgressEvent> = Vec::new();
+                let mut timeout_candidates: Vec<(i64, u16, u32, u64)> = Vec::new();
+
+                for (id, ip, port) in servers_to_query {
+                    let mut is_reachable_query = network::query_server(&ip, port);
+
+                    // Fallback: If query failed and IP is not localhost, try localhost
+                    if !is_reachable_query && ip != "127.0.0.1" && ip != "0.0.0.0" {
+                        is_reachable_query = network::query_server("127.0.0.1", port);
+                        if is_reachable_query {
+                            println!("  ⚠️ Server {} reachable on localhost (fallback) but not on configured IP {}", id, ip);
+                        }
+                    }
+
+                    // Briefly re-acquire `processes` ONLY for fast in-memory state updates (no DB or OS calls).
+                    {
+                        let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
+
+                        if let Some(proc) = p_lock.get_mut(&id) {
+                            let startup_confirmed = proc.startup_confirmed.load(Ordering::Relaxed);
+                            let is_reachable = is_reachable_query || startup_confirmed;
+
+                            if is_reachable && !proc.is_online {
+                                println!(
+                                    "  🟢 Server {} detected ONLINE (Reachable: {}, Startup Logs: {})",
+                                    id, is_reachable_query, startup_confirmed
+                                );
+                                proc.is_online = true;
+                                proc.has_been_online = true;
+                                status_updates.push((id, "online".to_string()));
+                                if !startup_confirmed {
+                                    proc.startup_confirmed.store(true, Ordering::SeqCst);
+                                }
+                            } else if !is_reachable && proc.is_online && !startup_confirmed {
+                                println!("  ⚠️ Server {} lost connection and startup not confirmed", id);
+                                proc.is_online = false;
+                                status_updates.push((id, "running".to_string()));
+                            }
+
+                            if !proc.has_been_online {
+                                let uptime_secs = proc.started_at.elapsed().as_secs();
+                                if uptime_secs % 30 == 0 {
+                                    progress_events.push(ServerStartupProgressEvent {
+                                        server_id: id,
+                                        elapsed_seconds: uptime_secs,
+                                        startup_confirmed: proc.startup_confirmed.load(Ordering::Relaxed),
+                                    });
+                                }
+
+                                let timeout_limit = if proc.startup_confirmed.load(Ordering::Relaxed) {
+                                    3600
+                                } else {
+                                    startup_timeout_limit
+                                };
+
+                                if uptime_secs > timeout_limit {
+                                    timeout_candidates.push((id, proc.query_port, proc.pid, uptime_secs));
+                                } else if uptime_secs > 300 && uptime_secs % 60 == 0 {
+                                    println!("  ⏳ Server {} still starting... ({}s)", id, uptime_secs);
+                                }
+                            }
+                        }
+                    } // `p_lock` released before events, DB writes, or timeout process termination
+                }
+
+                for evt in progress_events {
+                    let _ = monitor_handle.emit("server-startup-progress", evt);
+                }
+
+                // Resolve startup timeout candidates off-lock.
+                for (id, query_port, pid, uptime_secs) in timeout_candidates {
+                    let final_check_reachable = crate::services::network::query_server("127.0.0.1", query_port);
+                    if final_check_reachable {
+                        println!(
+                            "  ✅ [LIFECYCLE] Server {} passed FINAL reachability check at {}s — marking online instead of killing.",
+                            id, uptime_secs
+                        );
+                        {
+                            let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(proc) = p_lock.get_mut(&id) {
+                                proc.startup_confirmed.store(true, Ordering::SeqCst);
+                                proc.is_online = true;
+                                proc.has_been_online = true;
+                            }
+                        }
+                        status_updates.push((id, "online".to_string()));
+                    } else {
+                        println!(
+                            "  [LIFECYCLE] Server {} STARTUP_TIMEOUT after {}s (final check also failed). Killing process.",
+                            id, uptime_secs
+                        );
+                        {
+                            let mut reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
+                            reasons.insert(id, StopReason::StartupTimeout);
+                        }
+                        let _ = kill_ark_pid_if_verified(pid, id, "SAFETY");
+
+                        let child_to_kill = {
+                            let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
+                            p_lock.get_mut(&id).and_then(|proc| proc.child.take())
+                        };
+                        if let Some(mut child) = child_to_kill {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+
+                        if let Some(state) = monitor_handle.try_state::<AppState>() {
+                            if let Ok(db) = state.db.lock() {
+                                if let Ok(conn) = db.get_connection() {
+                                    let _ = conn.execute(
+                                        "UPDATE servers SET status = 'startup_timeout' WHERE id = ?1",
+                                        rusqlite::params![id],
+                                    );
+                                } else {
+                                    println!("  ❌ get_connection Failed format for timeout Server {}", id);
+                                }
+                            } else {
+                                println!("  ❌ db.lock Failed for timeout Server {}", id);
+                            }
+                        } else {
+                            println!("  ❌ try_state Failed for timeout Server {}", id);
+                        }
+
+                        let _ = monitor_handle.emit(
+                            "server-status-change",
+                            ServerStatusEvent {
+                                server_id: id,
+                                status: "startup_timeout".to_string(),
+                            },
+                        );
+                    }
+                }
+
+                // Emit status updates for Online/Running toggles and persist in DB off-lock
                 for (id, status) in status_updates {
                     let _ = monitor_handle.emit(
                         "server-status-change",
@@ -1141,7 +1560,7 @@ impl ProcessManager {
                             status: status.clone(),
                         },
                     );
-                     // Update DB status to persist "online" vs "starting"
+                    // Update DB status to persist "online" vs "running"
                     if let Some(state) = monitor_handle.try_state::<AppState>() {
                         if let Ok(db) = state.db.lock() {
                             if let Ok(conn) = db.get_connection() {
@@ -1167,7 +1586,7 @@ impl ProcessManager {
                             println!("  ❌ Failed to lock DB for status update");
                         }
                     } else {
-                         println!("  ❌ Failed to get AppState for status update");
+                        println!("  ❌ Failed to get AppState for status update");
                     }
                 }
 
@@ -1317,229 +1736,201 @@ impl ProcessManager {
 
                 // Periodic external process adoption check (e.g. servers started via start_server.bat or external folder)
                 if tick_counter % 2 == 0 {
-                    if let Some(state) = monitor_handle.try_state::<AppState>() {
-                        if let Ok(db) = state.db.lock() {
-                            if let Ok(conn) = db.get_connection() {
-                                // Collect all currently active PIDs so no server adopts a PID that is already running
-                                let active_pids: Vec<u32> = {
-                                    let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                    p_lock.values().map(|p| p.pid).collect()
-                                };
-
-                                // A. Scan ASA servers not currently tracked in memory
-                                let untracked_asa: Vec<(i64, String, String, u16, u16, Option<String>, String)> = {
-                                    let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                    let stmt = conn.prepare(
-                                        "SELECT id, name, install_path, query_port, game_port, ip_address, status FROM servers WHERE status NOT IN ('starting', 'restarting', 'updating', 'stopping')"
-                                    );
-                                    if let Ok(mut s) = stmt {
-                                        s.query_map([], |row| {
-                                            let id: i64 = row.get(0)?;
-                                            let name: String = row.get(1)?;
-                                            let path: String = row.get(2)?;
-                                            let qp: u16 = row.get::<_, u32>(3).unwrap_or(0) as u16;
-                                            let gp: u16 = row.get::<_, u32>(4).unwrap_or(0) as u16;
-                                            let ip: Option<String> = row.get(5)?;
-                                            let st: String = row.get(6)?;
-                                            Ok((id, name, path, qp, gp, ip, st))
+                    // Step A: Load candidate server rows under a tight `state.db` lock, then drop DB immediately.
+                    type CandidateRow = (i64, String, String, u16, u16, Option<String>, String);
+                    let (candidate_asa, candidate_ase): (Vec<CandidateRow>, Vec<CandidateRow>) =
+                        if let Some(state) = monitor_handle.try_state::<AppState>() {
+                            if let Ok(db) = state.db.lock() {
+                                if let Ok(conn) = db.get_connection() {
+                                    let asa = conn
+                                        .prepare("SELECT id, name, install_path, query_port, game_port, ip_address, status FROM servers WHERE status NOT IN ('starting', 'restarting', 'updating', 'stopping')")
+                                        .ok()
+                                        .map(|mut s| {
+                                            s.query_map([], |row| {
+                                                Ok((
+                                                    row.get::<_, i64>(0)?,
+                                                    row.get::<_, String>(1)?,
+                                                    row.get::<_, String>(2)?,
+                                                    row.get::<_, u32>(3).unwrap_or(0) as u16,
+                                                    row.get::<_, u32>(4).unwrap_or(0) as u16,
+                                                    row.get::<_, Option<String>>(5)?,
+                                                    row.get::<_, String>(6)?,
+                                                ))
+                                            })
+                                            .map(|iter| iter.filter_map(Result::ok).collect())
+                                            .unwrap_or_default()
                                         })
-                                        .map(|iter| iter.filter_map(Result::ok).filter(|(id, _, _, _, _, _, _)| !p_lock.contains_key(id)).collect())
-                                        .unwrap_or_default()
-                                    } else {
-                                        Vec::new()
-                                    }
-                                };
+                                        .unwrap_or_default();
 
-                                for (id, name, path, qp, gp, ip, status) in untracked_asa {
-                                    // Verify no pending stop reason for this server
-                                    {
-                                        let reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                                        if reasons.contains_key(&id) {
-                                            continue;
-                                        }
-                                    }
-
-                                    let q_opt = if qp > 0 { Some(qp) } else { None };
-                                    let g_opt = if gp > 0 { Some(gp) } else { None };
-                                    let found_pid = find_game_server_pid_by_install_path(&path, "ASA", None, q_opt, g_opt, Some(&active_pids));
-
-                                    if let Some(pid) = found_pid {
-                                        // Final guard: ensure PID is not already tracked in memory
-                                        let already_tracked = {
-                                            let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                            p_lock.values().any(|p| p.pid == pid)
-                                        };
-                                        if already_tracked {
-                                            println!("  🛡️ [Process Adoption] Refusing to adopt PID {} for ASA server '{}' (ID: {}): already owned by another server.", pid, name, id);
-                                            continue;
-                                        }
-
-                                        println!("  🎯 [Process Adoption] Found active ASA server '{}' (ID: {}, PID: {}). Adopting into Server Manager...", name, id, pid);
-                                        let stop_flag = Arc::new(AtomicBool::new(false));
-                                        let startup_confirmed = Arc::new(AtomicBool::new(true));
-
-                                        {
-                                            let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                            p_lock.insert(id, ServerProcess {
-                                                child: None,
-                                                pid,
-                                                install_path: std::path::PathBuf::from(&path),
-                                                server_type: "ASA".to_string(),
-                                                stop_flag,
-                                                query_port: qp,
-                                                started_at: std::time::Instant::now(),
-                                                is_online: true,
-                                                ip_address: ip.clone(),
-                                                startup_confirmed,
-                                                has_been_online: true,
-                                                game_port: gp,
-                                                is_loader: false,
-                                            });
-                                        }
-
-                                        let _ = conn.execute(
-                                            "UPDATE servers SET status = 'online', process_id = ?1 WHERE id = ?2",
-                                            rusqlite::params![pid, id],
-                                        );
-
-                                        if let Some(guardian) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
-                                            let guardian_inner = guardian.0.clone();
-                                            let app_clone = monitor_handle.clone();
-                                            tauri::async_runtime::spawn(async move {
-                                                let guard = guardian_inner.lock().await;
-                                                guard.register_server(app_clone, id, pid).await;
-                                            });
-                                        }
-
-                                        let _ = monitor_handle.emit(
-                                            "server-status-change",
-                                            ServerStatusEvent {
-                                                 server_id: id,
-                                                 status: "online".to_string(),
-                                            },
-                                        );
-                                    } else if status == "online" || status == "running" {
-                                        // Stale active status in DB while no process is actually running
-                                        let _ = conn.execute(
-                                            "UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-                                            [id],
-                                        );
-                                        let _ = monitor_handle.emit(
-                                            "server-status-change",
-                                            ServerStatusEvent {
-                                                server_id: id,
-                                                status: "stopped".to_string(),
-                                            },
-                                        );
-                                    }
+                                    let ase = conn
+                                        .prepare("SELECT id, name, install_path, query_port, port, ip_address, status FROM ase_servers WHERE status NOT IN ('starting', 'restarting', 'updating', 'stopping')")
+                                        .ok()
+                                        .map(|mut s| {
+                                            s.query_map([], |row| {
+                                                Ok((
+                                                    row.get::<_, i64>(0)?,
+                                                    row.get::<_, String>(1)?,
+                                                    row.get::<_, String>(2)?,
+                                                    row.get::<_, u32>(3).unwrap_or(0) as u16,
+                                                    row.get::<_, u32>(4).unwrap_or(0) as u16,
+                                                    row.get::<_, Option<String>>(5)?,
+                                                    row.get::<_, String>(6)?,
+                                                ))
+                                            })
+                                            .map(|iter| iter.filter_map(Result::ok).collect())
+                                            .unwrap_or_default()
+                                        })
+                                        .unwrap_or_default();
+                                    (asa, ase)
+                                } else {
+                                    (Vec::new(), Vec::new())
                                 }
+                            } else {
+                                (Vec::new(), Vec::new())
+                            }
+                        } else {
+                            (Vec::new(), Vec::new())
+                        };
 
-                                // B. Scan ASE servers not currently tracked in memory
-                                let untracked_ase: Vec<(i64, String, String, u16, u16, Option<String>, String)> = {
-                                    let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                    let stmt = conn.prepare(
-                                        "SELECT id, name, install_path, query_port, port, ip_address, status FROM ase_servers WHERE status NOT IN ('starting', 'restarting', 'updating', 'stopping')"
-                                    );
-                                    if let Ok(mut s) = stmt {
-                                        s.query_map([], |row| {
-                                            let id: i64 = row.get(0)?;
-                                            let name: String = row.get(1)?;
-                                            let path: String = row.get(2)?;
-                                            let qp: u16 = row.get::<_, u32>(3).unwrap_or(0) as u16;
-                                            let gp: u16 = row.get::<_, u32>(4).unwrap_or(0) as u16;
-                                            let ip: Option<String> = row.get(5)?;
-                                            let st: String = row.get(6)?;
-                                            Ok((id, name, path, qp, gp, ip, st))
-                                        })
-                                        .map(|iter| iter.filter_map(Result::ok).filter(|(id, _, _, _, _, _, _)| !p_lock.contains_key(&(-id))).collect())
-                                        .unwrap_or_default()
+                    // Step B: Snapshot tracked keys & PIDs under a brief `monitor_processes` lock, then drop it.
+                    let (mut active_pids, tracked_keys): (Vec<u32>, std::collections::HashSet<i64>) = {
+                        let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
+                        (
+                            p_lock.values().map(|p| p.pid).collect(),
+                            p_lock.keys().copied().collect(),
+                        )
+                    };
+
+                    // Step C: Run external OS process scans completely OFF-LOCK, collecting state transitions.
+                    let mut adopted_entries: Vec<(i64, i64, String, u32, String)> = Vec::new();
+                    let mut stale_entries: Vec<(i64, String)> = Vec::new();
+
+                    for (is_ase, candidates) in [(false, candidate_asa), (true, candidate_ase)] {
+                        let server_type = if is_ase { "ASE" } else { "ASA" };
+                        for (id, name, path, qp, gp, ip, status) in candidates {
+                            let track_key = if is_ase { -id } else { id };
+                            if tracked_keys.contains(&track_key) {
+                                continue;
+                            }
+                            let is_stopping = monitor_stop_reasons
+                                .lock()
+                                .map(|r| r.contains_key(&track_key))
+                                .unwrap_or(false);
+                            if is_stopping {
+                                continue;
+                            }
+
+                            let q_opt = if qp > 0 { Some(qp) } else { None };
+                            let g_opt = if gp > 0 { Some(gp) } else { None };
+                            if let Some(pid) = find_game_server_pid_by_install_path(
+                                &path,
+                                server_type,
+                                None,
+                                q_opt,
+                                g_opt,
+                                Some(&active_pids),
+                            ) {
+                                let inserted = {
+                                    let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
+                                    if p_lock.values().any(|p| p.pid == pid) || p_lock.contains_key(&track_key) {
+                                        false
                                     } else {
-                                        Vec::new()
-                                    }
-                                };
-
-                                for (id, name, path, qp, gp, ip, status) in untracked_ase {
-                                    let watchdog_id = -id;
-                                    {
-                                        let reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                                        if reasons.contains_key(&watchdog_id) {
-                                            continue;
-                                        }
-                                    }
-
-                                    let q_opt = if qp > 0 { Some(qp) } else { None };
-                                    let g_opt = if gp > 0 { Some(gp) } else { None };
-                                    let found_pid = find_game_server_pid_by_install_path(&path, "ASE", None, q_opt, g_opt, Some(&active_pids));
-
-                                    if let Some(pid) = found_pid {
-                                        let already_tracked = {
-                                            let p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                            p_lock.values().any(|p| p.pid == pid)
-                                        };
-                                        if already_tracked {
-                                            println!("  🛡️ [Process Adoption] Refusing to adopt PID {} for ASE server '{}' (ID: {}): already owned by another server.", pid, name, id);
-                                            continue;
-                                        }
-
-                                        println!("  🎯 [Process Adoption] Found active ASE server '{}' (ID: {}, PID: {}). Adopting into Server Manager...", name, id, pid);
-                                        let stop_flag = Arc::new(AtomicBool::new(false));
-                                        let startup_confirmed = Arc::new(AtomicBool::new(true));
-
-                                        {
-                                            let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
-                                            p_lock.insert(watchdog_id, ServerProcess {
+                                        println!(
+                                            "  🎯 [Process Adoption] Found active {} server '{}' (ID: {}, PID: {}). Adopting into Server Manager...",
+                                            server_type, name, id, pid
+                                        );
+                                        p_lock.insert(
+                                            track_key,
+                                            ServerProcess {
                                                 child: None,
                                                 pid,
                                                 install_path: std::path::PathBuf::from(&path),
-                                                server_type: "ASE".to_string(),
-                                                stop_flag,
+                                                server_type: server_type.to_string(),
+                                                stop_flag: Arc::new(AtomicBool::new(false)),
                                                 query_port: qp,
                                                 started_at: std::time::Instant::now(),
                                                 is_online: true,
-                                                ip_address: ip.clone(),
-                                                startup_confirmed,
+                                                ip_address: ip,
+                                                startup_confirmed: Arc::new(AtomicBool::new(true)),
                                                 has_been_online: true,
                                                 game_port: gp,
                                                 is_loader: false,
-                                            });
-                                        }
-
-                                        let _ = conn.execute(
-                                            "UPDATE ase_servers SET status = 'online', process_id = ?1 WHERE id = ?2",
-                                            rusqlite::params![pid, id],
-                                        );
-
-                                        if let Some(guardian) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
-                                            let guardian_inner = guardian.0.clone();
-                                            let app_clone = monitor_handle.clone();
-                                            tauri::async_runtime::spawn(async move {
-                                                let guard = guardian_inner.lock().await;
-                                                guard.register_ase_server(app_clone, id, pid).await;
-                                            });
-                                        }
-
-                                        let _ = monitor_handle.emit(
-                                            "server-status-change",
-                                            ServerStatusEvent {
-                                                server_id: id,
-                                                status: "online".to_string(),
                                             },
                                         );
-                                    } else if status == "online" || status == "running" {
+                                        true
+                                    }
+                                };
+                                if inserted {
+                                    active_pids.push(pid);
+                                    adopted_entries.push((track_key, id, server_type.to_string(), pid, name));
+                                } else {
+                                    println!(
+                                        "  🛡️ [Process Adoption] Refusing to adopt PID {} for {} server '{}' (ID: {}): already owned by another server.",
+                                        pid, server_type, name, id
+                                    );
+                                }
+                            } else if status == "online" || status == "running" {
+                                stale_entries.push((id, server_type.to_string()));
+                            }
+                        }
+                    }
+
+                    // Step D: Persist adopted & stale status transitions in a clean tight `state.db` lock, then emit events/Guardian updates.
+                    if !adopted_entries.is_empty() || !stale_entries.is_empty() {
+                        if let Some(state) = monitor_handle.try_state::<AppState>() {
+                            if let Ok(db) = state.db.lock() {
+                                if let Ok(conn) = db.get_connection() {
+                                    for &(_, db_id, ref server_type, pid, _) in &adopted_entries {
+                                        let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
                                         let _ = conn.execute(
-                                            "UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-                                            [id],
+                                            &format!("UPDATE {} SET status = 'online', process_id = ?1 WHERE id = ?2", table),
+                                            rusqlite::params![pid, db_id],
                                         );
-                                        let _ = monitor_handle.emit(
-                                            "server-status-change",
-                                            ServerStatusEvent {
-                                                server_id: id,
-                                                status: "stopped".to_string(),
-                                            },
+                                    }
+                                    for &(db_id, ref server_type) in &stale_entries {
+                                        let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
+                                        let _ = conn.execute(
+                                            &format!("UPDATE {} SET status = 'stopped', process_id = NULL WHERE id = ?1", table),
+                                            [db_id],
                                         );
                                     }
                                 }
                             }
+                        }
+
+                        if let Some(guardian) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
+                            for &(_, db_id, ref server_type, pid, _) in &adopted_entries {
+                                let guardian_inner = guardian.0.clone();
+                                let app_clone = monitor_handle.clone();
+                                let is_ase = server_type == "ASE";
+                                tauri::async_runtime::spawn(async move {
+                                    let guard = guardian_inner.lock().await;
+                                    if is_ase {
+                                        guard.register_ase_server(app_clone, db_id, pid).await;
+                                    } else {
+                                        guard.register_server(app_clone, db_id, pid).await;
+                                    }
+                                });
+                            }
+                        }
+
+                        for &(_, db_id, _, _, _) in &adopted_entries {
+                            let _ = monitor_handle.emit(
+                                "server-status-change",
+                                ServerStatusEvent {
+                                    server_id: db_id,
+                                    status: "online".to_string(),
+                                },
+                            );
+                        }
+                        for &(db_id, _) in &stale_entries {
+                            let _ = monitor_handle.emit(
+                                "server-status-change",
+                                ServerStatusEvent {
+                                    server_id: db_id,
+                                    status: "stopped".to_string(),
+                                },
+                            );
                         }
                     }
                 }
@@ -2772,60 +3163,20 @@ impl ProcessManager {
         Self::kill_processes_on_ports_for_server_with_pids(&self.app_handle, server_id, ports, &other_pids);
     }
 
+    #[allow(dead_code)]
     fn kill_processes_on_ports_for_server_with_pids(
         app_handle: &AppHandle,
         server_id: i64,
         ports: &[u16],
         other_pids: &[u32],
     ) {
-        let mut protected_pids: Vec<u32> = other_pids.to_vec();
-        let mut protected_ports: Vec<u16> = Vec::new();
+        let (protected_ports, protected_pids) = if let Some(state) = app_handle.try_state::<crate::AppState>() {
+            fetch_protected_ports_and_pids(&state.db, server_id, None, other_pids)
+        } else {
+            (Vec::new(), other_pids.to_vec())
+        };
 
-        if let Some(state) = app_handle.try_state::<crate::AppState>() {
-            if let Ok(db_guard) = state.db.lock() {
-                if let Ok(conn) = db_guard.get_connection() {
-                    if let Ok(mut stmt) = conn.prepare(
-                        "SELECT game_port, query_port, rcon_port, COALESCE(rcon_enabled, 1), process_id
-                         FROM servers WHERE id != ?1 AND status IN ('running', 'online', 'starting', 'restarting')"
-                    ) {
-                        if let Ok(mut rows) = stmt.query([server_id]) {
-                            while let Ok(Some(row)) = rows.next() {
-                                if let Ok(gp) = row.get::<_, u16>(0) { if gp > 0 { protected_ports.push(gp); } }
-                                if let Ok(qp) = row.get::<_, u16>(1) { if qp > 0 { protected_ports.push(qp); } }
-                                let rcon_en = row.get::<_, i32>(3).unwrap_or(1) != 0;
-                                if rcon_en {
-                                    if let Ok(rp) = row.get::<_, u16>(2) { if rp > 0 { protected_ports.push(rp); } }
-                                }
-                                if let Ok(Some(pid)) = row.get::<_, Option<i64>>(4) {
-                                    if pid > 0 { protected_pids.push(pid as u32); }
-                                }
-                            }
-                        }
-                    }
-                    if let Ok(mut stmt) = conn.prepare(
-                        "SELECT port, query_port, rcon_port, process_id
-                         FROM ase_servers WHERE id != ?1 AND status IN ('running', 'online', 'starting', 'restarting')"
-                    ) {
-                        if let Ok(mut rows) = stmt.query([server_id.abs()]) {
-                            while let Ok(Some(row)) = rows.next() {
-                                if let Ok(gp) = row.get::<_, u16>(0) { if gp > 0 { protected_ports.push(gp); } }
-                                if let Ok(qp) = row.get::<_, u16>(1) { if qp > 0 { protected_ports.push(qp); } }
-                                if let Ok(rp) = row.get::<_, u16>(2) { if rp > 0 { protected_ports.push(rp); } }
-                                if let Ok(Some(pid)) = row.get::<_, Option<i64>>(3) {
-                                    if pid > 0 { protected_pids.push(pid as u32); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        let safe_ports: Vec<u16> = ports
-            .iter()
-            .copied()
-            .filter(|p| *p > 0 && !protected_ports.contains(p))
-            .collect();
+        let safe_ports = filter_safe_ports(ports, &protected_ports);
         if safe_ports.is_empty() {
             return;
         }
@@ -2837,20 +3188,19 @@ impl ProcessManager {
         {
             let current_pid = std::process::id();
             let valid_ports: Vec<u16> = _ports.iter().cloned().filter(|&p| p > 0).collect();
-            if valid_ports.is_empty() { return; }
+            if valid_ports.is_empty() {
+                return;
+            }
+            let mut killed_pids: Vec<u32> = Vec::new();
 
             for protocol in ["UDP", "TCP"] {
-                if let Ok(output) = Command::new("netstat")
-                    .args(["-ano", "-p", protocol])
-                    .no_window()
-                    .output()
-                {
+                if let Some(output) = run_command_output_with_timeout(
+                    Command::new("netstat").args(["-ano", "-p", protocol]).no_window(),
+                    OS_CMD_TIMEOUT,
+                ) {
                     let stdout = String::from_utf8_lossy(&output.stdout);
                     for line in stdout.lines() {
                         let parts: Vec<&str> = line.split_whitespace().collect();
-                        // Format:
-                        // TCP: Proto LocalAddress ForeignAddress State PID (>= 5 tokens)
-                        // UDP: Proto LocalAddress ForeignAddress PID (>= 4 tokens)
                         if parts.len() < 4 {
                             continue;
                         }
@@ -2870,7 +3220,6 @@ impl ProcessManager {
                             continue;
                         }
 
-                        // Extract PID from the last token
                         let Some(pid) = parts.last().and_then(|p| p.parse::<u32>().ok()) else {
                             continue;
                         };
@@ -2882,11 +3231,12 @@ impl ProcessManager {
                             continue;
                         }
 
-                        let task_str = if let Ok(task_out) = Command::new("tasklist")
-                            .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
-                            .no_window()
-                            .output()
-                        {
+                        let task_str = if let Some(task_out) = run_command_output_with_timeout(
+                            Command::new("tasklist")
+                                .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
+                                .no_window(),
+                            OS_CMD_TIMEOUT,
+                        ) {
                             String::from_utf8_lossy(&task_out.stdout).to_lowercase()
                         } else {
                             String::new()
@@ -2897,8 +3247,6 @@ impl ProcessManager {
                             continue;
                         }
 
-                        // STRICT CHECK: Only terminate verified ARK server processes.
-                        // NEVER terminate external game servers (e.g. RustDedicated.exe) or general applications.
                         if !is_ark_executable_name(&task_str) {
                             println!(
                                 "  🛡️ [SAFETY] Process PID {} on port {} is NOT an ARK server (process: {}). Skipping termination.",
@@ -2908,28 +3256,32 @@ impl ProcessManager {
                         }
 
                         println!("  🧹 [BACKGROUND CLEANUP] Terminating verified ARK server process on port {}: PID {}", port, pid);
-                        let _ = Command::new("taskkill")
-                            .args(["/F", "/PID", &pid.to_string()])
-                            .no_window()
-                            .output();
+                        let _ = run_command_output_with_timeout(
+                            Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).no_window(),
+                            OS_CMD_TIMEOUT,
+                        );
+                        if !killed_pids.contains(&pid) {
+                            killed_pids.push(pid);
+                        }
                     }
                 }
             }
+
+            wait_for_pids_exit(&killed_pids, std::time::Duration::from_secs(3));
         }
     }
 
     /// Stop ARK server with a reason (authorized stop)
-
     pub fn stop_server_with_reason(&self, server_id: i64, reason: StopReason) -> Result<()> {
         println!("  [LIFECYCLE] Server {} stop requested | reason: {}", server_id, reason);
 
-        // Register the stop reason BEFORE killing so the monitor thread sees it
+        // Register the stop reason BEFORE killing so the monitor thread sees it.
         {
             let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
             reasons.insert(server_id, reason.clone());
         }
 
-        // Notify Guardian watchdog synchronously BEFORE killing so watchdog never mistakes shutdown for a crash
+        // Notify Guardian watchdog synchronously BEFORE killing so watchdog never mistakes shutdown for a crash.
         if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
             let mut marked_sync = false;
             if let Ok(guard) = guardian.0.try_lock() {
@@ -2950,26 +3302,14 @@ impl ProcessManager {
             }
         }
 
-        // Retrieve server ports from DB to ensure thorough background process termination
-        let mut target_ports = Vec::new();
-        if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
-            if let Ok(db_guard) = state.db.lock() {
-                if let Ok(conn) = db_guard.get_connection() {
-                    let is_ase = conn.query_row("SELECT 1 FROM ase_servers WHERE id = ?1", [server_id], |_| Ok(true)).unwrap_or(false);
-                    let table = if is_ase { "ase_servers" } else { "servers" };
-                    let port_col = if is_ase { "port" } else { "game_port" };
-                    let query = format!("SELECT {}, query_port, rcon_port FROM {} WHERE id = ?1", port_col, table);
-                    if let Ok((g, q, r)) = conn.query_row(&query, [server_id], |row| {
-                        Ok((row.get::<_, u16>(0).unwrap_or(0), row.get::<_, u16>(1).unwrap_or(0), row.get::<_, u16>(2).unwrap_or(0)))
-                    }) {
-                        if g > 0 { target_ports.push(g); }
-                        if q > 0 { target_ports.push(q); }
-                        if r > 0 { target_ports.push(r); }
-                    }
-                }
-            }
-        }
+        // 1. Read target server ports + stored PID in one short DB scope (immediately released).
+        let stop_info = if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
+            fetch_stop_target_info(&state.db, server_id, None)
+        } else {
+            StopTargetInfo::default()
+        };
 
+        // 2. Remove from active `processes` map and snapshot other tracked PIDs (immediately released).
         let (other_tracked_pids, removed_proc) = {
             let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
             let others: Vec<u32> = processes
@@ -2981,6 +3321,15 @@ impl ProcessManager {
             (others, removed)
         };
 
+        // 3. Read protected ports & PIDs of other active servers in a separate short DB scope
+        //    (never nested inside another `state.db` or `processes` lock!).
+        let (protected_ports, protected_pids) = if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
+            fetch_protected_ports_and_pids(&state.db, server_id, stop_info.is_ase, &other_tracked_pids)
+        } else {
+            (Vec::new(), other_tracked_pids)
+        };
+        let safe_ports = filter_safe_ports(&stop_info.target_ports, &protected_ports);
+
         let preserve_updating_status = reason == StopReason::UpdateRequired
             && crate::services::server_installer::ACTIVE_SERVER_UPDATES
                 .lock()
@@ -2990,59 +3339,32 @@ impl ProcessManager {
         if let Some(server_proc) = removed_proc {
             let uptime = server_proc.started_at.elapsed().as_secs();
 
-            // Signal log watcher to stop
+            // Signal log watcher to stop.
             server_proc.stop_flag.store(true, Ordering::SeqCst);
 
-            // Force kill the process tree on Windows
-            let _pid = server_proc.pid;
-            #[cfg(target_os = "windows")]
-            {
-                let is_ark = if let Ok(task_out) = Command::new("tasklist")
-                    .args(["/FI", &format!("PID eq {}", _pid), "/FO", "CSV", "/NH"])
-                    .no_window()
-                    .output()
-                {
-                    let task_str = String::from_utf8_lossy(&task_out.stdout).to_lowercase();
-                    is_ark_executable_name(&task_str)
-                } else {
-                    false
-                };
+            let killed_tracked = kill_ark_pid_if_verified(server_proc.pid, server_id, "SAFETY");
 
-                if is_ark {
-                    let _ = Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &_pid.to_string()])
-                        .no_window()
-                        .output();
-                } else {
-                    println!("  🛡️ [SAFETY] Tracked PID {} for server {} is NOT an ARK server. Skipping taskkill to protect external applications.", _pid, server_id);
-                }
-            }
-
-            // Fallback
+            // Fallback direct child handle kill.
             if let Some(mut child) = server_proc.child {
                 let _ = child.kill();
                 let _ = child.wait();
             }
 
-            // Kill any lingering background process on ports (never touching other running servers)
-            Self::kill_processes_on_ports_for_server_with_pids(&self.app_handle, server_id, &target_ports, &other_tracked_pids);
-
-            // Clear process_id and update status in DB (preserve 'updating' when stopping mid-update)
-            if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
-                if let Ok(db_guard) = state.db.lock() {
-                    if let Ok(conn) = db_guard.get_connection() {
-                        if preserve_updating_status {
-                            let _ = conn.execute("UPDATE servers SET process_id = NULL WHERE id = ?1", [server_id]);
-                            let _ = conn.execute("UPDATE ase_servers SET process_id = NULL WHERE id = ?1", [server_id]);
-                        } else {
-                            let _ = conn.execute("UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
-                            let _ = conn.execute("UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1", [server_id]);
-                        }
-                    }
-                }
+            // Kill any lingering background process on ports (never touching other running servers).
+            if !safe_ports.is_empty() {
+                Self::kill_processes_on_ports_excluding(&safe_ports, &protected_pids);
             }
 
-            // Emit lifecycle event
+            if killed_tracked {
+                wait_for_pids_exit(&[server_proc.pid], std::time::Duration::from_secs(4));
+            }
+
+            // Clear process_id and update status in DB (preserve 'updating' when stopping mid-update).
+            if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
+                update_stopped_server_db(&state.db, server_id, stop_info.is_ase, preserve_updating_status);
+            }
+
+            // Emit lifecycle event.
             let _ = self.app_handle.emit(
                 "server-lifecycle-event",
                 ServerLifecycleEvent {
@@ -3059,7 +3381,7 @@ impl ProcessManager {
                 self.emit_status_change(server_id, "stopped");
             }
 
-            // Send Discord webhook for server stop
+            // Send Discord webhook for server stop.
             let wh_handle = self.app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let name = get_server_name(&wh_handle, server_id);
@@ -3070,74 +3392,28 @@ impl ProcessManager {
                 ).await;
             });
         } else {
-            // Fallback: If not in the active processes map (e.g. manager was restarted or state desynced),
-            // retrieve the process_id and server_type from the database and terminate the process.
-            if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
-                if let Ok(db_guard) = state.db.lock() {
-                    if let Ok(conn) = db_guard.get_connection() {
-                        let is_ase = {
-                            let is_in_servers = conn.query_row(
-                                "SELECT 1 FROM servers WHERE id = ?1",
-                                [server_id],
-                                |_| Ok(true)
-                            ).unwrap_or(false);
-                            if !is_in_servers {
-                                conn.query_row(
-                                    "SELECT 1 FROM ase_servers WHERE id = ?1",
-                                    [server_id],
-                                    |_| Ok(true)
-                                ).unwrap_or(false)
-                            } else {
-                                false
-                            }
-                        };
+            // Orphan cleanup path when server_id is absent from `self.processes`
+            // (all OS commands and port cleanups execute with ZERO mutexes held).
+            let mut killed_orphan = false;
+            if let Some(pid) = stop_info.stored_pid {
+                killed_orphan = kill_ark_pid_if_verified(pid, server_id, "PROCESS RECOVERY");
+            }
 
-                        let table = if is_ase { "ase_servers" } else { "servers" };
-                        let query = format!("SELECT process_id FROM {} WHERE id = ?1", table);
-                        if let Ok(pid_opt) = conn.query_row(&query, [server_id], |row| row.get::<_, Option<u32>>(0)) {
-                            if let Some(pid) = pid_opt {
-                                #[cfg(target_os = "windows")]
-                                {
-                                    let is_ark = if let Ok(task_out) = Command::new("tasklist")
-                                        .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
-                                        .no_window()
-                                        .output()
-                                    {
-                                        let task_str = String::from_utf8_lossy(&task_out.stdout).to_lowercase();
-                                        is_ark_executable_name(&task_str)
-                                    } else {
-                                        false
-                                    };
+            if !safe_ports.is_empty() {
+                Self::kill_processes_on_ports_excluding(&safe_ports, &protected_pids);
+            }
 
-                                    if is_ark {
-                                        println!("  ⚠️ [PROCESS RECOVERY] Killing orphaned server {} with PID {}", server_id, pid);
-                                        let _ = Command::new("taskkill")
-                                            .args(["/F", "/T", "/PID", &pid.to_string()])
-                                            .no_window()
-                                            .output();
-                                    } else {
-                                        println!("  🛡️ [PROCESS RECOVERY] Stored PID {} for server {} is NOT an ARK server. Skipping taskkill to protect external processes.", pid, server_id);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Also kill any process listening on ports (never touching other running servers)
-                        Self::kill_processes_on_ports_for_server_with_pids(&self.app_handle, server_id, &target_ports, &other_tracked_pids);
-
-                        // Update status in DB (preserve 'updating' when stopping mid-update)
-                        if preserve_updating_status {
-                            let update_query = format!("UPDATE {} SET process_id = NULL WHERE id = ?1", table);
-                            let _ = conn.execute(&update_query, [server_id]);
-                        } else {
-                            let update_query = format!("UPDATE {} SET status = 'stopped', process_id = NULL WHERE id = ?1", table);
-                            let _ = conn.execute(&update_query, [server_id]);
-                        }
-                    }
+            if killed_orphan {
+                if let Some(pid) = stop_info.stored_pid {
+                    wait_for_pids_exit(&[pid], std::time::Duration::from_secs(4));
                 }
             }
 
-            // Emit lifecycle event
+            if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
+                update_stopped_server_db(&state.db, server_id, stop_info.is_ase, preserve_updating_status);
+            }
+
+            // Emit lifecycle event.
             let _ = self.app_handle.emit(
                 "server-lifecycle-event",
                 ServerLifecycleEvent {
@@ -3155,7 +3431,7 @@ impl ProcessManager {
             }
         }
 
-        // Clean up the reason after stop completes
+        // Clean up the reason after stop completes.
         {
             let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
             reasons.remove(&server_id);
@@ -3230,150 +3506,244 @@ impl ProcessManager {
         Ok(())
     }
 
-    /// Check if server is running
+    /// Check if server is running (snapshots `processes` briefly; never holds mutexes across OS/DB work)
     pub fn is_running(&self, server_id: i64) -> bool {
-        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+        enum RunningSnapshot {
+            NotTracked,
+            StillRunning,
+            ChildExited {
+                exit_code: i32,
+                is_loader: bool,
+                install_path: PathBuf,
+                server_type: String,
+                pid: u32,
+                query_port: u16,
+                game_port: u16,
+                other_pids: Vec<u32>,
+            },
+            CheckPid {
+                pid: u32,
+                install_path: PathBuf,
+                server_type: String,
+                query_port: u16,
+                game_port: u16,
+                other_pids: Vec<u32>,
+            },
+        }
 
-        let other_pids: Vec<u32> = processes.iter()
-            .filter(|(&sid, _)| sid != server_id)
-            .map(|(_, p)| p.pid)
-            .collect();
+        let snapshot = {
+            let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+            let other_pids: Vec<u32> = processes
+                .iter()
+                .filter(|(&sid, _)| sid != server_id)
+                .map(|(_, p)| p.pid)
+                .collect();
 
-        if let Some(server_proc) = processes.get_mut(&server_id) {
-            if let Some(ref mut child) = server_proc.child {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        let exit_code = status.code().unwrap_or(-1);
-                        let is_authorized = {
-                            let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                            reasons.remove(&server_id).is_some()
-                        };
-
-                        // Only check handoff if this server was a loader process AND NOT an authorized/intentional stop
-                        let mut handoff_pid = None;
-                        if server_proc.is_loader && !is_authorized {
-                            for _ in 0..10 {
-                                if let Some(new_pid) = find_game_server_pid_by_install_path(
-                                    &server_proc.install_path.to_string_lossy(),
-                                    &server_proc.server_type,
-                                    Some(server_proc.pid),
-                                    Some(server_proc.query_port),
-                                    Some(server_proc.game_port),
-                                    Some(&other_pids),
-                                ) {
-                                    if !other_pids.contains(&new_pid) {
-                                        handoff_pid = Some(new_pid);
-                                        break;
-                                    }
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(200));
-                            }
+            if let Some(server_proc) = processes.get_mut(&server_id) {
+                if let Some(ref mut child) = server_proc.child {
+                    match child.try_wait() {
+                        Ok(Some(status)) => RunningSnapshot::ChildExited {
+                            exit_code: status.code().unwrap_or(-1),
+                            is_loader: server_proc.is_loader,
+                            install_path: server_proc.install_path.clone(),
+                            server_type: server_proc.server_type.clone(),
+                            pid: server_proc.pid,
+                            query_port: server_proc.query_port,
+                            game_port: server_proc.game_port,
+                            other_pids,
+                        },
+                        Ok(None) => RunningSnapshot::StillRunning,
+                        Err(e) => {
+                            println!("  ❌ Server {} error checking status: {:?}", server_id, e);
+                            RunningSnapshot::NotTracked
                         }
-
-                        if let Some(new_pid) = handoff_pid {
-                            println!("  🔄 [Handoff] is_running: Handoff detected for server {}! Swapping tracking to PID {}.", server_id, new_pid);
-                            server_proc.pid = new_pid;
-                            server_proc.child = None;
-                            server_proc.is_loader = false;
-
-                            // Update process_id in DB
-                            if let Some(state) = self.app_handle.try_state::<AppState>() {
-                                if let Ok(db) = state.db.lock() {
-                                    if let Ok(conn) = db.get_connection() {
-                                        let table = if server_proc.server_type == "ASE" { "ase_servers" } else { "servers" };
-                                        let _ = conn.execute(
-                                            &format!("UPDATE {} SET process_id = ?1 WHERE id = ?2", table),
-                                            rusqlite::params![new_pid, server_id],
-                                        );
-                                    }
-                                }
-                                // Update Guardian
-                                if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-                                    let guardian_inner = guardian.0.clone();
-                                    let app_clone = self.app_handle.clone();
-                                    let is_ase = server_proc.server_type == "ASE";
-                                    tauri::async_runtime::spawn(async move {
-                                        let guard = guardian_inner.lock().await;
-                                        if is_ase {
-                                            guard.register_ase_server(app_clone, server_id, new_pid).await;
-                                        } else {
-                                            guard.register_server(app_clone, server_id, new_pid).await;
-                                        }
-                                    });
-                                }
-                            }
-                            return true;
-                        }
-
-                        let is_clean_exit = exit_code == 0 || exit_code == 1 || exit_code == 3;
-                        let status_str = if is_authorized || is_clean_exit { "stopped" } else { "crashed" };
-
-                        println!(
-                            "  ⚠️ Server {} exited with status: {:?} (code: {}, status: {}, authorized: {})",
-                            server_id, status, exit_code, status_str, is_authorized
-                        );
-                        server_proc.stop_flag.store(true, Ordering::SeqCst);
-                        let server_type = server_proc.server_type.clone();
-                        processes.remove(&server_id);
-
-                        // Emit crash/stop event
-                        self.emit_status_change(server_id, status_str);
-
-                        // Update database status
-                        if let Some(state) = self.app_handle.try_state::<AppState>() {
-                            if let Ok(db) = state.db.lock() {
-                                if let Ok(conn) = db.get_connection() {
-                                    let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
-                                    let _ = conn.execute(
-                                        &format!("UPDATE {} SET status = ?1 WHERE id = ?2", table),
-                                        rusqlite::params![status_str, server_id],
-                                    );
-                                }
-                            }
-                        }
-
-                        false
                     }
-                    Ok(None) => true,
-                    Err(e) => {
-                        println!("  ❌ Server {} error checking status: {:?}", server_id, e);
-                        false
+                } else {
+                    RunningSnapshot::CheckPid {
+                        pid: server_proc.pid,
+                        install_path: server_proc.install_path.clone(),
+                        server_type: server_proc.server_type.clone(),
+                        query_port: server_proc.query_port,
+                        game_port: server_proc.game_port,
+                        other_pids,
                     }
                 }
             } else {
-                // Tracking by system PID — targeted single-PID refresh
+                RunningSnapshot::NotTracked
+            }
+        };
+
+        match snapshot {
+            RunningSnapshot::NotTracked => false,
+            RunningSnapshot::StillRunning => true,
+            RunningSnapshot::ChildExited {
+                exit_code,
+                is_loader,
+                install_path,
+                server_type,
+                pid,
+                query_port,
+                game_port,
+                other_pids,
+            } => {
+                let is_authorized = {
+                    let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
+                    reasons.remove(&server_id).is_some()
+                };
+
+                let mut handoff_pid = None;
+                if is_loader && !is_authorized {
+                    for _ in 0..10 {
+                        if let Some(new_pid) = find_game_server_pid_by_install_path(
+                            &install_path.to_string_lossy(),
+                            &server_type,
+                            Some(pid),
+                            Some(query_port),
+                            Some(game_port),
+                            Some(&other_pids),
+                        ) {
+                            if !other_pids.contains(&new_pid) {
+                                handoff_pid = Some(new_pid);
+                                break;
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                }
+
+                if let Some(new_pid) = handoff_pid {
+                    println!(
+                        "  🔄 [Handoff] is_running: Handoff detected for server {}! Swapping tracking to PID {}.",
+                        server_id, new_pid
+                    );
+                    {
+                        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(server_proc) = processes.get_mut(&server_id) {
+                            if server_proc.pid == pid {
+                                server_proc.pid = new_pid;
+                                server_proc.child = None;
+                                server_proc.is_loader = false;
+                            }
+                        }
+                    }
+
+                    if let Some(state) = self.app_handle.try_state::<AppState>() {
+                        if let Ok(db) = state.db.lock() {
+                            if let Ok(conn) = db.get_connection() {
+                                let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
+                                let _ = conn.execute(
+                                    &format!("UPDATE {} SET process_id = ?1 WHERE id = ?2", table),
+                                    rusqlite::params![new_pid, server_id],
+                                );
+                            }
+                        }
+                        if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
+                            let guardian_inner = guardian.0.clone();
+                            let app_clone = self.app_handle.clone();
+                            let is_ase = server_type == "ASE";
+                            tauri::async_runtime::spawn(async move {
+                                let guard = guardian_inner.lock().await;
+                                if is_ase {
+                                    guard.register_ase_server(app_clone, server_id, new_pid).await;
+                                } else {
+                                    guard.register_server(app_clone, server_id, new_pid).await;
+                                }
+                            });
+                        }
+                    }
+                    true
+                } else {
+                    let is_clean_exit = exit_code == 0 || exit_code == 1 || exit_code == 3;
+                    let status_str = if is_authorized || is_clean_exit { "stopped" } else { "crashed" };
+                    println!(
+                        "  ⚠️ Server {} exited with status: exit_code {} (status: {}, authorized: {})",
+                        server_id, exit_code, status_str, is_authorized
+                    );
+
+                    {
+                        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(proc) = processes.get(&server_id) {
+                            if proc.pid == pid {
+                                proc.stop_flag.store(true, Ordering::SeqCst);
+                                processes.remove(&server_id);
+                            }
+                        }
+                    }
+
+                    self.emit_status_change(server_id, status_str);
+
+                    if let Some(state) = self.app_handle.try_state::<AppState>() {
+                        if let Ok(db) = state.db.lock() {
+                            if let Ok(conn) = db.get_connection() {
+                                let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
+                                let _ = conn.execute(
+                                    &format!("UPDATE {} SET status = ?1 WHERE id = ?2", table),
+                                    rusqlite::params![status_str, server_id],
+                                );
+                            }
+                        }
+                    }
+                    false
+                }
+            }
+            RunningSnapshot::CheckPid {
+                pid,
+                install_path,
+                server_type,
+                query_port,
+                game_port,
+                other_pids,
+            } => {
                 let mut is_alive = {
-                    let target_pid = sysinfo::Pid::from_u32(server_proc.pid);
+                    let target_pid = sysinfo::Pid::from_u32(pid);
                     let mut sys = sysinfo::System::new();
                     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
                     sys.process(target_pid).is_some()
                 };
 
+                let mut rediscovered_pid = None;
                 if !is_alive {
                     if let Some(new_pid) = find_game_server_pid_by_install_path(
-                        &server_proc.install_path.to_string_lossy(),
-                        &server_proc.server_type,
+                        &install_path.to_string_lossy(),
+                        &server_type,
                         None,
-                        Some(server_proc.query_port),
-                        Some(server_proc.game_port),
+                        Some(query_port),
+                        Some(game_port),
                         Some(&other_pids),
                     ) {
                         if !other_pids.contains(&new_pid) {
-                            println!("  🔄 [Handoff] is_running: Re-discovered running server {} with PID {}", server_id, new_pid);
-                            server_proc.pid = new_pid;
+                            rediscovered_pid = Some(new_pid);
                             is_alive = true;
                         }
                     }
                 }
 
-                if !is_alive {
+                if let Some(new_pid) = rediscovered_pid {
+                    println!(
+                        "  🔄 [Handoff] is_running: Re-discovered running server {} with PID {}",
+                        server_id, new_pid
+                    );
+                    let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(server_proc) = processes.get_mut(&server_id) {
+                        if server_proc.pid == pid {
+                            server_proc.pid = new_pid;
+                        }
+                    }
+                    true
+                } else if !is_alive {
                     println!(
                         "  ⚠️ Server {} (PID {}) is no longer running",
-                        server_id, server_proc.pid
+                        server_id, pid
                     );
-                    server_proc.stop_flag.store(true, Ordering::SeqCst);
-                    let server_type = server_proc.server_type.clone();
-                    processes.remove(&server_id);
+                    {
+                        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(proc) = processes.get(&server_id) {
+                            if proc.pid == pid {
+                                proc.stop_flag.store(true, Ordering::SeqCst);
+                                processes.remove(&server_id);
+                            }
+                        }
+                    }
 
                     self.emit_status_change(server_id, "stopped");
 
@@ -3393,8 +3763,6 @@ impl ProcessManager {
                     true
                 }
             }
-        } else {
-            false
         }
     }
 
@@ -3712,6 +4080,195 @@ pub async fn trigger_intelligent_repair(app_handle: tauri::AppHandle, server_id:
     ).await;
     
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+
+    fn create_temp_db(suffix: &str) -> (PathBuf, Arc<Mutex<Database>>) {
+        let dir = std::env::temp_dir().join(format!(
+            "asm_pm_test_{}_{}_{}",
+            suffix,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("test.db");
+        let db = Database::new(db_path).expect("failed to initialize test database");
+        (dir, Arc::new(Mutex::new(db)))
+    }
+
+    #[test]
+    fn test_filter_safe_ports_excludes_other_running_servers() {
+        let candidate = vec![7777, 27015, 27020, 0];
+        let protected = vec![27015, 27022];
+        let safe = filter_safe_ports(&candidate, &protected);
+        assert_eq!(safe, vec![7777, 27020]);
+    }
+
+    #[test]
+    fn test_stop_db_helpers_no_reentrant_deadlock_and_preserve_updating_status() {
+        let (tmp_dir, db) = create_temp_db("reentrant");
+
+        {
+            let guard = db.lock().unwrap();
+            let conn = guard.get_connection().unwrap();
+            conn.execute(
+                "INSERT INTO servers (id, name, server_type, install_path, status, game_port, query_port, rcon_port, admin_password, map_name, session_name, process_id)
+                 VALUES (1, 'UpdateTarget', 'ASA', 'C:\\Servers\\Target', 'updating', 7777, 27015, 27020, 'adm', 'TheIsland_WP', 'Target', 43210)",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO servers (id, name, server_type, install_path, status, game_port, query_port, rcon_port, admin_password, map_name, session_name, process_id)
+                 VALUES (2, 'ActivePeer', 'ASA', 'C:\\Servers\\Peer', 'online', 7779, 27016, 27021, 'adm', 'ScorchedEarth_WP', 'Peer', 55555)",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO ase_servers (id, name, install_path, status, port, query_port, rcon_port, process_id)
+                 VALUES (1, 'ActiveAseSibling', 'C:\\ASE\\One', 'running', 7781, 27017, 27022, 66666)",
+                [],
+            ).unwrap();
+        }
+
+        let db_clone = Arc::clone(&db);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let stop_info = fetch_stop_target_info(&db_clone, 1, Some(false));
+            let (protected_ports, protected_pids) =
+                fetch_protected_ports_and_pids(&db_clone, 1, stop_info.is_ase, &[99999]);
+            let safe_ports = filter_safe_ports(&stop_info.target_ports, &protected_ports);
+            update_stopped_server_db(&db_clone, 1, stop_info.is_ase, true);
+            tx.send((stop_info, protected_ports, protected_pids, safe_ports)).unwrap();
+        });
+
+        let (stop_info, protected_ports, protected_pids, safe_ports) = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("stop DB helpers deadlocked");
+
+        assert_eq!(stop_info.is_ase, Some(false));
+        assert_eq!(stop_info.stored_pid, Some(43210));
+        assert_eq!(safe_ports, vec![7777, 27015, 27020]);
+        assert!(protected_ports.contains(&7779));
+        assert!(protected_ports.contains(&7781));
+        assert!(protected_pids.contains(&99999));
+        assert!(protected_pids.contains(&55555));
+        assert!(protected_pids.contains(&66666));
+
+        {
+            let guard = db.lock().unwrap();
+            let conn = guard.get_connection().unwrap();
+            let (status, pid): (String, Option<i64>) = conn
+                .query_row("SELECT status, process_id FROM servers WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!(status, "updating");
+            assert_eq!(pid, None);
+        }
+
+        update_stopped_server_db(&db, 1, Some(false), false);
+
+        {
+            let guard = db.lock().unwrap();
+            let conn = guard.get_connection().unwrap();
+            let status_after_normal: String = conn
+                .query_row("SELECT status FROM servers WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(status_after_normal, "stopped");
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_concurrent_db_and_processes_no_abba_deadlock() {
+        let (tmp_dir, db) = create_temp_db("abba");
+        let processes: Arc<Mutex<HashMap<i64, u32>>> = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        {
+            let guard = db.lock().unwrap();
+            let conn = guard.get_connection().unwrap();
+            conn.execute(
+                "INSERT INTO servers (id, name, server_type, install_path, status, game_port, query_port, rcon_port, admin_password, map_name, session_name)
+                 VALUES (1, 'S1', 'ASA', 'C:\\S1', 'online', 7777, 27015, 27020, 'adm', 'TheIsland_WP', 'S1')",
+                [],
+            ).unwrap();
+        }
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let db1 = Arc::clone(&db);
+        let p1 = Arc::clone(&processes);
+        let s1 = Arc::clone(&stop);
+        let tx1 = done_tx.clone();
+        std::thread::spawn(move || {
+            for i in 0..250u32 {
+                if s1.load(Ordering::Relaxed) { break; }
+                {
+                    let mut guard = p1.lock().unwrap();
+                    guard.insert(1, 1000 + i);
+                }
+                let _ = fetch_stop_target_info(&db1, 1, Some(false));
+            }
+            let _ = tx1.send(());
+        });
+
+        let db2 = Arc::clone(&db);
+        let p2 = Arc::clone(&processes);
+        let s2 = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            for _ in 0..250u32 {
+                if s2.load(Ordering::Relaxed) { break; }
+                let _ = fetch_protected_ports_and_pids(&db2, 1, Some(false), &[]);
+                {
+                    let guard = p2.lock().unwrap();
+                    let _ = guard.len();
+                }
+            }
+            let _ = done_tx.send(());
+        });
+
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("Thread 1 timed out (potential ABBA deadlock)");
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("Thread 2 timed out (potential ABBA deadlock)");
+        stop.store(true, Ordering::Relaxed);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_run_command_output_with_timeout() {
+        #[cfg(target_os = "windows")]
+        let out = run_command_output_with_timeout(
+            Command::new("cmd").args(["/C", "echo ok"]).no_window(),
+            std::time::Duration::from_secs(3),
+        );
+        #[cfg(not(target_os = "windows"))]
+        let out = run_command_output_with_timeout(
+            Command::new("sh").args(["-c", "echo ok"]),
+            std::time::Duration::from_secs(3),
+        );
+        let output = out.expect("fast command should finish before timeout");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("ok"));
+
+        #[cfg(target_os = "windows")]
+        let timed_out = run_command_output_with_timeout(
+            Command::new("ping").args(["-n", "6", "127.0.0.1"]).no_window(),
+            std::time::Duration::from_millis(120),
+        );
+        #[cfg(not(target_os = "windows"))]
+        let timed_out = run_command_output_with_timeout(
+            Command::new("sleep").args(["5"]),
+            std::time::Duration::from_millis(120),
+        );
+        assert!(timed_out.is_none(), "slow command should abort on timeout");
+    }
 }
 
 

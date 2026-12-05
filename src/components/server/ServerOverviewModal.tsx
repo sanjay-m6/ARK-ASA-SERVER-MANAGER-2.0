@@ -207,6 +207,30 @@ export default function ServerOverviewModal({
                                 <span>{t('serverOverview.copyIpPort', 'Copy IP:Port')}</span>
                             </button>
                         </div>
+
+                        {/* Same-PC Loopback Connection Helper */}
+                        <div className="mt-2 p-3 bg-emerald-500/5 border border-emerald-500/20 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                                    <ServerIcon className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                                    <span>{t('serverOverview.samePcTitle', 'Playing on the same PC?')}</span>
+                                </div>
+                                <p className="text-[11px] text-slate-400 leading-relaxed">
+                                    {t(
+                                        'serverOverview.samePcDesc',
+                                        'If your public IP fails due to router NAT loopback, open the ARK console (~) on the main menu and run open 127.0.0.1:{{port}} (ASA needs ~32 GB+ RAM for server + game).',
+                                        { port: gamePort }
+                                    )}
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => handleCopy(`open 127.0.0.1:${gamePort}`, t('serverOverview.samePcCommand', 'Same-PC Connect Command'))}
+                                className="px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 flex-shrink-0 self-start sm:self-center"
+                            >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>{t('serverOverview.copySamePcCommand', 'Copy open 127.0.0.1:{{port}}', { port: gamePort })}</span>
+                            </button>
+                        </div>
                     </div>
 
                     {/* 2. Server Configuration & Security */}

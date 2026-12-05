@@ -5,6 +5,24 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.37] — 2026-12-06
+
+### Fixed & Added
+- **🔧 Fix Server Updates Stalling at 2% (`Stopping server process to release binaries...`)**:
+  - Fixed a permanent reentrant `state.db` `SRWLOCK` deadlock in `stop_server_with_reason` -> `kill_processes_on_ports_for_server_with_pids` when updating a stopped or untracked server, and eliminated `processes <-> state.db` ABBA lock-order inversions across `monitor_processes`, `is_running`, and `move_server`.
+  - Wrapped Windows OS subprocess checks (`tasklist`, `netstat`, `taskkill`) with bounded 8s piped timeouts (`run_command_output_with_timeout`), added a 30s `tokio::time::timeout` around the pre-update `spawn_blocking` stop with explicit binary lock release wait and `4.0%` transition status (`"Server process stopped. Preparing update..."`).
+- **⚙️ Fix `MaxDifficulty=True` Lowercase Drift & Visual Validation**:
+  - Preserved ARK's PascalCase boolean literals (`True` / `False`) on server start in `ConfigGenerator::generate_config_for_type` via `IniParser::normalize_known_bool_entries`, safely normalizing drifted lowercase `true` / `false` values in `[ServerSettings]` and `[/Script/ShooterGame.ShooterGameMode]` while leaving free-text keys, passwords, and structs untouched.
+  - Fixed `?bDisableAntiSpeedHack=True` launch argument casing in ASE launcher (`ase/services/launcher.rs`), exposed **Max Difficulty** toggles in both ASA (`configMappings.ts`) and ASE (`IniVisualEditor.tsx`), and added `MaxDifficulty` vs. `OverrideOfficialDifficulty` conflict warnings in `ConfigEditor.tsx` and `ase/ini_validator.rs`.
+- **🖥️ Same-PC Host + Play Readiness, Steam Client Folder Protection & Loopback Connect Guide**:
+  - Added live RAM and target drive readiness checks (`get_install_system_specs`, `system_analyzer.rs`, `run_diagnostics`) showing `16 GB` minimum vs. `32 GB+` Same-PC Host + Play advisories and `65 GB+` free disk checks inside `InstallServerDialog` Step 4 and System Diagnostics.
+  - Added `detect_steam_client_install` guard in `preview_import_settings`, `import_server`, `import_ase_server`, and `ImportServerDialog` to prevent selecting a Steam game client folder (`AppID 2399830` / `346110`) as a dedicated server target while directing users to **Deploy New Server** (`AppID 2430930` / `376030`) and **Import Save** for Singleplayer / Non-Dedicated world migration.
+  - Added one-click `open 127.0.0.1:<gamePort>` copy controls and NAT-loopback/firewall guidance in `ServerOverviewModal` and `PortForwardingGuide`.
+- **🖼️ Fix Solid Gray Window on Launch (Linux WebKitGTK & Windows WebView2)**:
+  - Set `WEBKIT_DISABLE_DMABUF_RENDERER=1` by default when unset on Linux in `main.rs` (plus `WEBKIT_DISABLE_COMPOSITING_MODE=1` and `LIBGL_ALWAYS_SOFTWARE=1` under `--safe-mode` / `--disable-gpu`), removed `--renderer-process-limit=1` from `tauri.conf.json` to prevent Windows WebView2 renderer crashes, added native `#0a0d14` window `backgroundColor`, an initial dark boot shell in `index.html`, synchronous startup error fallback UI in `main.tsx`, and troubleshooting docs in `LINUX_SETUP.md`.
+
+---
+
 ## [4.6.36] — 2026-12-04
 
 ### Added & Fixed

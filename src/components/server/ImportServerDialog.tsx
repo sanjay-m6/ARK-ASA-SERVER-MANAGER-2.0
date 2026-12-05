@@ -283,8 +283,19 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                                 )}
                             </div>
 
+                            {/* Steam Game Client Folder Warning (Blocks accidental overwrite/download) */}
+                            {preview.isGameClientInstall && preview.clientInstallMessage && (
+                                <div className="p-4 bg-red-500/15 border border-red-500/40 rounded-xl space-y-1.5">
+                                    <div className="flex items-center gap-2 text-sm font-semibold text-red-300">
+                                        <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                                        <span>{t('dialogs.importServer.clientFolderDetected', 'Steam Game Client Folder Detected (Cannot Import Directly)')}</span>
+                                    </div>
+                                    <p className="text-xs text-red-200/90 leading-relaxed">{preview.clientInstallMessage}</p>
+                                </div>
+                            )}
+
                             {/* Warnings */}
-                            {preview.warnings.length > 0 && (
+                            {preview.warnings.length > 0 && !preview.isGameClientInstall && (
                                 <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl space-y-1">
                                     {preview.warnings.map((w, i) => (
                                         <div key={i} className="flex items-start gap-2 text-xs text-yellow-300/80">
@@ -332,7 +343,7 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                     </button>
                     <button
                         onClick={handleImport}
-                        disabled={isImporting || !installPath || !serverName}
+                        disabled={isImporting || !installPath || !serverName || Boolean(preview?.isGameClientInstall)}
                         className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl transition-colors font-medium"
                     >
                         {isImporting ? (

@@ -360,7 +360,7 @@ impl AseLauncher {
         if _config.force_allow_cave_flyers { args.push("-ForceAllowCaveFlyers".to_string()); }
         if _config.b_force_can_ride_fliers == Some(true) { args.push("-bForceCanRideFliers".to_string()); }
         
-        if _config.no_anti_speed_hack { args.push("?bDisableAntiSpeedHack=true".to_string()); }
+        if _config.no_anti_speed_hack { args.push("?bDisableAntiSpeedHack=True".to_string()); }
         if _config.speed_hack_cpu_bias != 1.0 { args.push(format!("?SpeedHackBias={}", _config.speed_hack_cpu_bias)); }
         
         if _config.enable_auto_force_respawn_dinos && _config.auto_force_respawn_dinos_interval > 0.0 {

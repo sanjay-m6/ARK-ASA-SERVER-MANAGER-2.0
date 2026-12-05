@@ -196,18 +196,23 @@ pub fn validate_server_details(
         warnings.push("Admin password is very short (< 6 characters) and insecure.".to_string());
     }
 
-    // 4. Disk space validation (ARK typically requires ~60GB free space)
-    if specs.destination_free_gb < 50.0 {
+    // 4. Disk space validation (ASA dedicated server requires ~60+ GB free separate from client)
+    if specs.destination_free_gb < 65.0 {
         warnings.push(format!(
-            "Low disk space: {:.1} GB free. At least 50.0 GB is recommended for server installation.",
+            "Low disk space: {:.1} GB free on target drive. At least 65.0 GB free is recommended for an ASA dedicated server (~60+ GB) plus updates and saves.",
             specs.destination_free_gb
         ));
     }
 
-    // 5. Memory validation
+    // 5. Memory validation (distinguish dedicated host vs same-PC host+play)
     if specs.ram_total_gb < 16.0 {
         warnings.push(format!(
-            "Low system memory: {:.1} GB total RAM. At least 16.0 GB is recommended for hosting ARK servers.",
+            "Insufficient system memory: {:.1} GB total RAM. Dedicated ARK servers require at least 16.0 GB RAM on a standalone host.",
+            specs.ram_total_gb
+        ));
+    } else if specs.ram_total_gb < 32.0 {
+        warnings.push(format!(
+            "Same-PC host + play warning: {:.1} GB RAM detected. Running an ASA dedicated server (10–16 GB) and playing the game client simultaneously on the same PC typically requires 32.0 GB+ RAM.",
             specs.ram_total_gb
         ));
     }
@@ -216,5 +221,75 @@ pub fn validate_server_details(
         is_valid: errors.is_empty(),
         errors,
         warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_specs(ram_total_gb: f64, dest_free_gb: f64) -> SystemHardwareSpecs {
+        SystemHardwareSpecs {
+            os_name: "Windows".to_string(),
+            os_version: "11".to_string(),
+            cpu_brand: "Test CPU".to_string(),
+            cpu_cores: 16,
+            ram_total_gb,
+            ram_free_gb: ram_total_gb * 0.6,
+            active_adapter: "Ethernet".to_string(),
+            mac_address: "00:11:22:33:44:55".to_string(),
+            local_ip: "192.168.1.50".to_string(),
+            destination_free_gb: dest_free_gb,
+            destination_total_gb: 500.0,
+        }
+    }
+
+    #[test]
+    fn test_validate_server_details_same_pc_ram_and_disk_thresholds() {
+        let low_ram = validate_server_details(
+            "MyServer",
+            "TheIsland_WP",
+            7777,
+            27015,
+            27020,
+            "secret123",
+            &sample_specs(12.0, 100.0),
+        );
+        assert!(low_ram.is_valid);
+        assert!(low_ram.warnings.iter().any(|w| w.contains("Insufficient system memory")));
+
+        let mid_ram = validate_server_details(
+            "MyServer",
+            "TheIsland_WP",
+            7777,
+            27015,
+            27020,
+            "secret123",
+            &sample_specs(16.0, 100.0),
+        );
+        assert!(mid_ram.warnings.iter().any(|w| w.contains("Same-PC host + play warning")));
+
+        let high_ram_low_disk = validate_server_details(
+            "MyServer",
+            "TheIsland_WP",
+            7777,
+            27015,
+            27020,
+            "secret123",
+            &sample_specs(32.0, 55.0),
+        );
+        assert!(high_ram_low_disk.warnings.iter().any(|w| w.contains("65.0 GB")));
+        assert!(!high_ram_low_disk.warnings.iter().any(|w| w.contains("RAM")));
+
+        let ready = validate_server_details(
+            "MyServer",
+            "TheIsland_WP",
+            7777,
+            27015,
+            27020,
+            "secret123",
+            &sample_specs(32.0, 120.0),
+        );
+        assert!(ready.warnings.is_empty());
     }
 }

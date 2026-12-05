@@ -244,6 +244,20 @@ export default function PortForwardingGuide({ serverType = 'ASA' }: PortForwardi
                 </p>
             </div>
 
+            {/* Same-PC & Local Loopback Note */}
+            <div className="bg-sky-500/10 border border-sky-500/20 rounded-lg p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-sm font-semibold text-sky-300">
+                    <Info className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>{t('settings.portForwarding.samePcTitle', 'Hosting & Playing on the Same PC?')}</span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                    {t(
+                        'settings.portForwarding.samePcDesc',
+                        'Many consumer routers do not support NAT loopback for your own public IP. To join your own server on the same machine, open the ARK in-game console (~) on the main menu and run open 127.0.0.1:7777 (use your server Game Port). Make sure Windows Firewall allows inbound UDP/TCP traffic for the server binary, and plan for 32 GB+ RAM and separate server files (AppID 2430930, ~60+ GB) if running both game + server together.'
+                    )}
+                </p>
+            </div>
+
             {/* Quick Links */}
             <div className="bg-slate-800/30 rounded-lg p-4 border border-slate-700/50">
                 <h4 className="text-sm font-medium text-slate-300 mb-3">{t('settings.portForwarding.routerGuides')}</h4>

@@ -485,14 +485,24 @@ pub async fn reset_ase_server(
 
 #[tauri::command]
 pub async fn import_ase_server(
-    install_path: String,
+    mut install_path: String,
     name: String,
     overrides: Option<crate::commands::server::ImportPreview>,
     state: State<'_, AppState>,
 ) -> Result<AseServer, String> {
     println!("📥 [ASE] Importing server from: {}", install_path);
 
-    let path = PathBuf::from(&install_path);
+    let mut path = PathBuf::from(&install_path);
+    if path.file_name() == Some(std::ffi::OsStr::new("ShooterGame")) {
+        if let Some(parent) = path.parent() {
+            path = parent.to_path_buf();
+            install_path = path.to_string_lossy().to_string();
+        }
+    }
+
+    if let Some(client_info) = crate::commands::server::detect_steam_client_install(&path) {
+        return Err(client_info.reason);
+    }
 
     let exe_path = path
         .join("ShooterGame")
@@ -1094,7 +1104,16 @@ pub async fn extract_ase_save_data(
 
 #[tauri::command]
 pub async fn validate_ase_install_path(install_path: String) -> Result<bool, String> {
-    let path = PathBuf::from(&install_path);
+    let mut path = PathBuf::from(&install_path);
+    if path.file_name() == Some(std::ffi::OsStr::new("ShooterGame")) {
+        if let Some(parent) = path.parent() {
+            path = parent.to_path_buf();
+        }
+    }
+
+    if let Some(client_info) = crate::commands::server::detect_steam_client_install(&path) {
+        return Err(client_info.reason);
+    }
     let exe_path = path
         .join("ShooterGame")
         .join("Binaries")

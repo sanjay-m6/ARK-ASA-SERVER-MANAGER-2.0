@@ -67,6 +67,7 @@ const GUS_KEYS: &[&str] = &[
     "maxplayers",
     "difficultyoffset",
     "overrideofficialdifficulty",
+    "maxdifficulty",
     "xpmultiplier",
     "tamingspeedmultiplier",
     "harvestamountmultiplier",
@@ -282,6 +283,8 @@ fn validate_file(content: &str, filename: &str, issues: &mut Vec<ValidationIssue
     let doc = IniDocument::parse(content);
     let mut current_section = String::from("__root__");
     let mut seen_keys: HashMap<String, HashSet<String>> = HashMap::new(); // section -> keys
+    let mut max_diff_line: Option<(usize, String, String)> = None;
+    let mut override_diff_val: Option<f64> = None;
 
     for (idx, line) in doc.lines.iter().enumerate() {
         let line_num = idx + 1;
@@ -291,6 +294,15 @@ fn validate_file(content: &str, filename: &str, issues: &mut Vec<ValidationIssue
             }
             IniLine::Entry { key, value, .. } => {
                 let key_lower = key.to_lowercase();
+                if filename == "GameUserSettings.ini" && current_section.eq_ignore_ascii_case("ServerSettings") {
+                    if key_lower == "maxdifficulty" {
+                        max_diff_line = Some((line_num, current_section.clone(), value.trim().to_string()));
+                    } else if key_lower == "overrideofficialdifficulty" {
+                        if let Ok(parsed) = value.trim().parse::<f64>() {
+                            override_diff_val = Some(parsed);
+                        }
+                    }
+                }
 
                 // Check 1: Balanced parentheses
                 let open_parens = value.chars().filter(|&c| c == '(').count();
@@ -453,5 +465,51 @@ fn validate_file(content: &str, filename: &str, issues: &mut Vec<ValidationIssue
             }
             _ => {}
         }
+    }
+
+    if filename == "GameUserSettings.ini" {
+        if let (Some((line_num, section, val)), Some(override_val)) = (max_diff_line, override_diff_val) {
+            if val.eq_ignore_ascii_case("true") && (override_val - 5.0).abs() > 0.001 {
+                issues.push(ValidationIssue {
+                    file: filename.to_string(),
+                    section,
+                    key: Some("MaxDifficulty".to_string()),
+                    severity: "Warning".to_string(),
+                    message: format!(
+                        "MaxDifficulty=True caps wild dino max level at 150 (difficulty 5.0) and overrides OverrideOfficialDifficulty={:.2}. Set MaxDifficulty=False to use custom wild dino levels.",
+                        override_val
+                    ),
+                    line_number: Some(line_num),
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_file_flags_max_difficulty_override_conflict_and_allows_in_gus() {
+        let gus = "\
+[ServerSettings]\r
+MaxDifficulty=True\r
+OverrideOfficialDifficulty=10.0\r
+";
+        let mut issues = Vec::new();
+        validate_file(gus, "GameUserSettings.ini", &mut issues);
+        assert!(
+            issues.iter().any(|i| i.key.as_deref() == Some("MaxDifficulty") && i.severity == "Warning"),
+            "Expected MaxDifficulty conflict warning, got {:?}",
+            issues
+        );
+
+        let mut game_issues = Vec::new();
+        validate_file(gus, "Game.ini", &mut game_issues);
+        assert!(
+            game_issues.iter().any(|i| i.key.as_deref() == Some("MaxDifficulty") && i.message.contains("GameUserSettings.ini")),
+            "Expected MaxDifficulty to be recognized as a GameUserSettings.ini key"
+        );
     }
 }

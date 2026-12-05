@@ -2763,6 +2763,20 @@ export default function ConfigEditor() {
             });
         }
 
+        // 5. MaxDifficulty vs OverrideOfficialDifficulty Conflict
+        const maxDifficulty = getValue('GameUserSettings', 'ServerSettings', 'MaxDifficulty');
+        const overrideDiff = parseFloat(getValue('GameUserSettings', 'ServerSettings', 'OverrideOfficialDifficulty'));
+        if (maxDifficulty.toLowerCase() === 'true' && !Number.isNaN(overrideDiff) && Math.abs(overrideDiff - 5.0) > 0.001) {
+            issues.push({
+                type: 'warning',
+                message: t(
+                    'configEditor.validation.maxDifficultyConflict',
+                    'MaxDifficulty is enabled (caps wild dino max level at 150 / difficulty 5.0), overriding OverrideOfficialDifficulty ({{value}}). Disable MaxDifficulty to apply custom max wild dino levels.',
+                    { value: overrideDiff }
+                )
+            });
+        }
+
         return issues;
     }, [configs, t]);
 

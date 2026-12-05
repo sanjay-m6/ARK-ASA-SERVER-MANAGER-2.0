@@ -78,6 +78,18 @@ pub async fn get_system_info(state: State<'_, AppState>) -> Result<SystemInfo, S
     })
 }
 
+/// Returns live RAM, CPU, and target-drive capacity for pre-flight install & same-PC readiness checks.
+#[tauri::command]
+pub async fn get_install_system_specs(
+    install_path: String,
+) -> Result<crate::services::system_analyzer::SystemHardwareSpecs, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::services::system_analyzer::get_system_specs(std::path::Path::new(&install_path))
+    })
+    .await
+    .map_err(|e| format!("Failed to gather system specs: {}", e))
+}
+
 #[tauri::command]
 pub async fn select_folder(app: tauri::AppHandle, title: String) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -210,24 +222,28 @@ pub async fn run_diagnostics(
 
     if !memory_ok {
         issues.push(format!(
-            "Low RAM detected ({:.1} GB). 16GB+ recommended for ASA Servers.",
+            "Low RAM detected ({:.1} GB). 16 GB+ required for standalone servers and 32 GB+ recommended when hosting and playing ASA on the same PC.",
+            total_ram_gb
+        ));
+    } else if total_ram_gb < 32.0 {
+        issues.push(format!(
+            "Same-PC Host + Play Notice ({:.1} GB RAM): OK for a standalone server, but 32 GB+ RAM is recommended if running both the ASA dedicated server and game client on this PC.",
             total_ram_gb
         ));
     }
 
     // Check Disk (using available space on C: or app drive)
     let disks = Disks::new_with_refreshed_list();
-    // Simple check: do we have at least 50GB free on ANY drive? (Approximation)
+    // ASA dedicated servers need ~60+ GB free separate from game client files
     let mut disk_space_ok = false;
     for disk in disks.list() {
-        if disk.available_space() > 50u64 * 1024 * 1024 * 1024 {
+        if disk.available_space() >= 65u64 * 1024 * 1024 * 1024 {
             disk_space_ok = true;
             break;
         }
     }
-    // Specific check for app dir drive would be better but this is a quick "one button" health check covers most cases
     if !disk_space_ok {
-        issues.push("Low disk space. Less than 50GB free on all drives.".to_string());
+        issues.push("Low disk space. Less than 65 GB free on all drives (ASA dedicated server requires ~60+ GB separate from game client files).".to_string());
     }
 
     // Check Internet (Ping Google DNS)

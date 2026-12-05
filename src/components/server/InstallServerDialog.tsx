@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useServerStore } from '../../stores/serverStore';
 import { useInstallStore } from '../../stores/installStore';
-import { installServer, InstallServerParams, selectFolder, updateServerSettings } from '../../utils/tauri';
+import { installServer, InstallServerParams, selectFolder, updateServerSettings, getInstallSystemSpecs, type SystemHardwareSpecs } from '../../utils/tauri';
 import {
     generateAutoServerName,
     deriveDefaultFolderName,
@@ -144,6 +144,7 @@ export default function InstallServerDialog({ onClose }: Props) {
     const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);
     const [showCancelMenu, setShowCancelMenu] = useState(false);
     const [isCancelling, setIsCancelling] = useState(false);
+    const [hardwareSpecs, setHardwareSpecs] = useState<SystemHardwareSpecs | null>(null);
 
     const { servers } = useServerStore();
     const autoServerName = useMemo(() => generateAutoServerName(servers), [servers]);
@@ -281,6 +282,26 @@ export default function InstallServerDialog({ onClose }: Props) {
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isInstalling, onClose]);
+
+    // Fetch live RAM and target drive capacity when viewing Step 4 Pre-flight Review
+    useEffect(() => {
+        if (step !== 4 || isInstalling || progress) return;
+        const targetPath = formData.installPath || baseDir;
+        if (!targetPath) return;
+
+        let cancelled = false;
+        getInstallSystemSpecs(targetPath)
+            .then((specs) => {
+                if (!cancelled) setHardwareSpecs(specs);
+            })
+            .catch(() => {
+                if (!cancelled) setHardwareSpecs(null);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [step, isInstalling, progress, formData.installPath, baseDir]);
 
     const handleSelectFolder = async () => {
         try {
@@ -1108,7 +1129,10 @@ export default function InstallServerDialog({ onClose }: Props) {
                             const hasDuplicatePorts = formData.gamePort === formData.queryPort || formData.gamePort === formData.rconPort || formData.queryPort === formData.rconPort;
                             const hasPrivilegedPorts = formData.gamePort < 1024 || formData.queryPort < 1024 || formData.rconPort < 1024;
                             const weakPassword = (formData.adminPassword ?? '').length > 0 && (formData.adminPassword ?? '').length < 6;
-                            const hasWarnings = hasDuplicatePorts || hasPrivilegedPorts || weakPassword;
+                            const criticalRam = hardwareSpecs ? hardwareSpecs.ramTotalGb < 16 : false;
+                            const samePcRamAdvisory = hardwareSpecs ? hardwareSpecs.ramTotalGb < 32 : false;
+                            const lowDiskSpace = hardwareSpecs && hardwareSpecs.destinationTotalGb > 0 ? hardwareSpecs.destinationFreeGb < 65 : false;
+                            const hasWarnings = hasDuplicatePorts || hasPrivilegedPorts || weakPassword || criticalRam || lowDiskSpace;
 
                             return (
                                 <div className="space-y-4 max-w-lg mx-auto">
@@ -1281,10 +1305,81 @@ export default function InstallServerDialog({ onClose }: Props) {
                                         </div>
                                     </div>
 
-                                    {/* Download Warning */}
-                                    <div className="flex items-center gap-2 p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl">
-                                        <HardDrive className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                                        <span className="text-xs text-amber-300/80 font-medium">{t('dialogs.installServer.downloadWarning', 'SteamCMD will download ~60 GB of server files (AppID 2430930)')}</span>
+                                    {/* Section: System Readiness & Same-PC Host+Play */}
+                                    {hardwareSpecs && (
+                                        <div className="rounded-xl border border-white/5 overflow-hidden">
+                                            <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
+                                                <Server className="w-3.5 h-3.5 text-sky-400" />
+                                                <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
+                                                    {t('dialogs.installServer.systemReadiness', 'System & Same-PC Readiness')}
+                                                </span>
+                                                {(criticalRam || lowDiskSpace) ? (
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-red-400 ml-auto" />
+                                                ) : samePcRamAdvisory ? (
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 ml-auto" />
+                                                ) : (
+                                                    <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                                )}
+                                            </div>
+                                            <div className="divide-y divide-white/5">
+                                                <div className="flex items-center justify-between px-3.5 py-2.5">
+                                                    <span className="text-[11px] text-slate-500">{t('dialogs.installServer.systemMemory', 'System RAM (Total / Free)')}</span>
+                                                    <span className={`text-xs font-mono font-semibold ${
+                                                        criticalRam ? 'text-red-400' : samePcRamAdvisory ? 'text-amber-300' : 'text-emerald-300'
+                                                    }`}>
+                                                        {hardwareSpecs.ramTotalGb.toFixed(1)} GB / {hardwareSpecs.ramFreeGb.toFixed(1)} GB
+                                                    </span>
+                                                </div>
+                                                {hardwareSpecs.destinationTotalGb > 0 && (
+                                                    <div className="flex items-center justify-between px-3.5 py-2.5">
+                                                        <span className="text-[11px] text-slate-500">{t('dialogs.installServer.targetDriveFree', 'Target Drive Free Space')}</span>
+                                                        <span className={`text-xs font-mono font-semibold ${
+                                                            lowDiskSpace ? 'text-red-400' : 'text-emerald-300'
+                                                        }`}>
+                                                            {hardwareSpecs.destinationFreeGb.toFixed(1)} GB / {hardwareSpecs.destinationTotalGb.toFixed(0)} GB
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                            {criticalRam && (
+                                                <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/10 border-t border-red-500/20">
+                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" />
+                                                    <span className="text-[10px] text-red-300">
+                                                        {t('dialogs.installServer.ramBelow16Warning', 'Less than 16 GB RAM detected. An ASA dedicated server needs 16 GB+ on a standalone host (32 GB+ to also play the game on this PC).')}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {!criticalRam && samePcRamAdvisory && (
+                                                <div className="flex items-start gap-2 px-3.5 py-2 bg-amber-500/10 border-t border-amber-500/20">
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
+                                                    <span className="text-[10px] text-amber-300/90">
+                                                        {t('dialogs.installServer.ramSamePcWarning', 'Same-PC host + play notice: 32 GB+ RAM is recommended to run both the ASA dedicated server and game client smoothly at the same time.')}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {lowDiskSpace && (
+                                                <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/10 border-t border-red-500/20">
+                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" />
+                                                    <span className="text-[10px] text-red-300">
+                                                        {t('dialogs.installServer.diskBelow65Warning', 'Target drive has less than 65 GB free. Dedicated server files need ~60+ GB plus world saves and updates.')}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Download Warning & Existing Game Files Clarification */}
+                                    <div className="p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl space-y-1.5">
+                                        <div className="flex items-center gap-2">
+                                            <HardDrive className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                                            <span className="text-xs text-amber-300/90 font-medium">{t('dialogs.installServer.downloadWarning', 'SteamCMD will download ~60 GB of server files (AppID 2430930)')}</span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 pl-6 leading-relaxed">
+                                            {t(
+                                                'dialogs.installServer.clientReuseNote',
+                                                'Steam game client files (AppID 2399830) cannot directly run as the dedicated server. After installing here, you can migrate an existing Singleplayer / Non-Dedicated world via Import Save.'
+                                            )}
+                                        </p>
                                     </div>
                                 </div>
                             );

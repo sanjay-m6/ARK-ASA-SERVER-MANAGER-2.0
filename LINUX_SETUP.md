@@ -130,6 +130,12 @@ sudo ufw reload
 
 ## Troubleshooting
 
+- **Blank or Solid Gray Window on Launch (Linux & Windows):**
+  - **Linux (Wayland / NVIDIA / WebKitGTK):** ASM2 automatically sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` when unset on Linux to prevent blank or gray WebKitGTK DMA-BUF surfaces. If your compositor still shows an empty gray window, launch with `--disable-gpu` or `--safe-mode`, or set:
+    ```bash
+    WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./ARK_Server_Manager_*.AppImage
+    ```
+  - **Windows (WebView2):** Ensure [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) is installed. If a corrupted GPU shader cache causes a blank gray window, close ASM2 and delete the `EBWebView\Default\GPUCache` folder under `%LOCALAPPDATA%\com.ark.asaservermanager\`.
 - **AppImage Crashes with "Failed to initialize GTK":** This occurs when running the Desktop GUI AppImage on a headless server without an X11 or Wayland display server.
   - **Solution 1 (Recommended):** Use the headless CLI tool `asa_manager` (see Option C above).
   - **Solution 2:** If you need to run the GUI on a headless server, run it inside a virtual framebuffer:

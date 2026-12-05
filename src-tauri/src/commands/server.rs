@@ -3043,26 +3043,60 @@ pub(crate) async fn update_server_with_options(
             Some("info"),
         );
 
-        // Stop server process on blocking thread so synchronous tasklist/taskkill/netstat never stalls Tokio
+        // Stop server process on blocking thread with a bounded timeout so synchronous tasklist/taskkill/netstat never stalls Tokio
         log_msg("Stopping server process to release binary file locks...");
         let ah_stop = app_handle.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let st = ah_stop.state::<AppState>();
-            st.process_manager.stop_server_with_reason(
-                server_id,
-                crate::services::process_manager::StopReason::UpdateRequired,
-            )
-        })
+        let stop_wait = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::task::spawn_blocking(move || {
+                let st = ah_stop.state::<AppState>();
+                st.process_manager.stop_server_with_reason(
+                    server_id,
+                    crate::services::process_manager::StopReason::UpdateRequired,
+                )
+            }),
+        )
         .await;
 
-        // Wait up to 12 seconds for the server to completely exit and release file locks
+        match stop_wait {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(e))) => log_msg(&format!("⚠️ Stop warning before update: {}", e)),
+            Ok(Err(e)) => log_msg(&format!("⚠️ Stop worker join error: {}", e)),
+            Err(_) => log_msg("⚠️ Stop operation timed out after 30s; proceeding with verification..."),
+        }
+
+        // Wait for tracked process exit and ensure any OS server process inside install_path has released binary file locks
         for _ in 0..12 {
             if !state.process_manager.is_server_running(server_id) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
+        let check_path = install_path.clone();
+        let check_type = server_type.clone();
+        for _ in 0..8 {
+            let p = check_path.clone();
+            let t = check_type.clone();
+            let still_alive = tokio::task::spawn_blocking(move || {
+                crate::services::process_manager::find_game_server_pid_by_install_path(&p, &t, None, None, None, None).is_some()
+            })
+            .await
+            .unwrap_or(false);
+            if !still_alive {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        crate::services::server_installer::emit_install_step(
+            &app_handle,
+            &install_path,
+            "stopping",
+            4.0,
+            "Server process stopped. Preparing update...",
+            Some("info"),
+        );
 
         // Check backup policy (skipped if caller explicitly disables duplicate pre-update backups)
         let backup_before_update = if skip_backup {
@@ -3863,6 +3897,90 @@ pub struct ImportPreview {
     pub save_file_size: u64,
     #[serde(default)]
     pub save_last_modified: Option<String>,
+    // Steam game client folder guard
+    #[serde(default)]
+    pub is_game_client_install: bool,
+    #[serde(default)]
+    pub client_install_message: Option<String>,
+}
+
+/// Result of checking whether a folder is a Steam ARK game client installation instead of a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientInstallDetection {
+    pub app_id: &'static str,
+    pub reason: String,
+}
+
+fn has_dedicated_server_binary(path: &std::path::Path) -> bool {
+    let win64 = path.join("ShooterGame").join("Binaries").join("Win64");
+    let linux64 = path.join("ShooterGame").join("Binaries").join("Linux");
+    win64.join("ArkAscendedServer.exe").exists()
+        || linux64.join("ArkAscendedServer").exists()
+        || win64.join("ShooterGameServer.exe").exists()
+        || linux64.join("ShooterGameServer").exists()
+}
+
+fn has_steam_client_manifest(path: &std::path::Path, app_id: &str) -> bool {
+    let folder_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase());
+    let manifest_name = format!("appmanifest_{}.acf", app_id);
+
+    // Search `<steamapps>/<manifest_name>` when path is `<steamapps>/common/<Game>` or direct
+    let mut candidate_dirs: Vec<&std::path::Path> = Vec::new();
+    if let Some(parent) = path.parent() {
+        candidate_dirs.push(parent);
+        if let Some(grandparent) = parent.parent() {
+            candidate_dirs.push(grandparent);
+        }
+    }
+
+    for dir in candidate_dirs {
+        let manifest_path = dir.join(&manifest_name);
+        if manifest_path.exists() {
+            if let Ok(text) = std::fs::read_to_string(&manifest_path) {
+                let lower = text.to_lowercase();
+                if let Some(ref fname) = folder_name {
+                    if lower.contains(&format!("\"{}\"", fname)) {
+                        return true;
+                    }
+                } else {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Detects when a user selects their playable Steam ARK client folder (AppID `2399830` for ASA or
+/// `346110` for ASE) instead of a dedicated server folder (`2430930` / `376030`).
+pub fn detect_steam_client_install(path: &std::path::Path) -> Option<ClientInstallDetection> {
+    if has_dedicated_server_binary(path) {
+        return None;
+    }
+
+    let win64 = path.join("ShooterGame").join("Binaries").join("Win64");
+    let has_asa_client_exe = win64.join("ArkAscended.exe").exists() || path.join("ArkAscended.exe").exists();
+    let has_ase_client_exe = win64.join("ShooterGame.exe").exists()
+        || win64.join("ShooterGame_BE.exe").exists()
+        || path.join("ShooterGame.exe").exists();
+
+    if has_asa_client_exe || has_steam_client_manifest(path, "2399830") {
+        return Some(ClientInstallDetection {
+            app_id: "2399830",
+            reason: "This folder contains your ARK: Survival Ascended Steam game client (AppID 2399830), not dedicated server files (AppID 2430930). Game client files cannot directly host via ASM2, and importing this folder would download server files (~60+ GB) into your Steam game directory. Deploy a dedicated server in a separate folder instead, then use Import Save if you want to migrate a singleplayer/non-dedicated world.".to_string(),
+        });
+    }
+
+    if has_ase_client_exe || has_steam_client_manifest(path, "346110") {
+        return Some(ClientInstallDetection {
+            app_id: "346110",
+            reason: "This folder contains your ARK: Survival Evolved Steam game client (AppID 346110), not dedicated server files (AppID 376030). Game client files cannot directly host via ASM2. Deploy a dedicated server in a separate folder instead, then use Import Save to migrate your world.".to_string(),
+        });
+    }
+
+    None
 }
 
 /// Parse all importable settings from an ARK installation path (works for both ASA and ASE).
@@ -4269,6 +4387,15 @@ pub fn parse_import_settings(install_path: &std::path::Path, server_type: &str) 
         }
     }
 
+    let client_detection = detect_steam_client_install(install_path);
+    let (is_game_client_install, client_install_message) = match client_detection {
+        Some(det) => {
+            warnings.insert(0, det.reason.clone());
+            (true, Some(det.reason))
+        }
+        None => (false, None),
+    };
+
     ImportPreview {
         map_name: detected_map,
         session_name,
@@ -4295,6 +4422,8 @@ pub fn parse_import_settings(install_path: &std::path::Path, server_type: &str) 
         tribe_count,
         save_file_size,
         save_last_modified,
+        is_game_client_install,
+        client_install_message,
     }
 }
 
@@ -4329,6 +4458,10 @@ pub async fn import_server(
     }
 
     println!("📥 Importing server from: {}", install_path);
+
+    if let Some(client_info) = detect_steam_client_install(&path) {
+        return Err(client_info.reason);
+    }
 
     // Validate that this looks like an ARK server installation
     let exe_path = path
@@ -5516,24 +5649,25 @@ pub async fn move_server(
     let new_path = sanitize_target_server_path(&new_install_path)?;
 
     let old_path = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        let (old_path_str, query_port, game_port, db_status): (String, i32, i32, String) = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        let (old_path_str, query_port, game_port, db_status): (String, i32, i32, String) = if is_ase
-        {
-            conn.query_row(
-                "SELECT install_path, query_port, port, status FROM ase_servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .map_err(|e| format!("Server not found: {}", e))?
-        } else {
-            conn.query_row(
-                "SELECT install_path, query_port, game_port, status FROM servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .map_err(|e| format!("Server not found: {}", e))?
+            if is_ase {
+                conn.query_row(
+                    "SELECT install_path, query_port, port, status FROM ase_servers WHERE id = ?1",
+                    [server_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .map_err(|e| format!("Server not found: {}", e))?
+            } else {
+                conn.query_row(
+                    "SELECT install_path, query_port, game_port, status FROM servers WHERE id = ?1",
+                    [server_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .map_err(|e| format!("Server not found: {}", e))?
+            }
         };
 
         if matches!(
@@ -5582,13 +5716,17 @@ pub async fn move_server(
 
         // Prevent two managed servers from claiming the exact same folder path
         let target_cmp = normalize_path_for_compare(&new_path);
-        for tbl in ["servers", "ase_servers"] {
-            if let Ok(mut stmt) = conn.prepare(&format!("SELECT id, install_path FROM {}", tbl)) {
-                if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
-                    for (other_id, other_path) in rows.flatten() {
-                        let same_row = (tbl == "ase_servers") == is_ase && other_id == server_id;
-                        if !same_row && normalize_path_for_compare(Path::new(&other_path)) == target_cmp {
-                            return Err("Another managed server is already configured at that destination path.".to_string());
+        {
+            let db = state.db.lock().map_err(|e| format!("DB lock failed: {}", e))?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            for tbl in ["servers", "ase_servers"] {
+                if let Ok(mut stmt) = conn.prepare(&format!("SELECT id, install_path FROM {}", tbl)) {
+                    if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
+                        for (other_id, other_path) in rows.flatten() {
+                            let same_row = (tbl == "ase_servers") == is_ase && other_id == server_id;
+                            if !same_row && normalize_path_for_compare(Path::new(&other_path)) == target_cmp {
+                                return Err("Another managed server is already configured at that destination path.".to_string());
+                            }
                         }
                     }
                 }
@@ -6768,6 +6906,31 @@ mod tests {
             .expect("empty directory move should succeed");
         assert!(!src_dir.exists());
         assert!(dst_dir.join("EmptySub").is_dir());
+    }
+
+    #[test]
+    fn test_detect_steam_client_install_blocks_client_allows_server() {
+        let root = make_temp_root("client_detect");
+
+        // 1. ASA Steam client folder (`ArkAscended.exe` present, no server exe)
+        let asa_client = root.0.join("steamapps/common/ARK Survival Ascended");
+        std::fs::create_dir_all(asa_client.join("ShooterGame/Binaries/Win64")).unwrap();
+        std::fs::write(asa_client.join("ShooterGame/Binaries/Win64/ArkAscended.exe"), b"client").unwrap();
+        let detected_asa = detect_steam_client_install(&asa_client).expect("must detect ASA Steam client");
+        assert_eq!(detected_asa.app_id, "2399830");
+
+        // 2. ASE Steam client folder (`ShooterGame.exe` present, no server exe)
+        let ase_client = root.0.join("steamapps/common/ARK");
+        std::fs::create_dir_all(ase_client.join("ShooterGame/Binaries/Win64")).unwrap();
+        std::fs::write(ase_client.join("ShooterGame/Binaries/Win64/ShooterGame.exe"), b"client").unwrap();
+        let detected_ase = detect_steam_client_install(&ase_client).expect("must detect ASE Steam client");
+        assert_eq!(detected_ase.app_id, "346110");
+
+        // 3. Genuine ASA dedicated server folder (`ArkAscendedServer.exe` present)
+        let dedicated = root.0.join("Servers/MyASA");
+        std::fs::create_dir_all(dedicated.join("ShooterGame/Binaries/Win64")).unwrap();
+        std::fs::write(dedicated.join("ShooterGame/Binaries/Win64/ArkAscendedServer.exe"), b"server").unwrap();
+        assert!(detect_steam_client_install(&dedicated).is_none());
     }
 }
 

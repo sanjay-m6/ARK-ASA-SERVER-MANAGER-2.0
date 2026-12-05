@@ -111,39 +111,38 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### 🆕 New Features & Bug Fixes in v4.6.36
-            - **🗺️ Official ASA Map Catalog, Genuine Steam Artwork & Automatic DLC Discovery**:
-              - Replaced generated placeholder artwork with bundled genuine Steam Store `.jpg` artwork for all 12 released official maps (`TheIsland_WP`, `ScorchedEarth_WP`, `TheCenter_WP`, `Aberration_WP`, `Extinction_WP`, `Astraeos_WP`, `Ragnarok_WP`, `Valguero_WP`, `LostColony_WP`, `Genesis_WP`, `Dragontopia_WP`, and `ClubARK_WP` / `BobsMissions_WP`).
-              - Reclassified **Dragontopia**, **Astraeos**, and **Lost Colony** into Official DLC Expansions, removed duplicate `asa_dragontopia` from mod presets, and added `BobsMissions_WP` alias support.
-              - Added automatic Steam Store official DLC discovery (`official_maps.rs`), SQLite `official_maps` persistence, local image caching, startup sync, `*_WP.umap` map detection, and **Sync Official Maps** UI controls.
-            - **📁 Server Folder Rename & Storage Relocation Hardening (`move_server` & Install Wizards)**:
-              - Hardened `move_server` (ASA & ASE) with leaf folder validation, Windows reserved name checks, active PID/update guards, OS watcher stop/restart, two-step NTFS case-only rename without data loss, same-volume atomic rename retries, cross-drive disk space/symlink/rollback guards, DB uniqueness checks, and `is_ase` progress filtering.
-              - Improved `MoveServerDialog` (`Browse Folder...` preserves custom folder names, independent Base Directory & Folder Name fields, live validation, instant same-drive indicator, bulk path preview), added **Server Folder Name** fields in ASA/ASE install wizards, prevented card-collapse bubbling, added Dashboard folder rename access, added ASE move progress UI, and updated EN/DE locales.
-            - **🔧 Fix SteamCMD Auto-Updater Hangs, Stall Watchdogs & Process Manager**:
-              - Fixed ASA auto-updater hangs at *"Starting SteamCMD wrapper process..."* by scoping process cleanup to managed SteamCMD paths and tracked PIDs, preserving `AppData/steamcmd` unless disk space is critically low, bootstrapping SteamCMD cleanly (`+quit` with null stdin), adding `StreamChunkSplitter`, overall + 360s disk/log stall watchdogs, timed-out Windows process tree cleanup, non-blocking backups, and `process_manager.rs` mutex-drop shutdown synchronization.
-              - Fixed ASE scheduled update AppID (`376030`) & `perform_ase_server_update`, plus improved update error & install stage UI formatting.
+            ### 🆕 New Features & Bug Fixes in v4.6.37
+            - **🔧 Fix Server Updates Stalling at 2% (`Stopping server process to release binaries...`)**:
+              - Fixed a permanent reentrant `state.db` deadlock in `stop_server_with_reason` -> `kill_processes_on_ports_for_server_with_pids` when updating stopped/untracked servers, and eliminated `processes <-> state.db` ABBA lock-order inversions in `monitor_processes`, `is_running`, and `move_server`.
+              - Added 8s bounded piped timeouts on `tasklist`/`netstat`/`taskkill` (`run_command_output_with_timeout`), a 30s pre-update stop timeout with OS binary lock release waits, and `4%` `"Server process stopped. Preparing update..."` progress reporting.
+            - **⚙️ Fix `MaxDifficulty=True` Lowercase `true` Drift & Difficulty Conflict Warnings**:
+              - Normalized drifted lowercase `true`/`false` boolean values back to ARK's `True`/`False` on server start via `IniParser::normalize_known_bool_entries` (safely excluding free-text strings, passwords, and structs).
+              - Fixed ASE `?bDisableAntiSpeedHack=True` casing, exposed **Max Difficulty** in ASA (`configMappings.ts`) & ASE (`IniVisualEditor.tsx`) visual editors, and added `MaxDifficulty` vs. `OverrideOfficialDifficulty` conflict warnings in `ConfigEditor` and `ase/ini_validator.rs`.
+            - **🖥️ Same-PC Host + Play Readiness, Steam Client Folder Guard & Loopback Connect Helper**:
+              - Added live RAM & drive space telemetry (`get_install_system_specs`, `system_analyzer.rs`, `run_diagnostics`) flagging `< 32 GB` RAM same-PC advisories and `< 65 GB` drive warnings in **Deploy New Server** Step 4.
+              - Added `detect_steam_client_install` protection in `ImportServerDialog`, `import_server`, and `import_ase_server` to block importing Steam client folders (`AppID 2399830` / `346110`) as dedicated servers while guiding users to **Import Save** for Singleplayer / Non-Dedicated migration.
+              - Added one-click `open 127.0.0.1:<gamePort>` copy helper and NAT-loopback/firewall guidance in `ServerOverviewModal` and `PortForwardingGuide`.
+            - **🖼️ Fix Solid Gray Window on Launch (Linux WebKitGTK & Windows WebView2)**:
+              - Automatically sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` on Linux when unset (with `--safe-mode` / `--disable-gpu` compositing fallback), removed `--renderer-process-limit=1` from `tauri.conf.json`, set `#0a0d14` native window `backgroundColor`, added a dark initial boot shell + JS startup error fallback, and updated `LINUX_SETUP.md`.
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v4.6.36 — Official ASA Map Catalog, Genuine Steam Artwork, Folder Rename Hardening & SteamCMD Updater Overhaul</summary>
+
+            - **🗺️ Official ASA Map Catalog & Automatic DLC Discovery**: Bundled genuine Steam Store artwork for all 12 official maps (`TheIsland_WP` through `ClubARK_WP`), reclassified DLC expansions, and added automatic Steam DLC discovery + **Sync Official Maps**.
+            - **📁 Server Folder Rename & Storage Relocation (`move_server`)**: Hardened same-volume atomic renames, NTFS case-only renames, cross-drive checks, and independent Base Directory / Folder Name inputs.
+            - **🔧 SteamCMD Updater Hangs & Watchdogs**: Scoped cleanup to managed SteamCMD paths, added 360s disk/log stall watchdogs, and fixed ASE AppID `376030` updates.
+            </details>
             <details>
             <summary>v4.6.35 — Official Event Mods Fix, Server Cloning Hardening, Raw INI Persistence & Community Maps</summary>
 
             - **🐛 Fixed Official Event Mod IDs & Legacy `-activeevent=` Handling**: Preserved official CurseForge event mods in `-mods=` and stripped legacy ASE flags at ASA launch.
-            - **🗺️ Community Maps & Localization**: Integrated The Volcano, Nyrandil, Bjarnheim presets and Khmer (`ភាសាខ្មែរ`) UI language support.
             - **🛡️ Cloned Server & Raw INI Fixes**: Hardened `clone_server` / `clone_ase_server` port/PID isolation, Guardian stop synchronization, and raw INI overwrite persistence across tab switches.
             </details>
             <details>
             <summary>v4.6.34 — Direct Server Folder Rename & Relocate (INSTALLATIONSPFAD), Instant Same-Drive Migration & Bulk Subfolder Isolation</summary>
 
-            - **📁 Direct Server Folder Rename & Relocate Action (`INSTALLATIONSPFAD`)**: Added **Change / Rename** buttons beside `INSTALLATIONSPFAD` in Card/List views (ASA & ASE) and an Explorer quick-launch button.
-            - **⚡ Fast Instant Rename on Same Drive**: Atomic same-volume filesystem rename in `move_server` with streaming copy fallback across drives.
-            - **🔄 Smart Re-linking & Interactive `MoveServerDialog`**: Auto-relinks externally renamed folders and isolates bulk migration subfolders with running-server guards.
-            </details>
-            <details>
-            <summary>v4.6.33 — Fix SteamCMD Update Failure & Error App 2430930 (State 0x6 / 0x406), Guardian Clean Exit & MapName Alignment</summary>
-
-            - **🛠️ Fix SteamCMD Update Failure (App 2430930)**: Waits for server file lock release and self-heals poisoned manifests on State `0x6` / `0x406`.
-            - **🛡️ Guardian Clean Exit & Auto-Repair Safety**: Clean exit detection prevents restart loops and protects active mods during repair.
-            - **🗺️ MapName Normalization**: Enforced `MapName`/`ServerMap` alignment and Insaluna mod ID `939532`.
+            - **📁 Direct Server Folder Rename & Fastest Same-Drive Rename**: Added `INSTALLATIONSPFAD` rename/Explorer actions, atomic same-volume filesystem renames, smart re-linking, and `MoveServerDialog`.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

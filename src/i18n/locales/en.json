@@ -866,7 +866,8 @@
       "tamingConflict": "Taming is disabled, but Taming Speed Multiplier is > 1.0 (multiplier will have no effect).",
       "friendlyFireConflict": "PvE Friendly Fire is disabled, but Multiplier is modified (multiplier will have no effect).",
       "xpWarning": "Extreme XP Multiplier detected (> 50x). This may cause instability or rapid progression loops.",
-      "pveOfflinePvpConflict": "PvE Mode is enabled alongside Prevent Offline PvP. Offline PvP protection is redundant in PvE mode — consider disabling it to avoid confusion."
+      "pveOfflinePvpConflict": "PvE Mode is enabled alongside Prevent Offline PvP. Offline PvP protection is redundant in PvE mode — consider disabling it to avoid confusion.",
+      "maxDifficultyConflict": "MaxDifficulty is enabled (caps wild dino max level at 150 / difficulty 5.0), overriding OverrideOfficialDifficulty ({{value}}). Disable MaxDifficulty to apply custom max wild dino levels."
     },
     "emptyState": {
       "title": "No settings found",
@@ -4079,6 +4080,8 @@
     "portForwarding": {
       "title": "Port Forwarding Guide",
       "description": "Step-by-step instructions to configure your router for internet access",
+      "samePcTitle": "Hosting & Playing on the Same PC?",
+      "samePcDesc": "Many consumer routers do not support NAT loopback for your own public IP. To join your own server on the same machine, open the ARK in-game console (~) on the main menu and run open 127.0.0.1:7777 (use your server Game Port). Make sure Windows Firewall allows inbound UDP/TCP traffic for the server binary, and plan for 32 GB+ RAM and separate server files (AppID 2430930, ~60+ GB) if running both game + server together.",
       "routerGuides": "📖 Router Brand Guides",
       "markDone": "Mark Done",
       "done": "Done ✓",
@@ -4950,6 +4953,13 @@
       "reviewStorage": "Storage",
       "installPath": "Install Path",
       "downloadWarning": "SteamCMD will download ~60 GB of server files (AppID 2430930)",
+      "systemReadiness": "System & Same-PC Readiness",
+      "systemMemory": "System RAM (Total / Free)",
+      "targetDriveFree": "Target Drive Free Space",
+      "ramBelow16Warning": "Less than 16 GB RAM detected. An ASA dedicated server needs 16 GB+ on a standalone host (32 GB+ to also play the game on this PC).",
+      "ramSamePcWarning": "Same-PC host + play notice: 32 GB+ RAM is recommended to run both the ASA dedicated server and game client smoothly at the same time.",
+      "diskBelow65Warning": "Target drive has less than 65 GB free. Dedicated server files need ~60+ GB plus world saves and updates.",
+      "clientReuseNote": "Steam game client files (AppID 2399830) cannot directly run as the dedicated server. After installing here, you can migrate an existing Singleplayer / Non-Dedicated world via Import Save.",
       "tryAgain": "Try Again",
       "repairSteamcmd": "Repair SteamCMD",
       "clearCache": "Clear Cache",
@@ -5050,7 +5060,8 @@
       "players": "Players",
       "queryPort": "Query Port",
       "rconPort": "RCON Port",
-      "serverType": "Server Type"
+      "serverType": "Server Type",
+      "clientFolderDetected": "Steam Game Client Folder Detected (Cannot Import Directly)"
     },
     "importSave": {
       "title": "Import Singleplayer Save",
@@ -8212,6 +8223,10 @@
     "playerCapacity": "Player Capacity",
     "queryPort": "Query Port",
     "rconPort": "RCON Port",
+    "samePcCommand": "Same-PC Connect Command",
+    "samePcDesc": "If your public IP fails due to router NAT loopback, open the ARK console (~) on the main menu and run open 127.0.0.1:{{port}} (ASA needs ~32 GB+ RAM for server + game).",
+    "samePcTitle": "Playing on the same PC?",
+    "copySamePcCommand": "Copy open 127.0.0.1:{{port}}",
     "serverPassword": "Server Password",
     "showPassword": "Show password",
     "standalone": "Standalone",

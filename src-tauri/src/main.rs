@@ -65,11 +65,31 @@ fn main() {
     log::info!("Initializing Tauri app...");
     let args: Vec<String> = env::args().collect();
     let safe_mode = args.contains(&"--safe-mode".to_string());
+    let disable_gpu = args.contains(&"--disable-gpu".to_string());
 
     if safe_mode {
         log::warn!("--------------------------------------------------");
         log::warn!("SAFE MODE DETECTED - Disabling Background Services");
         log::warn!("--------------------------------------------------");
+    }
+    if disable_gpu {
+        log::warn!("--disable-gpu flag detected - requesting software graphics fallback where supported");
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            log::info!("Linux: setting WEBKIT_DISABLE_DMABUF_RENDERER=1 to avoid blank/gray WebKitGTK surfaces");
+            env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        if safe_mode || disable_gpu {
+            if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
+                env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+            }
+            if env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() {
+                env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+            }
+        }
     }
 
     let result = panic::catch_unwind(|| {

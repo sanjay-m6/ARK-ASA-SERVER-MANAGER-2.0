@@ -1462,6 +1462,8 @@ impl ConfigGenerator {
                 &format!("{:.6}", p.stack_size_multiplier),
             );
 
+            game_content = crate::services::ini_parser::IniParser::normalize_known_bool_entries(&game_content);
+
             // Write Game.ini immediately since Transfer Policy doesn't touch it YET
             println!("  📝 [Debug] Writing Game.ini with Event overrides...");
             if crate::services::ini_parser::IniParser::is_file_readonly(&game_path) {
@@ -1590,10 +1592,26 @@ impl ConfigGenerator {
             println!("  🔒 [Read-Only Guard] GameUserSettings.ini is marked Read-Only by user. Preserving manual lock and skipping automated startup overwrite.");
         } else {
             println!("  💾 Updating GameUserSettings.ini with current server settings...");
+            let normalized_gus = crate::services::ini_parser::IniParser::normalize_known_bool_entries(&final_gus);
             crate::services::ini_parser::IniParser::write_string_to_file_utf8(
-                &gus_path, &final_gus,
+                &gus_path, &normalized_gus,
             )
             .map_err(|e| e.to_string())?;
+        }
+
+        // 6.5. Normalize drifted lowercase bools in Game.ini when writable
+        let game_path = config_dir.join("Game.ini");
+        if game_path.exists() && !crate::services::ini_parser::IniParser::is_file_readonly(&game_path) {
+            if let Ok(raw_game) = crate::services::ini_parser::IniParser::read_file_to_string(&game_path) {
+                let normalized_game = crate::services::ini_parser::IniParser::normalize_known_bool_entries(&raw_game);
+                if normalized_game != raw_game {
+                    crate::services::ini_parser::IniParser::write_string_to_file_utf8(
+                        &game_path,
+                        &normalized_game,
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
         }
 
         Ok(())

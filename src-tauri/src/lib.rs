@@ -830,6 +830,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             // System commands
             commands::system::get_system_info,
+            commands::system::get_install_system_specs,
             commands::system::check_app_update,
             commands::system::install_app_update,
             commands::system::select_folder,
