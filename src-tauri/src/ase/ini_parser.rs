@@ -703,13 +703,14 @@ impl IniData {
     }
 
     pub fn ensure_section(&mut self, name: &str) -> &mut IniSection {
-        if self.sections.iter().any(|s| s.name == name) {
-            return self.get_section_mut(name).unwrap();
+        if let Some(pos) = self.sections.iter().position(|s| s.name == name) {
+            return &mut self.sections[pos];
         }
         self.sections.push(IniSection {
             name: name.to_string(),
             entries: Vec::new(),
         });
-        self.sections.last_mut().unwrap()
+        let idx = self.sections.len() - 1;
+        &mut self.sections[idx]
     }
 }

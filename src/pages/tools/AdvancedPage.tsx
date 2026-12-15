@@ -3,16 +3,18 @@ import { useTranslation, Trans } from 'react-i18next';
 import { useServerStore } from '../../stores/serverStore';
 import { updateServerSettings, optimizeMemory, setProcessPriority, toggleEcoMode, startServer, restartServer, getInstalledMods, installMod, toggleMod } from '../../utils/tauri';
 import type { ModInfo } from '../../types';
-import { 
-  Cpu, Save, Loader2, AlertTriangle, Zap, Activity, Eraser, BarChart2, Leaf, Copy, 
-  Flame, Shield, Check, Terminal, Sparkles, Filter, CheckCircle2, RotateCcw, 
-  Globe, Radio, Settings2, FileText, Play, Package
+import {
+  Cpu, Save, Loader2, AlertTriangle, Zap, Activity, Eraser, BarChart2, Leaf, Copy,
+  Flame, Shield, Check, Terminal, Sliders, Filter, CheckCircle2, RotateCcw,
+  Globe, Radio, Settings2, FileText, Play, Package, MapPin, Calendar
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { MODDED_MAP_PRESETS, buildLaunchArgs } from '../../data/moddedMapRegistry';
 import LaunchArgsEditor from '../../components/ui/LaunchArgsEditor';
 import PlatformSelector from '../../components/config/PlatformSelector';
+import { cn } from '../../utils/helpers';
+import { getEngineTheme } from '../../utils/gameTheme';
 
 interface FlagDefinition {
   flag: string;
@@ -193,11 +195,11 @@ export default function AdvancedPage() {
             if (isRunning) {
                 toast.loading(t('advanced.restarting', 'Restarting server with updated boot parameters...'), { id: 'execute-server-toast' });
                 await restartServer(selectedServerId);
-                toast.success(t('advanced.restartInitiated', 'Server restart initiated with custom boot parameters!'), { id: 'execute-server-toast' });
+                toast.success(t('advanced.restartInitiated', 'Server restart initiated with custom boot parameters'), { id: 'execute-server-toast' });
             } else {
                 toast.loading(t('advanced.launching', 'Launching server with custom boot parameters...'), { id: 'execute-server-toast' });
                 await startServer(selectedServerId);
-                toast.success(t('advanced.launched', 'Server executed successfully with custom boot parameters!'), { id: 'execute-server-toast' });
+                toast.success(t('advanced.launched', 'Server executed with custom boot parameters'), { id: 'execute-server-toast' });
             }
             await refreshServers();
         } catch (err) {
@@ -399,19 +401,21 @@ export default function AdvancedPage() {
         return base;
     }, [currentServer, customArgs, installedMods]);
 
+    const theme = getEngineTheme('ASA');
+
     return (
-        <div className="h-full flex flex-col glass-panel text-[var(--text-primary)] rounded-xl overflow-hidden border border-[var(--border)] shadow-2xl">
+        <div className="h-full flex flex-col bg-[var(--bg-deep)] text-[var(--text-primary)] rounded-xl overflow-hidden border border-[var(--border)]">
             {/* Top Control Bar */}
-            <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
+            <div className="px-5 py-4 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                    <div className="p-2.5 bg-gradient-to-br from-red-500/20 to-orange-500/20 border border-red-500/30 rounded-xl shadow-inner">
-                        <Cpu className="w-6 h-6 text-red-400" />
+                    <div className={cn('w-10 h-10 rounded-lg border flex items-center justify-center shrink-0', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                        <Cpu className="w-5 h-5" strokeWidth={1.5} />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">{t('advanced.title', 'Boot Launch Parameters')}</h1>
+                            <h1 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">{t('advanced.title', 'Boot Launch Parameters')}</h1>
                             {isDirty && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full">
+                                <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 rounded-[6px]">
                                     {t('advanced.unsavedChanges', 'Unsaved Changes')}
                                 </span>
                             )}
@@ -423,10 +427,10 @@ export default function AdvancedPage() {
                 </div>
 
                 {/* Server Switcher & Save Action */}
-                <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 flex-wrap">
                     {/* Server Selector */}
-                    <div className="flex items-center gap-2 bg-[var(--surface-hover)] border border-[var(--border)] rounded-xl px-3 py-1.5 shadow-inner">
-                        <Radio className="w-4 h-4 text-red-400" />
+                    <div className="flex items-center gap-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg px-3 h-9">
+                        <Radio className={cn('w-3.5 h-3.5', theme.accentText)} strokeWidth={1.5} />
                         <select
                             value={selectedServerId || ''}
                             onChange={(e) => {
@@ -438,13 +442,13 @@ export default function AdvancedPage() {
                                 setOriginalArgs(args);
                                 loadedServerIdRef.current = newId;
                             }}
-                            className="bg-transparent text-sm text-[var(--text-primary)] font-medium outline-none cursor-pointer pr-2"
+                            className="bg-transparent text-xs text-[var(--text-primary)] font-medium outline-none cursor-pointer pr-2"
                         >
                             {servers.length === 0 ? (
-                                <option value="" className="bg-[var(--card-background)] text-[var(--text-primary)]">{t('advanced.noServersAvailable', 'No servers available')}</option>
+                                <option value="" className="bg-[var(--surface)] text-[var(--text-primary)]">{t('advanced.noServersAvailable', 'No servers available')}</option>
                             ) : (
                                 servers.map(s => (
-                                    <option key={s.id} value={s.id} className="bg-[var(--card-background)] text-[var(--text-primary)]">
+                                    <option key={s.id} value={s.id} className="bg-[var(--surface)] text-[var(--text-primary)]">
                                         {s.name} ({s.status})
                                     </option>
                                 ))
@@ -456,11 +460,11 @@ export default function AdvancedPage() {
                     {isDirty && (
                         <button
                             onClick={() => setCustomArgs(originalArgs)}
-                            className="px-3 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl text-xs font-semibold transition-all border border-[var(--border)] flex items-center gap-1.5 cursor-pointer"
+                            className="h-9 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors border border-[var(--border)] flex items-center gap-1.5 cursor-pointer"
                             title={t('advanced.discardTitle', 'Discard unsaved changes')}
                         >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            {t('advanced.discard', 'Discard')}
+                            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>{t('advanced.discard', 'Discard')}</span>
                         </button>
                     )}
 
@@ -468,13 +472,14 @@ export default function AdvancedPage() {
                     <button
                         onClick={handleSave}
                         disabled={isLoading || !selectedServerId}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm shadow-lg transition-all cursor-pointer ${
-                            isDirty 
-                                ? 'bg-gradient-to-r from-red-600 via-orange-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white shadow-red-900/40 hover:scale-[1.02] active:scale-[0.98]'
-                                : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)] hover:text-[var(--text-primary)]'
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
+                        className={cn(
+                            'flex items-center gap-2 h-9 px-3.5 rounded-lg font-medium text-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                            isDirty
+                                ? theme.primaryButton
+                                : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border border-[var(--border)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                        )}
                     >
-                        {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                        {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Save className="w-3.5 h-3.5" strokeWidth={1.5} />}
                         <span>{isLoading ? t('advanced.saving', 'Saving...') : t('advanced.saveParameters', 'Save Parameters')}</span>
                     </button>
 
@@ -482,40 +487,40 @@ export default function AdvancedPage() {
                     <button
                         onClick={handleExecute}
                         disabled={isExecuting || !selectedServerId}
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-lg shadow-emerald-950/40 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        className="flex items-center gap-2 h-9 px-3.5 rounded-lg font-medium text-xs bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border border-emerald-500/25 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         title={t('advanced.executeTitle', 'Execute server directly with configured boot parameters')}
                     >
-                        {isExecuting ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Play className="w-4 h-4 fill-white text-white" />}
+                        {isExecuting ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
                         <span>{isExecuting ? t('advanced.executing', 'Executing...') : t('advanced.executeServer', 'Execute Server')}</span>
                     </button>
                 </div>
             </div>
 
             {/* Scrollable Main Workspace */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-thin scrollbar-thumb-[var(--border)] scrollbar-track-transparent">
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 theme-scrollbar">
                 {/* 1. Notice Banner */}
-                <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 flex items-start justify-between gap-4 shadow-md">
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3">
-                        <div className="p-2 bg-red-500/15 border border-red-500/30 rounded-xl text-red-400 flex-shrink-0 mt-0.5">
-                            <AlertTriangle className="w-5 h-5" />
+                        <div className="w-8 h-8 bg-amber-500/12 border border-amber-500/25 rounded-lg text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                            <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                                 {t('advanced.safetyBannerTitle', 'Boot Command Line Safety & Override Matrix')}
                             </h3>
                             <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
                                 <Trans
                                     i18nKey="advanced.safetyBannerDescRich"
                                     defaults="Parameters added here are directly passed to <0>ArkAscendedServer.exe</0> on boot. Use visual flag toggles below to prevent syntax typos."
-                                    components={[<code className="text-red-400 font-mono bg-[var(--surface)] px-1.5 py-0.5 rounded border border-red-500/30" />]}
+                                    components={[<code className={cn('font-mono bg-[var(--bg-deep)] px-1.5 py-0.5 rounded border border-[var(--border)]', theme.accentText)} />]}
                                 />
                             </p>
                         </div>
                     </div>
                     {activeFlagCount > 0 && (
-                        <div className="px-3 py-1.5 bg-red-500/15 border border-red-500/30 rounded-xl text-right flex-shrink-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-red-400 block">{t('advanced.activeSwitches', 'Active Switches')}</span>
-                            <span className="text-sm font-mono font-black text-[var(--text-primary)]">{activeFlagCount} Flags</span>
+                        <div className={cn('px-3 py-1.5 border rounded-lg text-right shrink-0', theme.accentSoftBg, theme.accentBorder)}>
+                            <span className={cn('text-xs font-medium block', theme.accentText)}>{t('advanced.activeSwitches', 'Active Switches')}</span>
+                            <span className="text-sm font-mono tabular-nums font-semibold text-[var(--text-primary)]">{activeFlagCount} Flags</span>
                         </div>
                     )}
                 </div>
@@ -527,45 +532,46 @@ export default function AdvancedPage() {
                     onChange={setCustomArgs}
                 />
 
-                {/* 2. Raw Command Input & Real-Time Terminal Preview (MOVED TO TOP) */}
-                <div className="glass-panel border border-[var(--border)] rounded-2xl p-5 shadow-xl space-y-4">
+                {/* 2. Raw Command Input & Real-Time Terminal Preview */}
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-4">
                     <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                            <Terminal className="w-4 h-4 text-emerald-400" />
-                            {t('advanced.rawInspectorTitle', 'Raw Custom Arguments & Command Inspector')}
+                        <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                            <Terminal className="w-4 h-4 text-emerald-600 dark:text-[#4cc38a]" strokeWidth={1.5} />
+                            <span>{t('advanced.rawInspectorTitle', 'Raw Custom Arguments & Command Inspector')}</span>
                         </h2>
                         {customArgs.trim() && (
                             <button
                                 onClick={() => setCustomArgs('')}
-                                className="text-xs text-[var(--text-muted)] hover:text-red-400 transition-colors flex items-center gap-1 cursor-pointer"
+                                className="text-xs text-[var(--text-muted)] hover:text-rose-500 transition-colors flex items-center gap-1.5 cursor-pointer"
                             >
-                                <Eraser className="w-3.5 h-3.5" /> {t('advanced.clearAll', 'Clear All Flags')}
+                                <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{t('advanced.clearAll', 'Clear All Flags')}</span>
                             </button>
                         )}
                     </div>
 
                     {/* Tag & Text Launch Args Editor */}
                     <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-[var(--text-primary)]">{t('advanced.customArgsLabel', 'Custom Launch Arguments')}</label>
+                        <label className="text-xs font-medium text-[var(--text-secondary)] block">{t('advanced.customArgsLabel', 'Custom Launch Arguments')}</label>
                         <LaunchArgsEditor
                             value={customArgs}
                             onChange={setCustomArgs}
-                            accentColor="red"
+                            accentColor="sky"
                             placeholder={t('advanced.customArgsPlaceholder', 'e.g. -NoBattlEye -ForceAllowCaveFlyers (toggle flags below to add)')}
                         />
                     </div>
 
                     {/* Mods Warning Box */}
                     {customArgs.toLowerCase().includes('-mods=') && (
-                        <div className="flex items-start gap-2.5 p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl">
-                            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                        <div className="flex items-start gap-2.5 p-3.5 bg-amber-500/10 border border-amber-500/25 rounded-xl">
+                            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div className="text-xs">
-                                <p className="font-bold text-amber-400">Conditional -mods= configuration detected</p>
-                                <p className="text-amber-500/90 mt-0.5">
+                                <p className="font-semibold text-amber-600 dark:text-amber-400">Conditional -mods= configuration detected</p>
+                                <p className="text-[var(--text-secondary)] mt-0.5">
                                     <Trans
                                         i18nKey="advanced.modsNote"
                                         defaults="If active mods are enabled in the Mod Manager, any manual <0>-mods=</0> here will be automatically formatted at boot time."
-                                        components={[<code className="font-mono bg-amber-500/20 px-1 rounded" />]}
+                                        components={[<code className="font-mono bg-amber-500/15 px-1 rounded text-amber-600 dark:text-amber-300" />]}
                                     />
                                 </p>
                             </div>
@@ -574,12 +580,12 @@ export default function AdvancedPage() {
 
                     {/* Legacy Events Warning Box */}
                     {customArgs.toLowerCase().includes('-activeevent=') && (
-                        <div className="flex items-start justify-between gap-3 p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl">
+                        <div className="flex items-start justify-between gap-3 p-3.5 bg-amber-500/10 border border-amber-500/25 rounded-xl">
                             <div className="flex items-start gap-2.5 text-xs">
-                                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                 <div>
-                                    <p className="font-bold text-amber-400">{t('advanced.legacyEventTitle', 'Legacy -activeevent switch detected')}</p>
-                                    <p className="text-amber-500/90 mt-0.5">
+                                    <p className="font-semibold text-amber-600 dark:text-amber-400">{t('advanced.legacyEventTitle', 'Legacy -activeevent switch detected')}</p>
+                                    <p className="text-[var(--text-secondary)] mt-0.5">
                                         {t('advanced.legacyEventDesc', 'ARK: Survival Ascended does not support -activeevent arguments. Official seasonal events (like Turkey Trial) are CurseForge mods that should be enabled in the Mod Manager.')}
                                     </p>
                                 </div>
@@ -594,44 +600,43 @@ export default function AdvancedPage() {
                                     setCustomArgs(cleaned);
                                     toast.success(t('advanced.cleanedLegacyEventFlags', 'Removed legacy -activeevent flags'));
                                 }}
-                                className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 rounded-lg text-xs font-bold shrink-0 cursor-pointer transition-all flex items-center gap-1.5"
+                                className="h-8 px-3 bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium shrink-0 cursor-pointer transition-colors flex items-center gap-1.5"
                             >
-                                <Eraser className="w-3.5 h-3.5" />
-                                {t('advanced.cleanNow', 'Clean Now')}
+                                <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{t('advanced.cleanNow', 'Clean Now')}</span>
                             </button>
                         </div>
                     )}
 
                     {/* Live Terminal Synthesizer Box */}
-                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 space-y-2 relative overflow-hidden shadow-inner">
-                        <div className="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+                    <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+                        <div className="flex items-center justify-between pb-2.5 border-b border-[var(--border)] flex-wrap gap-2">
                             <div className="flex items-center gap-2">
-                                <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
-                                <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                                <span className="text-xs font-mono text-[var(--text-muted)] ml-2">{t('advanced.bootCommandLine', 'Boot Executable Command Line')}</span>
+                                <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                                <span className="text-xs font-mono text-[var(--text-muted)]">{t('advanced.bootCommandLine', 'Boot Executable Command Line')}</span>
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                     onClick={handleExecute}
                                     disabled={isExecuting || !selectedServerId}
-                                    className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-lg text-xs font-bold transition-all shadow-md shadow-emerald-950/40 border border-emerald-400/30 flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer"
+                                    className="h-8 px-3 bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border border-emerald-500/25 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                 >
                                     {isExecuting ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                                     ) : (
-                                        <Play className="w-3.5 h-3.5 fill-white text-white" />
+                                        <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     )}
-                                    {t('advanced.executeServer', 'Execute Server')}
+                                    <span>{t('advanced.executeServer', 'Execute Server')}</span>
                                 </button>
                                 <button
                                     onClick={() => {
                                         navigator.clipboard.writeText(assembledCommandLine);
                                         toast.success(t('advanced.commandCopied', 'Full command line copied to clipboard'));
                                     }}
-                                    className="px-2.5 py-1.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 border border-[var(--border)] cursor-pointer"
+                                    className="h-8 px-2.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 border border-[var(--border)] cursor-pointer"
                                 >
-                                    <Copy className="w-3.5 h-3.5" /> {t('advanced.copyCommand', 'Copy Command')}
+                                    <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('advanced.copyCommand', 'Copy Command')}</span>
                                 </button>
                                 <button
                                     onClick={() => {
@@ -640,73 +645,74 @@ export default function AdvancedPage() {
                                         const win64Path = `${pathStr.replace(/\\/g, '/')}/ShooterGame/Binaries/Win64`;
                                         const batContent = `@echo off\r\n:: Auto-generated launch script by ARK ASA Server Manager\r\ntitle ASA Server - ${server?.name || 'Server'}\r\ncd /d "${win64Path}"\r\n"ArkAscendedServer.exe" ${assembledCommandLine}\r\npause\r\n`;
                                         navigator.clipboard.writeText(batContent);
-                                        toast.success(t('advanced.batCopied', 'Copied start_server.bat script to clipboard! (Also auto-generated in server folder on boot)'));
+                                        toast.success(t('advanced.batCopied', 'Copied start_server.bat script to clipboard (auto-generated in server folder on boot)'));
                                     }}
-                                    className="px-2.5 py-1.5 bg-violet-600/20 hover:bg-violet-600/30 text-violet-400 border border-violet-500/30 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                                    className={cn('h-8 px-2.5 border rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer', theme.accentSoftBg, theme.accentBorder, theme.accentText)}
                                 >
-                                    <FileText className="w-3.5 h-3.5 text-violet-400" /> {t('advanced.copyBatScript', 'Copy .bat Script')}
+                                    <FileText className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('advanced.copyBatScript', 'Copy .bat Script')}</span>
                                 </button>
                             </div>
                         </div>
-                        <pre className="text-xs font-mono text-emerald-500 whitespace-pre-wrap break-all leading-relaxed p-1">
+                        <pre className="text-xs font-mono text-emerald-600 dark:text-[#4cc38a] whitespace-pre-wrap break-all leading-relaxed p-1">
                             {assembledCommandLine}
                         </pre>
                     </div>
                 </div>
 
                 {/* 3. Quick Profile Presets Bar */}
-                <div className="glass-panel border border-[var(--border)] rounded-2xl p-5 shadow-xl space-y-4">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-amber-400" />
-                            {t('advanced.presetsTitle', 'One-Click Parameter Presets')}
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                        <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                            <Sliders className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                            <span>{t('advanced.presetsTitle', 'One-Click Parameter Presets')}</span>
                         </h2>
-                        <span className="text-xs text-[var(--text-secondary)]">{t('advanced.presetsSubtitle', 'Click to append optimized flag profiles')}</span>
+                        <span className="text-xs text-[var(--text-muted)]">{t('advanced.presetsSubtitle', 'Click to append optimized flag profiles')}</span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         {/* Preset 1: Max Performance */}
                         <button
                             onClick={() => applyTuningPreset('-structurememopts -StructureStasisGrid -NoMemoryBias -lowmemory -nomansky', t('advanced.presetMaxPerfName', 'Max Performance'))}
-                            className="p-3.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-amber-500/40 rounded-xl text-left transition-all group flex items-start gap-3 cursor-pointer shadow-sm"
+                            className="p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl text-left transition-colors flex items-start gap-3 cursor-pointer"
                         >
-                            <Zap className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform" />
+                            <Zap className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div>
-                                <h4 className="text-xs font-bold text-[var(--text-primary)] group-hover:text-amber-400 transition-colors">⚡ {t('advanced.presetMaxPerf', 'Max Performance Profile')}</h4>
-                                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t('advanced.presetMaxPerfDesc', 'RAM & mesh stasis tuning (-structurememopts -nomansky -lowmemory)')}</p>
+                                <h4 className="text-xs font-semibold text-[var(--text-primary)]">{t('advanced.presetMaxPerf', 'Max Performance Profile')}</h4>
+                                <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('advanced.presetMaxPerfDesc', 'RAM & mesh stasis tuning (-structurememopts -nomansky -lowmemory)')}</p>
                             </div>
                         </button>
 
                         {/* Preset 2: Hardened PvP */}
                         <button
                             onClick={() => applyTuningPreset('-NoBattlEye -AdditionalDupeProtection -ValidateItemDinoSpawns -PreventUploadDinos', t('advanced.presetHardenedName', 'Hardened Security'))}
-                            className="p-3.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-red-500/40 rounded-xl text-left transition-all group flex items-start gap-3 cursor-pointer shadow-sm"
+                            className="p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl text-left transition-colors flex items-start gap-3 cursor-pointer"
                         >
-                            <Shield className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform" />
+                            <Shield className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div>
-                                <h4 className="text-xs font-bold text-[var(--text-primary)] group-hover:text-red-400 transition-colors">🛡️ {t('advanced.presetHardenedSecurity', 'Hardened Security & Anti-Dupe')}</h4>
-                                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t('advanced.presetHardenedSecurityDesc', 'Strict spawn validation & dupe prevention flags')}</p>
+                                <h4 className="text-xs font-semibold text-[var(--text-primary)]">{t('advanced.presetHardenedSecurity', 'Hardened Security & Anti-Dupe')}</h4>
+                                <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('advanced.presetHardenedSecurityDesc', 'Strict spawn validation & dupe prevention flags')}</p>
                             </div>
                         </button>
 
                         {/* Preset 3: Cave Flyer Unlocked */}
                         <button
                             onClick={() => applyTuningPreset('-ForceAllowCaveFlyers', t('advanced.presetCaveFlyerName', 'Cave Flyers Unlocked'))}
-                            className="p-3.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-emerald-500/40 rounded-xl text-left transition-all group flex items-start gap-3 cursor-pointer shadow-sm"
+                            className="p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl text-left transition-colors flex items-start gap-3 cursor-pointer"
                         >
-                            <Globe className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform" />
+                            <Globe className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div>
-                                <h4 className="text-xs font-bold text-[var(--text-primary)] group-hover:text-emerald-400 transition-colors">🦅 {t('advanced.presetCaveFlyer', 'Cave Flyer Unlocked')}</h4>
-                                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t('advanced.presetCaveFlyerDesc', 'Force allow mounting & flying in cave volumes')}</p>
+                                <h4 className="text-xs font-semibold text-[var(--text-primary)]">{t('advanced.presetCaveFlyer', 'Cave Flyer Unlocked')}</h4>
+                                <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('advanced.presetCaveFlyerDesc', 'Force allow mounting & flying in cave volumes')}</p>
                             </div>
                         </button>
                     </div>
 
                     {/* Modded Maps Presets */}
-                    <div className="pt-2 border-t border-[var(--border)]">
-                        <div className="text-xs font-semibold text-[var(--text-muted)] mb-2.5 flex items-center gap-1.5">
-                            <Flame className="w-3.5 h-3.5 text-orange-400" />
-                            {t('advanced.moddedMapsPresets', 'Modded Map Launch Presets')}
+                    <div className="pt-3 border-t border-[var(--border)]">
+                        <div className="text-xs font-medium text-[var(--text-muted)] mb-2.5 flex items-center gap-1.5">
+                            <Flame className="w-3.5 h-3.5 text-amber-500" strokeWidth={1.5} />
+                            <span>{t('advanced.moddedMapsPresets', 'Modded Map Launch Presets')}</span>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {MODDED_MAP_PRESETS.filter(p => p.serverType === 'ASA').map(preset => {
@@ -717,28 +723,29 @@ export default function AdvancedPage() {
                                         onClick={() => {
                                             if (!preset.mapModId) return;
                                             if (hasPreset) {
-                                                toast(t('advanced.mapPresetAlreadyApplied', 'Map preset already applied'), { icon: '✓' });
+                                                toast(t('advanced.mapPresetAlreadyApplied', 'Map preset already applied'));
                                                 return;
                                             }
                                             const newArgs = buildLaunchArgs(preset, customArgs);
                                             setCustomArgs(newArgs);
                                             toast.success(t('advanced.mapPresetApplied', { name: preset.name, defaultValue: `${preset.name} launch parameters applied` }));
                                         }}
-                                        className={`flex items-center justify-between p-2.5 rounded-xl border text-left transition-all text-xs cursor-pointer ${
-                                            hasPreset 
-                                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 font-semibold' 
-                                                : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                        }`}
+                                        className={cn(
+                                            'flex items-center justify-between p-2.5 rounded-lg border text-left transition-colors text-xs cursor-pointer',
+                                            hasPreset
+                                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-[#4cc38a] font-medium'
+                                                : 'bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                        )}
                                     >
                                         <div className="flex items-center gap-2 truncate">
-                                            <span>{preset.icon}</span>
+                                            <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
                                             <span className="truncate">{preset.name}</span>
-                                            {preset.author && <span className="text-[10px] text-[var(--text-muted)] font-normal">({preset.author})</span>}
+                                            {preset.author && <span className="text-xs text-[var(--text-muted)] font-normal">({preset.author})</span>}
                                         </div>
                                         {hasPreset ? (
-                                            <span className="text-[10px] px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded-full font-bold">{t('advanced.active', 'Active')}</span>
+                                            <span className="text-xs px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-[#4cc38a] rounded-[6px] font-medium">{t('advanced.active', 'Active')}</span>
                                         ) : (
-                                            <span className="text-[10px] text-orange-400 font-mono">{t('advanced.apply', '+ Apply')}</span>
+                                            <span className={cn('text-xs font-mono', theme.accentText)}>{t('advanced.apply', '+ Apply')}</span>
                                         )}
                                     </button>
                                 );
@@ -748,12 +755,12 @@ export default function AdvancedPage() {
                 </div>
 
                 {/* 4. Interactive Parameter Matrix (Visual Flag Switcher) */}
-                <div className="glass-panel border border-[var(--border)] rounded-2xl p-5 shadow-xl space-y-4">
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
-                            <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                                <Settings2 className="w-4 h-4 text-red-400" />
-                                {t('advanced.matrixTitle', 'Visual Parameter Matrix')}
+                            <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <Settings2 className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                                <span>{t('advanced.matrixTitle', 'Visual Parameter Matrix')}</span>
                             </h2>
                             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                                 {t('advanced.matrixSubtitle', 'Toggle standard server switches directly into your boot configuration')}
@@ -761,28 +768,29 @@ export default function AdvancedPage() {
                         </div>
 
                         {/* Search & Category Filter */}
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="flex items-center gap-2.5 flex-wrap">
                             <div className="relative">
-                                <Filter className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                                <Filter className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
                                 <input
                                     type="text"
                                     placeholder={t('advanced.filterPlaceholder', 'Filter parameters...')}
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    className="bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-red-500 outline-none w-44"
+                                    className="h-8 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-hover)] outline-none w-44"
                                 />
                             </div>
 
-                            <div className="flex items-center gap-1 bg-[var(--surface-hover)] p-1 border border-[var(--border)] rounded-xl text-xs">
+                            <div className="flex items-center gap-1 bg-[var(--bg-deep)] p-1 border border-[var(--border)] rounded-[10px] text-xs">
                                 {['all', 'security', 'gameplay', 'performance', 'network', 'events'].map(cat => (
                                     <button
                                         key={cat}
                                         onClick={() => setSelectedCategory(cat)}
-                                        className={`px-2.5 py-1 rounded-lg capitalize font-semibold transition-colors text-[11px] cursor-pointer ${
-                                            selectedCategory === cat 
-                                                ? 'bg-red-600 text-white shadow-md' 
-                                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                        }`}
+                                        className={cn(
+                                            'h-7 px-2.5 rounded-[6px] capitalize font-medium transition-colors text-xs cursor-pointer border',
+                                            selectedCategory === cat
+                                                ? theme.activeRow
+                                                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                                        )}
                                     >
                                         {categoryLabel(cat)}
                                     </button>
@@ -794,13 +802,13 @@ export default function AdvancedPage() {
                     {/* Flag Cards Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {selectedCategory === 'events' && (
-                            <div className="col-span-full p-5 rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-500/10 via-purple-500/10 to-transparent flex flex-col gap-3 shadow-md">
+                            <div className="col-span-full p-4 rounded-xl border border-[var(--border)] bg-[var(--bg-deep)] flex flex-col gap-3">
                                 <div className="flex items-start gap-3">
-                                    <div className="p-2.5 bg-indigo-500/20 border border-indigo-500/30 rounded-xl text-indigo-400 mt-0.5 shrink-0">
-                                        <Sparkles className="w-5 h-5" />
+                                    <div className={cn('w-9 h-9 rounded-lg border flex items-center justify-center shrink-0', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                                        <Calendar className="w-4 h-4" strokeWidth={1.5} />
                                     </div>
                                     <div className="space-y-1">
-                                        <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                                             {t('advanced.asaEventsNoticeTitle', 'ARK: Survival Ascended Seasonal Events')}
                                         </h3>
                                         <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -808,14 +816,14 @@ export default function AdvancedPage() {
                                         </p>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-3 pt-2">
+                                <div className="flex items-center gap-2.5 pt-1">
                                     <button
                                         type="button"
                                         onClick={() => navigate('/mods')}
-                                        className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
+                                        className={cn('h-8 px-3.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer', theme.primaryButton)}
                                     >
-                                        <Package className="w-4 h-4" />
-                                        {t('advanced.goToModManager', 'Open Mod Manager')}
+                                        <Package className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        <span>{t('advanced.goToModManager', 'Open Mod Manager')}</span>
                                     </button>
                                     {customArgs.toLowerCase().includes('-activeevent=') && (
                                         <button
@@ -828,10 +836,10 @@ export default function AdvancedPage() {
                                                 setCustomArgs(cleaned);
                                                 toast.success(t('advanced.cleanedLegacyEventFlags', 'Removed legacy -activeevent flags'));
                                             }}
-                                            className="px-4 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                                            className="h-8 px-3.5 bg-amber-500/12 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
                                         >
-                                            <Eraser className="w-4 h-4" />
-                                            {t('advanced.cleanLegacyEventFlags', 'Remove Legacy -activeevent Flags')}
+                                            <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('advanced.cleanLegacyEventFlags', 'Remove Legacy -activeevent Flags')}</span>
                                         </button>
                                     )}
                                 </div>
@@ -850,38 +858,37 @@ export default function AdvancedPage() {
                                         <button
                                             key={f.flag}
                                             onClick={() => toggleFlag(f.flag)}
-                                            className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-3 group relative overflow-hidden cursor-pointer shadow-sm ${
-                                                active 
-                                                    ? 'bg-red-500/10 border-red-500/40 shadow-sm' 
-                                                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
-                                            }`}
-                                        >
-                                            {active && (
-                                                <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/10 rounded-bl-full pointer-events-none" />
+                                            className={cn(
+                                                'p-3.5 rounded-xl border text-left transition-colors flex flex-col justify-between gap-3 cursor-pointer',
+                                                active
+                                                    ? theme.activeRow
+                                                    : 'bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
                                             )}
-
+                                        >
                                             <div>
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <code className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
-                                                        active 
-                                                            ? 'bg-red-500/20 text-red-400 border-red-500/40' 
-                                                            : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)] group-hover:text-[var(--text-primary)]'
-                                                    }`}>
+                                                    <code className={cn(
+                                                        'text-xs font-mono font-medium px-2 py-0.5 rounded-[6px] border',
+                                                        active
+                                                            ? cn(theme.accentSoftBg, theme.accentText, theme.accentBorder)
+                                                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)]'
+                                                    )}>
                                                         {f.flag}
                                                     </code>
-                                                    <div className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                                                        active ? 'bg-red-500 text-white' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
-                                                    }`}>
-                                                        <Check className="w-3 h-3 stroke-[3]" />
+                                                    <div className={cn(
+                                                        'w-4 h-4 rounded-full flex items-center justify-center transition-colors',
+                                                        active ? cn(theme.accentBg, 'text-slate-950') : 'bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)]'
+                                                    )}>
+                                                        <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
                                                     </div>
                                                 </div>
-                                                <h4 className="text-xs font-bold text-[var(--text-primary)] mt-2">{flagLabel(f)}</h4>
-                                                <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-snug">{flagDesc(f)}</p>
+                                                <h4 className="text-xs font-semibold text-[var(--text-primary)] mt-2">{flagLabel(f)}</h4>
+                                                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-snug">{flagDesc(f)}</p>
                                             </div>
 
-                                            <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-2 border-t border-[var(--border)] mt-1">
-                                                <span className="uppercase tracking-wider font-semibold">{categoryLabel(f.category)}</span>
-                                                <span className={`font-bold uppercase tracking-wider ${active ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
+                                            <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border)]">
+                                                <span className="capitalize font-medium">{categoryLabel(f.category)}</span>
+                                                <span className={cn('font-medium', active ? theme.accentText : 'text-[var(--text-muted)]')}>
                                                     {active ? t('advanced.enabled', 'Enabled') : t('advanced.disabled', 'Disabled')}
                                                 </span>
                                             </div>
@@ -897,38 +904,37 @@ export default function AdvancedPage() {
                                             key={ev.modId}
                                             disabled={busy}
                                             onClick={() => toggleEventMod(ev)}
-                                            className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-3 group relative overflow-hidden cursor-pointer shadow-sm disabled:opacity-60 ${
+                                            className={cn(
+                                                'p-3.5 rounded-xl border text-left transition-colors flex flex-col justify-between gap-3 cursor-pointer disabled:opacity-60',
                                                 active
-                                                    ? 'bg-red-500/10 border-red-500/40 shadow-sm'
-                                                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
-                                            }`}
-                                        >
-                                            {active && (
-                                                <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/10 rounded-bl-full pointer-events-none" />
+                                                    ? theme.activeRow
+                                                    : 'bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border-[var(--border)] hover:border-[var(--border-hover)]'
                                             )}
-
+                                        >
                                             <div>
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <code className={`text-xs font-mono font-bold px-2 py-0.5 rounded border ${
+                                                    <code className={cn(
+                                                        'text-xs font-mono font-medium px-2 py-0.5 rounded-[6px] border',
                                                         active
-                                                            ? 'bg-red-500/20 text-red-400 border-red-500/40'
-                                                            : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)] group-hover:text-[var(--text-primary)]'
-                                                    }`}>
+                                                            ? cn(theme.accentSoftBg, theme.accentText, theme.accentBorder)
+                                                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)]'
+                                                    )}>
                                                         -mods={ev.modId}
                                                     </code>
-                                                    <div className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                                                        active ? 'bg-red-500 text-white' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
-                                                    }`}>
-                                                        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3 stroke-[3]" />}
+                                                    <div className={cn(
+                                                        'w-4 h-4 rounded-full flex items-center justify-center transition-colors',
+                                                        active ? cn(theme.accentBg, 'text-slate-950') : 'bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)]'
+                                                    )}>
+                                                        {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Check className="w-2.5 h-2.5" strokeWidth={2.5} />}
                                                     </div>
                                                 </div>
-                                                <h4 className="text-xs font-bold text-[var(--text-primary)] mt-2">{ev.label}</h4>
-                                                <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-snug">{ev.desc}</p>
+                                                <h4 className="text-xs font-semibold text-[var(--text-primary)] mt-2">{ev.label}</h4>
+                                                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-snug">{ev.desc}</p>
                                             </div>
 
-                                            <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-2 border-t border-[var(--border)] mt-1">
-                                                <span className="uppercase tracking-wider font-semibold">{categoryLabel('events')}</span>
-                                                <span className={`font-bold uppercase tracking-wider ${active ? 'text-red-400' : 'text-[var(--text-muted)]'}`}>
+                                            <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border)]">
+                                                <span className="capitalize font-medium">{categoryLabel('events')}</span>
+                                                <span className={cn('font-medium', active ? theme.accentText : 'text-[var(--text-muted)]')}>
                                                     {active ? t('advanced.enabled', 'Enabled') : t('advanced.disabled', 'Disabled')}
                                                 </span>
                                             </div>
@@ -941,11 +947,11 @@ export default function AdvancedPage() {
                 </div>
 
                 {/* 5. Performance & Hardware Optimizer Suite */}
-                <div className="glass-panel border border-[var(--border)] rounded-2xl p-5 shadow-xl space-y-4">
+                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-4">
                     <div>
-                        <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                            <Zap className="w-4 h-4 text-amber-400" />
-                            {t('advanced.optimizerTitle', 'Server Manager Performance & Hardware Optimizer')}
+                        <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                            <Zap className="w-4 h-4 text-amber-500" strokeWidth={1.5} />
+                            <span>{t('advanced.optimizerTitle', 'Server Manager Performance & Hardware Optimizer')}</span>
                         </h2>
                         <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                             {t('advanced.optimizerSubtitle', 'Real-time memory vacuuming, process scheduling priority, and eco-mode controls')}
@@ -954,57 +960,57 @@ export default function AdvancedPage() {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         {/* Memory Vacuum */}
-                        <div className="bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3 shadow-sm">
+                        <div className="bg-[var(--bg-deep)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3">
                             <div>
-                                <div className="flex items-center justify-between mb-1">
-                                    <h3 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                                        <Activity className="w-3.5 h-3.5 text-sky-400" /> {t('advanced.memoryVacuum', 'Memory Vacuum')}
-                                    </h3>
-                                </div>
-                                <p className="text-[11px] text-[var(--text-secondary)]">
+                                <h3 className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 mb-1">
+                                    <Activity className={cn('w-3.5 h-3.5', theme.accentText)} strokeWidth={1.5} />
+                                    <span>{t('advanced.memoryVacuum', 'Memory Vacuum')}</span>
+                                </h3>
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     {t('advanced.memoryVacuumDesc', 'Force garbage collection to trim unused background RAM allocation.')}
                                 </p>
                             </div>
                             <button
                                 onClick={handleOptimizeMemory}
                                 disabled={isOptimizing}
-                                className="w-full py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] rounded-xl transition-all border border-[var(--border)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                                className="w-full h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] rounded-lg transition-colors border border-[var(--border)] text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                             >
-                                {isOptimizing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eraser className="w-3.5 h-3.5" />}
-                                {t('advanced.optimizeRam', 'Optimize System RAM')}
+                                {isOptimizing ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Eraser className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                <span>{t('advanced.optimizeRam', 'Optimize System RAM')}</span>
                             </button>
                         </div>
 
                         {/* Process Priority */}
-                        <div className="bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3 shadow-sm">
+                        <div className="bg-[var(--bg-deep)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3">
                             <div>
-                                <div className="flex items-center justify-between mb-1">
-                                    <h3 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                                        <BarChart2 className="w-3.5 h-3.5 text-amber-400" /> {t('advanced.processPriority', 'Process Priority')}
-                                    </h3>
-                                </div>
-                                <p className="text-[11px] text-[var(--text-secondary)]">
+                                <h3 className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 mb-1">
+                                    <BarChart2 className="w-3.5 h-3.5 text-amber-500" strokeWidth={1.5} />
+                                    <span>{t('advanced.processPriority', 'Process Priority')}</span>
+                                </h3>
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     {t('advanced.processPriorityDesc', 'Raise manager CPU scheduling thread priority under heavy cluster load.')}
                                 </p>
                             </div>
                             <div className="flex gap-2">
                                 <button
                                     onClick={() => handleSetPriority(false)}
-                                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer ${
-                                        !highPriority 
-                                            ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border-[var(--border)]' 
+                                    className={cn(
+                                        'flex-1 h-9 rounded-lg text-xs font-medium transition-colors border cursor-pointer',
+                                        !highPriority
+                                            ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border-[var(--border-hover)]'
                                             : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                                    }`}
+                                    )}
                                 >
                                     {t('advanced.priorityNormal', 'Normal')}
                                 </button>
                                 <button
                                     onClick={() => handleSetPriority(true)}
-                                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer ${
-                                        highPriority 
-                                            ? 'bg-amber-500/20 text-amber-400 border-amber-500/40 shadow-sm' 
-                                            : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/20'
-                                    }`}
+                                    className={cn(
+                                        'flex-1 h-9 rounded-lg text-xs font-medium transition-colors border cursor-pointer',
+                                        highPriority
+                                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/35'
+                                            : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)]'
+                                    )}
                                 >
                                     {t('advanced.priorityHigh', 'High Priority')}
                                 </button>
@@ -1012,28 +1018,30 @@ export default function AdvancedPage() {
                         </div>
 
                         {/* Ultra Eco Mode */}
-                        <div className="bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3 shadow-sm">
+                        <div className="bg-[var(--bg-deep)] p-4 rounded-xl border border-[var(--border)] flex flex-col justify-between gap-3">
                             <div>
                                 <div className="flex items-center justify-between mb-1">
-                                    <h3 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                                        <Leaf className="w-3.5 h-3.5 text-emerald-400" /> {t('advanced.ultraEcoMode', 'Ultra Eco Mode')}
+                                    <h3 className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                                        <Leaf className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} />
+                                        <span>{t('advanced.ultraEcoMode', 'Ultra Eco Mode')}</span>
                                     </h3>
-                                    <span className="text-[9px] font-mono bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-500/20 font-bold">&lt;50MB RAM</span>
+                                    <span className="text-[11px] font-mono tabular-nums bg-emerald-500/10 text-emerald-600 dark:text-[#4cc38a] px-1.5 py-0.5 rounded-[4px] border border-emerald-500/25">&lt;50MB RAM</span>
                                 </div>
-                                <p className="text-[11px] text-[var(--text-secondary)]">
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     {t('advanced.ultraEcoModeDesc', 'Aggressively trims memory footprint when running idle in background.')}
                                 </p>
                             </div>
                             <button
                                 onClick={handleToggleEco}
-                                className={`w-full py-2 rounded-xl transition-all border text-xs font-semibold flex items-center justify-center gap-2 ${
+                                className={cn(
+                                    'w-full h-9 rounded-lg transition-colors border text-xs font-medium flex items-center justify-center gap-2 cursor-pointer',
                                     ecoModeActive
-                                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-lg shadow-emerald-950/40'
-                                        : 'bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-400 border-emerald-800/40'
-                                }`}
+                                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-[#4cc38a] border-emerald-500/35'
+                                        : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
+                                )}
                             >
-                                {ecoModeActive ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Leaf className="w-3.5 h-3.5" />}
-                                {ecoModeActive ? t('advanced.ecoModeActive', 'Eco Mode Active') : t('advanced.enableEcoMode', 'Enable Eco Mode')}
+                                {ecoModeActive ? <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Leaf className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                <span>{ecoModeActive ? t('advanced.ecoModeActive', 'Eco Mode Active') : t('advanced.enableEcoMode', 'Enable Eco Mode')}</span>
                             </button>
                         </div>
                     </div>

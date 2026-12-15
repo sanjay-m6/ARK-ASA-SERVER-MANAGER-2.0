@@ -56,38 +56,38 @@ export function DinoSpawnEditor({ value, onChange }: DinoSpawnEditorProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center bg-gray-800/50 p-3 rounded-lg border border-gray-700">
+      <div className="flex justify-between items-center bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)] gap-4">
         <div>
-          <h3 className="font-medium text-white flex items-center">
-            <Dna className="w-5 h-5 mr-2 text-primary-400" />
-            {t('dinoSpawnEditor.title', 'Dino Spawn Replacements')}
+          <h3 className="font-semibold text-sm text-[var(--text-primary)] flex items-center gap-2">
+            <Dna className="w-4 h-4 text-sky-500" strokeWidth={1.5} />
+            <span>{t('dinoSpawnEditor.title', 'Dino Spawn Replacements')}</span>
           </h3>
-          <p className="text-sm text-gray-400">{t('dinoSpawnEditor.subtitle', 'Replace one type of dinosaur with another, or remove it entirely.')}</p>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('dinoSpawnEditor.subtitle', 'Replace one type of dinosaur with another, or remove it entirely.')}</p>
         </div>
         <button
           onClick={addReplacement}
-          className="px-3 py-1.5 bg-primary-600 hover:bg-primary-500 text-white rounded flex items-center text-sm font-medium transition-colors"
+          className="h-9 px-3.5 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0"
         >
-          <Plus className="w-4 h-4 mr-1" />
-          {t('dinoSpawnEditor.addReplacement', 'Add Replacement')}
+          <Plus className="w-4 h-4" strokeWidth={1.5} />
+          <span>{t('dinoSpawnEditor.addReplacement', 'Add Replacement')}</span>
         </button>
       </div>
 
       <div className="space-y-3">
         {replacements.map((rep, idx) => (
-          <div key={idx} className="bg-gray-800 border border-gray-700 rounded-lg p-4 flex flex-col md:flex-row items-center gap-4 relative">
+          <div key={idx} className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row items-center gap-4 relative">
             <button
               onClick={() => removeReplacement(idx)}
-              className="absolute top-2 right-2 p-1.5 text-gray-500 hover:text-red-400 hover:bg-gray-700 rounded transition-colors md:relative md:top-0 md:right-0 md:ml-auto"
+              className="absolute top-2 right-2 h-8 w-8 flex items-center justify-center text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors md:relative md:top-0 md:right-0 md:ml-auto cursor-pointer"
               title={t('dinoSpawnEditor.removeOverride', 'Remove override')}
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-4 h-4" strokeWidth={1.5} />
             </button>
-            
+
             <div className="w-full md:flex-1 space-y-1">
-              <label className="block text-xs font-medium text-gray-400">{t('dinoSpawnEditor.replaceOriginal', 'Replace (Original Creature)')}</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)]">{t('dinoSpawnEditor.replaceOriginal', 'Replace (Original Creature)')}</label>
               <select
-                className="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-primary-500"
+                className="w-full h-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-hover)]"
                 value={rep.FromClassName}
                 onChange={(e) => updateReplacement(idx, { ...rep, FromClassName: e.target.value })}
               >
@@ -97,15 +97,15 @@ export function DinoSpawnEditor({ value, onChange }: DinoSpawnEditorProps) {
                 ))}
               </select>
             </div>
-            
+
             <div className="hidden md:flex items-center justify-center pt-5">
-              <ArrowRight className="w-5 h-5 text-gray-500" />
+              <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             </div>
 
             <div className="w-full md:flex-1 space-y-1">
-              <label className="block text-xs font-medium text-gray-400">{t('dinoSpawnEditor.withReplacement', 'With (Replacement Creature)')}</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)]">{t('dinoSpawnEditor.withReplacement', 'With (Replacement Creature)')}</label>
               <select
-                className="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-primary-500"
+                className="w-full h-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-hover)]"
                 value={rep.ToClassName}
                 onChange={(e) => updateReplacement(idx, { ...rep, ToClassName: e.target.value })}
               >
@@ -118,12 +118,12 @@ export function DinoSpawnEditor({ value, onChange }: DinoSpawnEditorProps) {
           </div>
         ))}
         {replacements.length === 0 && (
-          <div className="text-center py-8 bg-gray-800/50 border border-gray-700 border-dashed rounded-lg">
-            <ShieldAlert className="w-8 h-8 mx-auto text-gray-500 mb-2" />
-            <p className="text-gray-400">{t('dinoSpawnEditor.empty', 'No dinosaur replacements configured.')}</p>
+          <div className="text-center py-8 bg-[var(--surface)] border border-[var(--border)] border-dashed rounded-xl">
+            <ShieldAlert className="w-8 h-8 mx-auto text-[var(--text-muted)] mb-2" strokeWidth={1.5} />
+            <p className="text-xs text-[var(--text-secondary)]">{t('dinoSpawnEditor.empty', 'No dinosaur replacements configured.')}</p>
             <button
               onClick={addReplacement}
-              className="mt-3 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-sm transition-colors"
+              className="mt-3 h-8 px-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
             >
               {t('dinoSpawnEditor.addFirst', 'Add First Replacement')}
             </button>

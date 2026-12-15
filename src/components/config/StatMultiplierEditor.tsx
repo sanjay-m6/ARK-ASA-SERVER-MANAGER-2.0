@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { User, Bone, Zap, Heart, Wind, Beef, Weight, Sword, Activity, Shield, Brain, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { User, Bone, Zap, Heart, Wind, Beef, Weight, Sword, Activity, Shield, Brain, ChevronDown, ChevronUp, RotateCcw, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../utils/helpers';
 import { NumberInput } from '../ui/NumberInput';
@@ -63,20 +63,20 @@ const PRESET_BUTTONS: { key: PresetKey; label: string; tone: 'slate' | 'green' |
 
 // Button styling, with a distinct highlighted state when the preset is currently active.
 const presetButtonClass = (tone: 'slate' | 'green' | 'red', active: boolean): string => {
-    const base = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-all';
+    const base = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer';
     if (tone === 'green') {
         return cn(base, active
-            ? 'bg-green-500/30 text-green-200 ring-1 ring-green-400/60'
-            : 'bg-green-500/20 text-green-400 hover:bg-green-500/30');
+            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20');
     }
     if (tone === 'red') {
         return cn(base, active
-            ? 'bg-red-500/30 text-red-200 ring-1 ring-red-400/60'
-            : 'bg-red-500/20 text-red-400 hover:bg-red-500/30');
+            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+            : 'bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500/20');
     }
     return cn(base, active
-        ? 'bg-slate-600 text-white ring-1 ring-cyan-400/60'
-        : 'bg-slate-700 text-slate-300 hover:bg-slate-600');
+        ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-sky-500/40'
+        : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]');
 };
 
 interface StatMultiplierEditorProps {
@@ -173,8 +173,8 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
             <div
                 key={statId}
                 className={cn(
-                    "bg-slate-800/50 rounded-lg border transition-all duration-200",
-                    isDisabled ? "opacity-60 cursor-not-allowed border-slate-800" : (isExpanded ? "border-cyan-500/30" : "border-slate-700/50 hover:border-slate-600")
+                    "bg-[var(--surface)] rounded-xl border transition-colors",
+                    isDisabled ? "opacity-60 cursor-not-allowed border-[var(--border)]" : (isExpanded ? "border-sky-500/40" : "border-[var(--border)] hover:border-[var(--border-hover)]")
                 )}
             >
                 <div
@@ -182,38 +182,38 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
                     onClick={() => !isDisabled && toggleStat(statId)}
                 >
                     <div className="flex items-center gap-3">
-                        <div className={cn("p-2 rounded-lg bg-slate-900/50", color.replace('text-', 'bg-').replace('400', '500/20'))}>
+                        <div className={cn("p-2 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)]")}>
                             <Icon className={cn("w-4 h-4", color)} />
                         </div>
                         <div>
                             <div className="flex items-center gap-2">
-                                <div className="text-sm font-medium text-white">{name}</div>
-                                {isDisabled && <span className="text-[10px] bg-slate-700 text-slate-400 px-1.5 py-0.5 rounded">{t('statMultiplierEditor.asaDisabled', 'ASA Disabled')}</span>}
+                                <div className="text-sm font-medium text-[var(--text-primary)]">{name}</div>
+                                {isDisabled && <span className="text-xs bg-[var(--surface-hover)] text-[var(--text-muted)] px-1.5 py-0.5 rounded">{t('statMultiplierEditor.asaDisabled', 'ASA Disabled')}</span>}
                             </div>
-                            <div className="text-xs text-slate-500">{description}</div>
+                            <div className="text-xs text-[var(--text-secondary)]">{description}</div>
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
                         {!isDisabled && (
                             <div className={cn(
-                                "px-3 py-1 rounded-lg font-mono text-sm font-medium",
-                                value === 1.0 ? "bg-slate-700 text-slate-300" :
-                                    value > 1.0 ? "bg-green-500/20 text-green-400" :
-                                        "bg-red-500/20 text-red-400"
+                                "px-2.5 py-1 rounded-lg font-mono text-xs font-medium tabular-nums",
+                                value === 1.0 ? "bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]" :
+                                    value > 1.0 ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25" :
+                                        "bg-rose-500/15 text-rose-400 border border-rose-500/25"
                             )}>
                                 {formatMult(value)}x
                             </div>
                         )}
                         {!isDisabled && (isExpanded ? (
-                            <ChevronUp className="w-4 h-4 text-slate-400" />
+                            <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />
                         ) : (
-                            <ChevronDown className="w-4 h-4 text-slate-400" />
+                            <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
                         ))}
                     </div>
                 </div>
 
                 {isExpanded && (
-                    <div className="px-3 pb-3 space-y-3 border-t border-slate-700/50 mt-1 pt-3">
+                    <div className="px-3 pb-3 space-y-3 border-t border-[var(--border)] mt-1 pt-3">
                         <div className="flex items-center gap-4">
                             <input
                                 type="range"
@@ -222,14 +222,14 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
                                 step="0.1"
                                 value={value}
                                 onChange={(e) => setValue(parseFloat(e.target.value))}
-                                className="flex-1 h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-500"
+                                className="flex-1 h-2 bg-[var(--surface-hover)] rounded-lg appearance-none cursor-pointer accent-sky-500"
                             />
                             <NumberInput
                                 min={0}
                                 max={100}
                                 value={value}
                                 onValueChange={setValue}
-                                className="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-center text-white font-mono text-sm focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                className="w-20 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-2 py-1 text-center text-[var(--text-primary)] font-mono tabular-nums text-sm focus:outline-none focus:border-sky-500"
                             />
                         </div>
                         <div className="flex gap-2">
@@ -238,10 +238,10 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
                                     key={preset}
                                     onClick={() => setValue(preset)}
                                     className={cn(
-                                        "flex-1 py-1 rounded text-xs font-medium transition-colors",
+                                        "flex-1 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer tabular-nums",
                                         value === preset
-                                            ? "bg-cyan-500 text-white"
-                                            : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                                            ? "bg-sky-500 text-slate-950 font-semibold"
+                                            : "bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)]"
                                     )}
                                 >
                                     {preset}x
@@ -255,39 +255,39 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
     };
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
             {/* Header with tabs */}
-            <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1 bg-slate-900/50 p-1 rounded-lg">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 bg-[var(--bg-primary)] border border-[var(--border)] p-1 rounded-xl">
                     <button
                         onClick={() => setActiveTab('player')}
                         className={cn(
-                            "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all",
+                            "flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
                             activeTab === 'player'
-                                ? "bg-indigo-500/20 text-indigo-400"
-                                : "text-slate-400 hover:text-white hover:bg-white/5"
+                                ? "bg-sky-500/15 text-sky-400 border border-sky-500/25"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                         )}
                     >
-                        <User className="w-4 h-4" />
+                        <User className="w-4 h-4" strokeWidth={1.5} />
                         {t('statMultiplierEditor.playerStats', 'Player Stats')}
                     </button>
                     <button
                         onClick={() => setActiveTab('dino')}
                         className={cn(
-                            "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all",
+                            "flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
                             activeTab === 'dino'
-                                ? "bg-orange-500/20 text-orange-400"
-                                : "text-slate-400 hover:text-white hover:bg-white/5"
+                                ? "bg-amber-500/15 text-amber-400 border border-amber-500/25"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                         )}
                     >
-                        <Bone className="w-4 h-4" />
+                        <Bone className="w-4 h-4" strokeWidth={1.5} />
                         {t('statMultiplierEditor.dinoStats', 'Dino Stats')}
                     </button>
                 </div>
 
                 {/* Preset buttons */}
                 <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                    <span className="text-xs text-slate-500 mr-0.5">{t('statMultiplierEditor.presets', 'Presets:')}</span>
+                    <span className="text-xs text-[var(--text-muted)] mr-0.5">{t('statMultiplierEditor.presets', 'Presets:')}</span>
                     {PRESET_BUTTONS.map(btn => (
                         <button
                             key={btn.key}
@@ -299,33 +299,33 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
                             {t(`statMultiplierEditor.presetButtons.${btn.key}.label`, { defaultValue: btn.label })}
                         </button>
                     ))}
-                    <span className="w-px h-5 bg-slate-700 mx-0.5" aria-hidden="true" />
+                    <span className="w-px h-5 bg-[var(--border)] mx-0.5" aria-hidden="true" />
                     <button
                         onClick={() => applyPreset('official')}
-                        className="p-1.5 bg-slate-700 hover:bg-slate-600 text-slate-400 hover:text-slate-200 rounded-lg transition-colors"
+                        className="p-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg transition-colors cursor-pointer"
                         title={t('statMultiplierEditor.resetAll', 'Reset all to Official (vanilla) defaults')}
                     >
-                        <RotateCcw className="w-4 h-4" />
+                        <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 </div>
             </div>
 
             {/* Dino type selector (only for dino tab) */}
             {activeTab === 'dino' && (
-                <div className="flex gap-2 p-1 bg-slate-900/30 rounded-lg">
+                <div className="flex gap-1.5 p-1 bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl">
                     {DINO_STAT_TYPES.map(type => (
                         <button
                             key={type.key}
                             onClick={() => setActiveDinoType(type.key)}
                             className={cn(
-                                "flex-1 py-2 px-3 rounded-md text-sm font-medium transition-all",
+                                "flex-1 py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer",
                                 activeDinoType === type.key
-                                    ? "bg-orange-500/20 text-orange-400"
-                                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                                    ? "bg-amber-500/15 text-amber-400 border border-amber-500/25 font-semibold"
+                                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             )}
                         >
                             <div>{t(`statMultiplierEditor.dinoTypes.${type.key}.label`, { defaultValue: type.label })}</div>
-                            <div className="text-xs opacity-60">{t(`statMultiplierEditor.dinoTypes.${type.key}.description`, { defaultValue: type.description })}</div>
+                            <div className="text-xs opacity-70 font-normal">{t(`statMultiplierEditor.dinoTypes.${type.key}.description`, { defaultValue: type.description })}</div>
                         </button>
                     ))}
                 </div>
@@ -351,14 +351,17 @@ export default function StatMultiplierEditor({ getValue, setValue }: StatMultipl
             </div>
 
             {/* Info box */}
-            <div className="bg-slate-800/30 rounded-lg p-4 border border-slate-700/50">
-                <h4 className="text-sm font-medium text-slate-300 mb-2">💡 {t('statMultiplierEditor.howItWorks', 'How Per-Stat Multipliers Work')}</h4>
-                <ul className="text-xs text-slate-500 space-y-1">
-                    <li>• <strong className="text-green-400">{t('statMultiplierEditor.above', 'Above 1.0x')}</strong> = {t('statMultiplierEditor.aboveDesc', 'more points per level')}</li>
-                    <li>• <strong className="text-red-400">{t('statMultiplierEditor.below', 'Below 1.0x')}</strong> = {t('statMultiplierEditor.belowDesc', 'fewer points per level')}</li>
-                    <li>• <strong className="text-slate-300">1.0x</strong> = {t('statMultiplierEditor.uniformDesc', 'flat uniform baseline for every stat (not the same as vanilla)')}</li>
-                    <li>• <strong className="text-slate-300">{t('statMultiplierEditor.presetButtons.official.label', 'Official')}</strong> = {t('statMultiplierEditor.officialDesc', 'real vanilla defaults (e.g. tamed Health 0.2x, Damage 0.17x)')}</li>
-                    <li>• {t('statMultiplierEditor.writtenTo', 'Changes are written to')} <code className="text-purple-400">Game.ini</code></li>
+            <div className="bg-[var(--surface)] rounded-xl p-4 border border-[var(--border)]">
+                <h4 className="text-sm font-medium text-[var(--text-primary)] mb-2 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                    <span>{t('statMultiplierEditor.howItWorks', 'How Per-Stat Multipliers Work')}</span>
+                </h4>
+                <ul className="text-xs text-[var(--text-secondary)] space-y-1">
+                    <li>• <strong className="text-emerald-400">{t('statMultiplierEditor.above', 'Above 1.0x')}</strong> = {t('statMultiplierEditor.aboveDesc', 'more points per level')}</li>
+                    <li>• <strong className="text-rose-400">{t('statMultiplierEditor.below', 'Below 1.0x')}</strong> = {t('statMultiplierEditor.belowDesc', 'fewer points per level')}</li>
+                    <li>• <strong className="text-[var(--text-primary)] font-mono">1.0x</strong> = {t('statMultiplierEditor.uniformDesc', 'flat uniform baseline for every stat (not the same as vanilla)')}</li>
+                    <li>• <strong className="text-[var(--text-primary)]">{t('statMultiplierEditor.presetButtons.official.label', 'Official')}</strong> = {t('statMultiplierEditor.officialDesc', 'real vanilla defaults (e.g. tamed Health 0.2x, Damage 0.17x)')}</li>
+                    <li>• {t('statMultiplierEditor.writtenTo', 'Changes are written to')} <code className="text-sky-400 font-mono">Game.ini</code></li>
                 </ul>
             </div>
         </div>

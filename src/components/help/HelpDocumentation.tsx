@@ -11,7 +11,7 @@ import {
     Check, 
     Info, 
     AlertTriangle, 
-    Sparkles, 
+    Lightbulb, 
     Clock, 
     FileText,
     ExternalLink
@@ -39,50 +39,50 @@ export default function HelpDocumentation({ content, className, title, category 
     };
 
     return (
-        <div className={cn("flex flex-col h-full bg-slate-900/60 rounded-2xl border border-white/[0.08] overflow-hidden backdrop-blur-xl shadow-2xl", className)}>
+        <div className={cn("flex flex-col h-full bg-[var(--surface)] rounded-2xl border border-[var(--border)] overflow-hidden shadow-xl", className)}>
             {/* Top Article Header Bar */}
-            <div className="px-8 py-6 border-b border-white/[0.06] bg-gradient-to-r from-white/[0.03] via-slate-900/40 to-transparent flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                    <div className="p-3.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 shadow-lg shadow-sky-500/5">
-                        <BookOpen className="w-6 h-6" />
+            <div className="px-6 py-5 border-b border-[var(--border)] bg-[var(--bg-deep)] flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                    <div className="p-3 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/25">
+                        <BookOpen className="w-5 h-5" strokeWidth={1.5} />
                     </div>
                     <div>
-                        <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400 tracking-wider uppercase mb-1">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-0.5">
                             <span>{t('helpDoc.documentation', 'Documentation')}</span>
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+                            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                             <span className="text-sky-400 font-semibold">{category || t('sidebar.wiki', 'Knowledge Base')}</span>
                         </div>
-                        <h2 className="text-2xl font-bold text-white tracking-tight">{title || t('helpDoc.guide', 'Guide')}</h2>
+                        <h2 className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">{title || t('helpDoc.guide', 'Guide')}</h2>
                     </div>
                 </div>
 
                 {/* Article Info & Quick Actions */}
-                <div className="flex items-center gap-3 self-start md:self-auto text-xs text-slate-400">
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/30 border border-white/[0.06]">
-                        <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <div className="flex items-center gap-2.5 self-start md:self-auto text-xs text-[var(--text-secondary)]">
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
                         <span>{t('helpDoc.readTime', { defaultValue: '{{count}} min read', count: readTimeMins })}</span>
                     </div>
 
                     <button
                         onClick={handleCopyAll}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 hover:text-white transition-all cursor-pointer"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         title={t('helpDoc.copyMarkdown', 'Copy article markdown')}
                     >
-                        {copiedContent ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedContent ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                         <span>{copiedContent ? t('helpDoc.copied', 'Copied') : t('common.copy', 'Copy')}</span>
                     </button>
                 </div>
             </div>
 
             {/* Markdown Body Viewer */}
-            <div className="flex-1 overflow-y-auto p-6 md:p-10 theme-scrollbar">
+            <div className="flex-1 overflow-y-auto p-6 md:p-8 theme-scrollbar">
                 <div className="max-w-4xl mx-auto">
                     <ReactMarkdown 
                         remarkPlugins={[remarkGfm]}
                         components={{
                             h1: ({ node, ...props }) => (
-                                <div className="border-b border-white/10 pb-4 mb-6 mt-2">
-                                    <h1 className="text-3xl font-extrabold text-white tracking-tight flex items-center gap-3" {...props}>
+                                <div className="border-b border-[var(--border)] pb-3.5 mb-6 mt-2">
+                                    <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight flex items-center gap-3" {...props}>
                                         {props.children}
                                     </h1>
                                 </div>
@@ -90,33 +90,33 @@ export default function HelpDocumentation({ content, className, title, category 
                             h2: ({ node, ...props }) => {
                                 const id = String(props.children || '').toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]/g, '');
                                 return (
-                                    <h2 id={id} {...props} className="group flex items-center gap-2.5 text-xl font-bold text-slate-100 mt-8 mb-4 border-l-4 border-sky-500 pl-3">
+                                    <h2 id={id} {...props} className="group flex items-center gap-2.5 text-lg font-semibold text-[var(--text-primary)] mt-8 mb-4 border-l-4 border-sky-500 pl-3">
                                         <span>{props.children}</span>
-                                        <Hash className="w-4 h-4 text-slate-600 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer" />
+                                        <Hash className="w-4 h-4 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer" />
                                     </h2>
                                 );
                             },
                             h3: ({ node, ...props }) => (
-                                <h3 className="text-base font-bold text-sky-300 mt-6 mb-3 flex items-center gap-2" {...props}>
+                                <h3 className="text-base font-semibold text-sky-400 mt-6 mb-3 flex items-center gap-2" {...props}>
                                     <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                                     {props.children}
                                 </h3>
                             ),
                             p: ({ node, ...props }) => (
-                                <p className="text-slate-300 text-sm leading-relaxed mb-4 font-normal" {...props} />
+                                <p className="text-[var(--text-secondary)] text-sm leading-relaxed mb-4 font-normal" {...props} />
                             ),
                             strong: ({ node, ...props }) => (
-                                <strong className="text-white font-bold" {...props} />
+                                <strong className="text-[var(--text-primary)] font-semibold" {...props} />
                             ),
                             ul: ({ node, ...props }) => (
                                 <ul className="space-y-2 mb-6 ml-1" {...props} />
                             ),
                             ol: ({ node, ...props }) => (
-                                <ol className="space-y-2 mb-6 ml-1 list-decimal list-inside text-slate-300 text-sm" {...props} />
+                                <ol className="space-y-2 mb-6 ml-1 list-decimal list-inside text-[var(--text-secondary)] text-sm" {...props} />
                             ),
                             li: ({ node, ...props }) => (
-                                <li className="flex items-start gap-2.5 text-sm text-slate-300 leading-relaxed" {...props}>
-                                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400/60 mt-2 flex-shrink-0" />
+                                <li className="flex items-start gap-2.5 text-sm text-[var(--text-secondary)] leading-relaxed" {...props}>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400/70 mt-2 flex-shrink-0" />
                                     <span className="flex-1">{props.children}</span>
                                 </li>
                             ),
@@ -127,7 +127,7 @@ export default function HelpDocumentation({ content, className, title, category 
                                 
                                 return (
                                     <div className={cn(
-                                        "my-5 p-4 rounded-xl border flex items-start gap-3.5 backdrop-blur-md text-sm leading-relaxed",
+                                        "my-5 p-4 rounded-xl border flex items-start gap-3 text-sm leading-relaxed",
                                         isWarning 
                                             ? "bg-amber-500/10 border-amber-500/25 text-amber-200" 
                                             : isTip
@@ -135,11 +135,11 @@ export default function HelpDocumentation({ content, className, title, category 
                                             : "bg-sky-500/10 border-sky-500/25 text-sky-200"
                                     )}>
                                         {isWarning ? (
-                                            <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                                            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         ) : isTip ? (
-                                            <Sparkles className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+                                            <Lightbulb className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         ) : (
-                                            <Info className="w-5 h-5 text-sky-400 flex-shrink-0 mt-0.5" />
+                                            <Info className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         )}
                                         <div className="flex-1">{props.children}</div>
                                     </div>
@@ -151,7 +151,7 @@ export default function HelpDocumentation({ content, className, title, category 
                                 
                                 if (isInline) {
                                     return (
-                                        <code className="text-sky-300 bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>
+                                        <code className="text-sky-300 bg-sky-500/10 border border-sky-500/25 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>
                                             {children}
                                         </code>
                                     );
@@ -161,15 +161,15 @@ export default function HelpDocumentation({ content, className, title, category 
                                 return <CodeBlock code={codeString} lang={match ? match[1] : 'text'} />;
                             },
                             table: ({ node, ...props }) => (
-                                <div className="my-6 overflow-x-auto rounded-xl border border-white/10 bg-black/40 shadow-xl">
+                                <div className="my-6 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--bg-deep)]">
                                     <table className="w-full text-left border-collapse text-xs" {...props} />
                                 </div>
                             ),
                             th: ({ node, ...props }) => (
-                                <th className="px-4 py-3 bg-white/[0.04] text-sky-400 font-bold uppercase tracking-wider border-b border-white/10" {...props} />
+                                <th className="px-4 py-2.5 bg-[var(--surface-hover)] text-sky-400 font-semibold border-b border-[var(--border)]" {...props} />
                             ),
                             td: ({ node, ...props }) => (
-                                <td className="px-4 py-3 text-slate-300 border-b border-white/[0.04] leading-relaxed" {...props} />
+                                <td className="px-4 py-2.5 text-[var(--text-secondary)] border-b border-[var(--border)] leading-relaxed" {...props} />
                             ),
                             a: ({ node, ...props }) => (
                                 <a className="text-sky-400 hover:text-sky-300 underline underline-offset-4 inline-flex items-center gap-1 transition-colors" target="_blank" rel="noopener noreferrer" {...props}>
@@ -185,9 +185,9 @@ export default function HelpDocumentation({ content, className, title, category 
             </div>
 
             {/* Footer Bar */}
-            <div className="px-8 py-3.5 border-t border-white/[0.06] bg-black/20 flex flex-wrap justify-between items-center text-[10px] text-slate-500 font-mono gap-2">
+            <div className="px-6 py-3 border-t border-[var(--border)] bg-[var(--bg-deep)] flex flex-wrap justify-between items-center text-xs text-[var(--text-muted)] font-mono gap-2">
                 <div className="flex items-center gap-2">
-                    <FileText className="w-3.5 h-3.5 text-slate-600" />
+                    <FileText className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>{t('helpDoc.footer', 'ARK Server Manager Documentation')}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -211,18 +211,18 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
     };
 
     return (
-        <div className="my-5 rounded-xl border border-white/10 bg-[#090d16] overflow-hidden shadow-xl">
-            <div className="flex items-center justify-between px-4 py-2 bg-white/[0.03] border-b border-white/[0.06] text-[11px] font-mono text-slate-400">
-                <span className="font-bold text-sky-400 uppercase tracking-widest">{lang}</span>
+        <div className="my-5 rounded-xl border border-[var(--border)] bg-[#0f0f10] overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2 bg-[var(--surface)] border-b border-[var(--border)] text-xs font-mono text-[var(--text-secondary)]">
+                <span className="font-semibold text-sky-400">{lang}</span>
                 <button
                     onClick={handleCopy}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-white transition-all text-[10px] font-medium cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors text-xs font-medium cursor-pointer"
                 >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? t('helpDoc.copiedBang', 'Copied!') : t('common.copy', 'Copy')}</span>
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                    <span>{copied ? t('helpDoc.copied', 'Copied') : t('common.copy', 'Copy')}</span>
                 </button>
             </div>
-            <pre className="p-4 overflow-x-auto text-xs font-mono leading-relaxed text-slate-200 select-text">
+            <pre className="p-4 overflow-x-auto text-xs font-mono leading-relaxed text-[var(--text-primary)] select-text">
                 <code>{code}</code>
             </pre>
         </div>

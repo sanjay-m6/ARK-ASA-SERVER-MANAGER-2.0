@@ -131,7 +131,7 @@ pub async fn create_backup(
     };
 
     let backup_type_enum = match backup_type.as_str() {
-        "auto" => BackupType::Auto,
+        "auto" | "scheduled" => BackupType::Auto,
         "manual" => BackupType::Manual,
         "pre-update" => BackupType::PreUpdate,
         "pre-restart" => BackupType::PreRestart,
@@ -209,6 +209,13 @@ pub async fn create_backup(
     }
 
     println!("  ✅ Backup created: ID {}", backup.id);
+
+    // Trigger asynchronous encrypted cloud sync when server policy + global config allow
+    crate::services::cloud_backup::CloudBackupService::maybe_auto_sync_after_backup(
+        &state.app_handle,
+        server_id,
+        backup.file_path.clone(),
+    );
 
     // Send Discord notification for backup completion
     let app_handle = state.app_handle.clone();
@@ -362,8 +369,10 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
         log::warn!("[Retention] Server {}: Storage ({:.2} GB) exceeds quota ({:.2} GB). Trimming oldest backups...", 
             server_id, total_size_bytes as f64 / 1024.0 / 1024.0 / 1024.0, policy.storage_quota_gb);
 
-        while total_size_bytes > quota_bytes && !items.is_empty() {
-            let item = items.pop().unwrap(); // Delete oldest remaining item
+        while total_size_bytes > quota_bytes {
+            let Some(item) = items.pop() else {
+                break;
+            }; // Delete oldest remaining item
             let actual_size = std::path::Path::new(&item.file_path)
                 .metadata()
                 .map(|m| m.len() as i64)

@@ -1,5 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { withTranslation, WithTranslation } from 'react-i18next';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface Props extends WithTranslation {
     children?: ReactNode;
@@ -35,48 +36,34 @@ class ErrorBoundary extends Component<Props, State> {
 
         if (this.state.hasError) {
             return (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950 text-slate-200 p-6">
-                    <div className="max-w-2xl w-full bg-slate-900 border border-slate-800 rounded-lg shadow-2xl p-8 space-y-6">
-                        <div className="flex items-center space-x-4 border-b border-slate-800 pb-6">
-                            <div className="bg-red-500/10 p-3 rounded-full">
-                                <svg
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    className="h-10 w-10 text-red-500"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
-                                >
-                                    <path
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        strokeWidth={2}
-                                        d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                                    />
-                                </svg>
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-deep)] text-[var(--text-primary)] p-6">
+                    <div className="max-w-2xl w-full bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl shadow-xl p-6 space-y-5">
+                        <div className="flex items-center gap-4 border-b border-[var(--border)] pb-5">
+                            <div className="w-11 h-11 rounded-xl bg-rose-500/12 border border-rose-500/25 flex items-center justify-center shrink-0">
+                                <AlertTriangle className="h-5 w-5 text-rose-600 dark:text-[#e5484d]" strokeWidth={1.5} />
                             </div>
-                            <div>
-                                <h1 className="text-2xl font-bold text-white">{t('errorBoundary.title') || 'Application Error'}</h1>
-                                <p className="text-slate-400">
+                            <div className="min-w-0">
+                                <h1 className="text-lg font-semibold text-[var(--text-primary)]">{t('errorBoundary.title') || 'Application Error'}</h1>
+                                <p className="text-sm text-[var(--text-secondary)] mt-0.5">
                                     {t('errorBoundary.subtitle') || 'Something went wrong and the application could not render.'}
                                 </p>
                             </div>
                         </div>
 
-                        <div className="space-y-4">
-                            <div className="bg-slate-950 rounded p-4 font-mono text-xs text-red-300 overflow-auto max-h-64 border border-slate-800">
-                                <p className="font-bold mb-2">{this.state.error?.toString()}</p>
-                                <pre className="whitespace-pre-wrap opacity-75">
-                                    {this.state.errorInfo?.componentStack}
-                                </pre>
-                            </div>
+                        <div className="bg-[var(--bg-deep)] rounded-xl p-4 font-mono text-xs text-rose-600 dark:text-[#e5484d] overflow-auto max-h-64 border border-[var(--border)]">
+                            <p className="font-semibold mb-2">{this.state.error?.toString()}</p>
+                            <pre className="whitespace-pre-wrap text-[var(--text-secondary)]">
+                                {this.state.errorInfo?.componentStack}
+                            </pre>
                         </div>
 
-                        <div className="flex items-center justify-end space-x-4 pt-4 border-t border-slate-800">
+                        <div className="flex items-center justify-end gap-3 pt-4 border-t border-[var(--border)]">
                             <button
                                 onClick={() => window.location.reload()}
-                                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded transition-colors"
+                                className="inline-flex items-center gap-2 h-9 px-4 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] text-xs font-medium rounded-lg transition-colors cursor-pointer"
                             >
-                                {t('errorBoundary.reload') || 'Reload Application'}
+                                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{t('errorBoundary.reload') || 'Reload Application'}</span>
                             </button>
                         </div>
                     </div>

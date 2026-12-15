@@ -105,49 +105,57 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
         }
     };
 
+    const isASA = serverType === 'ASA';
+    const accentText = isASA ? 'text-sky-400' : 'text-amber-400';
+
     const dialogContent = (
         <div
-            className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-[100] p-4"
+            className="fixed inset-0 bg-black/75 flex items-center justify-center z-[100] p-4"
             onClick={(e) => e.target === e.currentTarget && !isImporting && onClose()}
         >
-            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 border border-slate-700/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
                 {/* Header */}
-                <div className="relative p-6 border-b border-slate-700/50 flex-shrink-0">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-xl bg-amber-500/20 flex items-center justify-center">
-                            <FolderOpen className="w-6 h-6 text-amber-400" />
+                <div className="relative p-5 border-b border-[var(--border)] flex-shrink-0">
+                    <div className="flex items-center gap-3.5 pr-8">
+                        <div className={`w-10 h-10 rounded-lg border flex items-center justify-center flex-shrink-0 ${
+                            isASA
+                                ? 'bg-sky-500/12 border-sky-500/25 text-sky-400'
+                                : 'bg-amber-500/12 border-amber-500/25 text-amber-400'
+                        }`}>
+                            <FolderOpen className="w-5 h-5" />
                         </div>
                         <div>
-                            <h2 className="text-xl font-bold text-white">{t('dialogs.importServer.title', 'Import Existing Server')}</h2>
-                            <p className="text-sm text-slate-400">{t('dialogs.importServer.subtitle', 'Import an existing ARK server installation')}</p>
+                            <h2 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.importServer.title', 'Import Existing Server')}</h2>
+                            <p className="text-xs text-[var(--text-secondary)]">{t('dialogs.importServer.subtitle', 'Import an existing ARK server installation')}</p>
                         </div>
                     </div>
                     {!isImporting && (
                         <button
                             onClick={onClose}
-                            className="absolute top-4 right-4 p-2 hover:bg-white/10 rounded-xl transition-colors"
+                            className="absolute top-4 right-4 p-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors"
+                            aria-label={t('common.close', 'Close')}
                         >
-                            <X className="w-5 h-5 text-slate-400" />
+                            <X className="w-4 h-4" />
                         </button>
                     )}
                 </div>
 
                 {/* Content */}
-                <div className="p-6 space-y-5 overflow-y-auto flex-1">
+                <div className="p-5 space-y-5 overflow-y-auto flex-1">
                     {/* Server Type Selector */}
                     <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                            <Server className="w-4 h-4" />
+                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                            <Server className="w-3.5 h-3.5" />
                             {t('dialogs.importServer.serverType', 'Server Type')}
                         </label>
                         <div className="flex gap-2">
                             <button
                                 onClick={() => { setServerType('ASA'); setPreview(null); }}
                                 disabled={isImporting}
-                                className={`flex-1 px-4 py-2.5 rounded-xl font-medium text-sm transition-all ${
-                                    serverType === 'ASA'
-                                        ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300'
-                                        : 'bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-colors ${
+                                    isASA
+                                        ? 'bg-sky-500/15 border border-sky-500/40 text-sky-400'
+                                        : 'bg-[var(--bg-primary)] border border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                 }`}
                             >
                                 ARK: Survival Ascended
@@ -155,10 +163,10 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                             <button
                                 onClick={() => { setServerType('ASE'); setPreview(null); }}
                                 disabled={isImporting}
-                                className={`flex-1 px-4 py-2.5 rounded-xl font-medium text-sm transition-all ${
-                                    serverType === 'ASE'
-                                        ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300'
-                                        : 'bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-colors ${
+                                    !isASA
+                                        ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400'
+                                        : 'bg-[var(--bg-primary)] border border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                 }`}
                             >
                                 ARK: Survival Evolved
@@ -168,8 +176,8 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
 
                     {/* Folder Selection */}
                     <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                            <FolderOpen className="w-4 h-4" />
+                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                            <FolderOpen className="w-3.5 h-3.5" />
                             {t('dialogs.importServer.folderLabel', 'Server Installation Folder')}
                         </label>
                         <div className="flex gap-2">
@@ -178,26 +186,29 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                                 value={installPath}
                                 onChange={(e) => setInstallPath(e.target.value)}
                                 placeholder={t('dialogs.importServer.folderPlaceholder', 'Select the server installation folder...')}
-                                className="flex-1 px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                                className={`flex-1 px-3.5 py-2.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-[var(--text-primary)] placeholder:text-[var(--text-muted)] font-mono text-sm focus:outline-none focus:ring-2 ${
+                                    isASA ? 'focus:ring-sky-500/30 focus:border-sky-500/50' : 'focus:ring-amber-500/30 focus:border-amber-500/50'
+                                }`}
                                 disabled={isImporting}
                             />
                             <button
                                 onClick={handleSelectFolder}
                                 disabled={isImporting}
-                                className="px-4 py-3 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 rounded-xl transition-colors"
+                                className="px-3.5 py-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] disabled:opacity-50 rounded-lg transition-colors text-[var(--text-primary)]"
+                                title={t('dialogs.importServer.browse', 'Browse')}
                             >
-                                <FolderOpen className="w-5 h-5 text-white" />
+                                <FolderOpen className="w-4 h-4" />
                             </button>
                         </div>
-                        <p className="text-xs text-slate-500 mt-2">
+                        <p className="text-xs text-[var(--text-muted)] mt-1.5">
                             {t('dialogs.importServer.folderHint', 'Select the root folder containing ShooterGame/')}
                         </p>
                     </div>
 
                     {/* Server Name */}
                     <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                            <Server className="w-4 h-4" />
+                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                            <Server className="w-3.5 h-3.5" />
                             {t('dialogs.importServer.nameLabel', 'Server Profile Name')}
                         </label>
                         <input
@@ -205,101 +216,103 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                             value={serverName}
                             onChange={(e) => setServerName(e.target.value)}
                             placeholder={t('dialogs.importServer.namePlaceholder', 'server1')}
-                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                            className={`w-full px-3.5 py-2.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 ${
+                                isASA ? 'focus:ring-sky-500/30 focus:border-sky-500/50' : 'focus:ring-amber-500/30 focus:border-amber-500/50'
+                            }`}
                             disabled={isImporting}
                         />
-                        <p className="text-xs text-slate-500 mt-2">
+                        <p className="text-xs text-[var(--text-muted)] mt-1.5">
                             {t('dialogs.importServer.nameHint', 'A friendly profile name for this server in the manager')}
                         </p>
                     </div>
 
                     {/* Preview Panel */}
                     {isPreviewing && (
-                        <div className="flex items-center gap-3 p-4 bg-slate-800/50 border border-slate-700/50 rounded-xl">
-                            <Loader2 className="w-5 h-5 text-amber-400 animate-spin" />
-                            <span className="text-sm text-slate-300">{t('dialogs.importServer.detecting', 'Detecting server settings...')}</span>
+                        <div className="flex items-center gap-3 p-4 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg">
+                            <Loader2 className={`w-4 h-4 animate-spin ${accentText}`} />
+                            <span className="text-sm text-[var(--text-secondary)]">{t('dialogs.importServer.detecting', 'Detecting server settings...')}</span>
                         </div>
                     )}
 
                     {preview && !isPreviewing && (
                         <div className="space-y-3">
-                            <div className="flex items-center gap-2 text-sm font-medium text-slate-300">
-                                <Eye className="w-4 h-4 text-amber-400" />
+                            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+                                <Eye className={`w-3.5 h-3.5 ${accentText}`} />
                                 {t('dialogs.importServer.detectedSettings', 'Detected Settings')}
                             </div>
-                            <div className="grid grid-cols-2 gap-2 p-4 bg-slate-800/30 border border-slate-700/30 rounded-xl text-xs">
-                                <div className="flex items-center gap-2">
+                            <div className="grid grid-cols-2 gap-2.5 p-3.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-xs">
+                                <div className="flex items-center gap-2 min-w-0">
                                     <MapPin className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.map', 'Map')}:</span>
-                                    <span className="text-white font-medium truncate">{preview.mapName}</span>
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.map', 'Map')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium truncate">{preview.mapName}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Users className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.players', 'Players')}:</span>
-                                    <span className="text-white font-medium">{preview.maxPlayers}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <Users className={`w-3.5 h-3.5 flex-shrink-0 ${accentText}`} />
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.players', 'Players')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium tabular-nums">{preview.maxPlayers}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Wifi className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.gamePort', 'Game Port')}:</span>
-                                    <span className="text-white font-medium">{preview.gamePort}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <Wifi className={`w-3.5 h-3.5 flex-shrink-0 ${accentText}`} />
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.gamePort', 'Game Port')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{preview.gamePort}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Wifi className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.queryPort', 'Query Port')}:</span>
-                                    <span className="text-white font-medium">{preview.queryPort}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <Wifi className={`w-3.5 h-3.5 flex-shrink-0 ${accentText}`} />
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.queryPort', 'Query Port')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{preview.queryPort}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Terminal className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.rconPort', 'RCON Port')}:</span>
-                                    <span className="text-white font-medium">{preview.rconPort}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <Terminal className="w-3.5 h-3.5 text-[var(--text-secondary)] flex-shrink-0" />
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.rconPort', 'RCON Port')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{preview.rconPort}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Shield className="w-3.5 h-3.5 text-orange-400 flex-shrink-0" />
-                                    <span className="text-slate-400">{t('dialogs.importServer.adminPass', 'Admin Pass')}:</span>
-                                    <span className="text-white font-medium">{preview.adminPassword ? '••••••' : t('dialogs.importServer.notSet', 'Not set')}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <Shield className="w-3.5 h-3.5 text-[var(--text-secondary)] flex-shrink-0" />
+                                    <span className="text-[var(--text-muted)]">{t('dialogs.importServer.adminPass', 'Admin Pass')}:</span>
+                                    <span className="text-[var(--text-primary)] font-medium">{preview.adminPassword ? '••••••' : t('dialogs.importServer.notSet', 'Not set')}</span>
                                 </div>
                                 {preview.ipAddress && (
-                                    <div className="flex items-center gap-2 col-span-2">
-                                        <Wifi className="w-3.5 h-3.5 text-teal-400 flex-shrink-0" />
-                                        <span className="text-slate-400">{t('dialogs.importServer.ipAddress', 'IP Address')}:</span>
-                                        <span className="text-white font-medium">{preview.ipAddress}</span>
+                                    <div className="flex items-center gap-2 col-span-2 min-w-0">
+                                        <Wifi className="w-3.5 h-3.5 text-[var(--text-secondary)] flex-shrink-0" />
+                                        <span className="text-[var(--text-muted)]">{t('dialogs.importServer.ipAddress', 'IP Address')}:</span>
+                                        <span className="text-[var(--text-primary)] font-medium font-mono tabular-nums">{preview.ipAddress}</span>
                                     </div>
                                 )}
                                 {preview.activeMods && (
-                                    <div className="flex items-center gap-2 col-span-2">
-                                        <Package className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
-                                        <span className="text-slate-400">{t('dialogs.importServer.activeMods', 'Active Mods')}:</span>
-                                        <span className="text-white font-medium">
+                                    <div className="flex items-center gap-2 col-span-2 min-w-0">
+                                        <Package className={`w-3.5 h-3.5 flex-shrink-0 ${accentText}`} />
+                                        <span className="text-[var(--text-muted)]">{t('dialogs.importServer.activeMods', 'Active Mods')}:</span>
+                                        <span className="text-[var(--text-primary)] font-medium tabular-nums">
                                             {t('dialogs.importServer.modCount', { defaultValue: '{{count}} mod(s)', count: preview.activeMods.split(',').filter(Boolean).length })}
                                         </span>
                                     </div>
                                 )}
                                 {preview.clusterId && (
-                                    <div className="flex items-center gap-2 col-span-2">
-                                        <Server className="w-3.5 h-3.5 text-yellow-400 flex-shrink-0" />
-                                        <span className="text-slate-400">{t('dialogs.importServer.clusterId', 'Cluster ID')}:</span>
-                                        <span className="text-white font-medium truncate">{preview.clusterId}</span>
+                                    <div className="flex items-center gap-2 col-span-2 min-w-0">
+                                        <Server className="w-3.5 h-3.5 text-[var(--text-secondary)] flex-shrink-0" />
+                                        <span className="text-[var(--text-muted)]">{t('dialogs.importServer.clusterId', 'Cluster ID')}:</span>
+                                        <span className="text-[var(--text-primary)] font-medium truncate">{preview.clusterId}</span>
                                     </div>
                                 )}
                             </div>
 
                             {/* Steam Game Client Folder Warning (Blocks accidental overwrite/download) */}
                             {preview.isGameClientInstall && preview.clientInstallMessage && (
-                                <div className="p-4 bg-red-500/15 border border-red-500/40 rounded-xl space-y-1.5">
-                                    <div className="flex items-center gap-2 text-sm font-semibold text-red-300">
-                                        <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                                <div className="p-3.5 bg-rose-500/12 border border-rose-500/30 rounded-lg space-y-1.5">
+                                    <div className="flex items-center gap-2 text-sm font-semibold text-rose-300">
+                                        <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
                                         <span>{t('dialogs.importServer.clientFolderDetected', 'Steam Game Client Folder Detected (Cannot Import Directly)')}</span>
                                     </div>
-                                    <p className="text-xs text-red-200/90 leading-relaxed">{preview.clientInstallMessage}</p>
+                                    <p className="text-xs text-rose-200/90 leading-relaxed">{preview.clientInstallMessage}</p>
                                 </div>
                             )}
 
                             {/* Warnings */}
                             {preview.warnings.length > 0 && !preview.isGameClientInstall && (
-                                <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl space-y-1">
+                                <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-lg space-y-1">
                                     {preview.warnings.map((w, i) => (
-                                        <div key={i} className="flex items-start gap-2 text-xs text-yellow-300/80">
-                                            <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                                        <div key={i} className="flex items-start gap-2 text-xs text-amber-300/90">
+                                            <AlertCircle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
                                             <span>{w}</span>
                                         </div>
                                     ))}
@@ -310,18 +323,22 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
 
                     {/* Error Message */}
                     {error && (
-                        <div className="flex items-start gap-3 p-4 bg-red-500/10 border border-red-500/30 rounded-xl">
-                            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-red-300">{error}</p>
+                        <div className="flex items-start gap-3 p-3.5 bg-rose-500/12 border border-rose-500/30 rounded-lg">
+                            <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-rose-300">{error}</p>
                         </div>
                     )}
 
                     {/* Info Box */}
-                    <div className="flex items-start gap-3 p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl">
-                        <CheckCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-                        <div className="text-sm text-amber-300/80">
-                            <p className="font-medium mb-1">{t('dialogs.importServer.whatImports', 'What will be imported:')}</p>
-                            <ul className="list-disc list-inside text-xs space-y-0.5 opacity-80">
+                    <div className={`flex items-start gap-3 p-3.5 rounded-lg border ${
+                        isASA
+                            ? 'bg-sky-500/8 border-sky-500/25'
+                            : 'bg-amber-500/8 border-amber-500/25'
+                    }`}>
+                        <CheckCircle className={`w-4 h-4 flex-shrink-0 mt-0.5 ${accentText}`} />
+                        <div className="text-xs text-[var(--text-secondary)]">
+                            <p className="font-medium text-[var(--text-primary)] mb-1">{t('dialogs.importServer.whatImports', 'What will be imported:')}</p>
+                            <ul className="list-disc list-inside space-y-0.5">
                                 <li>{t('dialogs.importServer.importDetails.mapSession', 'Map name, session name, and player count')}</li>
                                 <li>{t('dialogs.importServer.importDetails.ports', 'Game, Query, and RCON ports')}</li>
                                 <li>{t('dialogs.importServer.importDetails.admin', 'Admin and server passwords')}</li>
@@ -333,27 +350,31 @@ export default function ImportServerDialog({ onClose, initialType = 'ASA' }: Pro
                 </div>
 
                 {/* Footer */}
-                <div className="p-6 border-t border-slate-700/50 flex gap-3 flex-shrink-0">
+                <div className="p-5 border-t border-[var(--border)] bg-[var(--bg-primary)] flex gap-3 flex-shrink-0">
                     <button
                         onClick={onClose}
                         disabled={isImporting}
-                        className="flex-1 px-4 py-3 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded-xl transition-colors font-medium"
+                        className="flex-1 px-4 py-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] disabled:opacity-50 text-[var(--text-primary)] rounded-lg transition-colors text-sm font-medium"
                     >
                         {t('common.cancel', 'Cancel')}
                     </button>
                     <button
                         onClick={handleImport}
                         disabled={isImporting || !installPath || !serverName || Boolean(preview?.isGameClientInstall)}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl transition-colors font-medium"
+                        className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg transition-colors text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 ${
+                            isASA
+                                ? 'bg-sky-500 hover:bg-sky-400'
+                                : 'bg-amber-500 hover:bg-amber-400'
+                        }`}
                     >
                         {isImporting ? (
                             <>
-                                <Loader2 className="w-5 h-5 animate-spin" />
+                                <Loader2 className="w-4 h-4 animate-spin" />
                                 {t('dialogs.importServer.importing', 'Importing...')}
                             </>
                         ) : (
                             <>
-                                <CheckCircle className="w-5 h-5" />
+                                <CheckCircle className="w-4 h-4" />
                                 {t('dialogs.importServer.import', 'Import Server')}
                             </>
                         )}

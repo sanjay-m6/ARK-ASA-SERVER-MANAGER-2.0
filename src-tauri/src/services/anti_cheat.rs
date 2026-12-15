@@ -359,7 +359,9 @@ impl AntiCheatService {
     pub fn load_configs_from_db(&self) {
         // Fetch configs from DB first
         let loaded_configs = {
-            let state = self.app_handle.state::<AppState>();
+            let Some(state) = self.app_handle.try_state::<AppState>() else {
+                return;
+            };
             let db = match state.db.lock() {
                 Ok(guard) => guard,
                 Err(_) => return,

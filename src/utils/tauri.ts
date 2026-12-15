@@ -980,12 +980,28 @@ export async function getDiscordDiagnostics(clusterId: number): Promise<DiscordD
     return await invoke('get_discord_diagnostics', { clusterId });
 }
 
-export async function triggerDiscordSetup(clusterId: number, guildId: string): Promise<Record<string, unknown>> {
-    return await invoke('trigger_discord_setup', { clusterId, guildId });
+export async function triggerDiscordSetup(
+    clusterId: number,
+    guildId: string,
+    isAse: boolean = false
+): Promise<Record<string, unknown>> {
+    return await invoke('trigger_discord_setup', { clusterId, guildId, isAse });
 }
 
-export async function refreshDiscordDashboard(clusterId?: number): Promise<void> {
-    return await invoke('refresh_discord_dashboard', { clusterId: clusterId || null });
+export async function refreshDiscordDashboard(clusterId?: number, isAse: boolean = false): Promise<void> {
+    return await invoke('refresh_discord_dashboard', { clusterId: clusterId || null, isAse });
+}
+
+export async function measureDiscordGatewayPing(): Promise<number> {
+    return await invoke('measure_discord_gateway_ping');
+}
+
+export async function sendDiscordHubMessage(
+    clusterId: number,
+    isAse: boolean,
+    message: string
+): Promise<string> {
+    return await invoke('send_discord_hub_message', { clusterId, isAse, message });
 }
 
 export async function getDiscordRateLimitConfig(clusterId: number): Promise<[number, number] | null> {
@@ -1022,16 +1038,16 @@ export interface PlayerInfoForPanel {
     ping: number;
 }
 
-export async function getClusterServersHealth(clusterId: number): Promise<ServerHealthInfo[]> {
-    return await invoke('get_cluster_servers_health', { clusterId });
+export async function getClusterServersHealth(clusterId: number, isAse?: boolean): Promise<ServerHealthInfo[]> {
+    return await invoke('get_cluster_servers_health', { clusterId, isAse: isAse ?? null });
 }
 
-export async function getActivePlayers(clusterId: number, serverId?: number): Promise<PlayerInfoForPanel[]> {
-    return await invoke('get_active_players', { clusterId, serverId: serverId || null });
+export async function getActivePlayers(clusterId: number, serverId?: number, isAse?: boolean): Promise<PlayerInfoForPanel[]> {
+    return await invoke('get_active_players', { clusterId, serverId: serverId || null, isAse: isAse ?? null });
 }
 
-export async function getDiscordBridgeStatus(clusterId: number): Promise<any> {
-    return await invoke('get_discord_bridge_status', { clusterId });
+export async function getDiscordBridgeStatus(clusterId: number, isAse?: boolean): Promise<any> {
+    return await invoke('get_discord_bridge_status', { clusterId, isAse: isAse ?? null });
 }
 
 
@@ -1351,7 +1367,7 @@ export async function getAseDiscordBridgeConfig(clusterId: number): Promise<Disc
     return await invoke('get_ase_discord_bridge_config', { clusterId });
 }
 
-export async function testAseDiscordBridgeConnection(botToken: string, channelId: string): Promise<boolean> {
+export async function testAseDiscordBridgeConnection(botToken: string, channelId: string): Promise<string> {
     return await invoke('test_ase_discord_bridge_connection', { botToken, channelId });
 }
 
@@ -1363,7 +1379,7 @@ export async function stopAseDiscordBridge(): Promise<void> {
     return await invoke('stop_ase_discord_bridge');
 }
 
-export async function getAseDiscordRateLimitConfig(clusterId: number): Promise<{ max_messages: number; window_seconds: number }> {
+export async function getAseDiscordRateLimitConfig(clusterId: number): Promise<[number, number] | null> {
     return await invoke('get_ase_discord_rate_limit_config', { clusterId });
 }
 

@@ -9,21 +9,23 @@ import { cn } from '../../utils/helpers';
 import { getTribeLogs, getAllServers, type TribeLogEntry, type TribeLogResult } from '../../utils/tauri';
 import toast from 'react-hot-toast';
 import { useServerStore } from '../../stores/serverStore';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { StatTile } from '../../components/ui/StatTile';
 
 const EVENT_CONFIG: Record<string, { icon: any; color: string; label: string }> = {
-    tamed: { icon: Heart, color: 'text-pink-400', label: 'Tamed' },
+    tamed: { icon: Heart, color: 'text-[#4cc38a]', label: 'Tamed' },
     killed: { icon: Skull, color: 'text-red-400', label: 'Killed' },
-    member_killed: { icon: Skull, color: 'text-red-500', label: 'Member Killed' },
-    enemy_killed: { icon: Zap, color: 'text-orange-400', label: 'Enemy Killed' },
+    member_killed: { icon: Skull, color: 'text-red-400', label: 'Member killed' },
+    enemy_killed: { icon: Zap, color: 'text-amber-400', label: 'Enemy killed' },
     destroyed: { icon: Hammer, color: 'text-amber-400', label: 'Destroyed' },
-    demolished: { icon: Hammer, color: 'text-amber-500', label: 'Demolished' },
-    starved: { icon: AlertTriangle, color: 'text-yellow-400', label: 'Starved' },
-    claimed: { icon: Star, color: 'text-green-400', label: 'Claimed' },
-    member_added: { icon: UserPlus, color: 'text-cyan-400', label: 'Member Added' },
-    member_removed: { icon: UserMinus, color: 'text-slate-400', label: 'Member Left' },
-    tribe_renamed: { icon: Tag, color: 'text-purple-400', label: 'Renamed' },
-    transfer: { icon: ArrowUpDown, color: 'text-blue-400', label: 'Transfer' },
-    other: { icon: ScrollText, color: 'text-slate-500', label: 'Event' },
+    demolished: { icon: Hammer, color: 'text-amber-400', label: 'Demolished' },
+    starved: { icon: AlertTriangle, color: 'text-amber-400', label: 'Starved' },
+    claimed: { icon: Star, color: 'text-[#4cc38a]', label: 'Claimed' },
+    member_added: { icon: UserPlus, color: 'text-sky-400', label: 'Member added' },
+    member_removed: { icon: UserMinus, color: 'text-[var(--text-secondary)]', label: 'Member left' },
+    tribe_renamed: { icon: Tag, color: 'text-sky-400', label: 'Renamed' },
+    transfer: { icon: ArrowUpDown, color: 'text-sky-400', label: 'Transfer' },
+    other: { icon: ScrollText, color: 'text-[var(--text-muted)]', label: 'Event' },
 };
 
 export default function TribeLogViewer() {
@@ -55,7 +57,7 @@ export default function TribeLogViewer() {
             const result = await getTribeLogs(selectedServerId, 500);
             setLogResult(result);
             if (result.entries.length === 0) {
-                toast(t('tribeLog.noEntries', 'No tribe log entries found for this server.'), { icon: '📜' });
+                toast(t('tribeLog.noEntries', 'No tribe log entries found for this server.'));
             }
         } catch (error) {
             toast.error(t('tribeLog.failedLoad', { defaultValue: 'Failed to load tribe logs: {{error}}', error: String(error) }));
@@ -74,7 +76,6 @@ export default function TribeLogViewer() {
         return true;
     });
 
-    // Group by day
     const groupedByDay = filteredEntries.reduce<Record<number, TribeLogEntry[]>>((acc, entry) => {
         if (!acc[entry.day]) acc[entry.day] = [];
         acc[entry.day].push(entry);
@@ -84,7 +85,6 @@ export default function TribeLogViewer() {
         .map(Number)
         .sort((a, b) => b - a);
 
-    // Event type counts for filter badges
     const eventLabel = (key: string) => {
         const k = EVENT_CONFIG[key] ? key : 'other';
         return t(`tribeLog.events.${k}`, EVENT_CONFIG[k].label);
@@ -96,91 +96,72 @@ export default function TribeLogViewer() {
     }, {});
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-purple-400">
-                        {t('tribeLog.title', 'Tribe Log Viewer')}
-                    </h1>
-                    <p className="text-slate-400 mt-2 text-lg">{t('tribeLog.subtitle', 'Parse and explore your tribe history')}</p>
-                </div>
-
-                <div className="flex items-center gap-3">
-
+        <div className="space-y-6">
+            <PageHeader
+                title={t('tribeLog.title', 'Tribe log viewer')}
+                subtitle={t('tribeLog.subtitle', 'Parse and inspect tribe history across your server saves.')}
+                icon={ScrollText}
+                engine="ASA"
+                actions={
                     <button
+                        type="button"
                         onClick={loadLogs}
                         disabled={isLoading}
-                        className="flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-500 text-white rounded-lg shadow-lg shadow-violet-500/20 transition-all disabled:opacity-50"
+                        className="flex items-center gap-2 px-4 h-9 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                     >
-                        <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
+                        <RefreshCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} strokeWidth={1.5} />
                         <span>{t('common.refresh', 'Refresh')}</span>
                     </button>
-                </div>
-            </div>
+                }
+            />
 
             {/* Stats */}
             {logResult && (
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 bg-violet-500/20 rounded-xl flex items-center justify-center">
-                            <ScrollText className="w-6 h-6 text-violet-400" />
-                        </div>
-                        <div>
-                            <p className="text-slate-400 text-sm">{t('tribeLog.totalEntries', 'Total Entries')}</p>
-                            <p className="text-2xl font-bold text-white">{logResult.total_parsed}</p>
-                        </div>
-                    </div>
-                    <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 bg-red-500/20 rounded-xl flex items-center justify-center">
-                            <Skull className="w-6 h-6 text-red-400" />
-                        </div>
-                        <div>
-                            <p className="text-slate-400 text-sm">{t('tribeLog.deaths', 'Deaths')}</p>
-                            <p className="text-2xl font-bold text-white">{(typeCounts['member_killed'] || 0) + (typeCounts['killed'] || 0)}</p>
-                        </div>
-                    </div>
-                    <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 bg-pink-500/20 rounded-xl flex items-center justify-center">
-                            <Heart className="w-6 h-6 text-pink-400" />
-                        </div>
-                        <div>
-                            <p className="text-slate-400 text-sm">{t('tribeLog.tames', 'Tames')}</p>
-                            <p className="text-2xl font-bold text-white">{typeCounts['tamed'] || 0}</p>
-                        </div>
-                    </div>
-                    <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                        <div className="w-12 h-12 bg-amber-500/20 rounded-xl flex items-center justify-center">
-                            <Hammer className="w-6 h-6 text-amber-400" />
-                        </div>
-                        <div>
-                            <p className="text-slate-400 text-sm">{t('tribeLog.destroyed', 'Destroyed')}</p>
-                            <p className="text-2xl font-bold text-white">{(typeCounts['destroyed'] || 0) + (typeCounts['demolished'] || 0)}</p>
-                        </div>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <StatTile
+                        label={t('tribeLog.totalEntries', 'Total entries')}
+                        value={logResult.total_parsed}
+                        tone="asa"
+                    />
+                    <StatTile
+                        label={t('tribeLog.deaths', 'Deaths')}
+                        value={(typeCounts['member_killed'] || 0) + (typeCounts['killed'] || 0)}
+                        tone="danger"
+                    />
+                    <StatTile
+                        label={t('tribeLog.tames', 'Tames')}
+                        value={typeCounts['tamed'] || 0}
+                        tone="positive"
+                    />
+                    <StatTile
+                        label={t('tribeLog.destroyed', 'Destroyed')}
+                        value={(typeCounts['destroyed'] || 0) + (typeCounts['demolished'] || 0)}
+                        tone="warning"
+                    />
                 </div>
             )}
 
             {/* Filters */}
             <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 relative">
-                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                <div className="flex-1 min-w-[220px] relative">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" strokeWidth={1.5} />
                     <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder={t('tribeLog.searchPlaceholder', 'Search tribe logs...')}
-                        className="w-full bg-slate-800/50 border border-slate-700 rounded-lg pl-10 pr-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-lg pl-9 pr-4 h-9 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-sky-500/60"
                     />
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                     <button
+                        type="button"
                         onClick={() => setFilterType('all')}
                         className={cn(
-                            "px-3 py-1.5 rounded-lg text-sm font-medium border transition-all",
+                            'px-3 h-9 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                             filterType === 'all'
-                                ? 'bg-violet-500/20 text-violet-300 border-violet-500/30'
-                                : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-white'
+                                ? 'bg-sky-500/15 text-sky-400 border-sky-500/35'
+                                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
                         )}
                     >
                         {t('common.all', 'All')}
@@ -189,18 +170,19 @@ export default function TribeLogViewer() {
                         const Icon = cfg.icon;
                         return (
                             <button
+                                type="button"
                                 key={key}
                                 onClick={() => setFilterType(key === filterType ? 'all' : key)}
                                 className={cn(
-                                    "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-all",
+                                    'flex items-center gap-1.5 px-3 h-9 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums',
                                     filterType === key
-                                        ? 'bg-violet-500/20 text-violet-300 border-violet-500/30'
-                                        : 'bg-slate-800/50 text-slate-400 border-slate-700 hover:text-white'
+                                        ? 'bg-sky-500/15 text-sky-400 border-sky-500/35'
+                                        : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
                                 )}
                             >
-                                <Icon className={cn("w-3.5 h-3.5", cfg.color)} />
+                                <Icon className={cn('w-3.5 h-3.5', cfg.color)} strokeWidth={1.5} />
                                 <span>{eventLabel(key)}</span>
-                                <span className="ml-1 text-xs opacity-60">{typeCounts[key]}</span>
+                                <span className="ml-0.5 text-[11px] font-mono opacity-75">{typeCounts[key]}</span>
                             </button>
                         );
                     })}
@@ -210,61 +192,60 @@ export default function TribeLogViewer() {
             {/* Log Timeline */}
             {isLoading ? (
                 <div className="flex justify-center py-20">
-                    <Loader2 className="w-10 h-10 text-violet-500 animate-spin" />
+                    <Loader2 className="w-7 h-7 text-sky-400 animate-spin" strokeWidth={1.5} />
                 </div>
             ) : filteredEntries.length === 0 ? (
-                <div className="text-center py-16 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                    <ScrollText className="w-16 h-16 text-slate-600 mx-auto mb-4" />
-                    <h3 className="text-xl font-semibold text-slate-300">{t('tribeLog.noEntries', 'No tribe log entries found')}</h3>
-                    <p className="text-slate-500 mt-2">{t('tribeLog.noEntriesDesc', 'Tribe logs will appear here after events occur in-game')}</p>
+                <div className="text-center py-16 bg-[var(--surface)] rounded-xl border-dashed border border-[var(--border)]">
+                    <ScrollText className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                    <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('tribeLog.noEntries', 'No tribe log entries found')}</h3>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">{t('tribeLog.noEntriesDesc', 'Tribe logs will appear here after events occur in-game')}</p>
                 </div>
             ) : (
                 <div className="space-y-6">
                     {sortedDays.map((day) => (
                         <div key={day}>
-                            {/* Day Header */}
                             <div className="flex items-center gap-3 mb-3">
-                                <div className="px-3 py-1 bg-violet-500/20 text-violet-300 rounded-lg text-sm font-bold border border-violet-500/20">
+                                <div className="px-2.5 py-1 bg-sky-500/15 text-sky-400 rounded-md text-xs font-semibold font-mono tabular-nums border border-sky-500/30">
                                     {t('tribeLog.day', { defaultValue: 'Day {{day}}', day })}
                                 </div>
-                                <div className="flex-1 h-px bg-slate-800"></div>
-                                <span className="text-xs text-slate-500">{t('tribeLog.eventCount', { defaultValue: '{{count}} events', count: groupedByDay[day].length })}</span>
+                                <div className="flex-1 h-px bg-[var(--border)]" />
+                                <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums">{t('tribeLog.eventCount', { defaultValue: '{{count}} events', count: groupedByDay[day].length })}</span>
                             </div>
 
-                            {/* Events */}
-                            <div className="space-y-2 ml-4 border-l-2 border-slate-800 pl-4">
+                            <div className="space-y-2 ml-4 border-l border-[var(--border)] pl-4">
                                 {groupedByDay[day].map((entry, idx) => {
                                     const cfg = EVENT_CONFIG[entry.event_type] || EVENT_CONFIG.other;
                                     const Icon = cfg.icon;
                                     return (
                                         <div
                                             key={idx}
-                                            className="glass-panel rounded-xl p-3 hover:border-violet-500/30 transition-all group relative"
+                                            className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-3 hover:border-[var(--border-hover)] transition-colors relative"
                                         >
-                                            {/* Timeline dot */}
                                             <div className={cn(
-                                                "absolute -left-[22px] top-4 w-3 h-3 rounded-full border-2 border-slate-900",
+                                                'absolute -left-[21px] top-4 w-2.5 h-2.5 rounded-full border border-[var(--bg-primary)]',
                                                 entry.event_type === 'member_killed' || entry.event_type === 'killed' ? 'bg-red-500' :
-                                                entry.event_type === 'tamed' ? 'bg-pink-500' :
-                                                entry.event_type === 'destroyed' || entry.event_type === 'demolished' ? 'bg-amber-500' :
-                                                'bg-slate-600'
+                                                entry.event_type === 'tamed' ? 'bg-[#4cc38a]' :
+                                                entry.event_type === 'destroyed' || entry.event_type === 'demolished' ? 'bg-[#e5933a]' :
+                                                'bg-sky-500'
                                             )} />
 
                                             <div className="flex items-start gap-3">
-                                                <div className={cn("p-1.5 rounded-lg bg-slate-800/80", cfg.color)}>
-                                                    <Icon className="w-4 h-4" />
+                                                <div className={cn('p-1.5 rounded-md bg-[var(--bg-deep)] border border-[var(--border)] shrink-0', cfg.color)}>
+                                                    <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 </div>
                                                 <div className="flex-1 min-w-0">
-                                                    <p className="text-white text-sm font-medium truncate">{entry.message}</p>
-                                                    <div className="flex items-center gap-3 mt-1">
+                                                    <p className="text-[var(--text-primary)] text-xs font-medium leading-relaxed">{entry.message}</p>
+                                                    <div className="flex items-center gap-2.5 mt-1">
                                                         <span className={cn(
-                                                            "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
-                                                            entry.event_type === 'member_killed' ? 'bg-red-500/20 text-red-300' :
-                                                            entry.event_type === 'tamed' ? 'bg-pink-500/20 text-pink-300' :
-                                                            'bg-slate-800 text-slate-400'
+                                                            'px-1.5 py-0.5 rounded text-[11px] font-medium',
+                                                            entry.event_type === 'member_killed' || entry.event_type === 'killed'
+                                                                ? 'bg-red-500/15 text-red-400'
+                                                                : entry.event_type === 'tamed'
+                                                                ? 'bg-[#30a46c]/15 text-[#4cc38a]'
+                                                                : 'bg-[var(--bg-deep)] text-[var(--text-secondary)]'
                                                         )}>{eventLabel(entry.event_type)}</span>
                                                         {entry.timestamp && (
-                                                            <span className="text-xs text-slate-500 font-mono">{entry.timestamp}</span>
+                                                            <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">{entry.timestamp}</span>
                                                         )}
                                                     </div>
                                                 </div>

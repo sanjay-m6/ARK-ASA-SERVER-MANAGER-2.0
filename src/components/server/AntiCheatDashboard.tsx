@@ -90,33 +90,33 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
         }
     };
 
-    if (!serverId) return <div className="text-slate-400">{t('antiCheatDashboard.selectServer', 'Select a server first.')}</div>;
+    if (!serverId) return <div className="text-[var(--text-secondary)]">{t('antiCheatDashboard.selectServer', 'Select a server first.')}</div>;
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 max-w-5xl mx-auto p-6">
+        <div className="space-y-6 max-w-5xl mx-auto p-6">
 
             {/* Header / Status */}
-            <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
+            <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
                         <div className={cn(
-                            "w-12 h-12 rounded-xl flex items-center justify-center shadow-lg transition-all",
+                            "w-11 h-11 rounded-lg border flex items-center justify-center transition-colors",
                             config.enabled
-                                ? "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20"
-                                : "bg-slate-800"
+                                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+                                : "bg-[var(--bg-primary)] border-[var(--border)] text-[var(--text-muted)]"
                         )}>
-                            <Shield className={cn("w-6 h-6", config.enabled ? "text-white" : "text-slate-500")} />
+                            <Shield className="w-5 h-5" />
                         </div>
                         <div>
-                            <h2 className="text-2xl font-bold text-white">{t('antiCheatDashboard.title', 'Anti-Cheat System')}</h2>
-                            <p className="text-slate-400 text-sm">{t('antiCheatDashboard.subtitle', 'Real-time behavioral monitoring and enforcement')}</p>
+                            <h2 className="text-xl font-semibold text-[var(--text-primary)]">{t('antiCheatDashboard.title', 'Anti-Cheat System')}</h2>
+                            <p className="text-[var(--text-secondary)] text-sm">{t('antiCheatDashboard.subtitle', 'Real-time behavioral monitoring and enforcement')}</p>
                         </div>
                     </div>
 
                     <div className="flex items-center gap-4">
                         <label className="flex items-center gap-3 cursor-pointer">
-                            <span className={cn("font-semibold transition-colors", config.enabled ? "text-emerald-400" : "text-slate-400")}>
-                                {config.enabled ? t('antiCheatDashboard.systemActive', 'SYSTEM ACTIVE') : t('antiCheatDashboard.systemDisabled', 'SYSTEM DISABLED')}
+                            <span className={cn("text-xs font-semibold transition-colors", config.enabled ? "text-emerald-400" : "text-[var(--text-muted)]")}>
+                                {config.enabled ? t('antiCheatDashboard.systemActive', 'System Active') : t('antiCheatDashboard.systemDisabled', 'System Disabled')}
                             </span>
                             <div className="relative">
                                 <input
@@ -125,13 +125,13 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                     checked={config.enabled}
                                     onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
                                 />
-                                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                                <div className="w-11 h-6 bg-[var(--surface-active)] border border-[var(--border)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[3px] after:start-[3px] after:bg-white after:rounded-full after:h-[18px] after:w-[18px] after:transition-transform peer-checked:bg-emerald-500 peer-checked:border-emerald-500"></div>
                             </div>
                         </label>
                         <button
                             onClick={handleSave}
                             disabled={isSaving}
-                            className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white rounded-xl shadow-lg shadow-violet-500/20 transition-all active:scale-95 disabled:opacity-50"
+                            className="flex items-center gap-2 px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm rounded-lg transition-colors disabled:opacity-50"
                         >
                             <Save className="w-4 h-4" />
                             {isSaving ? t('antiCheatDashboard.saving', 'Saving...') : t('antiCheatDashboard.saveConfig', 'Save Config')}
@@ -140,20 +140,20 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Configuration Panel */}
                 <div className="lg:col-span-1 space-y-6">
-                    <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                        <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                            <Activity className="w-5 h-5 text-indigo-400" />
+                    <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                        <h3 className="text-base font-semibold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                            <Activity className="w-4 h-4 text-sky-400" />
                             {t('antiCheatDashboard.detectionSensitivity', 'Detection Sensitivity')}
                         </h3>
 
-                        <div className="space-y-6">
+                        <div className="space-y-5">
                             <div>
                                 <div className="flex justify-between text-sm mb-2">
-                                    <span className="text-slate-400">{t('antiCheatDashboard.level', 'Level')}</span>
-                                    <span className="text-indigo-400 font-mono font-bold">
+                                    <span className="text-[var(--text-secondary)]">{t('antiCheatDashboard.level', 'Level')}</span>
+                                    <span className="text-sky-400 font-mono font-semibold tabular-nums">
                                         {(() => {
                                             const s = SENSITIVITY_MAP[config.sensitivity as keyof typeof SENSITIVITY_MAP];
                                             return s ? t(`antiCheatDashboard.sensitivity.${s.key}`, s.label) : config.sensitivity;
@@ -171,79 +171,79 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                         const val = step === 1 ? 0.5 : step === 3 ? 2.0 : 1.0;
                                         setConfig({ ...config, sensitivity: val });
                                     }}
-                                    className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                    className="w-full h-1.5 bg-[var(--surface-active)] rounded-full appearance-none cursor-pointer accent-sky-500"
                                 />
-                                <div className="flex justify-between text-xs text-slate-500 mt-2">
+                                <div className="flex justify-between text-xs text-[var(--text-muted)] mt-2">
                                     <span>{t('antiCheatDashboard.sensitivity.strict', 'Strict')}</span>
                                     <span>{t('antiCheatDashboard.sensitivity.normal', 'Normal')}</span>
                                     <span>{t('antiCheatDashboard.sensitivity.relaxed', 'Relaxed')}</span>
                                 </div>
                             </div>
 
-                            <div className="p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-200">
-                                <AlertTriangle className="w-3 h-3 inline mr-1 mb-0.5" />
-                                {t('antiCheatDashboard.sensitivityWarning', 'Higher sensitivity means strict enforcement but increases false positives.')}
+                            <div className="p-3 rounded-lg bg-sky-500/8 border border-sky-500/20 text-xs text-sky-200 flex items-start gap-2">
+                                <AlertTriangle className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
+                                <span>{t('antiCheatDashboard.sensitivityWarning', 'Higher sensitivity means strict enforcement but increases false positives.')}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                        <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                            <Shield className="w-5 h-5 text-red-400" />
+                    <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                        <h3 className="text-base font-semibold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                            <Shield className="w-4 h-4 text-rose-400" />
                             {t('antiCheatDashboard.enforcementActions', 'Enforcement Actions')}
                         </h3>
 
-                        <div className="space-y-3">
+                        <div className="space-y-2.5">
                             {/* Checkboxes */}
-                            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                            <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={config.actions.log_only}
                                     onChange={(e) => setConfig({ ...config, actions: { ...config.actions, log_only: e.target.checked } })}
-                                    className="w-5 h-5 rounded border-slate-600 text-indigo-600 focus:ring-indigo-500 bg-slate-700"
+                                    className="w-4 h-4 rounded border-[var(--input-border)] text-sky-500 focus:ring-sky-500 bg-[var(--input-background)] accent-sky-500"
                                 />
                                 <div className="flex flex-col">
-                                    <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.logOnly', 'Log Only (Passive)')}</span>
-                                    <span className="text-slate-500 text-xs">{t('antiCheatDashboard.logOnlyDesc', 'Record violations but take no action.')}</span>
+                                    <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.logOnly', 'Log Only (Passive)')}</span>
+                                    <span className="text-[var(--text-muted)] text-xs">{t('antiCheatDashboard.logOnlyDesc', 'Record violations but take no action.')}</span>
                                 </div>
                             </label>
 
-                            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                            <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={config.actions.discord_alert}
                                     onChange={(e) => setConfig({ ...config, actions: { ...config.actions, discord_alert: e.target.checked } })}
-                                    className="w-5 h-5 rounded border-slate-600 text-indigo-600 focus:ring-indigo-500 bg-slate-700"
+                                    className="w-4 h-4 rounded border-[var(--input-border)] text-sky-500 focus:ring-sky-500 bg-[var(--input-background)] accent-sky-500"
                                 />
                                 <div className="flex flex-col">
-                                    <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.discordAlerts', 'Discord Alerts')}</span>
-                                    <span className="text-slate-500 text-xs">{t('antiCheatDashboard.discordAlertsDesc', 'Send notifications to admin channel.')}</span>
+                                    <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.discordAlerts', 'Discord Alerts')}</span>
+                                    <span className="text-[var(--text-muted)] text-xs">{t('antiCheatDashboard.discordAlertsDesc', 'Send notifications to admin channel.')}</span>
                                 </div>
                             </label>
 
-                            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                            <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={config.actions.kick_enabled}
                                     onChange={(e) => setConfig({ ...config, actions: { ...config.actions, kick_enabled: e.target.checked } })}
-                                    className="w-5 h-5 rounded border-slate-600 text-indigo-600 focus:ring-indigo-500 bg-slate-700"
+                                    className="w-4 h-4 rounded border-[var(--input-border)] text-sky-500 focus:ring-sky-500 bg-[var(--input-background)] accent-sky-500"
                                 />
                                 <div className="flex flex-col">
-                                    <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.autoKick', 'Auto-Kick')}</span>
-                                    <span className="text-slate-500 text-xs text-red-400">{t('antiCheatDashboard.autoKickDesc', 'Violators will be disconnected.')}</span>
+                                    <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.autoKick', 'Auto-Kick')}</span>
+                                    <span className="text-rose-400 text-xs">{t('antiCheatDashboard.autoKickDesc', 'Violators will be disconnected.')}</span>
                                 </div>
                             </label>
 
-                            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                            <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={config.actions.ban_enabled}
                                     onChange={(e) => setConfig({ ...config, actions: { ...config.actions, ban_enabled: e.target.checked } })}
-                                    className="w-5 h-5 rounded border-slate-600 text-indigo-600 focus:ring-indigo-500 bg-slate-700"
+                                    className="w-4 h-4 rounded border-[var(--input-border)] text-rose-500 focus:ring-rose-500 bg-[var(--input-background)] accent-rose-500"
                                 />
                                 <div className="flex flex-col">
-                                    <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.autoBan', 'Auto-Ban')}</span>
-                                    <span className="text-slate-500 text-xs text-red-500 font-bold">{t('antiCheatDashboard.autoBanDesc', 'Permanent removal from cluster.')}</span>
+                                    <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.autoBan', 'Auto-Ban')}</span>
+                                    <span className="text-rose-400 text-xs font-medium">{t('antiCheatDashboard.autoBanDesc', 'Permanent removal from cluster.')}</span>
                                 </div>
                             </label>
                         </div>
@@ -251,32 +251,32 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                 </div>
 
                 {/* Mesh Protection Panel */}
-                <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                    <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                        <Activity className="w-5 h-5 text-emerald-400" />
+                <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                        <Activity className="w-4 h-4 text-emerald-400" />
                         {t('antiCheatDashboard.meshProtection', 'Mesh Protection')}
                     </h3>
 
                     <div className="space-y-4">
-                        <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                        <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={config.mesh_protection.enabled}
                                 onChange={(e) => setConfig({ ...config, mesh_protection: { ...config.mesh_protection, enabled: e.target.checked } })}
-                                className="w-5 h-5 rounded border-slate-600 text-emerald-600 focus:ring-emerald-500 bg-slate-700"
+                                className="w-4 h-4 rounded border-[var(--input-border)] text-emerald-500 focus:ring-emerald-500 bg-[var(--input-background)] accent-emerald-500"
                             />
                             <div className="flex flex-col">
-                                <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.enableMesh', 'Enable Mesh Detection')}</span>
-                                <span className="text-slate-500 text-xs">{t('antiCheatDashboard.enableMeshDesc', 'Prevent structures under the map.')}</span>
+                                <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.enableMesh', 'Enable Mesh Detection')}</span>
+                                <span className="text-[var(--text-muted)] text-xs">{t('antiCheatDashboard.enableMeshDesc', 'Prevent structures under the map.')}</span>
                             </div>
                         </label>
 
                         {config.mesh_protection.enabled && (
-                            <div className="space-y-3 pl-2 border-l-2 border-slate-700 ml-2">
+                            <div className="space-y-3 pl-3 border-l-2 border-[var(--border)] ml-1">
                                 <div>
-                                    <div className="flex justify-between text-sm mb-1">
-                                        <span className="text-slate-400">{t('antiCheatDashboard.sensitivityThreshold', 'Sensitivity Threshold')}</span>
-                                        <span className="text-emerald-400 font-mono">{(config.mesh_protection.threshold * 100).toFixed(0)}%</span>
+                                    <div className="flex justify-between text-sm mb-1.5">
+                                        <span className="text-[var(--text-secondary)]">{t('antiCheatDashboard.sensitivityThreshold', 'Sensitivity Threshold')}</span>
+                                        <span className="text-emerald-400 font-mono tabular-nums font-semibold">{(config.mesh_protection.threshold * 100).toFixed(0)}%</span>
                                     </div>
                                     <input
                                         type="range"
@@ -285,15 +285,15 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                         step="0.1"
                                         value={config.mesh_protection.threshold}
                                         onChange={(e) => setConfig({ ...config, mesh_protection: { ...config.mesh_protection, threshold: parseFloat(e.target.value) } })}
-                                        className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
+                                        className="w-full h-1.5 bg-[var(--surface-active)] rounded-full appearance-none cursor-pointer accent-emerald-500"
                                     />
                                 </div>
-                                <label className="flex items-center gap-2 text-sm text-slate-300">
+                                <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)] cursor-pointer">
                                     <input
                                         type="checkbox"
                                         checked={config.mesh_protection.notify_player}
                                         onChange={(e) => setConfig({ ...config, mesh_protection: { ...config.mesh_protection, notify_player: e.target.checked } })}
-                                        className="rounded border-slate-600 text-emerald-600 bg-slate-700"
+                                        className="rounded border-[var(--input-border)] text-emerald-500 bg-[var(--input-background)] accent-emerald-500"
                                     />
                                     {t('antiCheatDashboard.notifyPlayer', 'Notify Player on Violation')}
                                 </label>
@@ -303,30 +303,30 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                 </div>
 
                 {/* Command Protection Panel */}
-                <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                    <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                        <Terminal className="w-5 h-5 text-amber-400" />
+                <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                        <Terminal className="w-4 h-4 text-amber-400" />
                         {t('antiCheatDashboard.commandAutoBan', 'Command Auto-Ban')}
                     </h3>
 
                     <div className="space-y-4">
-                        <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-800/50 border border-slate-700 hover:border-slate-600 transition-colors cursor-pointer">
+                        <label className="flex items-center gap-3 p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={config.command_protection.enabled}
                                 onChange={(e) => setConfig({ ...config, command_protection: { ...config.command_protection, enabled: e.target.checked } })}
-                                className="w-5 h-5 rounded border-slate-600 text-amber-600 focus:ring-amber-500 bg-slate-700"
+                                className="w-4 h-4 rounded border-[var(--input-border)] text-amber-500 focus:ring-amber-500 bg-[var(--input-background)] accent-amber-500"
                             />
                             <div className="flex flex-col">
-                                <span className="text-slate-200 font-medium text-sm">{t('antiCheatDashboard.enableCommand', 'Enable Command Protection')}</span>
-                                <span className="text-slate-500 text-xs">{t('antiCheatDashboard.enableCommandDesc', 'Auto-ban for prohibited commands.')}</span>
+                                <span className="text-[var(--text-primary)] font-medium text-sm">{t('antiCheatDashboard.enableCommand', 'Enable Command Protection')}</span>
+                                <span className="text-[var(--text-muted)] text-xs">{t('antiCheatDashboard.enableCommandDesc', 'Auto-ban for prohibited commands.')}</span>
                             </div>
                         </label>
 
                         {config.command_protection.enabled && (
                             <div className="space-y-3">
                                 <div>
-                                    <label className="block text-xs text-slate-400 mb-1">{t('antiCheatDashboard.blacklistedCommands', 'Blacklisted Commands (comma separated)')}</label>
+                                    <label className="block text-xs text-[var(--text-secondary)] mb-1">{t('antiCheatDashboard.blacklistedCommands', 'Blacklisted Commands (comma separated)')}</label>
                                     <textarea
                                         value={config.command_protection.blacklisted_commands.join(', ')}
                                         onChange={(e) => setConfig({
@@ -336,12 +336,12 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                                 blacklisted_commands: e.target.value.split(',').map(s => s.trim()).filter(Boolean)
                                             }
                                         })}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 h-20"
+                                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] font-mono focus:outline-none focus:border-amber-500 h-20"
                                         placeholder="God, Fly, Ghost..."
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs text-slate-400 mb-1">{t('antiCheatDashboard.adminWhitelist', 'Admin Whitelist (Steam IDs, comma separated)')}</label>
+                                    <label className="block text-xs text-[var(--text-secondary)] mb-1">{t('antiCheatDashboard.adminWhitelist', 'Admin Whitelist (Steam IDs, comma separated)')}</label>
                                     <textarea
                                         value={config.command_protection.whitelist_admin_ids.join(', ')}
                                         onChange={(e) => setConfig({
@@ -351,7 +351,7 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                                 whitelist_admin_ids: e.target.value.split(',').map(s => s.trim()).filter(Boolean)
                                             }
                                         })}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 h-20"
+                                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] font-mono focus:outline-none focus:border-amber-500 h-20"
                                         placeholder="7656119..."
                                     />
                                 </div>
@@ -361,23 +361,23 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                 </div>
 
                 {/* Ban-list Sync Panel */}
-                <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f]">
-                    <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                        <Globe className="w-5 h-5 text-cyan-400" />
+                <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] mb-2 flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-sky-400" />
                         {t('antiCheatDashboard.banlistSync', 'Global Ban-list Sync')}
                     </h3>
 
-                    <p className="text-slate-400 text-sm mb-4">{t('antiCheatDashboard.banlistSyncDesc', "Merge a remote community ban list into this server's BanList.txt")}</p>
+                    <p className="text-[var(--text-secondary)] text-sm mb-4">{t('antiCheatDashboard.banlistSyncDesc', "Merge a remote community ban list into this server's BanList.txt")}</p>
 
                     <div className="space-y-4">
-                        <div className="space-y-2">
-                            <label className="block text-xs text-slate-400">{t('antiCheatDashboard.banlistUrl', 'Ban List URL')}</label>
+                        <div className="space-y-1.5">
+                            <label className="block text-xs text-[var(--text-secondary)]">{t('antiCheatDashboard.banlistUrl', 'Ban List URL')}</label>
                             <input
                                 type="url"
                                 value={banlistUrl}
                                 onChange={(e) => setBanlistUrl(e.target.value)}
                                 placeholder="https://example.com/global-banlist.txt"
-                                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:border-sky-500 transition-colors"
                             />
                         </div>
 
@@ -396,25 +396,25 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
                                 }
                             }}
                             disabled={isSyncing || !banlistUrl.trim()}
-                            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded-xl transition-all disabled:opacity-50"
+                            className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
                         >
                             {isSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
                             <span>{isSyncing ? t('antiCheatDashboard.syncing', 'Syncing...') : t('antiCheatDashboard.syncBanList', 'Sync Ban List')}</span>
                         </button>
 
                         {lastSyncResult && (
-                            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-sm">
+                            <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-sm">
                                 <div className="flex items-center gap-2 text-emerald-400 mb-1">
                                     <Check className="w-4 h-4" />
-                                    <span className="font-bold">{t('antiCheatDashboard.lastSyncSuccess', 'Last Sync Successful')}</span>
+                                    <span className="font-semibold">{t('antiCheatDashboard.lastSyncSuccess', 'Last Sync Successful')}</span>
                                 </div>
-                                <p className="text-slate-400 text-xs">{t('antiCheatDashboard.syncSummary', { defaultValue: '+{{added}} new bans • {{total}} total', added: lastSyncResult.new_bans_added, total: lastSyncResult.total_bans })}</p>
+                                <p className="text-[var(--text-secondary)] text-xs tabular-nums">{t('antiCheatDashboard.syncSummary', { defaultValue: '+{{added}} new bans • {{total}} total', added: lastSyncResult.new_bans_added, total: lastSyncResult.total_bans })}</p>
                             </div>
                         )}
 
-                        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
-                            <AlertTriangle className="w-3 h-3 inline mr-1 mb-0.5" />
-                            {t('antiCheatDashboard.syncNote', 'Syncing merges bans — existing entries are never removed. A server restart may be needed.')}
+                        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 flex items-start gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <span>{t('antiCheatDashboard.syncNote', 'Syncing merges bans — existing entries are never removed. A server restart may be needed.')}</span>
                         </div>
                     </div>
                 </div>
@@ -422,44 +422,44 @@ export default function AntiCheatDashboard({ serverId }: { serverId: number | nu
 
             {/* Logs Panel */}
             <div className="lg:col-span-2">
-                <div className="glass-panel p-6 rounded-2xl border border-slate-700/50 bg-[#12121f] h-[600px] flex flex-col">
+                <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--surface)] h-[600px] flex flex-col">
                     <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                            <Terminal className="w-5 h-5 text-slate-400" />
+                        <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                            <Terminal className="w-4 h-4 text-[var(--text-secondary)]" />
                             {t('antiCheatDashboard.liveFeed', 'Live Violation Feed')}
                         </h3>
                         <button
                             onClick={loadData}
-                            className="p-2 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-white transition-colors"
+                            className="p-2 hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                             title={t('antiCheatDashboard.refreshLogs', 'Refresh Logs')}
                         >
                             <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
                         </button>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent space-y-2">
+                    <div className="flex-1 overflow-y-auto pr-2 space-y-2">
                         {logs.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center h-full text-slate-500">
-                                <Shield className="w-12 h-12 mb-3 opacity-20" />
-                                <p>{t('antiCheatDashboard.noViolations', 'No violations recorded.')}</p>
+                            <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+                                <Shield className="w-10 h-10 mb-3 opacity-30" />
+                                <p className="text-sm">{t('antiCheatDashboard.noViolations', 'No violations recorded.')}</p>
                             </div>
                         ) : (
                             logs.map((log, idx) => (
-                                <div key={idx} className="p-3 rounded-xl bg-slate-800/30 border border-slate-700/50 hover:border-indigo-500/30 transition-colors">
+                                <div key={idx} className="p-3 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] hover:border-sky-500/30 transition-colors">
                                     <div className="flex justify-between items-start mb-1">
-                                        <span className="text-slate-200 font-bold">{log.player_name}</span>
-                                        <span className="text-xs text-slate-500 font-mono">
+                                        <span className="text-[var(--text-primary)] font-semibold text-sm">{log.player_name}</span>
+                                        <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums">
                                             {new Date(log.timestamp * 1000).toLocaleTimeString()}
                                         </span>
                                     </div>
                                     <div className="flex items-center gap-2 text-sm">
                                         <span className={cn(
-                                            "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
-                                            log.severity > 0.8 ? "bg-red-500/20 text-red-400" : "bg-yellow-500/20 text-yellow-400"
+                                            "px-2 py-0.5 rounded-md text-xs font-medium",
+                                            log.severity > 0.8 ? "bg-rose-500/15 text-rose-400" : "bg-amber-500/15 text-amber-400"
                                         )}>
                                             {log.violation_type}
                                         </span>
-                                        <span className="text-slate-400 truncate">{log.details}</span>
+                                        <span className="text-[var(--text-secondary)] truncate">{log.details}</span>
                                     </div>
                                 </div>
                             ))

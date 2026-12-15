@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import { useAseServerStore } from '../stores/aseServerStore';
-
 import {
     discoverAseUPnPGateway,
     forwardAseServerPorts,
@@ -16,6 +15,8 @@ import {
     type AsePortMappingResult
 } from '../utils/aseCommands';
 import toast from 'react-hot-toast';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { StatTile } from '../../components/ui/StatTile';
 
 export default function ASEUPnPPanel() {
     const { t } = useTranslation();
@@ -43,7 +44,7 @@ export default function ASEUPnPPanel() {
         try {
             const gw = await discoverAseUPnPGateway();
             setGateway(gw);
-            toast.success(t('ase.upnp.discoverSuccess', 'UPnP gateway discovered successfully'));
+            toast.success(t('ase.upnp.discoverSuccess', 'UPnP gateway discovered'));
         } catch (error) {
             setDiscoveryError(String(error));
             setGateway(null);
@@ -62,7 +63,7 @@ export default function ASEUPnPPanel() {
             setLastResult(result);
             setGateway(result.gateway);
             if (result.allSuccess) {
-                toast.success(t('ase.upnp.forwardAllSuccess', 'All ASE ports forwarded successfully!'));
+                toast.success(t('ase.upnp.forwardAllSuccess', 'All ASE ports forwarded'));
             } else {
                 toast.error(t('ase.upnp.forwardSomeFailed', 'Some ASE ports failed to forward'));
             }
@@ -91,150 +92,146 @@ export default function ASEUPnPPanel() {
     const selectedServer = servers.find(s => s.id === selectedServerId);
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-amber-500">
-                        {t('upnp.title', 'ASE UPnP Port Forwarding')}
-                    </h1>
-                    <p className="text-slate-400 mt-2 text-lg">
-                        {t('ase.upnp.subtitle', 'Automatically map query and game ports on your home router for server visibility.')}
-                    </p>
-                </div>
-            </div>
+        <div className="space-y-6">
+            <PageHeader
+                title={t('upnp.title', 'ASE UPnP port forwarding')}
+                subtitle={t('ase.upnp.subtitle', 'Automatically map query and game ports on your router for server visibility.')}
+                icon={Globe}
+                engine="ASE"
+            />
 
             {/* Gateway Discovery */}
-            <div className="bg-slate-900/60 border border-amber-500/10 rounded-2xl p-6 backdrop-blur-sm">
-                <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                        <Router className="w-5 h-5 text-amber-400" />
-                        {t('upnp.gateway', 'UPnP IGD Gateway Status')}
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Router className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
+                        {t('upnp.gateway', 'UPnP IGD gateway status')}
                     </h3>
                     <button
+                        type="button"
                         onClick={handleDiscover}
                         disabled={isDiscovering}
-                        className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-xl transition-all disabled:opacity-50 font-semibold"
+                        className="flex items-center gap-2 px-3.5 h-9 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
                     >
-                        {isDiscovering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wifi className="w-4 h-4" />}
-                        <span>{isDiscovering ? t('ase.upnp.scanning', 'Scanning IGD...') : t('ase.upnp.discoverGateway', 'Discover Gateway')}</span>
+                        {isDiscovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Wifi className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                        <span>{isDiscovering ? t('ase.upnp.scanning', 'Scanning IGD...') : t('ase.upnp.discoverGateway', 'Discover gateway')}</span>
                     </button>
                 </div>
 
                 {discoveryError && (
-                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-300 flex items-center gap-2 mb-4">
-                        <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                    <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/25 text-xs text-red-400 flex items-center gap-2 mb-4">
+                        <AlertTriangle className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} />
                         <span>{discoveryError}</span>
                     </div>
                 )}
 
                 {gateway ? (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="bg-slate-800/50 rounded-xl p-4 border border-slate-700">
-                            <p className="text-xs text-slate-500 mb-1">{t('upnp.gatewayAddr', 'Gateway Local Address')}</p>
-                            <p className="text-white font-mono font-bold">{gateway.gatewayAddress}</p>
-                        </div>
-                        <div className="bg-slate-800/50 rounded-xl p-4 border border-slate-700">
-                            <p className="text-xs text-slate-500 mb-1">{t('upnp.externalIp', 'External Public IP')}</p>
-                            <p className="text-amber-400 font-mono font-bold">{gateway.externalIp}</p>
-                        </div>
-                        <div className="bg-slate-800/50 rounded-xl p-4 border border-slate-700">
-                            <p className="text-xs text-slate-500 mb-1">{t('upnp.status', 'UPnP IGD Status')}</p>
-                            <div className="flex items-center gap-2">
-                                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                <p className="text-emerald-400 font-bold">{t('upnp.available', 'IGD Mappings Available')}</p>
-                            </div>
-                        </div>
+                        <StatTile
+                            label={t('upnp.gatewayAddr', 'Gateway local address')}
+                            value={gateway.gatewayAddress}
+                            tone="neutral"
+                        />
+                        <StatTile
+                            label={t('upnp.externalIp', 'External public IP')}
+                            value={gateway.externalIp}
+                            tone="ase"
+                        />
+                        <StatTile
+                            label={t('upnp.status', 'UPnP IGD status')}
+                            value={t('upnp.available', 'Available')}
+                            tone="positive"
+                        />
                     </div>
                 ) : !discoveryError && !isDiscovering ? (
-                    <div className="text-center py-8 text-slate-500">
-                        <Wifi className="w-12 h-12 mx-auto mb-3 opacity-20 text-amber-500" />
-                        <p>{t('upnp.clickDiscover', 'Click "Discover Gateway" to broadcast and listen for UPnP Router announcements.')}</p>
+                    <div className="text-center py-8 text-[var(--text-muted)]">
+                        <Wifi className="w-8 h-8 mx-auto mb-2.5 opacity-40 text-amber-400" strokeWidth={1.5} />
+                        <p className="text-xs">{t('upnp.clickDiscover', 'Click "Discover gateway" to listen for UPnP router announcements.')}</p>
                     </div>
                 ) : null}
             </div>
 
             {/* Port Forwarding Panel */}
-            <div className="bg-slate-900/60 border border-amber-500/10 rounded-2xl p-6 backdrop-blur-sm">
-                <h3 className="text-lg font-bold text-white flex items-center gap-2 mb-4">
-                    <Globe className="w-5 h-5 text-amber-400" />
-                    {t('ase.upnp.portRedirections', 'Automated Port Redirections')}
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2 mb-4">
+                    <Globe className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
+                    {t('ase.upnp.portRedirections', 'Automated port redirections')}
                 </h3>
 
                 <div className="space-y-4">
-
-
-                    {/* Current ports preview */}
                     {selectedServer && (
                         <div className="grid grid-cols-3 gap-3">
-                            <div className="bg-slate-800/50 rounded-xl p-3 border border-slate-700 text-center">
-                                <p className="text-[10px] text-slate-500 uppercase tracking-wide">{t('ase.upnp.gamePort', 'Game Port')}</p>
-                                <p className="text-white font-mono font-bold text-lg">{selectedServer.port}</p>
-                                <p className="text-[10px] text-slate-500">UDP</p>
-                            </div>
-                            <div className="bg-slate-800/50 rounded-xl p-3 border border-slate-700 text-center">
-                                <p className="text-[10px] text-slate-500 uppercase tracking-wide">{t('ase.upnp.queryPort', 'Query Port')}</p>
-                                <p className="text-white font-mono font-bold text-lg">{selectedServer.queryPort}</p>
-                                <p className="text-[10px] text-slate-500">UDP</p>
-                            </div>
-                            <div className="bg-slate-800/50 rounded-xl p-3 border border-slate-700 text-center">
-                                <p className="text-[10px] text-slate-500 uppercase tracking-wide">{t('ase.upnp.rconPort', 'RCON Command Port')}</p>
-                                <p className="text-white font-mono font-bold text-lg">{selectedServer.rconPort}</p>
-                                <p className="text-[10px] text-slate-500">TCP</p>
-                            </div>
+                            <StatTile
+                                label={t('ase.upnp.gamePort', 'Game port')}
+                                value={selectedServer.port}
+                                detail="UDP"
+                                tone="ase"
+                            />
+                            <StatTile
+                                label={t('ase.upnp.queryPort', 'Query port')}
+                                value={selectedServer.queryPort}
+                                detail="UDP"
+                                tone="neutral"
+                            />
+                            <StatTile
+                                label={t('ase.upnp.rconPort', 'RCON port')}
+                                value={selectedServer.rconPort}
+                                detail="TCP"
+                                tone="neutral"
+                            />
                         </div>
                     )}
 
-                    {/* Action buttons */}
                     <div className="flex items-center gap-3">
                         <button
+                            type="button"
                             onClick={handleForward}
                             disabled={isForwarding || !selectedServerId}
-                            className="flex-1 flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-slate-950 font-bold rounded-xl shadow-lg shadow-amber-500/20 transition-all disabled:opacity-50"
+                            className="flex-1 flex items-center justify-center gap-2 px-4 h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg text-xs transition-colors disabled:opacity-50 cursor-pointer"
                         >
-                            {isForwarding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
-                            <span>{isForwarding ? t('ase.upnp.forwarding', 'Injecting Port Forwards...') : t('ase.upnp.forwardAll', 'Inject Port Forwards')}</span>
+                            {isForwarding ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Radio className="w-4 h-4" strokeWidth={1.5} />}
+                            <span>{isForwarding ? t('ase.upnp.forwarding', 'Injecting port forwards...') : t('ase.upnp.forwardAll', 'Inject port forwards')}</span>
                         </button>
                         <button
+                            type="button"
                             onClick={handleRemove}
                             disabled={isRemoving || !selectedServerId}
-                            className="flex items-center gap-2 px-5 py-3 bg-slate-800 hover:bg-red-500/20 hover:text-red-300 text-slate-400 border border-slate-700 rounded-xl transition-all disabled:opacity-50"
+                            className="flex items-center gap-2 px-4 h-10 bg-[var(--bg-deep)] hover:bg-red-500/15 hover:text-red-400 text-[var(--text-secondary)] border border-[var(--border)] rounded-lg text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
                         >
-                            {isRemoving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                            <span>{t('ase.upnp.removeMapping', 'Remove Port Mapping')}</span>
+                            {isRemoving ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Trash2 className="w-4 h-4" strokeWidth={1.5} />}
+                            <span>{t('ase.upnp.removeMapping', 'Remove port mapping')}</span>
                         </button>
                     </div>
 
-                    {/* Results */}
                     {lastResult && (
                         <div className="space-y-2 mt-4">
-                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                                <Shield className="w-4 h-4 text-amber-400" />
-                                {t('upnp.results', 'Forwarding Results')}
+                            <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                <Shield className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />
+                                {t('upnp.results', 'Forwarding results')}
                             </h4>
                             {lastResult.mappings.map((m, idx) => (
                                 <div
                                     key={idx}
                                     className={cn(
-                                        "flex items-center justify-between p-3 rounded-xl border",
+                                        'flex items-center justify-between p-3 rounded-lg border',
                                         m.success
-                                            ? "bg-emerald-500/10 border-emerald-500/20"
-                                            : "bg-red-500/10 border-red-500/20"
+                                            ? 'bg-[#30a46c]/10 border-[#30a46c]/25'
+                                            : 'bg-red-500/10 border-red-500/25'
                                     )}
                                 >
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex items-center gap-2.5">
                                         {m.success ? (
-                                            <Check className="w-4 h-4 text-emerald-400" />
+                                            <Check className="w-4 h-4 text-[#4cc38a]" strokeWidth={2} />
                                         ) : (
-                                            <X className="w-4 h-4 text-red-400" />
+                                            <X className="w-4 h-4 text-red-400" strokeWidth={2} />
                                         )}
-                                        <span className="text-white font-mono text-sm">{m.protocol}:{m.port}</span>
+                                        <span className="text-[var(--text-primary)] font-mono tabular-nums text-xs">{m.protocol}:{m.port}</span>
                                     </div>
                                     {m.error && (
-                                        <span className="text-xs text-red-300 truncate max-w-[200px]">{m.error}</span>
+                                        <span className="text-xs text-red-400 truncate max-w-[200px]">{m.error}</span>
                                     )}
                                     {m.success && (
-                                        <span className="text-xs text-emerald-300">{t('upnp.forwarded', 'Forwarded')}</span>
+                                        <span className="text-xs text-[#4cc38a]">{t('upnp.forwarded', 'Forwarded')}</span>
                                     )}
                                 </div>
                             ))}
@@ -243,29 +240,28 @@ export default function ASEUPnPPanel() {
 
                     {lastRemovalResult && (
                         <div className="space-y-2 mt-4">
-                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                                <Shield className="w-4 h-4 text-amber-400" />
-                                {t('ase.upnp.removalStatus', 'Removal Mappings Status')}
+                            <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                <Shield className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />
+                                {t('ase.upnp.removalStatus', 'Removal mappings status')}
                             </h4>
                             {lastRemovalResult.map((m, idx) => (
                                 <div
                                     key={idx}
-                                    className="flex items-center justify-between p-3 rounded-xl border bg-slate-900/60 border-slate-700"
+                                    className="flex items-center justify-between p-3 rounded-lg border bg-[var(--bg-deep)] border-[var(--border)]"
                                 >
-                                    <div className="flex items-center gap-3">
-                                        <Check className="w-4 h-4 text-emerald-400" />
-                                        <span className="text-white font-mono text-sm">{m.protocol}:{m.port}</span>
+                                    <div className="flex items-center gap-2.5">
+                                        <Check className="w-4 h-4 text-[#4cc38a]" strokeWidth={2} />
+                                        <span className="text-[var(--text-primary)] font-mono tabular-nums text-xs">{m.protocol}:{m.port}</span>
                                     </div>
-                                    <span className="text-xs text-slate-400">{t('ase.upnp.unmapped', 'Successfully Unmapped')}</span>
+                                    <span className="text-xs text-[var(--text-secondary)]">{t('ase.upnp.unmapped', 'Unmapped')}</span>
                                 </div>
                             ))}
                         </div>
                     )}
 
-                    {/* Safety note */}
-                    <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
-                        <AlertTriangle className="w-3 h-3 inline mr-1 mb-0.5" />
-                        {t('ase.upnp.safetyNote', 'IGD dynamic leases automatically request 24h reservations. Ensure UPnP is enabled in your router configuration interface.')}
+                    <div className="p-3.5 rounded-lg bg-[#e5933a]/10 border border-[#e5933a]/25 text-xs text-[var(--text-secondary)] flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-[#e5933a] shrink-0 mt-0.5" strokeWidth={1.5} />
+                        <span>{t('ase.upnp.safetyNote', 'IGD dynamic leases request 24-hour reservations by default. Ensure UPnP is enabled on your router.')}</span>
                     </div>
                 </div>
             </div>

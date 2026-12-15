@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { getDefaultServerDir, isWindowsOS } from '../platform/platform';
 import { useServerStore } from '../stores/serverStore';
 import { cn } from '../utils/helpers';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 interface FileEntry {
     name: string;
@@ -55,7 +56,7 @@ const formatDate = (timestamp: number) => {
 
 export default function FileManager() {
     const { t } = useTranslation();
-    const [currentPath, setCurrentPath] = useState<string>(isWindowsOS() ? 'C:/' : '/'); // Default start path
+    const [currentPath, setCurrentPath] = useState<string>(isWindowsOS() ? 'C:/' : '/');
     const [history, setHistory] = useState<string[]>([isWindowsOS() ? 'C:/' : '/']);
     const [historyIndex, setHistoryIndex] = useState(0);
 
@@ -64,16 +65,15 @@ export default function FileManager() {
     const [selectedFile, setSelectedFile] = useState<FileEntry | null>(null);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
-    // Editor State
     const [isEditorOpen, setIsEditorOpen] = useState(false);
     const [editorContent, setEditorContent] = useState('');
     const [editorFile, setEditorFile] = useState<FileEntry | null>(null);
 
-    // Modal States
     const [isRenameOpen, setIsRenameOpen] = useState(false);
     const [newName, setNewName] = useState('');
     const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
     const [newFolderName, setNewFolderName] = useState('');
+    const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -94,7 +94,6 @@ export default function FileManager() {
             setLoading(true);
             setError(null);
 
-            // Normalize path slightly to avoid duplicate history entries if possible (though backend handles separators)
             const entries = await invoke<FileEntry[]>('read_directory', { path });
             setFiles(entries);
             setCurrentPath(path);
@@ -109,7 +108,6 @@ export default function FileManager() {
         } catch (err) {
             setError(String(err));
             toast.error(t('fileManager.loadDirFailed', { defaultValue: 'Failed to load directory: {{error}}', error: String(err) }));
-            // If path failed, maybe go back? For now just show error.
         } finally {
             setLoading(false);
         }
@@ -162,7 +160,6 @@ export default function FileManager() {
         if (file.is_dir) {
             handleNavigate(file.path);
         } else {
-            // Try to read content
             try {
                 setLoading(true);
                 const content = await invoke<string>('read_file_content', { path: file.path });
@@ -185,7 +182,7 @@ export default function FileManager() {
                 path: editorFile.path,
                 content: editorContent
             });
-            toast.success(t('fileManager.fileSavedSuccess', 'File saved successfully'));
+            toast.success(t('fileManager.fileSavedSuccess', 'File saved'));
         } catch (err) {
             toast.error(t('fileManager.saveFailed', { defaultValue: 'Failed to save file: {{error}}', error: String(err) }));
         } finally {
@@ -196,7 +193,6 @@ export default function FileManager() {
     const createFolder = async () => {
         if (!newFolderName) return;
         try {
-            // Very basic path join
             const separator = currentPath.endsWith('/') || currentPath.endsWith('\\') ? '' : '/';
             const path = `${currentPath}${separator}${newFolderName}`;
 
@@ -204,7 +200,7 @@ export default function FileManager() {
             toast.success(t('fileManager.folderCreated', 'Folder created'));
             setIsCreateFolderOpen(false);
             setNewFolderName('');
-            loadDirectory(currentPath, false); // Refresh
+            loadDirectory(currentPath, false);
         } catch (err) {
             toast.error(t('fileManager.createFolderFailed', { defaultValue: 'Failed to create folder: {{error}}', error: String(err) }));
         }
@@ -227,10 +223,8 @@ export default function FileManager() {
         }
     };
 
-    const deleteItem = async () => {
+    const performDeleteItem = async () => {
         if (!selectedFile) return;
-        if (!confirm(t('fileManager.deleteConfirm', { defaultValue: 'Are you sure you want to delete "{{name}}"? This cannot be undone.', name: selectedFile.name }))) return;
-
         try {
             await invoke('delete_item', { path: selectedFile.path });
             toast.success(t('fileManager.itemDeleted', 'Item deleted'));
@@ -249,160 +243,161 @@ export default function FileManager() {
         }
     };
 
-    // Filter files
     const filteredFiles = files.filter(f => f.name.toLowerCase().includes(searchQuery.toLowerCase()));
 
     return (
-        <div className="h-full flex flex-col overflow-hidden bg-slate-950/50">
+        <div className="h-full flex flex-col overflow-hidden bg-[var(--bg-primary)] rounded-xl border border-[var(--border)]">
             {/* Top Bar */}
-            <div className="flex items-center space-x-2 p-3 bg-slate-900/80 border-b border-white/5">
-                {/* Navigation Controls */}
-                <div className="flex items-center space-x-1">
-                    <button onClick={handleBack} disabled={historyIndex === 0} title={t('fileManager.back', 'Back')} aria-label={t('fileManager.back', 'Back')} className="p-1.5 rounded-lg hover:bg-white/5 disabled:opacity-30">
-                        <ArrowLeft className="w-5 h-5 text-slate-300" />
+            <div className="flex items-center gap-2 p-2.5 bg-[var(--surface)] border-b border-[var(--border)]">
+                <div className="flex items-center gap-1">
+                    <button type="button" onClick={handleBack} disabled={historyIndex === 0} title={t('fileManager.back', 'Back')} aria-label={t('fileManager.back', 'Back')} className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] disabled:opacity-30 cursor-pointer">
+                        <ArrowLeft className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                     </button>
-                    <button onClick={handleForward} disabled={historyIndex === history.length - 1} title={t('fileManager.forward', 'Forward')} aria-label={t('fileManager.forward', 'Forward')} className="p-1.5 rounded-lg hover:bg-white/5 disabled:opacity-30">
-                        <ArrowRight className="w-5 h-5 text-slate-300" />
+                    <button type="button" onClick={handleForward} disabled={historyIndex === history.length - 1} title={t('fileManager.forward', 'Forward')} aria-label={t('fileManager.forward', 'Forward')} className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] disabled:opacity-30 cursor-pointer">
+                        <ArrowRight className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                     </button>
-                    <button onClick={handleUp} title={t('fileManager.parentFolder', 'Parent Folder')} aria-label={t('fileManager.parentFolder', 'Parent Folder')} className="p-1.5 rounded-lg hover:bg-white/5">
-                        <ArrowUp className="w-5 h-5 text-slate-300" />
+                    <button type="button" onClick={handleUp} title={t('fileManager.parentFolder', 'Parent folder')} aria-label={t('fileManager.parentFolder', 'Parent folder')} className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] cursor-pointer">
+                        <ArrowUp className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                     </button>
                 </div>
 
                 {/* Address Bar */}
-                <div className="flex-1 flex items-center bg-black/40 border border-white/10 rounded-md px-3 py-1.5 space-x-2 mx-2">
-                    <Monitor className="w-4 h-4 text-slate-500" />
-                    <span className="text-slate-500 text-sm">/</span>
+                <div className="flex-1 flex items-center bg-[var(--bg-deep)] border border-[var(--border)] rounded-md px-3 h-8 gap-2">
+                    <Monitor className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
                     <input
                         value={currentPath}
                         onChange={(e) => setCurrentPath(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && loadDirectory(currentPath)}
-                        className="flex-1 bg-transparent border-none outline-none text-sm text-white font-mono"
+                        className="flex-1 bg-transparent border-none outline-none text-xs text-[var(--text-primary)] font-mono"
                     />
-                    <button onClick={() => loadDirectory(currentPath, false)} title={t('fileManager.refreshFiles', 'Refresh')} aria-label={t('fileManager.refreshFiles', 'Refresh')} className="p-1 hover:bg-white/10 rounded">
-                        <RefreshCw className={cn("w-3.5 h-3.5 text-slate-400", loading && "animate-spin")} />
+                    <button type="button" onClick={() => loadDirectory(currentPath, false)} title={t('fileManager.refreshFiles', 'Refresh')} aria-label={t('fileManager.refreshFiles', 'Refresh')} className="p-1 hover:bg-[var(--surface-hover)] rounded cursor-pointer">
+                        <RefreshCw className={cn('w-3.5 h-3.5 text-[var(--text-secondary)]', loading && 'animate-spin')} strokeWidth={1.5} />
                     </button>
                 </div>
 
                 {/* Search */}
-                <div className="w-64 flex items-center bg-black/40 border border-white/10 rounded-md px-3 py-1.5">
-                    <Search className="w-4 h-4 text-slate-500 mr-2" />
+                <div className="w-56 flex items-center bg-[var(--bg-deep)] border border-[var(--border)] rounded-md px-3 h-8">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] mr-2" strokeWidth={1.5} />
                     <input
-                        placeholder={t('fileManager.searchPlaceholder', 'Search...')}
+                        placeholder={t('fileManager.searchPlaceholder', 'Filter...')}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="flex-1 bg-transparent border-none outline-none text-sm text-white"
+                        className="flex-1 bg-transparent border-none outline-none text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)]"
                     />
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center space-x-1 border-l border-white/10 pl-2">
-                    <button title={t('fileManager.newFolder', 'New Folder')} onClick={() => setIsCreateFolderOpen(true)} className="p-2 rounded-lg hover:bg-white/5 text-slate-400 hover:text-white">
-                        <Plus className="w-5 h-5" />
+                <div className="flex items-center gap-1 border-l border-[var(--border)] pl-2">
+                    <button type="button" title={t('fileManager.newFolder', 'New folder')} onClick={() => setIsCreateFolderOpen(true)} className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
+                        <Plus className="w-4 h-4" strokeWidth={1.5} />
                     </button>
-                    <button title={t('fileManager.openInExplorer', 'Open in Explorer')} onClick={openInExplorer} className="p-2 rounded-lg hover:bg-white/5 text-slate-400 hover:text-white">
-                        <ExternalLink className="w-5 h-5" />
+                    <button type="button" title={t('fileManager.openInExplorer', 'Open in Explorer')} onClick={openInExplorer} className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
+                        <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
                     </button>
-                    <div className="w-[1px] h-6 bg-white/10 mx-1" />
+                    <div className="w-px h-5 bg-[var(--border)] mx-1" />
                     <button
-                        title={t('fileManager.gridView', 'Grid View')}
+                        type="button"
+                        title={t('fileManager.gridView', 'Grid view')}
                         onClick={() => setViewMode('grid')}
-                        className={cn("p-2 rounded-lg transition-colors", viewMode === 'grid' ? "bg-white/10 text-cyan-400" : "text-slate-400 hover:text-white hover:bg-white/5")}
+                        className={cn('p-1.5 rounded-md transition-colors cursor-pointer', viewMode === 'grid' ? 'bg-sky-500/15 text-sky-400' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]')}
                     >
-                        <LayoutGrid className="w-5 h-5" />
+                        <LayoutGrid className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                     <button
-                        title={t('fileManager.listView', 'List View')}
+                        type="button"
+                        title={t('fileManager.listView', 'List view')}
                         onClick={() => setViewMode('list')}
-                        className={cn("p-2 rounded-lg transition-colors", viewMode === 'list' ? "bg-white/10 text-cyan-400" : "text-slate-400 hover:text-white hover:bg-white/5")}
+                        className={cn('p-1.5 rounded-md transition-colors cursor-pointer', viewMode === 'list' ? 'bg-sky-500/15 text-sky-400' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]')}
                     >
-                        <ListIcon className="w-5 h-5" />
+                        <ListIcon className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 </div>
             </div>
 
             <div className="flex-1 flex overflow-hidden">
                 {/* Sidebar */}
-                <div className="w-60 bg-slate-900/30 border-r border-white/5 flex flex-col p-2 space-y-4 overflow-y-auto">
-
-                    {/* Quick Access / Drives */}
+                <div className="w-60 bg-[var(--bg-deep)] border-r border-[var(--border)] flex flex-col p-2.5 space-y-4 overflow-y-auto">
                     <div>
-                        <div className="px-3 py-2 text-xs font-bold text-slate-500 uppercase tracking-wider">{t('fileManager.thisPc', 'This PC')}</div>
-                        <div className="space-y-0.5">
-                            {drives.map(drive => (
-                                <button
-                                    key={drive.mount_point}
-                                    onClick={() => {
-                                        const sep = isWindowsOS()
-                                            ? (drive.mount_point.endsWith('\\') ? '' : '\\')
-                                            : (drive.mount_point.endsWith('/') ? '' : '/');
-                                        loadDirectory(drive.mount_point + sep);
-                                    }}
-                                    className={cn(
-                                        "w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm text-left transition-colors",
-                                        currentPath.startsWith(drive.mount_point) ? "bg-cyan-500/10 text-cyan-400" : "text-slate-400 hover:bg-white/5 hover:text-white"
-                                    )}
-                                >
-                                    <HardDrive className="w-4 h-4 shrink-0" />
-                                    <div className="flex-1 overflow-hidden">
-                                        <div className="truncate">{drive.name || t('fileManager.localDisk', 'Local Disk')} ({drive.mount_point.replace(/\\/g, '')})</div>
-                                        <div className="text-[10px] text-slate-600 mt-0.5 w-full bg-slate-800 rounded-full h-1 overflow-hidden">
-                                            <div
-                                                className="h-full bg-cyan-500/50"
-                                                style={{ width: `${((drive.total_space - drive.available_space) / drive.total_space) * 100}%` }}
-                                            />
+                        <div className="px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)]">{t('fileManager.thisPc', 'This PC')}</div>
+                        <div className="space-y-1">
+                            {drives.map(drive => {
+                                const usedRatio = drive.total_space > 0
+                                    ? Math.min(1, Math.max(0, (drive.total_space - drive.available_space) / drive.total_space))
+                                    : 0;
+                                return (
+                                    <button
+                                        type="button"
+                                        key={drive.mount_point}
+                                        onClick={() => {
+                                            const sep = isWindowsOS()
+                                                ? (drive.mount_point.endsWith('\\') ? '' : '\\')
+                                                : (drive.mount_point.endsWith('/') ? '' : '/');
+                                            loadDirectory(drive.mount_point + sep);
+                                        }}
+                                        className={cn(
+                                            'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs text-left transition-colors cursor-pointer',
+                                            currentPath.startsWith(drive.mount_point) ? 'bg-sky-500/15 text-sky-400' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                                        )}
+                                    >
+                                        <HardDrive className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                                        <div className="flex-1 overflow-hidden">
+                                            <div className="truncate font-medium">{drive.name || t('fileManager.localDisk', 'Local disk')} ({drive.mount_point.replace(/\\/g, '')})</div>
+                                            <div className="mt-1 w-full bg-[var(--surface)] rounded-full h-1 overflow-hidden">
+                                                <div
+                                                    className="h-full w-full bg-sky-500/70 origin-left transition-transform"
+                                                    style={{ transform: `scaleX(${usedRatio})` }}
+                                                />
+                                            </div>
                                         </div>
-                                    </div>
-                                </button>
-                            ))}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
 
-                    {/* Common Locations */}
                     <div>
-                        <div className="px-3 py-2 text-xs font-bold text-slate-500 uppercase tracking-wider">{t('fileManager.quickAccess', 'Quick Access')}</div>
-                        <button onClick={() => loadDirectory(isWindowsOS() ? 'C:/ARKServers/' : getDefaultServerDir())} className="w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm text-left text-slate-400 hover:bg-white/5 hover:text-white">
-                            <Folder className="w-4 h-4 text-emerald-500" />
-                            <span>{t('fileManager.arkServers', 'ARK Servers')}</span>
+                        <div className="px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)]">{t('fileManager.quickAccess', 'Quick access')}</div>
+                        <button type="button" onClick={() => loadDirectory(isWindowsOS() ? 'C:/ARKServers/' : getDefaultServerDir())} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs text-left text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer">
+                            <Folder className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+                            <span>{t('fileManager.arkServers', 'ARK servers')}</span>
                         </button>
-                        <button onClick={() => loadDirectory(isWindowsOS() ? 'C:/Users/' : '/home/')} className="w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm text-left text-slate-400 hover:bg-white/5 hover:text-white">
-                            <Folder className="w-4 h-4 text-blue-500" />
+                        <button type="button" onClick={() => loadDirectory(isWindowsOS() ? 'C:/Users/' : '/home/')} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs text-left text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer">
+                            <Folder className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                             <span>{t('fileManager.users', 'Users')}</span>
                         </button>
                     </div>
                 </div>
 
                 {/* Main View */}
-                <div className="flex-1 flex flex-col min-w-0 bg-slate-900/20" onClick={() => setSelectedFile(null)}>
-                    {/* Status Bar for Selection Actions */}
+                <div className="flex-1 flex flex-col min-w-0 bg-[var(--bg-primary)]" onClick={() => setSelectedFile(null)}>
                     {selectedFile && (
-                        <div className="bg-cyan-500/10 border-b border-cyan-500/20 px-4 py-2 flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center space-x-2 text-sm text-cyan-100">
-                                {selectedFile.is_dir ? <Folder className="w-4 h-4" /> : <File className="w-4 h-4" />}
-                                <span className="font-medium">{selectedFile.name}</span>
+                        <div className="bg-sky-500/10 border-b border-sky-500/25 px-4 py-2 flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                                {selectedFile.is_dir ? <Folder className="w-4 h-4 text-amber-400" strokeWidth={1.5} /> : <File className="w-4 h-4 text-sky-400" strokeWidth={1.5} />}
+                                <span className="font-medium font-mono">{selectedFile.name}</span>
                             </div>
-                            <div className="flex items-center space-x-2">
-                                <button onClick={() => { setNewName(selectedFile.name); setIsRenameOpen(true); }} className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded text-xs font-medium text-white transition-colors flex items-center">
-                                    <Edit2 className="w-3.5 h-3.5 mr-1.5" /> {t('fileManager.rename', 'Rename')}
+                            <div className="flex items-center gap-2">
+                                <button type="button" onClick={() => { setNewName(selectedFile.name); setIsRenameOpen(true); }} className="px-2.5 h-7 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-md text-xs font-medium text-[var(--text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer">
+                                    <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('fileManager.rename', 'Rename')}
                                 </button>
-                                <button onClick={deleteItem} className="px-3 py-1 bg-red-500/20 hover:bg-red-500/30 text-red-200 rounded text-xs font-medium transition-colors flex items-center">
-                                    <Trash2 className="w-3.5 h-3.5 mr-1.5" /> {t('fileManager.delete', 'Delete')}
+                                <button type="button" onClick={() => setConfirmDeleteOpen(true)} className="px-2.5 h-7 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer">
+                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('fileManager.delete', 'Delete')}
                                 </button>
                             </div>
                         </div>
                     )}
 
                     {/* File List */}
-                    <div className="flex-1 overflow-y-auto p-4" onClick={() => setSelectedFile(null)}>
+                    <div className="flex-1 overflow-y-auto p-4 custom-scrollbar" onClick={() => setSelectedFile(null)}>
                         {error ? (
-                            <div className="flex items-center justify-center h-full text-red-400">{error}</div>
+                            <div className="flex items-center justify-center h-full text-xs text-red-400">{error}</div>
                         ) : filteredFiles.length === 0 ? (
-                            <div className="flex items-center justify-center h-full text-slate-500">{t('fileManager.folderEmpty', 'Folder is empty')}</div>
+                            <div className="flex items-center justify-center h-full text-xs text-[var(--text-muted)]">{t('fileManager.folderEmpty', 'Folder is empty')}</div>
                         ) : (
                             <div className={cn(
                                 viewMode === 'grid'
-                                    ? "grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-4"
-                                    : "space-y-1"
+                                    ? 'grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-3'
+                                    : 'space-y-1'
                             )}>
                                 {filteredFiles.map((file) => (
                                     <div
@@ -410,40 +405,40 @@ export default function FileManager() {
                                         onClick={(e) => { e.stopPropagation(); setSelectedFile(file); }}
                                         onDoubleClick={(e) => { e.stopPropagation(); openFile(file); }}
                                         className={cn(
-                                            "group rounded-lg transition-all cursor-pointer border border-transparent",
+                                            'group rounded-lg transition-colors cursor-pointer border border-transparent',
                                             viewMode === 'grid'
-                                                ? "flex flex-col items-center p-3 hover:bg-white/5 space-y-2 text-center"
-                                                : "flex items-center p-2 hover:bg-white/5 space-x-3",
-                                            selectedFile?.path === file.path && "bg-cyan-500/10 border-cyan-500/20 shadow-[0_0_10px_rgba(6,182,212,0.1)]"
+                                                ? 'flex flex-col items-center p-3 hover:bg-[var(--surface-hover)] gap-2 text-center'
+                                                : 'flex items-center p-2 hover:bg-[var(--surface-hover)] gap-3',
+                                            selectedFile?.path === file.path && 'bg-sky-500/10 border-sky-500/30'
                                         )}
                                     >
-                                        <div className={cn("relative", viewMode === 'grid' ? "w-12 h-12" : "w-5 h-5")}>
+                                        <div className={cn('relative shrink-0', viewMode === 'grid' ? 'w-10 h-10' : 'w-4 h-4')}>
                                             {file.is_dir ? (
                                                 <Folder className={cn(
-                                                    "w-full h-full text-amber-400 fill-amber-400/20",
-                                                    selectedFile?.path === file.path && "text-amber-300"
-                                                )} />
+                                                    'w-full h-full text-amber-400',
+                                                    selectedFile?.path === file.path && 'text-amber-300'
+                                                )} strokeWidth={1.5} />
                                             ) : (
                                                 <FileText className={cn(
-                                                    "w-full h-full text-slate-400",
-                                                    selectedFile?.path === file.path && "text-cyan-400"
-                                                )} />
+                                                    'w-full h-full text-[var(--text-secondary)]',
+                                                    selectedFile?.path === file.path && 'text-sky-400'
+                                                )} strokeWidth={1.5} />
                                             )}
                                         </div>
 
-                                        <div className={cn("flex-1 min-w-0", viewMode === 'grid' ? "" : "flex items-center justify-between w-full")}>
+                                        <div className={cn('flex-1 min-w-0', viewMode === 'grid' ? '' : 'flex items-center justify-between w-full')}>
                                             <span className={cn(
-                                                "truncate text-sm font-medium",
-                                                viewMode === 'list' && "text-slate-300",
-                                                viewMode === 'grid' && "text-slate-300 group-hover:text-white w-full block",
-                                                selectedFile?.path === file.path && "text-cyan-400"
+                                                'truncate text-xs font-medium',
+                                                'text-[var(--text-primary)]',
+                                                viewMode === 'grid' && 'w-full block',
+                                                selectedFile?.path === file.path && 'text-sky-400'
                                             )}>
                                                 {file.name}
                                             </span>
 
                                             {viewMode === 'list' && (
-                                                <div className="flex items-center space-x-8 text-xs text-slate-500">
-                                                    <span className="w-32 text-right">{formatDate(file.last_modified)}</span>
+                                                <div className="flex items-center gap-8 text-xs text-[var(--text-muted)] font-mono tabular-nums">
+                                                    <span className="w-36 text-right">{formatDate(file.last_modified)}</span>
                                                     <span className="w-20 text-right">{file.is_dir ? '-' : formatSize(file.size)}</span>
                                                 </div>
                                             )}
@@ -455,13 +450,13 @@ export default function FileManager() {
                     </div>
 
                     {/* Footer Info */}
-                    <div className="bg-slate-950 px-4 py-1.5 border-t border-white/5 flex items-center space-x-4 text-xs text-slate-500 font-mono">
+                    <div className="bg-[var(--surface)] px-4 py-1.5 border-t border-[var(--border)] flex items-center gap-3 text-xs text-[var(--text-muted)] font-mono tabular-nums">
                         <span>{t('fileManager.itemCount', { count: filteredFiles.length, defaultValue: '{{count}} items' })}</span>
                         {selectedFile && (
                             <>
-                                <span className="w-[1px] h-3 bg-slate-700" />
+                                <span className="w-px h-3 bg-[var(--border)]" />
                                 <span>{selectedFile.is_dir ? t('fileManager.folder', 'Folder') : t('fileManager.file', 'File')}</span>
-                                <span className="w-[1px] h-3 bg-slate-700" />
+                                <span className="w-px h-3 bg-[var(--border)]" />
                                 <span>{selectedFile.is_dir ? '-' : formatSize(selectedFile.size)}</span>
                             </>
                         )}
@@ -471,36 +466,38 @@ export default function FileManager() {
 
             {/* Editor Modal */}
             {isEditorOpen && editorFile && (
-                <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-8">
-                    <div className="w-full max-w-5xl h-[80vh] bg-[#1e1e2e] rounded-xl shadow-2xl border border-white/10 flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="flex items-center justify-between p-4 border-b border-white/5 bg-white/5">
-                            <div className="flex items-center space-x-3">
-                                <FileText className="w-5 h-5 text-cyan-400" />
-                                <span className="font-bold text-white">{editorFile.name}</span>
+                <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-6">
+                    <div className="w-full max-w-5xl h-[80vh] bg-[var(--surface)] rounded-xl shadow-2xl border border-[var(--border-hover)] flex flex-col overflow-hidden">
+                        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                            <div className="flex items-center gap-2.5">
+                                <FileText className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                                <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{editorFile.name}</span>
                             </div>
-                            <div className="flex items-center space-x-2">
+                            <div className="flex items-center gap-2">
                                 <button
+                                    type="button"
                                     onClick={saveFile}
                                     disabled={saving}
-                                    className="bg-cyan-500 hover:bg-cyan-400 text-black px-4 py-1.5 rounded-lg text-sm font-bold flex items-center disabled:opacity-50"
+                                    className="bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                 >
-                                    {saving ? <RefreshCw className="w-4 h-4 animate-spin mr-2" /> : <Save className="w-4 h-4 mr-2" />}
+                                    {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Save className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                     {t('fileManager.save', 'Save')}
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setIsEditorOpen(false)}
                                     title={t('fileManager.close', 'Close')}
                                     aria-label={t('fileManager.close', 'Close')}
-                                    className="p-2 hover:bg-white/10 rounded-lg text-slate-400 hover:text-white"
+                                    className="p-1.5 hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                                 >
-                                    <X className="w-5 h-5" />
+                                    <X className="w-4 h-4" strokeWidth={1.5} />
                                 </button>
                             </div>
                         </div>
                         <textarea
                             value={editorContent}
                             onChange={(e) => setEditorContent(e.target.value)}
-                            className="flex-1 bg-transparent p-6 font-mono text-sm text-slate-300 resize-none outline-none leading-relaxed"
+                            className="flex-1 bg-[#0f0f10] p-5 font-mono text-xs text-slate-200 resize-none outline-none leading-relaxed"
                             spellCheck={false}
                         />
                     </div>
@@ -509,20 +506,20 @@ export default function FileManager() {
 
             {/* Create Folder Modal */}
             {isCreateFolderOpen && (
-                <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="w-full max-w-sm bg-slate-900 rounded-xl border border-white/10 p-6 shadow-2xl animate-in zoom-in-95 duration-200">
-                        <h3 className="text-lg font-bold text-white mb-4">{t('fileManager.createNewFolder', 'Create New Folder')}</h3>
+                <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="w-full max-w-sm bg-[var(--surface)] rounded-xl border border-[var(--border-hover)] p-5 shadow-2xl">
+                        <h3 className="text-base font-semibold text-[var(--text-primary)] mb-3">{t('fileManager.createNewFolder', 'Create new folder')}</h3>
                         <input
                             value={newFolderName}
                             onChange={(e) => setNewFolderName(e.target.value)}
-                            placeholder={t('fileManager.folderName', 'Folder Name')}
-                            className="w-full bg-black/50 border border-white/10 rounded-lg px-4 py-2.5 text-white outline-none focus:border-cyan-500/50 mb-4"
+                            placeholder={t('fileManager.folderName', 'Folder name')}
+                            className="w-full bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg px-3.5 h-10 text-xs text-[var(--text-primary)] outline-none focus:border-sky-500 mb-4"
                             autoFocus
                             onKeyDown={(e) => e.key === 'Enter' && createFolder()}
                         />
-                        <div className="flex justify-end space-x-2">
-                            <button onClick={() => setIsCreateFolderOpen(false)} className="px-4 py-2 text-sm text-slate-400 hover:text-white">{t('fileManager.cancel', 'Cancel')}</button>
-                            <button onClick={createFolder} className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-black rounded-lg text-sm font-bold">{t('fileManager.create', 'Create')}</button>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setIsCreateFolderOpen(false)} className="px-3.5 h-9 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">{t('fileManager.cancel', 'Cancel')}</button>
+                            <button type="button" onClick={createFolder} className="px-4 h-9 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold cursor-pointer">{t('fileManager.create', 'Create')}</button>
                         </div>
                     </div>
                 </div>
@@ -530,25 +527,34 @@ export default function FileManager() {
 
             {/* Rename Modal */}
             {isRenameOpen && (
-                <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="w-full max-w-sm bg-slate-900 rounded-xl border border-white/10 p-6 shadow-2xl animate-in zoom-in-95 duration-200">
-                        <h3 className="text-lg font-bold text-white mb-4">{t('fileManager.renameItem', 'Rename Item')}</h3>
+                <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="w-full max-w-sm bg-[var(--surface)] rounded-xl border border-[var(--border-hover)] p-5 shadow-2xl">
+                        <h3 className="text-base font-semibold text-[var(--text-primary)] mb-3">{t('fileManager.renameItem', 'Rename item')}</h3>
                         <input
                             value={newName}
                             onChange={(e) => setNewName(e.target.value)}
-                            placeholder={t('fileManager.newName', 'New Name')}
-                            className="w-full bg-black/50 border border-white/10 rounded-lg px-4 py-2.5 text-white outline-none focus:border-cyan-500/50 mb-4"
+                            placeholder={t('fileManager.newName', 'New name')}
+                            className="w-full bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg px-3.5 h-10 text-xs text-[var(--text-primary)] outline-none focus:border-sky-500 mb-4"
                             autoFocus
                             onKeyDown={(e) => e.key === 'Enter' && renameItem()}
                         />
-                        <div className="flex justify-end space-x-2">
-                            <button onClick={() => setIsRenameOpen(false)} className="px-4 py-2 text-sm text-slate-400 hover:text-white">{t('fileManager.cancel', 'Cancel')}</button>
-                            <button onClick={renameItem} className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-black rounded-lg text-sm font-bold">{t('fileManager.rename', 'Rename')}</button>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setIsRenameOpen(false)} className="px-3.5 h-9 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">{t('fileManager.cancel', 'Cancel')}</button>
+                            <button type="button" onClick={renameItem} className="px-4 h-9 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold cursor-pointer">{t('fileManager.rename', 'Rename')}</button>
                         </div>
                     </div>
                 </div>
             )}
 
+            <ConfirmDialog
+                isOpen={confirmDeleteOpen}
+                onClose={() => setConfirmDeleteOpen(false)}
+                onConfirm={performDeleteItem}
+                title={t('fileManager.delete', 'Delete item')}
+                message={t('fileManager.deleteConfirm', { defaultValue: 'Delete "{{name}}"? This cannot be undone.', name: selectedFile?.name || '' })}
+                confirmText={t('fileManager.delete', 'Delete')}
+                variant="danger"
+            />
         </div>
     );
 }

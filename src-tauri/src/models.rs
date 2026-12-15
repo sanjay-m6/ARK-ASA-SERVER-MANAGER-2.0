@@ -484,10 +484,16 @@ pub struct SupportTicket {
 }
 
 
+fn default_asa_server_type() -> String {
+    "ASA".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HardwareAllocation {
     pub server_id: i64,
+    #[serde(default = "default_asa_server_type")]
+    pub server_type: String,
     pub use_all_cores: bool,
     pub cpu_affinity: String,
     pub process_priority: String,

@@ -109,7 +109,16 @@ pub(crate) fn get_config_path(install_path: &str, config_type: &str, server_type
 /// If user_config_folder is set, writes go there; otherwise uses install path.
 pub(crate) fn get_config_write_dir(install_path: &str, server_type: &str, user_config_folder: Option<&str>) -> PathBuf {
     if let Some(folder) = user_config_folder {
-        PathBuf::from(folder)
+        let base = PathBuf::from(folder);
+        let sub_dir = ConfigGenerator::get_config_subdirectory(&PathBuf::from(install_path), Some(server_type));
+        let sub_dir_path = base.join(format!("ShooterGame/Saved/Config/{}", sub_dir));
+        if sub_dir_path.exists() && sub_dir_path.is_dir() {
+            sub_dir_path
+        } else if base.exists() && base.is_dir() {
+            base
+        } else {
+            PathBuf::from(install_path).join(format!("ShooterGame/Saved/Config/{}", sub_dir))
+        }
     } else {
         let sub_dir = ConfigGenerator::get_config_subdirectory(&PathBuf::from(install_path), Some(server_type));
         PathBuf::from(install_path).join(format!("ShooterGame/Saved/Config/{}", sub_dir))

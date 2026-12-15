@@ -21,12 +21,46 @@ pub struct PluginManifest {
     pub min_api_version: Option<String>,
 }
 
-/// Helper function to get server install path and type from database
-pub(crate) fn get_server_install_path(state: &State<'_, AppState>, server_id: i64) -> Result<(PathBuf, String), String> {
+/// Helper function to get server install path and type from database, disambiguating
+/// auto-increment IDs between `servers` (ASA) and `ase_servers` (ASE) when `expected_type` is known.
+pub(crate) fn get_server_install_path_for_type(
+    state: &State<'_, AppState>,
+    server_id: i64,
+    expected_type: Option<&str>,
+) -> Result<(PathBuf, String), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    // Try servers table first (primarily ASA or servers configured in main dashboard)
+    if expected_type.map(|t| t.eq_ignore_ascii_case("ASE")).unwrap_or(false) {
+        if let Ok(path) = conn.query_row(
+            "SELECT install_path FROM ase_servers WHERE id = ?1",
+            [server_id],
+            |row| row.get::<_, String>(0),
+        ) {
+            return Ok((PathBuf::from(path), "ASE".to_string()));
+        }
+        if let Ok((path, server_type)) = conn.query_row(
+            "SELECT install_path, server_type FROM servers WHERE id = ?1 AND UPPER(server_type) = 'ASE'",
+            [server_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        ) {
+            return Ok((PathBuf::from(path), server_type));
+        }
+        return Err(format!("ASE server {} not found", server_id));
+    }
+
+    if expected_type.map(|t| t.eq_ignore_ascii_case("ASA")).unwrap_or(false) {
+        if let Ok((path, server_type)) = conn.query_row(
+            "SELECT install_path, server_type FROM servers WHERE id = ?1",
+            [server_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        ) {
+            return Ok((PathBuf::from(path), server_type));
+        }
+        return Err(format!("ASA server {} not found", server_id));
+    }
+
+    // Unscoped fallback: try servers first, then ase_servers
     if let Ok((path, server_type)) = conn.query_row(
         "SELECT install_path, server_type FROM servers WHERE id = ?1",
         [server_id],
@@ -35,7 +69,6 @@ pub(crate) fn get_server_install_path(state: &State<'_, AppState>, server_id: i6
         return Ok((PathBuf::from(path), server_type));
     }
 
-    // Try ase_servers table next (ASE module)
     if let Ok(path) = conn.query_row(
         "SELECT install_path FROM ase_servers WHERE id = ?1",
         [server_id],
@@ -45,6 +78,11 @@ pub(crate) fn get_server_install_path(state: &State<'_, AppState>, server_id: i6
     }
 
     Err(format!("Server {} not found in servers or ase_servers table", server_id))
+}
+
+/// Helper function to get server install path and type from database
+pub(crate) fn get_server_install_path(state: &State<'_, AppState>, server_id: i64) -> Result<(PathBuf, String), String> {
+    get_server_install_path_for_type(state, server_id, None)
 }
 
 pub(crate) fn get_api_plugins_dir(
@@ -657,15 +695,16 @@ pub async fn create_default_plugin(
             .map_err(|e| format!("Failed to write config template: {}", e))?;
     }
 
-    // Always create a placeholder DLL if it wasn't copied, so the manager recognizes it
+    // Remove any legacy 64-byte all-zero placeholder DLL so AsaApiLoader never tries to LoadLibrary it
     let dll_path = plugin_dir.join(format!("{}.dll", plugin_name));
-    if !dll_path.exists() {
-        fs::write(&dll_path, vec![0; 64])
-            .map_err(|e| format!("Failed to create placeholder DLL: {}", e))?;
+    if dll_path.exists() && !crate::services::plugin_manager::PluginManagerService::is_valid_pe_dll(&dll_path) {
+        let _ = fs::remove_file(&dll_path);
     }
 
-    // Auto-enable in database
-    let _ = state.plugin_manager.toggle_plugin(server_id, &plugin_name, true);
+    let has_valid_dll = crate::services::plugin_manager::PluginManagerService::is_valid_pe_dll(&dll_path);
+    if has_valid_dll {
+        let _ = state.plugin_manager.toggle_plugin(server_id, &plugin_name, true);
+    }
 
     Ok(PluginInfo {
         id: plugin_name.clone(),
@@ -674,12 +713,16 @@ pub async fn create_default_plugin(
         version: Some("1.0.0".to_string()),
         description: Some("Asynchronous cross-server chat plugin for Ark Survival Ascended maps using a shared MySQL/MariaDB database.".to_string()),
         author: Some("ServerManager".to_string()),
-        enabled: true,
+        enabled: has_valid_dll,
         installed_path: plugin_dir.to_string_lossy().to_string(),
         dependencies: vec![],
         last_loaded_at: None,
-        status: PluginStatus::Enabled,
-        status_message: None,
+        status: if has_valid_dll { PluginStatus::Enabled } else { PluginStatus::Missing },
+        status_message: if has_valid_dll {
+            None
+        } else {
+            Some("Config & C++ source copied. Place a compiled AsaCrossChat.dll in this folder or use Native RCON Cross-Chat mode.".to_string())
+        },
     })
 }
 

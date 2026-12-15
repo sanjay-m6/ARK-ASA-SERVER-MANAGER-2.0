@@ -210,7 +210,9 @@ export default function ASEDashboard() {
           const pt = { time: t, cpu: Math.round(info.cpuUsage * 10) / 10, memory: Math.round((info.ramUsage / info.ramTotal) * 1000) / 10, players: totalPlayers };
           const h = [...prev, pt]; if (h.length > 60) h.shift(); return h;
         });
-      } catch { }
+      } catch (err) {
+        console.warn('[ASEDashboard] System telemetry poll failed:', err);
+      }
     };
     fetchSys();
     const i1 = setInterval(() => { if (document.visibilityState === 'visible') fetchSys(); }, 10000);
@@ -218,9 +220,12 @@ export default function ASEDashboard() {
     return () => { clearInterval(i1); clearInterval(i2); };
   }, []);
 
-  useTauriEvent<{ server_id: number; status: any }>(
+  useTauriEvent<{ server_id: number; status: any; is_ase?: boolean; server_type?: string }>(
     'server-status-change',
-    (e) => { updateServerStatus(e.server_id, e.status); }
+    (e) => {
+      if (e.is_ase === false || e.server_type === 'ASA') return;
+      updateServerStatus(e.server_id, e.status);
+    }
   );
 
   const running = servers.filter(s => s.status === 'running' || s.status === 'online').length;

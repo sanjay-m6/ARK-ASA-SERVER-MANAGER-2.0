@@ -123,43 +123,31 @@ export default function MoveServerDialog({
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        transition={{ duration: 0.2 }}
+                        transition={{ duration: 0.16 }}
                         onClick={onClose}
-                        className="fixed inset-0 bg-slate-950/80 backdrop-blur-md"
-                    />
-
-                    {/* Ambient Background Glow Behind Dialog */}
-                    <motion.div
-                        initial={{ opacity: 0, scale: 0.8 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.8 }}
-                        transition={{ duration: 0.3 }}
-                        className="absolute w-96 h-96 rounded-full blur-[100px] pointer-events-none -z-10 bg-sky-500/15"
+                        className="fixed inset-0 bg-black/75"
                     />
 
                     {/* Dialog Container */}
                     <motion.div
-                        initial={{ opacity: 0, scale: 0.93, y: 15 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                        className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-sky-500/25 bg-slate-900/95 backdrop-blur-2xl shadow-[0_25px_70px_rgba(0,0,0,0.85),0_0_50px_rgba(14,165,233,0.12)] ring-1 ring-white/10"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 8 }}
+                        transition={{ duration: 0.16 }}
+                        className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        {/* Decorative Top Radial Orb */}
-                        <div className="absolute -top-20 -right-20 w-56 h-56 rounded-full blur-3xl pointer-events-none opacity-40 bg-sky-500/15" />
-
                         {/* Header */}
-                        <div className="relative flex items-center justify-between p-6 border-b border-white/10 bg-slate-950/40">
-                            <div className="flex items-center gap-4 min-w-0">
-                                <div className="w-12 h-12 rounded-2xl border border-sky-500/30 bg-sky-500/15 text-sky-400 shadow-[0_0_20px_rgba(14,165,233,0.3)] flex items-center justify-center shrink-0">
-                                    <HardDrive className="h-6 w-6" />
+                        <div className="relative flex items-center justify-between p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                            <div className="flex items-center gap-3.5 min-w-0">
+                                <div className="w-11 h-11 rounded-xl border border-sky-500/25 bg-sky-500/10 text-sky-400 flex items-center justify-center shrink-0">
+                                    <HardDrive className="h-5 w-5" strokeWidth={1.5} />
                                 </div>
                                 <div className="min-w-0">
-                                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wider border uppercase mb-1 bg-sky-500/10 border-sky-500/30 text-sky-400">
-                                        {t('serverManager.move.storageMigration', 'STORAGE MIGRATION')}
+                                    <span className="inline-block px-2 py-0.5 rounded-md text-xs font-medium border mb-1 bg-sky-500/10 border-sky-500/25 text-sky-400">
+                                        {t('serverManager.move.storageMigration', 'Storage Migration')}
                                     </span>
-                                    <h2 className="text-lg font-bold text-white tracking-tight truncate">
+                                    <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight truncate">
                                         {isBulk
                                             ? t('serverManager.move.dialogTitleBulk', 'Move Multiple Servers')
                                             : t('serverManager.move.dialogTitle', 'Move / Rename Server Folder')}
@@ -168,15 +156,16 @@ export default function MoveServerDialog({
                             </div>
                             <button
                                 onClick={onClose}
-                                className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/5 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer shrink-0 ml-2"
+                                aria-label={t('common.close', 'Close')}
+                                className="w-8 h-8 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer shrink-0 ml-2"
                             >
-                                <X className="h-4 w-4" />
+                                <X className="h-4 w-4" strokeWidth={1.5} />
                             </button>
                         </div>
 
                         {/* Content */}
                         <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
-                            <div className="bg-slate-950/50 rounded-2xl border border-white/5 p-4 text-slate-300 text-sm leading-relaxed shadow-inner">
+                            <div className="bg-[var(--bg-primary)] rounded-xl border border-[var(--border)] p-4 text-[var(--text-secondary)] text-xs leading-relaxed">
                                 {isBulk
                                     ? t('serverManager.move.dialogDescBulk', {
                                           count: serverCount,
@@ -190,14 +179,14 @@ export default function MoveServerDialog({
 
                             {/* Single-Server Path and Folder Name Details */}
                             {!isBulk && (
-                                <div className="p-4 bg-slate-950/60 rounded-2xl border border-white/5 space-y-3.5 shadow-inner">
+                                <div className="p-4 bg-[var(--bg-primary)] rounded-xl border border-[var(--border)] space-y-3.5">
                                     {currentPath && (
                                         <div className="space-y-1">
-                                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                                            <span className="text-xs font-medium text-[var(--text-secondary)] block">
                                                 {t('serverManager.move.currentLocation', 'Current Folder Path')}
                                             </span>
-                                            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-900/80 border border-white/5 text-slate-300 font-mono text-xs break-all select-all">
-                                                <FolderOpen className="w-4 h-4 text-slate-400 shrink-0" />
+                                            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] font-mono text-xs break-all select-all">
+                                                <FolderOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
                                                 <span className="truncate" title={currentPath}>{currentPath}</span>
                                             </div>
                                         </div>
@@ -206,17 +195,17 @@ export default function MoveServerDialog({
                                     {/* Base Directory + Browse Button */}
                                     <div className="space-y-1.5">
                                         <div className="flex items-center justify-between">
-                                            <label className="text-[10px] uppercase font-bold tracking-wider text-slate-300 flex items-center gap-1.5">
-                                                <FolderInput className="w-3 h-3 text-sky-400" />
+                                            <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                                                <FolderInput className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
                                                 <span>{t('serverManager.move.baseDirectory', 'Base Directory')}</span>
                                             </label>
                                             {onBrowseFolder && (
                                                 <button
                                                     type="button"
                                                     onClick={handleBrowseClick}
-                                                    className="text-[11px] text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                                                    className="text-xs text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1 hover:underline cursor-pointer"
                                                 >
-                                                    <FolderInput className="w-3 h-3" />
+                                                    <FolderInput className="w-3.5 h-3.5" />
                                                     <span>{t('common.browse', 'Browse Folder...')}</span>
                                                 </button>
                                             )}
@@ -226,14 +215,14 @@ export default function MoveServerDialog({
                                             value={baseDirectory}
                                             onChange={(e) => setBaseDirectory(e.target.value)}
                                             placeholder={'e.g. E:\\Steam\\ASA\\Servers'}
-                                            className="w-full px-3 py-2 bg-slate-900 border border-white/10 rounded-xl text-slate-200 font-mono text-xs focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 shadow-inner"
+                                            className="w-full px-3 py-2 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-sky-500"
                                         />
                                     </div>
 
                                     {/* Editable Destination Folder Name */}
                                     <div className="space-y-1.5">
-                                        <label className="text-[10px] uppercase font-bold tracking-wider text-sky-400 flex items-center gap-1.5">
-                                            <Edit3 className="w-3 h-3 text-sky-400" />
+                                        <label className="text-xs font-medium text-sky-400 flex items-center gap-1.5">
+                                            <Edit3 className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
                                             <span>{t('serverManager.move.targetFolderName', 'Server Folder Name')}</span>
                                         </label>
 
@@ -246,18 +235,18 @@ export default function MoveServerDialog({
                                             }}
                                             placeholder="e.g. TheIsland, server1..."
                                             autoFocus
-                                            className={`w-full px-3 py-2 bg-slate-900 border rounded-xl text-white font-mono text-xs focus:outline-none focus:ring-1 shadow-inner ${
+                                            className={`w-full px-3 py-2 bg-[var(--input-background)] border rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none ${
                                                 folderError
-                                                    ? 'border-rose-500/60 focus:border-rose-400 focus:ring-rose-400'
-                                                    : 'border-sky-500/30 focus:border-sky-400 focus:ring-sky-400'
+                                                    ? 'border-rose-500/60 focus:border-rose-400'
+                                                    : 'border-[var(--input-border)] focus:border-sky-500'
                                             }`}
                                         />
 
                                         {folderError && (
-                                            <p className="text-[11px] text-rose-400 font-medium">{folderError}</p>
+                                            <p className="text-xs text-rose-400 font-medium">{folderError}</p>
                                         )}
                                         {!folderError && isMissingBase && (
-                                            <p className="text-[11px] text-rose-400 font-medium">
+                                            <p className="text-xs text-rose-400 font-medium">
                                                 {t('serverManager.move.baseRequired', 'Base directory cannot be empty.')}
                                             </p>
                                         )}
@@ -265,10 +254,10 @@ export default function MoveServerDialog({
 
                                     {/* Resulting Destination Preview + Mode Badge */}
                                     <div className="pt-1 space-y-2">
-                                        <div className="flex items-start gap-1.5 text-[11px] text-slate-400">
+                                        <div className="flex items-start gap-1.5 text-xs text-[var(--text-secondary)]">
                                             <ArrowRight className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                                             <div className="min-w-0">
-                                                <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">
+                                                <span className="text-[var(--text-muted)] block text-xs font-medium">
                                                     {t('serverManager.move.newLocation', 'New Path Preview')}:
                                                 </span>
                                                 <span className="font-mono text-emerald-400 break-all select-all font-semibold">
@@ -278,24 +267,24 @@ export default function MoveServerDialog({
                                         </div>
 
                                         {!folderError && !isMissingBase && (
-                                            <div className="text-[11px]">
+                                            <div className="text-xs">
                                                 {isUnchanged ? (
-                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-white/10 text-slate-400">
+                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)]">
                                                         {t('serverManager.move.unchangedHint', 'Destination matches current path — edit the folder name or base directory.')}
                                                     </span>
                                                 ) : isCaseOnly ? (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/10 border border-sky-500/25 text-sky-300">
-                                                        <Zap className="w-3 h-3" />
+                                                        <Zap className="w-3.5 h-3.5" />
                                                         {t('serverManager.move.caseRenameHint', 'Instant case-only rename on same drive')}
                                                     </span>
                                                 ) : isSameDrive ? (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
-                                                        <Zap className="w-3 h-3" />
+                                                        <Zap className="w-3.5 h-3.5" />
                                                         {t('serverManager.move.instantRenameHint', 'Instant move / rename on same drive (no file copying)')}
                                                     </span>
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-300">
-                                                        <Copy className="w-3 h-3" />
+                                                        <Copy className="w-3.5 h-3.5" />
                                                         {t('serverManager.move.crossDriveHint', 'Cross-drive copy & verify move (requires free space on target drive)')}
                                                     </span>
                                                 )}
@@ -307,18 +296,18 @@ export default function MoveServerDialog({
 
                             {/* Bulk Destination Directory + Server Preview */}
                             {isBulk && (
-                                <div className="p-4 bg-slate-950/60 rounded-2xl border border-white/5 space-y-3 shadow-inner">
+                                <div className="p-4 bg-[var(--bg-primary)] rounded-xl border border-[var(--border)] space-y-3">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-[10px] uppercase font-bold tracking-wider text-sky-400 block">
+                                        <span className="text-xs font-medium text-sky-400 block">
                                             {t('serverManager.move.destinationDirectory', 'Destination Directory')}
                                         </span>
                                         {onBrowseFolder && (
                                             <button
                                                 type="button"
                                                 onClick={handleBrowseClick}
-                                                className="text-[11px] text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                                                className="text-xs text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1 hover:underline cursor-pointer"
                                             >
-                                                <FolderInput className="w-3 h-3" />
+                                                <FolderInput className="w-3.5 h-3.5" />
                                                 <span>{t('common.browse', 'Browse...')}</span>
                                             </button>
                                         )}
@@ -328,12 +317,12 @@ export default function MoveServerDialog({
                                         value={baseDirectory}
                                         onChange={(e) => setBaseDirectory(e.target.value)}
                                         placeholder={'e.g. D:\\ARK_Servers'}
-                                        className="w-full px-3 py-2 bg-slate-900 border border-white/10 rounded-xl text-emerald-400 font-mono text-xs focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 shadow-inner"
+                                        className="w-full px-3 py-2 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-emerald-400 font-mono text-xs focus:outline-none focus:border-sky-500"
                                     />
 
                                     {bulkServers.length > 0 && baseDirectory.trim() && (
                                         <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                                            <span className="text-xs font-medium text-[var(--text-secondary)] block">
                                                 {t('serverManager.move.bulkPreview', 'Target Paths')}
                                             </span>
                                             {bulkServers.map((srv) => {
@@ -341,9 +330,9 @@ export default function MoveServerDialog({
                                                 const folder = parsed.folderName || sanitizeFolderNameInput(srv.name) || `server_${srv.id}`;
                                                 const dest = joinFolderPath(baseDirectory, folder);
                                                 return (
-                                                    <div key={srv.id} className="text-[11px] bg-slate-900/70 rounded-lg px-2.5 py-1.5 border border-white/5 flex flex-col">
-                                                        <span className="text-slate-300 font-semibold truncate">{srv.name}</span>
-                                                        <span className="font-mono text-emerald-400/90 truncate" title={dest}>{dest}</span>
+                                                    <div key={srv.id} className="text-xs bg-[var(--surface)] rounded-lg px-2.5 py-1.5 border border-[var(--border)] flex flex-col">
+                                                        <span className="text-[var(--text-primary)] font-medium truncate">{srv.name}</span>
+                                                        <span className="font-mono text-emerald-400 truncate" title={dest}>{dest}</span>
                                                     </div>
                                                 );
                                             })}
@@ -352,10 +341,10 @@ export default function MoveServerDialog({
                                 </div>
                             )}
 
-                            <div className="flex items-start gap-3.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4">
-                                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                            <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-4">
+                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" strokeWidth={1.5} />
                                 <div className="text-xs text-amber-200/90 leading-relaxed">
-                                    <p className="font-bold text-amber-400 uppercase tracking-wider text-[11px] mb-0.5">
+                                    <p className="font-semibold text-amber-300 mb-0.5">
                                         {t('serverManager.move.warningTitle', 'Safe Migration')}
                                     </p>
                                     <p>
@@ -369,19 +358,19 @@ export default function MoveServerDialog({
                         </div>
 
                         {/* Footer */}
-                        <div className="flex items-center justify-end gap-3 p-5 border-t border-white/10 bg-slate-950/60">
+                        <div className="flex items-center justify-end gap-2.5 p-5 border-t border-[var(--border)] bg-[var(--bg-deep)]">
                             <button
                                 onClick={onClose}
-                                className="px-5 py-2.5 rounded-xl text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/90 border border-white/10 font-bold text-xs tracking-wider uppercase transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                                className="px-4 py-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] font-medium text-xs transition-colors cursor-pointer"
                             >
                                 {t('common.cancel', 'Cancel')}
                             </button>
                             <button
                                 onClick={handleConfirm}
                                 disabled={!canConfirm}
-                                className="px-6 py-2.5 rounded-xl font-bold text-xs tracking-wider uppercase transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] flex items-center gap-2 text-white bg-gradient-to-r from-sky-600 via-sky-500 to-blue-600 hover:from-sky-500 hover:to-blue-500 shadow-[0_0_24px_rgba(14,165,233,0.4)] hover:shadow-[0_0_32px_rgba(14,165,233,0.6)] border border-sky-400/40 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+                                className="px-5 py-2 rounded-lg font-semibold text-xs transition-colors flex items-center gap-2 text-slate-950 bg-sky-500 hover:bg-sky-400 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
                             >
-                                <Check className="h-4 w-4" />
+                                <Check className="h-4 w-4" strokeWidth={1.5} />
                                 <span>{t('serverManager.move.confirmMove', 'Confirm Move / Rename')}</span>
                             </button>
                         </div>

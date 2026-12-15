@@ -59,9 +59,13 @@ export default function ClusterManager() {
     }, []);
 
     // Listen for server status changes to update cluster view in realtime safely
-    useTauriEvent('server-status-change', useCallback(() => {
-        refreshServers();
-    }, [refreshServers]));
+    useTauriEvent<{ is_ase?: boolean; server_type?: string }>(
+        'server-status-change',
+        useCallback((payload) => {
+            if (payload?.is_ase === false || payload?.server_type === 'ASA') return;
+            refreshServers();
+        }, [refreshServers])
+    );
 
     const handleCreateCluster = async () => {
         if (!newClusterName.trim()) {

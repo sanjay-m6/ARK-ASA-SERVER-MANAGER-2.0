@@ -44,28 +44,28 @@ export interface CustomThemeConfig {
 export const DEFAULT_CUSTOM_THEME: CustomThemeConfig = {
     baseMode: 'dark',
     primaryAccent: '#0ea5e9',
-    secondaryAccent: '#818cf8',
-    backgroundTint: '#0a0d14',
-    surfaceStyle: 'glass',
-    glowIntensity: 'subtle',
-    borderRadius: 'rounded',
+    secondaryAccent: '#38bdf8',
+    backgroundTint: '#141415',
+    surfaceStyle: 'solid',
+    glowIntensity: 'none',
+    borderRadius: 'medium',
 };
 
 export const AVAILABLE_THEMES: ThemeMeta[] = [
     {
         id: 'aurora-dark',
-        name: 'Aurora Dark',
-        description: 'Deep charcoal background with subtle blue-purple glass cards and cyan highlights. Optimized for server management sessions.',
+        name: 'Graphite Dark',
+        description: 'Neutral charcoal instrumentation surfaces with quiet hairlines and clear status contrast.',
         category: 'dark',
         badge: 'Default',
         colors: {
-            background: '#0a0d14',
-            card: '#0e121b',
+            background: '#141415',
+            card: '#19191b',
             accent: '#0ea5e9',
-            accentSecondary: '#818cf8',
-            statusSuccess: '#10b981',
-            border: 'rgba(255, 255, 255, 0.08)',
-            textPrimary: '#f8fafc',
+            accentSecondary: '#38bdf8',
+            statusSuccess: '#4cc38a',
+            border: 'rgba(237, 237, 237, 0.08)',
+            textPrimary: '#ededed',
         }
     },
     {
@@ -234,11 +234,11 @@ export const applyCustomThemeToDOM = (customConfig: CustomThemeConfig) => {
     const isLight = customConfig.baseMode === 'light';
     const isOled = customConfig.baseMode === 'oled';
 
-    const bgPrimary = isOled ? '#000000' : isLight ? (customConfig.backgroundTint || '#f8fafc') : (customConfig.backgroundTint || '#0a0d14');
+    const bgPrimary = isOled ? '#000000' : isLight ? (customConfig.backgroundTint || '#fafafa') : (customConfig.backgroundTint || '#141415');
     const primaryAccent = customConfig.primaryAccent || '#0ea5e9';
-    const secondaryAccent = customConfig.secondaryAccent || '#818cf8';
+    const secondaryAccent = customConfig.secondaryAccent || '#38bdf8';
 
-    // Surface calculation based on style
+    // Surface calculation based on style (flat, restrained hairlines, zero neon glow)
     let surfaceBg = '';
     let surfaceHover = '';
     let surfaceActive = '';
@@ -249,39 +249,35 @@ export const applyCustomThemeToDOM = (customConfig: CustomThemeConfig) => {
     let textMuted = '';
 
     if (isLight) {
-        surfaceBg = customConfig.surfaceStyle === 'solid' ? '#ffffff' : 'rgba(255, 255, 255, 0.94)';
-        surfaceHover = 'rgba(241, 245, 249, 0.98)';
-        surfaceActive = 'rgba(226, 232, 240, 1)';
-        border = hexToRgba(primaryAccent, 0.2);
-        borderHover = hexToRgba(primaryAccent, 0.5);
-        textPrimary = '#0f172a';
-        textSecondary = '#334155';
-        textMuted = '#64748b';
+        surfaceBg = '#ffffff';
+        surfaceHover = '#f4f4f5';
+        surfaceActive = '#e4e4e7';
+        border = 'rgba(23, 23, 23, 0.09)';
+        borderHover = 'rgba(23, 23, 23, 0.18)';
+        textPrimary = '#171717';
+        textSecondary = '#525252';
+        textMuted = '#737373';
     } else if (isOled) {
-        surfaceBg = customConfig.surfaceStyle === 'solid' ? '#080808' : 'rgba(10, 10, 10, 0.92)';
-        surfaceHover = 'rgba(20, 20, 20, 0.96)';
-        surfaceActive = 'rgba(32, 32, 32, 1)';
-        border = hexToRgba(primaryAccent, customConfig.glowIntensity === 'vibrant' ? 0.35 : 0.2);
-        borderHover = hexToRgba(primaryAccent, 0.7);
-        textPrimary = '#ffffff';
-        textSecondary = hexToRgba(primaryAccent, 0.85);
-        textMuted = '#94a3b8';
+        surfaceBg = '#0b0b0c';
+        surfaceHover = '#141416';
+        surfaceActive = '#1c1c1f';
+        border = 'rgba(237, 237, 237, 0.09)';
+        borderHover = 'rgba(237, 237, 237, 0.18)';
+        textPrimary = '#ededed';
+        textSecondary = '#a1a1a6';
+        textMuted = '#85858b';
     } else {
-        surfaceBg = customConfig.surfaceStyle === 'solid' ? '#0f1422' : 'rgba(15, 20, 34, 0.88)';
-        surfaceHover = 'rgba(24, 32, 54, 0.94)';
-        surfaceActive = 'rgba(36, 48, 78, 0.98)';
-        border = hexToRgba(primaryAccent, customConfig.glowIntensity === 'vibrant' ? 0.3 : 0.16);
-        borderHover = hexToRgba(primaryAccent, 0.6);
-        textPrimary = '#f8fafc';
-        textSecondary = '#94a3b8';
-        textMuted = '#64748b';
+        surfaceBg = '#19191b';
+        surfaceHover = '#232325';
+        surfaceActive = '#2b2b2e';
+        border = 'rgba(237, 237, 237, 0.08)';
+        borderHover = 'rgba(237, 237, 237, 0.16)';
+        textPrimary = '#ededed';
+        textSecondary = '#a1a1a6';
+        textMuted = '#85858b';
     }
 
-    const glow = customConfig.glowIntensity === 'none' 
-        ? 'none' 
-        : customConfig.glowIntensity === 'vibrant' 
-            ? `0 0 25px ${hexToRgba(primaryAccent, 0.45)}` 
-            : `0 0 15px ${hexToRgba(primaryAccent, 0.25)}`;
+    const glow = 'none';
 
     // Set custom CSS variables on document root
     root.style.setProperty('--bg-primary', bgPrimary);

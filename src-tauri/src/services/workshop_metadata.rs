@@ -62,13 +62,13 @@ pub async fn fetch_workshop_details(
     let mut result = HashMap::new();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs();
 
     let mut ids_to_fetch = Vec::new();
 
     for id in &workshop_ids {
-        let cache = METADATA_CACHE.lock().unwrap();
+        let cache = METADATA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((detail, cached_at)) = cache.get(id) {
             if now - cached_at < IMAGE_CACHE_TTL_SECONDS {
                 result.insert(id.clone(), detail.clone());
@@ -117,10 +117,10 @@ pub async fn fetch_workshop_details(
         .map_err(|e| format!("JSON parse failed: {}", e))?;
 
     if let Some(files) = body["response"]["publishedfiledetails"].as_array() {
-        let mut cache = METADATA_CACHE.lock().unwrap();
+        let mut cache = METADATA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
 
         for file in files {
@@ -370,7 +370,7 @@ pub fn clear_workshop_image_cache(app_handle: &tauri::AppHandle) -> Result<usize
         }
     }
 
-    let mut cache = METADATA_CACHE.lock().unwrap();
+    let mut cache = METADATA_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.clear();
 
     Ok(count)

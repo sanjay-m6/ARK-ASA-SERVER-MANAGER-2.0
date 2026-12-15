@@ -19,6 +19,7 @@ import {
 import type { AseScheduledTask, AseSchedulerSettings } from '../types/ase.types';
 
 import { cn } from '../../utils/helpers';
+import { RoutinesPanel } from '../../components/scheduler/RoutinesPanel';
 
 export default function ASEScheduler() {
   const { t } = useTranslation();
@@ -1106,6 +1107,8 @@ export default function ASEScheduler() {
           </div>
         )}
       </div>
+
+      <RoutinesPanel serverId={selectedServer} serverType="ASE" />
 
     </motion.div>
   );

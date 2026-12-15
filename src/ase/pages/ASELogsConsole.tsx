@@ -1,9 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { ScrollText, Search, Pause, Play } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useAseServerStore } from '../stores/aseServerStore';
-import { listen } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 
 
 export default function ASELogsConsole() {
@@ -22,19 +22,18 @@ export default function ASELogsConsole() {
   const [autoScroll, setAutoScroll] = useState(true);
   const logRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let unsub: () => void;
-    listen<{ server_id: number; line: string }>('ase-log-line', (e) => {
-      if (!selectedServer || e.payload.server_id === selectedServer) {
-        if (e.payload.line === '__CLEAR_LOGS_SIGNAL__') {
+  useTauriEvent<{ server_id: number; line: string }>(
+    'ase-log-line',
+    useCallback((payload) => {
+      if (!selectedServer || payload.server_id === selectedServer) {
+        if (payload.line === '__CLEAR_LOGS_SIGNAL__') {
           setLogs([]);
         } else {
-          setLogs(prev => { const n = [...prev, e.payload.line]; return n.length > 2000 ? n.slice(-2000) : n; });
+          setLogs(prev => { const n = [...prev, payload.line]; return n.length > 2000 ? n.slice(-2000) : n; });
         }
       }
-    }).then(u => { unsub = u; });
-    return () => { if (unsub) unsub(); };
-  }, [selectedServer]);
+    }, [selectedServer])
+  );
 
   useEffect(() => { if (autoScroll && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logs, autoScroll]);
 

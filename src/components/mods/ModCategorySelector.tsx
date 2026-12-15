@@ -63,23 +63,22 @@ export default function ModCategorySelector({
   return (
     <div className={`relative inline-block ${className}`} ref={dropdownRef}>
       {/* Category Pills & Trigger Button */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {assignedCategories.map((cat) => (
           <button
             key={cat.id}
             type="button"
             onClick={() => setIsOpen(!isOpen)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all hover:scale-105 shadow-sm border backdrop-blur-md"
-            style={{ 
-              backgroundColor: `${cat.color}20`, 
-              borderColor: `${cat.color}50`,
+            className="flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-colors border cursor-pointer"
+            style={{
+              backgroundColor: `${cat.color}18`,
+              borderColor: `${cat.color}40`,
               color: cat.color,
-              boxShadow: `0 0 10px ${cat.color}15`
             }}
             title={t('modCategorySelector.assignedTo', { name: cat.name, defaultValue: `Assigned to ${cat.name}. Click to edit.` })}
           >
             <span
-              className="w-2 h-2 rounded-full shrink-0 shadow-sm"
+              className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: cat.color }}
             />
             <span>{cat.name}</span>
@@ -89,25 +88,25 @@ export default function ModCategorySelector({
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="px-3 py-1.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] hover:border-sky-500/40 text-xs font-semibold transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+          className="h-7 px-2.5 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
           title={t('modCategorySelector.assignTooltip', 'Assign or edit categories')}
         >
-          <Tag className="w-3.5 h-3.5 text-sky-400" />
+          <Tag className="w-3.5 h-3.5 text-sky-500" strokeWidth={1.5} />
           <span>{assignedCategories.length === 0 ? t('modCategorySelector.categorize', 'Categorize') : `+ ${t('common.add', 'Add')}`}</span>
         </button>
       </div>
 
-      {/* Glassmorphic Dropdown Menu */}
+      {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute left-0 bottom-full mb-2.5 w-52 bg-[var(--surface)] backdrop-blur-2xl border border-[var(--border)] rounded-2xl shadow-2xl z-50 p-2.5 animate-in fade-in zoom-in-95 duration-150">
-          <div className="px-2.5 py-1.5 border-b border-[var(--border)] mb-1.5 flex items-center justify-between">
-            <span className="text-[10px] font-extrabold text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1.5">
-              <Tag className="w-3 h-3 text-sky-400" />
+        <div className="absolute left-0 bottom-full mb-2 w-52 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl z-50 p-2">
+          <div className="px-2 py-1.5 border-b border-[var(--border)] mb-1 flex items-center justify-between">
+            <span className="text-xs font-medium text-[var(--text-muted)] flex items-center gap-1.5">
+              <Tag className="w-3 h-3 text-sky-500" strokeWidth={1.5} />
               <span>{t('modCategorySelector.assignCategories', 'Assign Categories')}</span>
             </span>
           </div>
 
-          <div className="space-y-1 max-h-52 overflow-y-auto custom-scrollbar">
+          <div className="space-y-1 max-h-52 overflow-y-auto theme-scrollbar">
             {filterableCategories.map((cat) => {
               const isAssigned = assignedCategoryIds.includes(cat.id);
 
@@ -116,21 +115,21 @@ export default function ModCategorySelector({
                   key={cat.id}
                   type="button"
                   onClick={() => toggleCategory(cat.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer border ${
                     isAssigned
-                      ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                      ? 'bg-[var(--bg-deep)] text-[var(--text-primary)] border-[var(--border)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] border-transparent'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
+                      className="w-2 h-2 rounded-full shrink-0"
                       style={{ backgroundColor: cat.color }}
                     />
                     <span>{cat.name}</span>
                   </div>
 
-                  {isAssigned && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                  {isAssigned && <Check className="w-3.5 h-3.5 text-sky-500" strokeWidth={1.5} />}
                 </button>
               );
             })}

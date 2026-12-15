@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    Database as BackupIcon, Plus, RotateCcw, Trash2, Loader2, FileArchive,
+    Database as BackupIcon, Plus, RotateCcw, Trash2, Loader2, FileSearch,
     Calendar, Clock, HardDrive, CheckCircle, XCircle, Eye, Shield,
-    Settings, ChevronDown, ChevronUp, FolderOpen, Sparkles, LayoutList, GitBranch
+    Settings, ChevronDown, ChevronUp, FolderOpen, LayoutList, GitBranch, Cloud, Upload, Zap
 } from 'lucide-react';
 import { formatBytes, cn } from '../utils/helpers';
 import { invoke } from '@tauri-apps/api/core';
@@ -12,9 +12,14 @@ import toast from 'react-hot-toast';
 import { useServerStore } from '../stores/serverStore';
 import { getAllServers } from '../utils/tauri';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
+import PageHeader from '../components/ui/PageHeader';
+import FilterTabs from '../components/ui/FilterTabs';
+import StatTile from '../components/ui/StatTile';
+import { getEngineTheme } from '../utils/gameTheme';
 
 import BackupPolicies from '../components/backups/BackupPolicies';
-
+import CloudBackupPanel from '../components/backups/CloudBackupPanel';
+import SaveInspectorPanel from '../components/backups/SaveInspectorPanel';
 
 interface BackupOptions {
     includeConfigs: boolean;
@@ -25,6 +30,7 @@ interface BackupOptions {
 
 export default function Backups() {
     const { t } = useTranslation();
+    const tokens = getEngineTheme('ASA');
     const [backups, setBackups] = useState<Backup[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
@@ -36,6 +42,7 @@ export default function Backups() {
             setSelectedServerId(activeServer.id);
         }
     }, [activeServer]);
+
     const [showOptions, setShowOptions] = useState(false);
     const [previewBackupId, setPreviewBackupId] = useState<number | null>(null);
     const [previewContents, setPreviewContents] = useState<string[]>([]);
@@ -47,13 +54,10 @@ export default function Backups() {
         compress: true,
     });
 
-    // View mode: list or timeline
     const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
-    
-    // Tab state
-    const [activeTab, setActiveTab] = useState<'dashboard' | 'browser' | 'policies'>('dashboard');
+    const [activeTab, setActiveTab] = useState<'dashboard' | 'browser' | 'policies' | 'cloud' | 'inspector'>('dashboard');
+    const [uploadingCloudId, setUploadingCloudId] = useState<number | null>(null);
 
-    // Auto backup header state
     const [isAutoEnabled, setIsAutoEnabled] = useState(false);
     const [autoInterval, setAutoInterval] = useState(6);
     const [showAutoMenu, setShowAutoMenu] = useState(false);
@@ -81,13 +85,16 @@ export default function Backups() {
             await invoke('save_backup_policy', { policy: updated });
             setIsAutoEnabled(enabled);
             if (intervalHours) setAutoInterval(intervalHours);
-            toast.success(enabled ? t('backups.autoEnabledToast', { hours: intervalHours ?? updated.intervalHours, defaultValue: `Auto Backup Enabled (${intervalHours ?? updated.intervalHours}h interval)` }) : t('backups.autoDisabledToast', 'Auto Backup Disabled'));
-        } catch (err) {
-            toast.error(t('backups.autoPolicyFailed', 'Failed to update Auto Backup policy'));
+            toast.success(
+                enabled
+                    ? t('backups.autoEnabledToast', { hours: intervalHours ?? updated.intervalHours, defaultValue: `Auto backup enabled (${intervalHours ?? updated.intervalHours}h)` })
+                    : t('backups.autoDisabledToast', 'Auto backup disabled')
+            );
+        } catch {
+            toast.error(t('backups.autoPolicyFailed', 'Failed to update auto backup policy'));
         }
     };
 
-    // Styled confirm dialog state
     const [confirmState, setConfirmState] = useState<{
         action: 'restore' | 'delete' | 'cleanup' | null;
         backupId?: number;
@@ -95,12 +102,10 @@ export default function Backups() {
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [isConfirmLoading, setIsConfirmLoading] = useState(false);
 
-    // Load servers
     useEffect(() => {
         getAllServers().then(setServers).catch(console.error);
     }, [setServers]);
 
-    // Select active server by default
     useEffect(() => {
         if (activeServer) {
             setSelectedServerId(activeServer.id);
@@ -195,7 +200,7 @@ export default function Backups() {
         setIsConfirmLoading(true);
         try {
             await invoke('cleanup_old_backups', { serverId: selectedServerId });
-            toast.success(t('backups.cleanupSuccess', 'Old backups cleaned up successfully!'));
+            toast.success(t('backups.cleanupSuccess', 'Old backups removed'));
             fetchBackups();
         } catch (error) {
             console.error('Failed to cleanup backups:', error);
@@ -241,20 +246,36 @@ export default function Backups() {
     };
 
     const handleVerify = async (backupId: number) => {
-        const loadingToast = toast.loading(t('backups.verifying', 'Verifying backup integrity...'));
+        const loadingToast = toast.loading(t('backups.verifying', 'Verifying backup archive'));
         try {
             const verified = await invoke<boolean>('verify_backup', { backupId });
             toast.dismiss(loadingToast);
             if (verified) {
-                toast.success(t('backups.verifySuccess', 'Backup integrity verified successfully!'));
+                toast.success(t('backups.verifySuccess', 'Backup integrity verified'));
                 fetchBackups();
             } else {
-                toast.error(t('backups.verifyFailed', 'Backup verification failed or corrupted.'));
+                toast.error(t('backups.verifyFailed', 'Backup verification failed'));
             }
         } catch (error) {
             toast.dismiss(loadingToast);
             console.error('Failed to verify backup:', error);
             toast.error(t('backups.verifyError', 'Failed to run backup verification'));
+        }
+    };
+
+    const handleUploadToCloud = async (backupId: number) => {
+        setUploadingCloudId(backupId);
+        const toastId = toast.loading(t('backups.uploadingCloud', 'Encrypting and uploading snapshot'));
+        try {
+            const res = await invoke<{ remoteKey: string; uploadedBytes: number }>('upload_backup_to_cloud', {
+                backupId,
+                serverType: 'ASA',
+            });
+            toast.success(`Uploaded to ${res.remoteKey} (${formatBytes(res.uploadedBytes)})`, { id: toastId });
+        } catch (error) {
+            toast.error(`Cloud upload failed: ${String(error)}`, { id: toastId });
+        } finally {
+            setUploadingCloudId(null);
         }
     };
 
@@ -268,226 +289,205 @@ export default function Backups() {
         }
     };
 
-    // Calculate stats
     const totalSize = backups.reduce((acc, b) => acc + (b.size || 0), 0);
     const lastBackup = backups.length > 0 ? backups[0] : null;
 
+    const tabItems = [
+        { id: 'dashboard' as const, label: t('backups.tabDashboard', 'Overview'), icon: LayoutList },
+        { id: 'browser' as const, label: t('backups.tabBrowser', 'Snapshots'), icon: HardDrive, count: backups.length },
+        { id: 'policies' as const, label: t('backups.tabPolicies', 'Policies'), icon: Shield },
+        { id: 'cloud' as const, label: t('backups.tabCloud', 'Cloud sync'), icon: Cloud },
+        { id: 'inspector' as const, label: t('backups.tabInspector', 'Save inspector'), icon: FileSearch },
+    ];
+
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            {/* Header */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 pb-6 border-b border-white/5 mb-6">
-                <div className="flex items-center gap-4">
-                    <div className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-500/20 rounded-2xl border border-amber-500/20 text-amber-400 flex-shrink-0 shadow-lg shadow-amber-500/5">
-                        <BackupIcon className="w-8 h-8" />
-                    </div>
-                    <div>
-                        <h1 className="text-3xl font-black tracking-tight text-white font-display uppercase bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-orange-500">
-                            {t('backups.title')}
-                        </h1>
-                        <p className="text-slate-400 mt-1 text-sm font-medium tracking-wide">{t('backups.subtitle')}</p>
-                    </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4">
-                    {/* Navigation Tabs */}
-                    <div className="flex bg-[#0A0F1C]/80 p-1.5 rounded-2xl border border-white/5 shadow-inner backdrop-blur-xl flex-shrink-0">
-                        <button
-                            onClick={() => setActiveTab('dashboard')}
-                            className={cn(
-                                "px-4 py-2 rounded-xl text-xs font-black tracking-wider uppercase transition-all flex items-center gap-2 whitespace-nowrap flex-shrink-0",
-                                activeTab === 'dashboard' 
-                                    ? "bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-[0_0_15px_rgba(245,158,11,0.2)]" 
-                                    : "text-slate-400 hover:text-slate-200"
-                            )}
-                        >
-                            <LayoutList className="w-3.5 h-3.5" />
-                            {t('backups.tabDashboard', 'Dashboard')}
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('browser')}
-                            className={cn(
-                                "px-4 py-2 rounded-xl text-xs font-black tracking-wider uppercase transition-all flex items-center gap-2 whitespace-nowrap flex-shrink-0",
-                                activeTab === 'browser' 
-                                    ? "bg-blue-500/20 text-blue-300 border border-blue-500/30 shadow-[0_0_15px_rgba(59,130,246,0.2)]" 
-                                    : "text-slate-400 hover:text-slate-200"
-                            )}
-                        >
-                            <HardDrive className="w-3.5 h-3.5" />
-                            {t('backups.tabBrowser', 'Browser')}
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('policies')}
-                            className={cn(
-                                "px-4 py-2 rounded-xl text-xs font-black tracking-wider uppercase transition-all flex items-center gap-2 whitespace-nowrap flex-shrink-0",
-                                activeTab === 'policies' 
-                                    ? "bg-purple-500/20 text-purple-300 border border-purple-500/30 shadow-[0_0_15px_rgba(168,85,247,0.2)]" 
-                                    : "text-slate-400 hover:text-slate-200"
-                            )}
-                        >
-                            <Shield className="w-3.5 h-3.5" />
-                            {t('backups.tabPolicies', 'Policies')}
-                        </button>
-
-                    </div>
-
-                    {/* Controls Container */}
-                    <div className="flex items-center gap-3 flex-shrink-0">
-
-                        {/* Quick Auto Backup Button */}
-                        <div className="relative flex-shrink-0">
+        <div className="space-y-6">
+            <PageHeader
+                title={t('backups.title', 'Backups & recovery')}
+                subtitle={t('backups.subtitle', 'Manage local snapshots, retention schedules, encrypted cloud sync, and save inspection')}
+                icon={BackupIcon}
+                engine="ASA"
+                actions={
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Quick Auto Backup */}
+                        <div className="relative">
                             <button
+                                type="button"
                                 onClick={() => setShowAutoMenu(!showAutoMenu)}
                                 className={cn(
-                                    "flex items-center gap-2 px-4 py-2.5 rounded-2xl transition-all font-black text-xs uppercase tracking-wider h-[42px] border flex-shrink-0 whitespace-nowrap shadow-lg",
+                                    'flex items-center gap-2 px-3 h-9 rounded-[8px] transition-colors font-medium text-xs border cursor-pointer',
                                     isAutoEnabled
-                                        ? "bg-purple-600/30 text-purple-200 border-purple-500/50 shadow-purple-500/20 hover:bg-purple-600/40"
-                                        : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)]"
+                                        ? cn(tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)
+                                        : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
                                 )}
                             >
-                                <Sparkles className={cn("w-4 h-4", isAutoEnabled ? "text-purple-400 animate-pulse" : "text-[var(--text-muted)]")} />
-                                <span>{isAutoEnabled ? t('backups.autoOnShort', { hours: autoInterval, defaultValue: `Auto: ON (${autoInterval}h)` }) : t('backups.autoOff', 'Auto Backup: OFF')}</span>
-                                <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", showAutoMenu && "rotate-180")} />
+                                <Clock className="w-4 h-4" strokeWidth={1.5} />
+                                <span className="tabular-nums">
+                                    {isAutoEnabled
+                                        ? t('backups.autoOnShort', { hours: autoInterval, defaultValue: `Auto: ${autoInterval}h` })
+                                        : t('backups.autoOff', 'Auto: off')}
+                                </span>
+                                <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', showAutoMenu && 'rotate-180')} strokeWidth={1.5} />
                             </button>
 
-                            {/* Quick Auto Backup Dropdown */}
                             {showAutoMenu && (
-                                <div className="absolute right-0 mt-2 w-64 bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200 p-3 space-y-2 backdrop-blur-md">
-                                    <div className="flex items-center justify-between px-2 py-1.5 border-b border-[var(--border)]">
-                                        <span className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">{t('backups.automatedBackup', 'Automated Backup')}</span>
-                                        <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", isAutoEnabled ? "bg-purple-500/20 text-purple-300 border-purple-500/30" : "bg-[var(--surface-active)] text-[var(--text-muted)] border-[var(--border)]")}>
-                                            {isAutoEnabled ? t('backups.activeUpper', 'ACTIVE') : t('backups.disabledUpper', 'DISABLED')}
+                                <div className="absolute right-0 mt-1.5 w-64 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl z-50 overflow-hidden p-3 space-y-2">
+                                    <div className="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+                                        <span className="text-xs font-medium text-[var(--text-primary)]">{t('backups.automatedBackup', 'Automated backup')}</span>
+                                        <span
+                                            className={cn(
+                                                'text-xs font-medium px-2 py-0.5 rounded-[4px] border',
+                                                isAutoEnabled
+                                                    ? cn(tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)
+                                                    : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)]'
+                                            )}
+                                        >
+                                            {isAutoEnabled ? t('backups.activeUpper', 'Active') : t('backups.disabledUpper', 'Off')}
                                         </span>
                                     </div>
 
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             handleToggleAutoBackup(!isAutoEnabled);
                                             setShowAutoMenu(false);
                                         }}
                                         className={cn(
-                                            "w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all border",
+                                            'w-full flex items-center justify-center px-3 h-8 rounded-[6px] text-xs font-medium transition-colors border cursor-pointer',
                                             isAutoEnabled
-                                                ? "bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25"
-                                                : "bg-purple-600 text-white border-purple-500 shadow-md shadow-purple-500/20 hover:bg-purple-500"
+                                                ? 'bg-rose-500/12 text-rose-500 dark:text-[#e5484d] border-rose-500/25 hover:bg-rose-500/20'
+                                                : tokens.primaryButton
                                         )}
                                     >
-                                        <span>{isAutoEnabled ? t('backups.disableAuto', 'Disable Auto Backup') : `⚡ ${t('backups.enableAutoNow', 'Enable Auto Backup Now')}`}</span>
+                                        <span>{isAutoEnabled ? t('backups.disableAuto', 'Disable auto backup') : t('backups.enableAutoNow', 'Enable auto backup')}</span>
                                     </button>
 
-                                    <div className="pt-1 border-t border-[var(--border)] space-y-1">
-                                        <span className="text-[10px] font-semibold text-[var(--text-muted)] px-2 uppercase tracking-wider block">{t('backups.quickPresets', 'Quick Presets')}</span>
+                                    <div className="pt-2 border-t border-[var(--border)] space-y-1">
+                                        <span className="text-xs text-[var(--text-muted)] px-1 block">{t('backups.quickPresets', 'Interval presets')}</span>
                                         <button
+                                            type="button"
                                             onClick={() => {
                                                 handleToggleAutoBackup(true, 1);
                                                 setShowAutoMenu(false);
                                             }}
-                                            className="w-full text-left px-3 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between"
+                                            className="w-full text-left px-2.5 h-8 rounded-[6px] text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between cursor-pointer"
                                         >
-                                            <span>⚡ {t('backups.presetHigh', 'High Protection')}</span>
-                                            <span className="text-[10px] text-[var(--text-muted)]">{t('backups.oneHour', '1 Hour')}</span>
+                                            <span className="flex items-center gap-2"><Zap className="w-3.5 h-3.5 text-amber-500" strokeWidth={1.5} /> {t('backups.presetHigh', 'High protection')}</span>
+                                            <span className="font-mono text-[var(--text-muted)]">1h</span>
                                         </button>
                                         <button
+                                            type="button"
                                             onClick={() => {
                                                 handleToggleAutoBackup(true, 6);
                                                 setShowAutoMenu(false);
                                             }}
-                                            className="w-full text-left px-3 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between"
+                                            className="w-full text-left px-2.5 h-8 rounded-[6px] text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between cursor-pointer"
                                         >
-                                            <span>🛡️ {t('backups.presetBalanced', 'Balanced')}</span>
-                                            <span className="text-[10px] text-[var(--text-muted)]">{t('backups.hoursCount', { count: 6, defaultValue: '6 Hours' })}</span>
+                                            <span className="flex items-center gap-2"><Shield className="w-3.5 h-3.5 text-sky-500" strokeWidth={1.5} /> {t('backups.presetBalanced', 'Balanced')}</span>
+                                            <span className="font-mono text-[var(--text-muted)]">6h</span>
                                         </button>
                                         <button
+                                            type="button"
                                             onClick={() => {
                                                 handleToggleAutoBackup(true, 24);
                                                 setShowAutoMenu(false);
                                             }}
-                                            className="w-full text-left px-3 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between"
+                                            className="w-full text-left px-2.5 h-8 rounded-[6px] text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-between cursor-pointer"
                                         >
-                                            <span>💾 {t('backups.presetStorage', 'Storage Saver')}</span>
-                                            <span className="text-[10px] text-[var(--text-muted)]">{t('backups.hoursCount', { count: 24, defaultValue: '24 Hours' })}</span>
+                                            <span className="flex items-center gap-2"><HardDrive className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} /> {t('backups.presetStorage', 'Storage saver')}</span>
+                                            <span className="font-mono text-[var(--text-muted)]">24h</span>
                                         </button>
                                     </div>
 
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             setActiveTab('policies');
                                             setShowAutoMenu(false);
                                         }}
-                                        className="w-full text-center py-2 text-xs font-bold text-purple-400 hover:text-purple-300 transition-colors border-t border-[var(--border)] pt-2 block"
+                                        className={cn('w-full text-center py-1.5 text-xs font-medium border-t border-[var(--border)] pt-2 block cursor-pointer', tokens.accentText)}
                                     >
-                                        {t('backups.configurePolicies', 'Configure Full Policies')} →
+                                        {t('backups.configurePolicies', 'Open retention policies')}
                                     </button>
                                 </div>
                             )}
                         </div>
 
-                        <div className="relative flex-shrink-0">
+                        {/* Create Backup */}
+                        <div className="relative">
                             <button
+                                type="button"
                                 onClick={() => setShowOptions(!showOptions)}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white rounded-2xl transition-all shadow-lg shadow-amber-500/20 font-black text-xs uppercase tracking-wider h-[42px] flex-shrink-0 whitespace-nowrap"
+                                className={cn('flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] transition-colors text-xs cursor-pointer', tokens.primaryButton)}
                             >
-                                <Plus className="w-4 h-4" />
+                                <Plus className="w-4 h-4" strokeWidth={1.5} />
                                 <span>{t('backups.createBackup')}</span>
-                                <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", showOptions && "rotate-180")} />
+                                <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', showOptions && 'rotate-180')} strokeWidth={1.5} />
                             </button>
 
-                            {/* Options Dropdown */}
                             {showOptions && (
-                                <div className="absolute right-0 mt-2 w-72 bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200 backdrop-blur-md">
-                                    <div className="p-4 border-b border-[var(--border)] bg-[var(--surface-active)]/40">
-                                        <h4 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                                            <Settings className="w-4 h-4" />
-                                            {t('backups.options')}
+                                <div className="absolute right-0 mt-1.5 w-72 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl z-50 overflow-hidden">
+                                    <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                                        <h4 className="font-medium text-xs text-[var(--text-primary)] flex items-center gap-2">
+                                            <Settings className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                                            <span>{t('backups.options')}</span>
                                         </h4>
                                     </div>
-                                    <div className="p-4 space-y-3 bg-[var(--surface)]">
+                                    <div className="p-4 space-y-3">
                                         <label className="flex items-center justify-between cursor-pointer">
-                                            <span className="text-[var(--text-secondary)] text-sm font-medium">{t('backups.includeConfigs')}</span>
+                                            <span className="text-[var(--text-secondary)] text-xs">{t('backups.includeConfigs')}</span>
                                             <input
                                                 type="checkbox"
                                                 checked={backupOptions.includeConfigs}
                                                 onChange={(e) => setBackupOptions({ ...backupOptions, includeConfigs: e.target.checked })}
-                                                className="w-5 h-5 rounded border-[var(--border)] bg-[var(--surface-hover)] text-amber-500 focus:ring-amber-500"
+                                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                             />
                                         </label>
                                         <label className="flex items-center justify-between cursor-pointer">
-                                            <span className="text-[var(--text-secondary)] text-sm font-medium">{t('backups.includeSaves')}</span>
+                                            <span className="text-[var(--text-secondary)] text-xs">{t('backups.includeSaves')}</span>
                                             <input
                                                 type="checkbox"
                                                 checked={backupOptions.includeSaves}
                                                 onChange={(e) => setBackupOptions({ ...backupOptions, includeSaves: e.target.checked })}
-                                                className="w-5 h-5 rounded border-[var(--border)] bg-[var(--surface-hover)] text-amber-500 focus:ring-amber-500"
+                                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                             />
                                         </label>
                                         <label className="flex items-center justify-between cursor-pointer">
-                                            <span className="text-[var(--text-secondary)] text-sm font-medium">{t('backups.includeMods')}</span>
+                                            <span className="text-[var(--text-secondary)] text-xs">{t('backups.includeMods')}</span>
                                             <input
                                                 type="checkbox"
                                                 checked={backupOptions.includeMods}
                                                 onChange={(e) => setBackupOptions({ ...backupOptions, includeMods: e.target.checked })}
-                                                className="w-5 h-5 rounded border-[var(--border)] bg-[var(--surface-hover)] text-amber-500 focus:ring-amber-500"
+                                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                             />
                                         </label>
                                         <label className="flex items-center justify-between cursor-pointer">
-                                            <span className="text-[var(--text-secondary)] text-sm font-medium">{t('backups.compress')}</span>
+                                            <span className="text-[var(--text-secondary)] text-xs">{t('backups.compress')}</span>
                                             <input
                                                 type="checkbox"
                                                 checked={backupOptions.compress}
                                                 onChange={(e) => setBackupOptions({ ...backupOptions, compress: e.target.checked })}
-                                                className="w-5 h-5 rounded border-[var(--border)] bg-[var(--surface-hover)] text-amber-500 focus:ring-amber-500"
+                                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                             />
                                         </label>
                                     </div>
-                                    <div className="p-4 border-t border-[var(--border)] bg-[var(--surface-active)]/40">
+                                    <div className="p-3 border-t border-[var(--border)] bg-[var(--bg-deep)]">
                                         <button
+                                            type="button"
                                             onClick={handleCreateBackup}
                                             disabled={isCreating}
-                                            className="w-full flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 disabled:from-slate-700 disabled:to-slate-700 text-white rounded-xl transition-all font-bold text-xs uppercase tracking-wider"
+                                            className={cn('w-full flex items-center justify-center gap-2 h-9 rounded-[8px] transition-colors text-xs cursor-pointer disabled:opacity-50', tokens.primaryButton)}
                                         >
                                             {isCreating ? (
-                                                <><Loader2 className="w-4 h-4 animate-spin" /> {t('backups.creating')}</>
+                                                <>
+                                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                                    <span>{t('backups.creating')}</span>
+                                                </>
                                             ) : (
-                                                <><Sparkles className="w-4 h-4" /> {t('backups.createNow')}</>
+                                                <>
+                                                    <Plus className="w-4 h-4" strokeWidth={1.5} />
+                                                    <span>{t('backups.createNow')}</span>
+                                                </>
                                             )}
                                         </button>
                                     </div>
@@ -495,388 +495,392 @@ export default function Backups() {
                             )}
                         </div>
                     </div>
-                </div>
-            </div>
+                }
+            />
 
-            {/* Stats Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                    <div className="w-12 h-12 bg-amber-500/20 rounded-xl flex items-center justify-center">
-                        <FileArchive className="w-6 h-6 text-amber-400" />
-                    </div>
-                    <div>
-                        <p className="text-slate-400 text-sm">{t('backups.totalBackups')}</p>
-                        <p className="text-2xl font-bold text-white">{backups.length}</p>
-                    </div>
-                </div>
-                <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                    <div className="w-12 h-12 bg-blue-500/20 rounded-xl flex items-center justify-center">
-                        <HardDrive className="w-6 h-6 text-blue-400" />
-                    </div>
-                    <div>
-                        <p className="text-slate-400 text-sm">{t('backups.storageUsed')}</p>
-                        <p className="text-2xl font-bold text-white">{formatBytes(totalSize)}</p>
-                    </div>
-                </div>
-                <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                    <div className="w-12 h-12 bg-green-500/20 rounded-xl flex items-center justify-center">
-                        <Clock className="w-6 h-6 text-green-400" />
-                    </div>
-                    <div>
-                        <p className="text-slate-400 text-sm">{t('backups.lastBackup')}</p>
-                        <p className="text-lg font-bold text-white">
-                            {lastBackup ? new Date(lastBackup.createdAt).toLocaleDateString() : t('common.never', 'Never')}
-                        </p>
-                    </div>
-                </div>
-                <div className="glass-panel rounded-xl p-4 flex items-center gap-4">
-                    <button
-                        onClick={handleCleanup}
-                        className="w-full flex items-center justify-center gap-2 py-3 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg transition-colors border border-[var(--border)]"
-                    >
-                        <Trash2 className="w-5 h-5" />
-                        <span>{t('backups.cleanupOld')}</span>
-                    </button>
-                </div>
-            </div>
+            {/* Unified Nested Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <FilterTabs
+                    items={tabItems}
+                    value={activeTab}
+                    onChange={setActiveTab}
+                    engine="ASA"
+                />
 
-            {/* View Toggle */}
-            <div className="flex items-center gap-2">
-                <button
-                    onClick={() => setViewMode('list')}
-                    className={cn(
-                        "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-all",
-                        viewMode === 'list'
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                            : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-                    )}
-                >
-                    <LayoutList className="w-4 h-4" />
-                    {t('backups.listView', 'List View')}
-                </button>
-                <button
-                    onClick={() => setViewMode('timeline')}
-                    className={cn(
-                        "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-all",
-                        viewMode === 'timeline'
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                            : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-                    )}
-                >
-                    <GitBranch className="w-4 h-4" />
-                    {t('backups.timelineView', 'Timeline')}
-                </button>
+                {(activeTab === 'dashboard' || activeTab === 'browser') && backups.length > 0 && (
+                    <FilterTabs
+                        items={[
+                            { id: 'list', label: t('backups.listView', 'List'), icon: LayoutList },
+                            { id: 'timeline', label: t('backups.timelineView', 'Timeline'), icon: GitBranch },
+                        ]}
+                        value={viewMode}
+                        onChange={(v) => setViewMode(v as 'list' | 'timeline')}
+                        engine="ASA"
+                    />
+                )}
             </div>
-
 
             {activeTab === 'policies' && <BackupPolicies serverId={selectedServerId} />}
+            {activeTab === 'cloud' && <CloudBackupPanel serverId={selectedServerId} onDownloaded={fetchBackups} />}
+            {activeTab === 'inspector' && (
+                <SaveInspectorPanel serverId={selectedServerId} serverType="ASA" backups={backups} />
+            )}
+
             {(activeTab === 'dashboard' || activeTab === 'browser') && (
                 <>
-                {/* Backup List */}
-                <div className="space-y-4">
-                {isLoading ? (
-                    <div className="flex justify-center py-20">
-                        <Loader2 className="w-10 h-10 text-amber-500 animate-spin" />
-                    </div>
-                ) : backups.length === 0 ? (
-                    <div className="text-center py-12 px-6 glass-panel rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-                        <div className="w-16 h-16 bg-purple-500/20 rounded-2xl flex items-center justify-center border border-purple-500/30 mx-auto mb-4 shadow-lg shadow-purple-500/10">
-                            <Shield className="w-8 h-8 text-purple-400" />
-                        </div>
-                        <h3 className="text-2xl font-bold text-[var(--text-primary)] mb-2">{t('backups.noBackups', 'No backups found')}</h3>
-                        <p className="text-[var(--text-muted)] max-w-md mx-auto mb-6 text-sm">
-                            {t('backups.emptyDesc', 'Protect your server saves, player data, and map progress with automated backup schedules & instant restore points.')}
-                        </p>
-
-                        <div className="flex flex-wrap items-center justify-center gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <StatTile
+                            label={t('backups.totalBackups', 'Total backups')}
+                            value={backups.length}
+                            tone="asa"
+                        />
+                        <StatTile
+                            label={t('backups.storageUsed', 'Storage used')}
+                            value={formatBytes(totalSize)}
+                            tone="neutral"
+                        />
+                        <StatTile
+                            label={t('backups.lastBackup', 'Last backup')}
+                            value={lastBackup ? new Date(lastBackup.createdAt).toLocaleDateString() : t('common.never', 'Never')}
+                            tone="positive"
+                        />
+                        <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] flex items-center">
                             <button
-                                onClick={handleCreateBackup}
-                                disabled={isCreating}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-semibold rounded-xl shadow-lg shadow-amber-500/20 transition-all text-sm"
+                                type="button"
+                                onClick={handleCleanup}
+                                className="w-full h-10 flex items-center justify-center gap-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors border border-[var(--border)] text-xs font-medium cursor-pointer"
                             >
-                                {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                                {t('backups.createFirstBtn', 'Create First Backup')}
-                            </button>
-                            
-                            <button
-                                onClick={() => setActiveTab('policies')}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-purple-600/30 hover:bg-purple-600/40 text-purple-300 font-semibold rounded-xl border border-purple-500/40 transition-all text-sm"
-                            >
-                                <Settings className="w-4 h-4 text-purple-400" />
-                                {t('backups.setupPresets', 'Setup Automated Policy Presets')}
+                                <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('backups.cleanupOld', 'Cleanup old')}</span>
                             </button>
                         </div>
                     </div>
-                ) : viewMode === 'timeline' ? (
-                    /* ================= TIMELINE VIEW (B1) ================= */
-                    <div className="relative">
-                        {/* Timeline spine */}
-                        <div className="absolute left-[22px] top-6 bottom-6 w-1 bg-gradient-to-b from-amber-500 via-orange-500/50 to-amber-500/10 rounded-full z-0 shadow-[0_0_10px_rgba(245,158,11,0.3)]" />
 
-                        {(() => {
-                            // Group backups by date
-                            const grouped: Record<string, Backup[]> = {};
-                            for (const b of backups) {
-                                const dateKey = new Date(b.createdAt).toLocaleDateString();
-                                if (!grouped[dateKey]) grouped[dateKey] = [];
-                                grouped[dateKey].push(b);
-                            }
-                            return Object.entries(grouped).map(([date, dayBackups]) => {
-                                const dayTotalSize = dayBackups.reduce((acc, curr) => acc + curr.size, 0);
-                                return (
-                                <div key={date} className="mb-10 relative">
-                                    {/* Date header */}
-                                    <div className="flex items-center gap-4 mb-5 relative z-10">
-                                        <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl flex items-center justify-center border-2 border-[var(--surface)] shadow-xl shadow-amber-500/20 shrink-0">
-                                            <Calendar className="w-6 h-6 text-white" />
-                                        </div>
-                                        <div className="glass-panel px-4 py-2 rounded-xl border border-[var(--border)] flex items-center gap-4 bg-[var(--surface)]">
-                                            <div>
-                                                <p className="text-[var(--text-primary)] font-bold text-lg leading-none">{date}</p>
-                                                <p className="text-[var(--text-muted)] text-xs mt-1 font-medium">{t('backups.snapshotCount', { count: dayBackups.length, defaultValue: `${dayBackups.length} snapshot(s)` })}</p>
-                                            </div>
-                                            <div className="h-6 w-px bg-[var(--border)]" />
-                                            <span className="text-xs font-semibold px-2.5 py-1 bg-amber-500/10 text-amber-300 rounded-lg border border-amber-500/20">
-                                                {formatBytes(dayTotalSize)}
-                                            </span>
-                                        </div>
-                                    </div>
+                    <div className="space-y-4">
+                        {isLoading ? (
+                            <div className="flex justify-center py-16">
+                                <Loader2 className={cn('w-7 h-7 animate-spin', tokens.accentText)} />
+                            </div>
+                        ) : backups.length === 0 ? (
+                            <div className="text-center py-12 px-6 rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+                                <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center border mx-auto mb-3', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                                    <Shield className="w-5 h-5" strokeWidth={1.5} />
+                                </div>
+                                <h3 className="text-base font-medium text-[var(--text-primary)] mb-1">{t('backups.noBackups', 'No backups found')}</h3>
+                                <p className="text-[var(--text-secondary)] max-w-md mx-auto mb-5 text-xs">
+                                    {t('backups.emptyDesc', 'Create a manual snapshot or enable scheduled retention policies for your server saves.')}
+                                </p>
 
-                                    {/* Day's backups */}
-                                    <div className="ml-14 space-y-4">
-                                        {dayBackups.map((backup) => {
-                                            const isManual = backup.backupType === 'manual';
-                                            const isAuto = backup.backupType === 'auto';
-                                            return (
-                                                <div key={backup.id} className="relative group">
-                                                    {/* Timeline dot */}
-                                                    <div className={cn(
-                                                        "absolute -left-[40px] top-6 w-4 h-4 rounded-full border-2 border-[var(--surface)] shadow-md transition-transform group-hover:scale-125 z-10",
-                                                        isManual ? 'bg-amber-500 shadow-amber-500/50' : isAuto ? 'bg-sky-500 shadow-sky-500/50' : 'bg-emerald-500 shadow-emerald-500/50'
-                                                    )} />
+                                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={handleCreateBackup}
+                                        disabled={isCreating}
+                                        className={cn('flex items-center gap-1.5 px-4 h-9 rounded-[8px] transition-colors text-xs cursor-pointer', tokens.primaryButton)}
+                                    >
+                                        {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" strokeWidth={1.5} />}
+                                        <span>{t('backups.createFirstBtn', 'Create first backup')}</span>
+                                    </button>
 
-                                                    <div className="glass-panel rounded-2xl p-5 border border-[var(--border)] hover:border-amber-500/40 hover:shadow-xl hover:shadow-amber-500/5 transition-all bg-[var(--surface)]">
-                                                        <div className="flex flex-wrap items-center justify-between gap-4">
-                                                            <div className="flex items-center gap-4">
-                                                                <div className={cn(
-                                                                    "px-3 py-1 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 border shadow-sm",
-                                                                    isManual
-                                                                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                                                                        : isAuto
-                                                                            ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
-                                                                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                                                                )}>
-                                                                    <Sparkles className="w-3.5 h-3.5" />
-                                                                    {t(`backups.type.${backup.backupType}`, backup.backupType)}
-                                                                </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('policies')}
+                                        className="flex items-center gap-1.5 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] font-medium rounded-[8px] border border-[var(--border)] transition-colors text-xs cursor-pointer"
+                                    >
+                                        <Settings className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                                        <span>{t('backups.setupPresets', 'Configure policy')}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ) : viewMode === 'timeline' ? (
+                            <div className="relative">
+                                <div className="absolute left-5 top-5 bottom-5 w-px bg-[var(--border-hover)] z-0" />
 
-                                                                <div>
-                                                                    <div className="flex items-center gap-2">
-                                                                        <h4 className="font-bold text-[var(--text-primary)] text-base">
-                                                                            {isManual ? t('backups.manualSnapshot', 'Manual Server Snapshot') : t('backups.automatedScheduled', 'Automated Scheduled Backup')}
-                                                                        </h4>
-                                                                        {backup.verified && (
-                                                                            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                                                                                <CheckCircle className="w-3.5 h-3.5" /> {t('backups.verified', 'Verified')}
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                    <div className="flex items-center gap-3 text-xs text-[var(--text-muted)] mt-1 font-mono">
-                                                                        <span className="flex items-center gap-1 text-[var(--text-secondary)]">
-                                                                            <Clock className="w-3.5 h-3.5 text-amber-400" />
-                                                                            {new Date(backup.createdAt).toLocaleTimeString()}
-                                                                        </span>
-                                                                        <span>•</span>
-                                                                        <span className="flex items-center gap-1 text-[var(--text-primary)] font-semibold bg-[var(--surface-hover)] px-2 py-0.5 rounded border border-[var(--border)]">
-                                                                            <HardDrive className="w-3.5 h-3.5 text-sky-400" />
-                                                                            {formatBytes(backup.size)}
-                                                                        </span>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Action buttons (Always visible for fast response) */}
-                                                            <div className="flex items-center gap-2">
-                                                                <button
-                                                                    onClick={() => handlePreview(backup.id)}
-                                                                    className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl border border-[var(--border)] transition-all text-xs flex items-center gap-1.5 font-medium"
-                                                                    title={t('backups.preview')}
-                                                                >
-                                                                    <Eye className="w-4 h-4 text-[var(--text-muted)]" />
-                                                                    <span className="hidden sm:inline">{t('backups.previewShort', 'Preview')}</span>
-                                                                </button>
-                                                                
-                                                                <button
-                                                                    onClick={() => handleVerify(backup.id)}
-                                                                    className="p-2 bg-[var(--surface-hover)] hover:bg-blue-500/20 hover:text-blue-300 text-[var(--text-secondary)] rounded-xl border border-[var(--border)] transition-all text-xs flex items-center gap-1.5 font-medium"
-                                                                    title={t('backups.verify')}
-                                                                >
-                                                                    <Shield className="w-4 h-4 text-blue-400" />
-                                                                    <span className="hidden sm:inline">{t('backups.verifyShort', 'Verify')}</span>
-                                                                </button>
-
-                                                                <button
-                                                                    onClick={() => handleRestore(backup.id)}
-                                                                    className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold rounded-xl text-xs shadow-md shadow-emerald-500/20 transition-all"
-                                                                >
-                                                                    <RotateCcw className="w-4 h-4" />
-                                                                    <span>{t('backups.restoreBackup', 'Restore')}</span>
-                                                                </button>
-
-                                                                <button
-                                                                    onClick={() => handleDelete(backup.id)}
-                                                                    className="p-2 bg-[var(--surface-hover)] hover:bg-rose-500/20 hover:text-rose-400 text-[var(--text-muted)] rounded-xl border border-[var(--border)] transition-all"
-                                                                    title={t('backups.deleteBackup', 'Delete Backup')}
-                                                                >
-                                                                    <Trash2 className="w-4 h-4" />
-                                                                </button>
-                                                            </div>
+                                {(() => {
+                                    const grouped: Record<string, Backup[]> = {};
+                                    for (const b of backups) {
+                                        const dateKey = new Date(b.createdAt).toLocaleDateString();
+                                        if (!grouped[dateKey]) grouped[dateKey] = [];
+                                        grouped[dateKey].push(b);
+                                    }
+                                    return Object.entries(grouped).map(([date, dayBackups]) => {
+                                        const dayTotalSize = dayBackups.reduce((acc, curr) => acc + curr.size, 0);
+                                        return (
+                                            <div key={date} className="mb-8 relative">
+                                                <div className="flex items-center gap-3 mb-4 relative z-10">
+                                                    <div className={cn('w-10 h-10 rounded-[10px] flex items-center justify-center border shrink-0', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                                                        <Calendar className="w-4 h-4" strokeWidth={1.5} />
+                                                    </div>
+                                                    <div className="px-3.5 py-2 rounded-[10px] border border-[var(--border)] flex items-center gap-3 bg-[var(--surface)]">
+                                                        <div>
+                                                            <p className="text-sm font-medium text-[var(--text-primary)] leading-none">{date}</p>
+                                                            <p className="text-xs font-mono tabular-nums text-[var(--text-muted)] mt-1">
+                                                                {t('backups.snapshotCount', { count: dayBackups.length, defaultValue: `${dayBackups.length} snapshot(s)` })}
+                                                            </p>
                                                         </div>
-
-                                                        {/* Content scope tags */}
-                                                        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-[var(--border)]">
-                                                            <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mr-1">{t('backups.targets', 'Targets:')}</span>
-                                                            {backup.includesConfigs && <span className="px-2.5 py-0.5 bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-bold rounded-md tracking-wider">{t('backups.tagConfigs', 'CONFIGS')}</span>}
-                                                            {backup.includesSaves && <span className="px-2.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold rounded-md tracking-wider">{t('backups.tagSaves', 'SAVES')}</span>}
-                                                            {backup.includesMods && <span className="px-2.5 py-0.5 bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-bold rounded-md tracking-wider">{t('backups.tagMods', 'MODS')}</span>}
-                                                            {backup.includesCluster && <span className="px-2.5 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold rounded-md tracking-wider">{t('backups.tagCluster', 'CLUSTER')}</span>}
-                                                        </div>
+                                                        <div className="h-5 w-px bg-[var(--border)]" />
+                                                        <span className="text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+                                                            {formatBytes(dayTotalSize)}
+                                                        </span>
                                                     </div>
                                                 </div>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            );
-                            });
-                        })()}
-                    </div>
-                ) : (
-                    <div className="grid gap-4">
-                        {backups.map((backup) => (
-                            <div
-                                key={backup.id}
-                                className="glass-panel rounded-2xl p-5 hover:border-amber-500/40 hover:shadow-xl hover:shadow-amber-500/5 transition-all bg-[var(--surface)] border border-[var(--border)]"
-                            >
-                                <div className="flex flex-wrap items-center justify-between gap-4">
-                                    <div className="flex items-center gap-4">
-                                        <div className="w-12 h-12 bg-gradient-to-br from-amber-500/20 to-orange-500/20 rounded-2xl flex items-center justify-center border border-amber-500/30 shadow-md">
-                                            <BackupIcon className="w-6 h-6 text-amber-400" />
+
+                                                <div className="ml-12 space-y-3">
+                                                    {dayBackups.map((backup) => {
+                                                        const isManual = backup.backupType === 'manual';
+                                                        return (
+                                                            <div key={backup.id} className="relative">
+                                                                <div
+                                                                    className={cn(
+                                                                        'absolute -left-[33px] top-6 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-primary)] z-10',
+                                                                        isManual ? 'bg-amber-500' : 'bg-sky-500'
+                                                                    )}
+                                                                />
+
+                                                                <div className="bg-[var(--surface)] rounded-xl p-4 border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors">
+                                                                    <div className="flex flex-wrap items-center justify-between gap-4">
+                                                                        <div className="flex items-center gap-3">
+                                                                            <span
+                                                                                className={cn(
+                                                                                    'px-2 py-0.5 rounded-[4px] text-xs font-medium border',
+                                                                                    isManual
+                                                                                        ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                                                                                        : 'bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/25'
+                                                                                )}
+                                                                            >
+                                                                                {t(`backups.type.${backup.backupType}`, backup.backupType)}
+                                                                            </span>
+
+                                                                            <div>
+                                                                                <div className="flex items-center gap-2">
+                                                                                    <h4 className="font-medium text-[var(--text-primary)] text-sm">
+                                                                                        {isManual ? t('backups.manualSnapshot', 'Manual snapshot') : t('backups.automatedScheduled', 'Scheduled backup')}
+                                                                                    </h4>
+                                                                                    {backup.verified && (
+                                                                                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-[#4cc38a]">
+                                                                                            <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                                            <span>{t('backups.verified', 'Verified')}</span>
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                                <div className="flex items-center gap-2.5 text-xs text-[var(--text-muted)] mt-1 font-mono tabular-nums">
+                                                                                    <span className="flex items-center gap-1">
+                                                                                        <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                                        {new Date(backup.createdAt).toLocaleTimeString()}
+                                                                                    </span>
+                                                                                    <span>/</span>
+                                                                                    <span className="text-[var(--text-secondary)]">
+                                                                                        {formatBytes(backup.size)}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+
+                                                                        <div className="flex items-center gap-2">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handlePreview(backup.id)}
+                                                                                className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors text-xs flex items-center gap-1.5 cursor-pointer"
+                                                                                title={t('backups.preview')}
+                                                                            >
+                                                                                <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                                <span className="hidden sm:inline">{t('backups.previewShort', 'Preview')}</span>
+                                                                            </button>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleVerify(backup.id)}
+                                                                                className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors text-xs flex items-center gap-1.5 cursor-pointer"
+                                                                                title={t('backups.verify')}
+                                                                            >
+                                                                                <Shield className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                                <span className="hidden sm:inline">{t('backups.verifyShort', 'Verify')}</span>
+                                                                            </button>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleRestore(backup.id)}
+                                                                                className="flex items-center gap-1.5 px-3 h-8 bg-[#4cc38a] hover:bg-emerald-400 text-slate-950 font-medium rounded-[6px] text-xs transition-colors cursor-pointer"
+                                                                            >
+                                                                                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                                <span>{t('backups.restoreBackup', 'Restore')}</span>
+                                                                            </button>
+
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleDelete(backup.id)}
+                                                                                className="w-8 h-8 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-rose-500/12 hover:text-rose-500 text-[var(--text-muted)] rounded-[6px] border border-[var(--border)] transition-colors cursor-pointer"
+                                                                                title={t('backups.deleteBackup', 'Delete backup')}
+                                                                            >
+                                                                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
+
+                                                                    <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-[var(--border)] text-xs text-[var(--text-muted)]">
+                                                                        <span className="mr-1">{t('backups.targets', 'Included')}:</span>
+                                                                        {backup.includesConfigs && <span className="px-2 py-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[4px] font-mono">Configs</span>}
+                                                                        {backup.includesSaves && <span className="px-2 py-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[4px] font-mono">Saves</span>}
+                                                                        {backup.includesMods && <span className="px-2 py-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[4px] font-mono">Mods</span>}
+                                                                        {backup.includesCluster && <span className="px-2 py-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[4px] font-mono">Cluster</span>}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        );
+                                    });
+                                })()}
+                            </div>
+                        ) : (
+                            <div className="grid gap-3">
+                                {backups.map((backup) => (
+                                    <div
+                                        key={backup.id}
+                                        className="bg-[var(--surface)] rounded-xl p-4 hover:border-[var(--border-hover)] transition-colors border border-[var(--border)]"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-4">
+                                            <div className="flex items-center gap-3.5">
+                                                <div className={cn('w-10 h-10 rounded-[10px] flex items-center justify-center border', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                                                    <BackupIcon className="w-4 h-4" strokeWidth={1.5} />
+                                                </div>
+                                                <div>
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <h3 className="font-medium text-[var(--text-primary)] text-sm">
+                                                            {backup.backupType === 'manual' ? t('backups.manualServerBackup', 'Manual server backup') : t('backups.autoServerBackup', 'Scheduled backup')}
+                                                        </h3>
+                                                        {backup.verified ? (
+                                                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-[#4cc38a]">
+                                                                <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                <span>{t('backups.verified', 'Verified')}</span>
+                                                            </span>
+                                                        ) : (
+                                                            <span className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
+                                                                <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                <span>{t('backups.unverified', 'Unverified')}</span>
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)] font-mono tabular-nums">
+                                                        <span className="flex items-center gap-1">
+                                                            <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                            {new Date(backup.createdAt).toLocaleDateString()}
+                                                        </span>
+                                                        <span className="flex items-center gap-1">
+                                                            <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                            {new Date(backup.createdAt).toLocaleTimeString()}
+                                                        </span>
+                                                        <span className="text-[var(--text-secondary)]">
+                                                            {formatBytes(backup.size)}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handlePreview(backup.id)}
+                                                    className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors text-xs flex items-center gap-1.5 cursor-pointer"
+                                                    title={t('backups.preview')}
+                                                >
+                                                    <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    <span className="hidden sm:inline">{t('backups.previewShort', 'Preview')}</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleVerify(backup.id)}
+                                                    className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors text-xs flex items-center gap-1.5 cursor-pointer"
+                                                    title={t('backups.verify')}
+                                                >
+                                                    <Shield className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    <span className="hidden sm:inline">{t('backups.verifyShort', 'Verify')}</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleUploadToCloud(backup.id)}
+                                                    disabled={uploadingCloudId === backup.id}
+                                                    className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors text-xs flex items-center gap-1.5 cursor-pointer"
+                                                    title={t('backups.uploadCloud', 'Upload encrypted snapshot to cloud')}
+                                                >
+                                                    {uploadingCloudId === backup.id ? (
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    ) : (
+                                                        <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    )}
+                                                    <span className="hidden sm:inline">{t('backups.cloudShort', 'Cloud')}</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRestore(backup.id)}
+                                                    className="flex items-center gap-1.5 px-3 h-8 bg-[#4cc38a] hover:bg-emerald-400 text-slate-950 font-medium rounded-[6px] text-xs transition-colors cursor-pointer"
+                                                >
+                                                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    <span>{t('backups.restoreBackup', 'Restore')}</span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDelete(backup.id)}
+                                                    className="w-8 h-8 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-rose-500/12 hover:text-rose-500 text-[var(--text-muted)] rounded-[6px] border border-[var(--border)] transition-colors cursor-pointer"
+                                                    title={t('backups.deleteBackup', 'Delete backup')}
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                </button>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <div className="flex items-center gap-2 mb-1">
-                                                <h3 className="font-bold text-[var(--text-primary)] text-base capitalize">{backup.backupType === 'manual' ? t('backups.manualServerBackup', 'Manual Server Backup') : t('backups.autoServerBackup', 'Auto Server Backup')}</h3>
-                                                {backup.verified ? (
-                                                    <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                                                        <CheckCircle className="w-3.5 h-3.5" /> {t('backups.verified', 'Verified')}
-                                                    </span>
+
+                                        {previewBackupId === backup.id && (
+                                            <div className="mt-3 pt-3 border-t border-[var(--border)]">
+                                                <div className="flex items-center justify-between mb-2">
+                                                    <h4 className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                                                        <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                        <span>{t('backups.contents')}</span>
+                                                    </h4>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setPreviewBackupId(null)}
+                                                        className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                                    >
+                                                        <ChevronUp className="w-4 h-4" strokeWidth={1.5} />
+                                                    </button>
+                                                </div>
+                                                {loadingPreview ? (
+                                                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] py-3">
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                        <span>{t('common.loading', 'Loading')}</span>
+                                                    </div>
                                                 ) : (
-                                                    <span className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] bg-[var(--surface-hover)] px-2 py-0.5 rounded-md border border-[var(--border)]">
-                                                        <XCircle className="w-3.5 h-3.5" /> {t('backups.unverified', 'Unverified')}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="flex items-center gap-4 text-xs text-[var(--text-muted)] font-mono">
-                                                <span className="flex items-center gap-1">
-                                                    <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                                                    {new Date(backup.createdAt).toLocaleDateString()}
-                                                </span>
-                                                <span className="flex items-center gap-1">
-                                                    <Clock className="w-3.5 h-3.5 text-amber-400" />
-                                                    {new Date(backup.createdAt).toLocaleTimeString()}
-                                                </span>
-                                                <span className="flex items-center gap-1 text-[var(--text-primary)] font-semibold bg-[var(--surface-hover)] px-2 py-0.5 rounded border border-[var(--border)]">
-                                                    <HardDrive className="w-3.5 h-3.5 text-sky-400" />
-                                                    {formatBytes(backup.size)}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Action Buttons (Always visible) */}
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            onClick={() => handlePreview(backup.id)}
-                                            className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl border border-[var(--border)] transition-all text-xs flex items-center gap-1.5 font-medium"
-                                            title={t('backups.preview')}
-                                        >
-                                            <Eye className="w-4 h-4 text-[var(--text-muted)]" />
-                                            <span className="hidden sm:inline">{t('backups.previewShort', 'Preview')}</span>
-                                        </button>
-                                        
-                                        <button
-                                            onClick={() => handleVerify(backup.id)}
-                                            className="p-2 bg-[var(--surface-hover)] hover:bg-blue-500/20 hover:text-blue-300 text-[var(--text-secondary)] rounded-xl border border-[var(--border)] transition-all text-xs flex items-center gap-1.5 font-medium"
-                                            title={t('backups.verify')}
-                                        >
-                                            <Shield className="w-4 h-4 text-blue-400" />
-                                            <span className="hidden sm:inline">{t('backups.verifyShort', 'Verify')}</span>
-                                        </button>
-
-                                        <button
-                                            onClick={() => handleRestore(backup.id)}
-                                            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold rounded-xl text-xs shadow-md shadow-emerald-500/20 transition-all"
-                                        >
-                                            <RotateCcw className="w-4 h-4" />
-                                            <span>{t('backups.restoreBackup', 'Restore')}</span>
-                                        </button>
-
-                                        <button
-                                            onClick={() => handleDelete(backup.id)}
-                                            className="p-2 bg-[var(--surface-hover)] hover:bg-rose-500/20 hover:text-rose-400 text-[var(--text-muted)] rounded-xl border border-[var(--border)] transition-all"
-                                            title={t('backups.deleteBackup', 'Delete Backup')}
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Preview Panel */}
-                                {previewBackupId === backup.id && (
-                                    <div className="mt-4 pt-4 border-t border-[var(--border)]">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <h4 className="font-semibold text-[var(--text-secondary)] flex items-center gap-2">
-                                                <FolderOpen className="w-4 h-4" />
-                                                {t('backups.contents')}
-                                            </h4>
-                                            <button
-                                                onClick={() => setPreviewBackupId(null)}
-                                                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                                            >
-                                                <ChevronUp className="w-4 h-4" />
-                                            </button>
-                                        </div>
-                                        {loadingPreview ? (
-                                            <div className="flex items-center gap-2 text-[var(--text-muted)] py-4">
-                                                <Loader2 className="w-4 h-4 animate-spin" />
-                                                {t('common.loading', 'Loading...')}
-                                            </div>
-                                        ) : (
-                                            <div className="bg-[var(--bg-primary)] rounded-lg p-3 max-h-48 overflow-y-auto font-mono text-xs border border-[var(--border)] text-[var(--text-secondary)]">
-                                                {previewContents.length === 0 ? (
-                                                    <p className="text-[var(--text-muted)]">{t('backups.noFiles')}</p>
-                                                ) : (
-                                                    previewContents.slice(0, 50).map((file, idx) => (
-                                                        <div key={idx} className="text-[var(--text-secondary)] py-0.5 hover:text-[var(--text-primary)]">
-                                                            {file}
-                                                        </div>
-                                                    ))
-                                                )}
-                                                {previewContents.length > 50 && (
-                                                    <p className="text-[var(--text-muted)] mt-2">{t('backups.moreFiles', { count: previewContents.length - 50 })}</p>
+                                                    <div className="bg-[var(--bg-deep)] rounded-[8px] p-3 max-h-48 overflow-y-auto font-mono text-xs border border-[var(--border)] text-[var(--text-secondary)]">
+                                                        {previewContents.length === 0 ? (
+                                                            <p className="text-[var(--text-muted)]">{t('backups.noFiles')}</p>
+                                                        ) : (
+                                                            previewContents.slice(0, 50).map((file, idx) => (
+                                                                <div key={idx} className="py-0.5 hover:text-[var(--text-primary)]">
+                                                                    {file}
+                                                                </div>
+                                                            ))
+                                                        )}
+                                                        {previewContents.length > 50 && (
+                                                            <p className="text-[var(--text-muted)] mt-2">{t('backups.moreFiles', { count: previewContents.length - 50 })}</p>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </div>
                                         )}
                                     </div>
-                                )}
+                                ))}
                             </div>
-                        ))}
+                        )}
                     </div>
-                )}
-            </div>
-            </>
+                </>
             )}
-            {/* Confirm Dialog */}
+
             <ConfirmDialog
                 isOpen={isConfirmOpen}
                 onClose={() => {
@@ -907,11 +911,7 @@ export default function Backups() {
                             ? t('backups.restoreNow', 'Restore')
                             : t('backups.cleanupNow', 'Clean')
                 }
-                variant={
-                    confirmState.action === 'restore'
-                        ? 'warning'
-                        : 'danger'
-                }
+                variant={confirmState.action === 'restore' ? 'warning' : 'danger'}
             />
         </div>
     );

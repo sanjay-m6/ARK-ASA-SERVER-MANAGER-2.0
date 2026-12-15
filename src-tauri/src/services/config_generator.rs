@@ -848,53 +848,10 @@ impl ConfigGenerator {
         install_path: &PathBuf,
         server_type: Option<&str>,
     ) -> &'static str {
-        if server_type == Some("ASA") {
-            return "WindowsServer";
-        }
-
-        // Check if this is a Windows server installation (running directly on Windows or via Wine/Proton on Linux)
-        let is_win_binary = install_path
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ShooterGameServer.exe")
-            .exists();
-        let win_config_exists = install_path
-            .join("ShooterGame")
-            .join("Saved")
-            .join("Config")
-            .join("WindowsServer")
-            .exists();
-
-        if is_win_binary || win_config_exists {
-            return "WindowsServer";
-        }
-
-        // Check if native Linux binary or directory exists
-        let is_linux_binary = install_path
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Linux")
-            .exists();
-        let linux_config_exists = install_path
-            .join("ShooterGame")
-            .join("Saved")
-            .join("Config")
-            .join("LinuxServer")
-            .exists();
-
-        if is_linux_binary || linux_config_exists {
-            return "LinuxServer";
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            "LinuxServer"
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            "WindowsServer"
-        }
+        crate::platform::Platform::server_config_subdir(
+            install_path.as_path(),
+            server_type.unwrap_or("ASE"),
+        )
     }
 
     /// Generate Engine.ini content with default netcode optimizations

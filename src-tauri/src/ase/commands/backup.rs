@@ -1,6 +1,6 @@
 use crate::ase::models::AseBackup;
 use crate::AppState;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 #[tauri::command]
@@ -21,7 +21,8 @@ pub async fn create_ase_backup(server_id: i64, state: State<'_, AppState>) -> Re
     let saved_dir = PathBuf::from(&install_path)
         .join("ShooterGame").join("Saved");
     let saved_arks = saved_dir.join("SavedArks");
-    let config_dir = saved_dir.join("Config").join("WindowsServer");
+    let config_subdir = crate::platform::Platform::server_config_subdir(Path::new(&install_path), "ASE");
+    let config_dir = saved_dir.join("Config").join(config_subdir);
 
     if !saved_arks.exists() {
         return Err("SavedArks directory not found — server may not have been started yet".to_string());
@@ -135,38 +136,86 @@ pub async fn restore_ase_backup(backup_id: i64, server_id: i64, state: State<'_,
         [server_id], |row| row.get(0),
     ).map_err(|e| e.to_string())?;
 
-    if status != "stopped" {
-        return Err("Server must be stopped before restoring a backup".to_string());
+    let normalized_status = status.trim().to_lowercase();
+    if matches!(
+        normalized_status.as_str(),
+        "running" | "online" | "starting" | "restarting" | "updating" | "stopping"
+    ) {
+        return Err(format!(
+            "Server must be stopped or crashed before restoring a backup (current status: {})",
+            status
+        ));
     }
 
     let (backup_path, install_path): (String, String) = conn.query_row(
-        "SELECT b.path, s.install_path FROM ase_backups b JOIN ase_servers s ON b.server_id = s.id WHERE b.id = ?1",
-        [backup_id], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).map_err(|e| format!("Backup not found: {}", e))?;
+        "SELECT b.path, s.install_path FROM ase_backups b JOIN ase_servers s ON b.server_id = s.id WHERE b.id = ?1 AND b.server_id = ?2",
+        rusqlite::params![backup_id, server_id], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(|e| format!("Backup not found for server {}: {}", server_id, e))?;
 
     let backup_dir = PathBuf::from(&backup_path);
+    if !backup_dir.exists() {
+        return Err(format!("Backup directory missing on disk: {}", backup_dir.display()));
+    }
+
     let saved_dir = PathBuf::from(&install_path).join("ShooterGame").join("Saved");
 
-    // Restore SavedArks
+    // Stage existing SavedArks safely before copying so failed restores roll back without data loss
     let src_arks = backup_dir.join("SavedArks");
     if src_arks.exists() {
         let dest_arks = saved_dir.join("SavedArks");
-        if dest_arks.exists() {
-            std::fs::remove_dir_all(&dest_arks).map_err(|e| e.to_string())?;
-        }
-        copy_dir_recursive(&src_arks, &dest_arks)?;
+        restore_dir_staged(&src_arks, &dest_arks)?;
     }
 
-    // Restore config
+    // Restore config using OS/binary-appropriate Config subdirectory
     let src_config = backup_dir.join("Config");
     if src_config.exists() {
-        let dest_config = saved_dir.join("Config").join("WindowsServer");
+        let config_subdir = crate::platform::Platform::server_config_subdir(Path::new(&install_path), "ASE");
+        let dest_config = saved_dir.join("Config").join(config_subdir);
         std::fs::create_dir_all(&dest_config).map_err(|e| e.to_string())?;
         for entry in std::fs::read_dir(&src_config).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            std::fs::copy(entry.path(), dest_config.join(entry.file_name()))
-                .map_err(|e| e.to_string())?;
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), dest_config.join(entry.file_name()))
+                    .map_err(|e| e.to_string())?;
+            }
         }
+    }
+
+    Ok(())
+}
+
+fn restore_dir_staged(src: &PathBuf, dest: &PathBuf) -> Result<(), String> {
+    if !src.exists() || !src.is_dir() {
+        return Err(format!("Source restore directory does not exist: {}", src.display()));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    let staging_backup = dest.with_file_name(format!(
+        "{}.pre_restore_bak",
+        dest.file_name().and_then(|s| s.to_str()).unwrap_or("SavedArks")
+    ));
+    if staging_backup.exists() {
+        std::fs::remove_dir_all(&staging_backup).map_err(|e| e.to_string())?;
+    }
+
+    let had_existing = dest.exists();
+    if had_existing {
+        std::fs::rename(dest, &staging_backup)
+            .map_err(|e| format!("Failed to stage existing save folder before restore: {}", e))?;
+    }
+
+    if let Err(err) = copy_dir_recursive(src, dest) {
+        let _ = std::fs::remove_dir_all(dest);
+        if had_existing && staging_backup.exists() {
+            let _ = std::fs::rename(&staging_backup, dest);
+        }
+        return Err(format!("Failed during restore (rolled back original files): {}", err));
+    }
+
+    if had_existing && staging_backup.exists() {
+        let _ = std::fs::remove_dir_all(&staging_backup);
     }
 
     Ok(())
@@ -221,4 +270,33 @@ fn dir_size(path: &PathBuf) -> u64 {
         }
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_dir_staged;
+
+    #[test]
+    fn restore_dir_staged_replaces_target_and_fails_safely_on_missing_src() {
+        let root = std::env::temp_dir().join(format!("ase_backup_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("backup_src");
+        let target = root.join("live_target");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(src.join("TheIsland.ark"), b"restored-save").unwrap();
+        std::fs::write(target.join("TheIsland.ark"), b"old-save").unwrap();
+        std::fs::write(target.join("stale.tmp"), b"stale").unwrap();
+
+        restore_dir_staged(&src, &target).unwrap();
+        assert_eq!(std::fs::read(target.join("TheIsland.ark")).unwrap(), b"restored-save");
+        assert!(!target.join("stale.tmp").exists());
+
+        // Missing source must fail before touching existing target
+        let missing = root.join("does_not_exist");
+        assert!(restore_dir_staged(&missing, &target).is_err());
+        assert_eq!(std::fs::read(target.join("TheIsland.ark")).unwrap(), b"restored-save");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

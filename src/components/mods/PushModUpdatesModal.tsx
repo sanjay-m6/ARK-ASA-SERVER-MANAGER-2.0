@@ -9,7 +9,7 @@ import {
     AlertTriangle,
     CheckCircle2,
     Terminal,
-    Sparkles,
+    Trash2,
     Square,
     CheckSquare
 } from 'lucide-react';
@@ -134,33 +134,33 @@ export default function PushModUpdatesModal({
     };
 
     return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-slate-900 border border-slate-700/60 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
                 {/* Header */}
-                <div className="p-6 border-b border-white/10 flex items-center justify-between bg-slate-950/40">
+                <div className="p-5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--bg-deep)]">
                     <div className="flex items-center gap-3">
-                        <div className="p-3 bg-gradient-to-br from-emerald-500/20 to-teal-500/20 border border-emerald-500/30 rounded-2xl text-emerald-400">
-                            <Upload className="w-6 h-6" />
+                        <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-emerald-400">
+                            <Upload className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div>
                             <div className="flex items-center gap-2">
-                                <h3 className="text-xl font-bold text-white">
+                                <h3 className="text-lg font-semibold text-[var(--text-primary)]">
                                     {t('modManager.pushUpdatesTitle', 'Push Mod Updates')}
                                 </h3>
                                 <span className={cn(
-                                    "px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex items-center gap-1.5",
+                                    "px-2 py-0.5 rounded-full text-xs font-medium border flex items-center gap-1.5",
                                     isServerRunning
-                                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                                        : "bg-slate-800 text-slate-400 border-slate-700"
+                                        ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+                                        : "bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)]"
                                 )}>
                                     <span className={cn(
-                                        "w-2 h-2 rounded-full",
-                                        isServerRunning ? "bg-emerald-400 animate-pulse" : "bg-slate-500"
+                                        "w-1.5 h-1.5 rounded-full",
+                                        isServerRunning ? "bg-emerald-400" : "bg-[var(--text-muted)]"
                                     )} />
                                     {isServerRunning ? t('common.serverRunning', 'Server Online') : t('common.serverOffline', 'Server Offline')}
                                 </span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-0.5">
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
                                 {serverName} &bull; {t('pushModUpdates.selectedOf', { selected: selectedModIds.size, total: modsToUpdate.length, defaultValue: `${selectedModIds.size} of ${modsToUpdate.length} mod(s) selected` })}
                             </p>
                         </div>
@@ -169,31 +169,32 @@ export default function PushModUpdatesModal({
                     <button
                         onClick={onClose}
                         disabled={isPushing}
-                        className="p-2 hover:bg-slate-800 rounded-xl text-slate-400 hover:text-white transition-colors disabled:opacity-40"
+                        aria-label={t('common.close', 'Close')}
+                        className="p-2 hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-40 cursor-pointer"
                     >
-                        <X className="w-5 h-5" />
+                        <X className="w-5 h-5" strokeWidth={1.5} />
                     </button>
                 </div>
 
                 {/* Body Content */}
-                <div className="p-6 space-y-5 overflow-y-auto flex-1 custom-scrollbar">
+                <div className="p-5 space-y-5 overflow-y-auto flex-1 custom-scrollbar">
                     {/* Protection Highlight Banner */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-3">
-                            <Shield className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-start gap-3">
+                            <Shield className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div className="text-xs">
-                                <span className="font-bold text-emerald-300 block mb-0.5">{t('pushModUpdates.rollbackTitle', 'Rollback Protection')}</span>
-                                <span className="text-slate-300 leading-relaxed">
+                                <span className="font-semibold text-emerald-300 block mb-0.5">{t('pushModUpdates.rollbackTitle', 'Rollback Protection')}</span>
+                                <span className="text-[var(--text-secondary)] leading-relaxed">
                                     {t('pushModUpdates.rollbackDescA', 'Current files will be backed up into')} <code className="text-emerald-400 font-mono">ModBackups/</code> {t('pushModUpdates.rollbackDescB', 'before updating.')}
                                 </span>
                             </div>
                         </div>
 
-                        <div className="p-3.5 rounded-2xl bg-sky-500/10 border border-sky-500/20 flex items-start gap-3">
-                            <Sparkles className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+                        <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-start gap-3">
+                            <Trash2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div className="text-xs">
-                                <span className="font-bold text-sky-300 block mb-0.5">{t('pushModUpdates.purgeTitle', 'Fresh Pak Purge')}</span>
-                                <span className="text-slate-300 leading-relaxed">
+                                <span className="font-semibold text-sky-300 block mb-0.5">{t('pushModUpdates.purgeTitle', 'Fresh Pak Purge')}</span>
+                                <span className="text-[var(--text-secondary)] leading-relaxed">
                                     {t('pushModUpdates.purgeDescA', 'Clears stale mod cache in')} <code className="text-sky-400 font-mono">ShooterGame/Mods/</code> {t('pushModUpdates.purgeDescB', 'to prevent crash-on-boot.')}
                                 </span>
                             </div>
@@ -203,13 +204,13 @@ export default function PushModUpdatesModal({
                     {/* Mod Selection List */}
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                            <label className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                            <label className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
                                 {t('pushModUpdates.modsToUpdate', 'Mods to Update')} ({selectedModIds.size}/{modsToUpdate.length})
                             </label>
                             <button
                                 type="button"
                                 onClick={handleToggleAll}
-                                className="text-xs font-semibold text-sky-400 hover:text-sky-300 transition-colors flex items-center gap-1"
+                                className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors flex items-center gap-1 cursor-pointer"
                             >
                                 {selectedModIds.size === modsToUpdate.length ? (
                                     <>
@@ -233,10 +234,10 @@ export default function PushModUpdatesModal({
                                         key={mod.modId}
                                         onClick={() => handleToggleMod(mod.modId)}
                                         className={cn(
-                                            "p-3 rounded-2xl border transition-all flex items-center justify-between gap-3 cursor-pointer",
+                                            "p-3 rounded-xl border transition-colors flex items-center justify-between gap-3 cursor-pointer",
                                             isSelected
-                                                ? "bg-slate-800/90 border-emerald-500/40 shadow-sm"
-                                                : "bg-slate-900/50 border-white/5 opacity-60 hover:opacity-100"
+                                                ? "bg-[var(--bg-primary)] border-emerald-500/40"
+                                                : "bg-[var(--bg-primary)]/50 border-[var(--border)] opacity-60 hover:opacity-100"
                                         )}
                                     >
                                         <div className="flex items-center gap-3 min-w-0">
@@ -244,7 +245,7 @@ export default function PushModUpdatesModal({
                                                 {isSelected ? (
                                                     <CheckSquare className="w-4 h-4 text-emerald-400" />
                                                 ) : (
-                                                    <Square className="w-4 h-4 text-slate-500" />
+                                                    <Square className="w-4 h-4 text-[var(--text-muted)]" />
                                                 )}
                                             </div>
 
@@ -252,24 +253,24 @@ export default function PushModUpdatesModal({
                                                 <img
                                                     src={mod.thumbnailUrl}
                                                     alt={mod.name}
-                                                    className="w-9 h-9 rounded-lg object-cover border border-white/10 shrink-0"
+                                                    className="w-9 h-9 rounded-lg object-cover border border-[var(--border)] shrink-0"
                                                 />
                                             ) : (
-                                                <div className="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center text-slate-500 shrink-0 border border-white/5">
-                                                    <Terminal className="w-4 h-4" />
+                                                <div className="w-9 h-9 rounded-lg bg-[var(--surface-hover)] flex items-center justify-center text-[var(--text-muted)] shrink-0 border border-[var(--border)]">
+                                                    <Terminal className="w-4 h-4" strokeWidth={1.5} />
                                                 </div>
                                             )}
 
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-2">
-                                                    <span className="font-bold text-white text-sm truncate">{mod.name}</span>
-                                                    <span className="px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 font-mono text-[10px] border border-white/10">
+                                                    <span className="font-semibold text-[var(--text-primary)] text-sm truncate">{mod.name}</span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-deep)] text-[var(--text-secondary)] font-mono tabular-nums text-[11px] border border-[var(--border)]">
                                                         #{mod.modId}
                                                     </span>
                                                 </div>
-                                                <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                                                <div className="text-xs text-[var(--text-secondary)] flex items-center gap-2 mt-0.5">
                                                     {mod.latestVersion && (
-                                                        <span className="text-emerald-400 font-semibold truncate">
+                                                        <span className="text-emerald-400 font-medium truncate tabular-nums">
                                                             {mod.latestVersion}
                                                         </span>
                                                     )}
@@ -280,7 +281,7 @@ export default function PushModUpdatesModal({
                                             </div>
                                         </div>
 
-                                        <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold shrink-0">
+                                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/25 text-xs font-medium shrink-0">
                                             {t('pushModUpdates.updateAvailable', 'Update Available')}
                                         </span>
                                     </div>
@@ -291,29 +292,29 @@ export default function PushModUpdatesModal({
 
                     {/* Server Running Restart Workflow */}
                     {isServerRunning ? (
-                        <div className="p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-3">
+                        <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border)] space-y-3">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
-                                    <RefreshCw className="w-4 h-4 text-sky-400" />
-                                    <span className="text-sm font-bold text-white">{t('pushModUpdates.restartToApply', 'Restart Server to Apply Immediately')}</span>
+                                    <RefreshCw className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                                    <span className="text-sm font-semibold text-[var(--text-primary)]">{t('pushModUpdates.restartToApply', 'Restart Server to Apply Immediately')}</span>
                                 </div>
                                 <input
                                     type="checkbox"
                                     id="restartToggle"
                                     checked={restartServer}
                                     onChange={(e) => setRestartServer(e.target.checked)}
-                                    className="w-4 h-4 rounded text-sky-500 focus:ring-sky-500 focus:ring-offset-slate-900 cursor-pointer"
+                                    className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                 />
                             </div>
 
                             {restartServer ? (
-                                <div className="space-y-3 pt-2 border-t border-white/5 text-xs text-slate-300">
+                                <div className="space-y-3 pt-2 border-t border-[var(--border)] text-xs text-[var(--text-secondary)]">
                                     <p className="leading-relaxed">
                                         {t('pushModUpdates.restartDescA', 'The manager will send in-game warning broadcasts via RCON, safely save the world')} (<code className="text-emerald-400 font-mono">saveworld</code>), {t('pushModUpdates.restartDescB', 'gracefully stop, clear cache, and reboot.')}
                                     </p>
 
-                                    <div className="flex items-center gap-3">
-                                        <span className="text-slate-400 font-medium">{t('pushModUpdates.countdownLabel', 'In-Game Warning Countdown:')}</span>
+                                    <div className="flex items-center gap-3 flex-wrap">
+                                        <span className="text-[var(--text-secondary)] font-medium">{t('pushModUpdates.countdownLabel', 'In-Game Warning Countdown:')}</span>
                                         <div className="flex items-center gap-1.5">
                                             {[0, 1, 3, 5].map((mins) => (
                                                 <button
@@ -321,10 +322,10 @@ export default function PushModUpdatesModal({
                                                     type="button"
                                                     onClick={() => setWarningMinutes(mins)}
                                                     className={cn(
-                                                        "px-2.5 py-1 rounded-lg text-xs font-bold transition-all",
+                                                        "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums",
                                                         warningMinutes === mins
-                                                            ? "bg-sky-500 text-white shadow-sm"
-                                                            : "bg-slate-800 text-slate-400 hover:text-white"
+                                                            ? "bg-sky-500 text-slate-950 font-semibold"
+                                                            : "bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)]"
                                                     )}
                                                 >
                                                     {mins === 0 ? t('pushModUpdates.immediate', 'Immediate') : `${mins} min`}
@@ -334,16 +335,16 @@ export default function PushModUpdatesModal({
                                     </div>
                                 </div>
                             ) : (
-                                <div className="pt-2 border-t border-white/5 text-xs text-amber-300/90 flex items-center gap-2">
-                                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                                <div className="pt-2 border-t border-[var(--border)] text-xs text-amber-300 flex items-center gap-2">
+                                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" strokeWidth={1.5} />
                                     <span>{t('pushModUpdates.noRestart', 'Server will NOT restart now. Stale cache is wiped; updates take effect on next server boot.')}</span>
                                 </div>
                             )}
                         </div>
                     ) : (
-                        <div className="p-4 rounded-2xl bg-slate-950/60 border border-white/10 space-y-2 text-xs text-slate-300">
-                            <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
-                                <CheckCircle2 className="w-4 h-4" />
+                        <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border)] space-y-2 text-xs text-[var(--text-secondary)]">
+                            <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
+                                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
                                 <span>{t('pushModUpdates.offlineReady', 'Server is Offline & Ready')}</span>
                             </div>
                             <p className="leading-relaxed">
@@ -354,20 +355,20 @@ export default function PushModUpdatesModal({
 
                     {/* In-flight step feedback */}
                     {isPushing && (
-                        <div className="p-3.5 rounded-2xl bg-sky-950/50 border border-sky-500/30 flex items-center gap-3 text-sky-300 text-xs animate-pulse">
-                            <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
-                            <span className="font-semibold">{pushStep}</span>
+                        <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center gap-3 text-sky-300 text-xs">
+                            <RefreshCw className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
+                            <span className="font-medium">{pushStep}</span>
                         </div>
                     )}
                 </div>
 
                 {/* Footer Controls */}
-                <div className="p-5 border-t border-white/10 bg-slate-950/50 flex items-center justify-between gap-3">
+                <div className="p-5 border-t border-[var(--border)] bg-[var(--bg-deep)] flex items-center justify-between gap-3">
                     <button
                         type="button"
                         onClick={onClose}
                         disabled={isPushing}
-                        className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-colors disabled:opacity-40"
+                        className="px-4 py-2 rounded-lg bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium text-xs transition-colors disabled:opacity-40 cursor-pointer"
                     >
                         {t('common.cancel', 'Cancel')}
                     </button>
@@ -376,7 +377,7 @@ export default function PushModUpdatesModal({
                         type="button"
                         onClick={handleExecutePush}
                         disabled={isPushing || selectedModIds.size === 0}
-                        className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-600 hover:from-emerald-400 hover:to-sky-500 text-white font-bold text-xs transition-all shadow-lg shadow-emerald-500/25 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
                     >
                         {isPushing ? (
                             <>
@@ -385,8 +386,8 @@ export default function PushModUpdatesModal({
                             </>
                         ) : (
                             <>
-                                <Upload className="w-4 h-4" />
-                                <span>
+                                <Upload className="w-4 h-4" strokeWidth={1.5} />
+                                <span className="tabular-nums">
                                     {t('modManager.pushUpdatesBtn', 'Push {{count}} Mod Update(s)', { count: selectedModIds.size })}
                                 </span>
                             </>

@@ -84,19 +84,38 @@ pub fn set_windows_registry_run(enabled: bool, minimized: bool) -> Result<(), St
     }
 }
 
-/// Refreshes the autostart entry if global auto-start is enabled or if an autostart registry key exists.
-pub fn sync_windows_autostart_path_on_startup(global_auto_start_enabled: bool, start_minimized: bool) {
+/// Refreshes the autostart entry if an autostart Registry Run or Task Scheduler entry is registered.
+pub fn sync_windows_autostart_path_on_startup(_global_auto_start_enabled: bool, start_minimized: bool) {
     #[cfg(target_os = "windows")]
     {
-        let exists = is_autostart_registry_entry_present();
-        if global_auto_start_enabled || exists {
+        if is_autostart_registry_entry_present() {
             if let Err(e) = set_windows_registry_run(true, start_minimized) {
                 println!("⚠️ Failed to update Windows autostart registry path: {}", e);
             } else {
                 println!("✅ Synced Windows autostart registry path to current executable");
             }
         }
+
+        if is_task_scheduler_entry_present() && crate::utils::admin_check::is_app_elevated() {
+            if let Err(e) = set_windows_task_scheduler(true) {
+                println!("⚠️ Failed to update Task Scheduler startup path: {}", e);
+            } else {
+                println!("✅ Synced Windows Task Scheduler startup path to current executable");
+            }
+        }
     }
+}
+
+pub fn is_task_scheduler_entry_present() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("schtasks");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.args(&["/query", "/tn", "ASAServerManager"]).output() {
+            return out.status.success();
+        }
+    }
+    false
 }
 
 pub fn is_autostart_registry_entry_present() -> bool {

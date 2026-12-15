@@ -4,6 +4,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import TitleBar from './TitleBar';
+import BottomBar from './BottomBar';
 import GameTransitionHero from './GameTransitionHero';
 import { optimizeMemory } from '../../utils/tauri';
 import FloatingInstallCenter from '../server/FloatingInstallCenter';
@@ -70,22 +71,23 @@ export default function AppLayout() {
     }, []);
 
     return (
-        <div className={cn("flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-300", isASE ? "theme-ase" : "theme-asa")}>
+        <div className={cn("flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-150", isASE ? "theme-ase" : "theme-asa")}>
             <TitleBar />
             <div className="flex flex-1 overflow-hidden">
                 <Sidebar />
-                <main className="flex-1 flex flex-col overflow-hidden bg-[var(--bg-primary)] relative transition-colors duration-300">
+                <main className="flex-1 flex flex-col overflow-hidden bg-[var(--bg-primary)] relative">
                     <TopBar />
                     <div className="flex-1 overflow-y-auto relative theme-scrollbar">
-                        {/* Dynamic Cinematic Hero & Background Transition Engine */}
                         <GameTransitionHero />
-                        
-                        <div className="container mx-auto p-6 max-w-7xl relative z-10">
+
+                        <div className="mx-auto p-6 max-w-[1440px] relative z-10">
                             <Outlet />
                         </div>
                     </div>
                 </main>
             </div>
+
+            <BottomBar />
 
             {/* Global AI Copilot — floating panel on every page */}
             <Suspense fallback={null}>

@@ -1,4 +1,4 @@
-import { listen } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { AlertTriangle, Bot, Brain, Calendar, CheckCircle, ChevronDown, Database, FileText, Loader2, MessageSquare, Navigation, PanelLeftClose, PanelLeftOpen, Pin, Plus, Radio, Rocket, Save, Search, Send, Server, Shield, Sparkles, Trash2, Users, Wrench, XCircle, Zap } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -388,10 +388,10 @@ export default function ASEAIAssistant() {
         }
     }, [sessions, activeSessionId, createNewChat, switchSession]);
 
-    // Listen for stream chunks from backend Tauri
-    useEffect(() => {
-        const unsubPromise = listen<{ content: string; done: boolean }>('ai-stream-chunk', (event) => {
-            const chunk = event.payload;
+    // Listen for stream chunks from backend Tauri safely
+    useTauriEvent<{ content: string; done: boolean }>(
+        'ai-stream-chunk',
+        useCallback((chunk) => {
             if (chunk.done) {
                 setStreamContent(prev => {
                     if (prev.trim()) {
@@ -408,12 +408,8 @@ export default function ASEAIAssistant() {
             } else {
                 setStreamContent(prev => prev + chunk.content);
             }
-        });
-
-        return () => {
-            unsubPromise.then(unsub => unsub());
-        };
-    }, [addMessage, setStreaming]);
+        }, [addMessage, setStreaming])
+    );
 
     // Handle Prompt Macros / Presets
     const handleMacroClick = (macro: AiMacro) => {

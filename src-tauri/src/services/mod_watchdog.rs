@@ -103,6 +103,7 @@ impl ModWatchdogService {
             }
 
             let mut interval = tokio::time::interval(Duration::from_secs(60));
+            let mut last_polled: HashMap<i64, std::time::Instant> = HashMap::new();
 
             loop {
                 interval.tick().await;
@@ -113,30 +114,48 @@ impl ModWatchdogService {
                     if let Some(state) = app_handle.try_state::<AppState>() {
                         if let Ok(db) = state.db.lock() {
                             if let Ok(conn) = db.get_connection() {
-                                // Get all online or running servers
-                                if let Ok(mut stmt) = conn.prepare("SELECT id, status FROM servers") {
+                                // Get all online or running servers + enabled mods from `mods` table
+                                if let Ok(mut stmt) = conn.prepare("SELECT id, status, COALESCE(mods, '') FROM servers") {
                                     if let Ok(mut rows) = stmt.query([]) {
                                         while let Ok(Some(row)) = rows.next() {
-                                            let id: i64 = row.get(0).unwrap();
-                                            let status: String = row.get(1).unwrap();
-                                            
-                                            // Only check mods for running servers
+                                            let Ok(id) = row.get::<_, i64>(0) else {
+                                                continue;
+                                            };
+                                            let Ok(status) = row.get::<_, String>(1) else {
+                                                continue;
+                                            };
+                                            let csv_mods: String = row.get(2).unwrap_or_default();
                                             if status == "online" || status == "running" {
-                                                // Get active mods from config DB or Game.ini.
-                                                // We'll read from our server configs DB via standard approach.
-                                                if let Ok(mods_str) = conn.query_row(
-                                                    "SELECT active_mods FROM server_configs WHERE server_id = ?1",
-                                                    [id],
-                                                    |r| r.get::<_, String>(0)
-                                                ) {
-                                                    let mod_ids: Vec<i32> = mods_str
-                                                        .split(',')
-                                                        .filter_map(|s| s.trim().parse::<i32>().ok())
-                                                        .collect();
-                                                    
-                                                    if !mod_ids.is_empty() {
-                                                        results.push((id, mod_ids));
+                                                let mut mod_set: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+                                                if let Ok(mut m_stmt) = conn.prepare("SELECT mod_id FROM mods WHERE server_id = ?1 AND enabled = 1") {
+                                                    if let Ok(m_rows) = m_stmt.query_map([id], |r| r.get::<_, String>(0)) {
+                                                        for mid in m_rows.flatten() {
+                                                            if let Ok(num) = mid.trim().parse::<i32>() {
+                                                                if num > 0 {
+                                                                    mod_set.insert(num);
+                                                                }
+                                                            }
+                                                        }
                                                     }
+                                                }
+                                                if mod_set.is_empty() {
+                                                    let fallback_str = conn
+                                                        .query_row(
+                                                            "SELECT active_mods FROM server_configs WHERE server_id = ?1",
+                                                            [id],
+                                                            |r| r.get::<_, String>(0),
+                                                        )
+                                                        .unwrap_or(csv_mods);
+                                                    for part in fallback_str.split(',') {
+                                                        if let Ok(num) = part.trim().parse::<i32>() {
+                                                            if num > 0 {
+                                                                mod_set.insert(num);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if !mod_set.is_empty() {
+                                                    results.push((id, mod_set.into_iter().collect()));
                                                 }
                                             }
                                         }
@@ -154,10 +173,23 @@ impl ModWatchdogService {
                         cfgs.get(&server_id).cloned()
                     };
 
-                    let _config = match config {
+                    let cfg = match config {
                         Some(c) if c.enabled => c,
                         _ => continue, // Watchdog disabled for this server
                     };
+
+                    let poll_secs = cfg.polling_interval_minutes.max(1) * 60;
+                    if let Some(prev) = last_polled.get(&server_id) {
+                        if prev.elapsed().as_secs() < poll_secs {
+                            continue;
+                        }
+                    }
+                    last_polled.insert(server_id, std::time::Instant::now());
+
+                    let now_hhmm = chrono::Local::now().format("%H:%M").to_string();
+                    if !is_within_maintenance_window(&cfg.maintenance_windows, &now_hhmm) {
+                        continue;
+                    }
 
                     // Check if an update orchestration is already running for this server
                     {
@@ -317,13 +349,21 @@ impl ModWatchdogService {
     async fn orchestrate_update(app_handle: AppHandle, server_id: i64, mods: Vec<String>) {
         println!("🔧 [Watchdog Orchestrator] Starting sequence for server {}", server_id);
         
-        let rcon_state = app_handle.state::<crate::commands::rcon::RconState>();
+        let Some(rcon_state) = app_handle.try_state::<crate::commands::rcon::RconState>() else {
+            return;
+        };
         let rcon = &rcon_state.inner().0;
 
         let (rcon_port, admin_password, ip_address, install_path) = {
-            let state = app_handle.state::<AppState>();
-            let db_lock = state.db.lock().unwrap();
-            let conn = db_lock.get_connection().unwrap();
+            let Some(state) = app_handle.try_state::<AppState>() else {
+                return;
+            };
+            let Ok(db_lock) = state.db.lock() else {
+                return;
+            };
+            let Ok(conn) = db_lock.get_connection() else {
+                return;
+            };
             conn.query_row(
                 "SELECT rcon_port, admin_password, ip_address, install_path FROM servers WHERE id = ?1",
                 [server_id],
@@ -359,35 +399,42 @@ impl ModWatchdogService {
             }
         }
 
-        // Step 3: Cache current mods for rollback
-        let mods_dir = PathBuf::from(&install_path)
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ShooterGame")
-            .join("Mods");
-            
-        let backup_dir = PathBuf::from(&install_path).join("ModBackups");
-        if mods_dir.exists() {
-            println!("📦 [Watchdog] Backing up mods folder for rollback protection...");
-            let _ = std::fs::create_dir_all(&backup_dir);
-            // Quick copy of directory
-            if let Ok(entries) = std::fs::read_dir(&mods_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() && path.extension().unwrap_or_default() == "pak" {
-                        if let Some(file_name) = path.file_name() {
-                            let _ = std::fs::copy(&path, backup_dir.join(file_name));
-                        }
-                    }
+        // Step 3: Cache current mods for rollback (CF Core Win64 Mods dir AND Content/Mods dir)
+        let mod_dirs = [
+            PathBuf::from(&install_path)
+                .join("ShooterGame")
+                .join("Binaries")
+                .join("Win64")
+                .join("ShooterGame")
+                .join("Mods"),
+            PathBuf::from(&install_path)
+                .join("ShooterGame")
+                .join("Content")
+                .join("Mods"),
+        ];
+        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+        let backup_dir = PathBuf::from(&install_path)
+            .join("ModBackups")
+            .join(format!("backup_{}", stamp));
+        let mut backed_up_count = 0usize;
+        for mods_dir in &mod_dirs {
+            if mods_dir.exists() {
+                if backed_up_count == 0 {
+                    println!("📦 [Watchdog] Backing up mods folders for rollback protection...");
                 }
+                let _ = std::fs::create_dir_all(&backup_dir);
+                backed_up_count += copy_mod_assets_recursive(mods_dir, &backup_dir);
             }
+        }
+        if backed_up_count > 0 {
+            println!("  ✅ Cached {} mod files into {:?}", backed_up_count, backup_dir);
         }
 
         // Step 4: Stop Server
         println!("🛑 [Watchdog] Stopping server {}...", server_id);
-        let state = app_handle.state::<AppState>();
-        let _ = state.process_manager.stop_server_with_reason(server_id, StopReason::UpdateRequired);
+        if let Some(state) = app_handle.try_state::<AppState>() {
+            let _ = state.process_manager.stop_server_with_reason(server_id, StopReason::UpdateRequired);
+        }
 
         // Wait for process to fully die
         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -414,5 +461,84 @@ impl ModWatchdogService {
                 ),
             ).await;
         });
+    }
+}
+
+fn parse_hhmm_minutes(s: &str) -> Option<u16> {
+    let trimmed = s.trim();
+    let (h_str, m_str) = trimmed.split_once(':')?;
+    let h: u16 = h_str.trim().parse().ok()?;
+    let m: u16 = m_str.trim().parse().ok()?;
+    if h < 24 && m < 60 {
+        Some(h * 60 + m)
+    } else {
+        None
+    }
+}
+
+/// Evaluate whether `now_hhmm` ("HH:MM") falls inside any "HH:MM-HH:MM" maintenance window.
+pub fn is_within_maintenance_window(windows: &[String], now_hhmm: &str) -> bool {
+    if windows.is_empty() {
+        return true;
+    }
+    let Some(now_mins) = parse_hhmm_minutes(now_hhmm) else {
+        return true;
+    };
+    let mut parsed_any = false;
+    for window in windows {
+        let Some((start_s, end_s)) = window.split_once('-') else {
+            continue;
+        };
+        let (Some(start_m), Some(end_m)) = (parse_hhmm_minutes(start_s), parse_hhmm_minutes(end_s)) else {
+            continue;
+        };
+        parsed_any = true;
+        if start_m <= end_m {
+            if now_mins >= start_m && now_mins <= end_m {
+                return true;
+            }
+        } else if now_mins >= start_m || now_mins <= end_m {
+            return true;
+        }
+    }
+    !parsed_any
+}
+
+fn copy_mod_assets_recursive(src: &std::path::Path, dst: &std::path::Path) -> usize {
+    let mut copied = 0usize;
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            let _ = std::fs::create_dir_all(&target);
+            copied += copy_mod_assets_recursive(&path, &target);
+        } else if path.is_file() {
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                if matches!(ext.to_ascii_lowercase().as_str(), "pak" | "ucas" | "utoc" | "mod" | "json")
+                    && std::fs::copy(&path, &target).is_ok()
+                {
+                    copied += 1;
+                }
+            }
+        }
+    }
+    copied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_within_maintenance_window;
+
+    #[test]
+    fn evaluates_day_and_overnight_maintenance_windows() {
+        assert!(is_within_maintenance_window(&[], "14:30"));
+        assert!(is_within_maintenance_window(&["02:00-05:00".to_string()], "03:15"));
+        assert!(!is_within_maintenance_window(&["02:00-05:00".to_string()], "18:00"));
+        assert!(is_within_maintenance_window(&["23:00-04:00".to_string()], "23:45"));
+        assert!(is_within_maintenance_window(&["23:00-04:00".to_string()], "02:30"));
+        assert!(!is_within_maintenance_window(&["23:00-04:00".to_string()], "12:00"));
     }
 }

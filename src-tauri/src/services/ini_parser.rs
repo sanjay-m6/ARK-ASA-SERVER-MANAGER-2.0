@@ -291,7 +291,7 @@ impl IniParser {
                     section_name.clone()
                 });
 
-            let base_entries = base_sections.get_mut(&target_section).unwrap();
+            let base_entries = base_sections.entry(target_section).or_default();
 
             for (k, v) in update_entries {
                 let existing_key = base_entries.keys().find(|bk| bk.eq_ignore_ascii_case(&k)).cloned();

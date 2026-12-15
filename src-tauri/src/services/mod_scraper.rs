@@ -646,20 +646,18 @@ pub async fn get_mod_screenshots(
                     if let Ok(mod_resp) = serde_json::from_str::<CurseForgeGetModResponse>(&body_text) {
                         let cf_mod = mod_resp.data;
                         if let Some(logo) = cf_mod.logo {
-                            let main_url = if logo.url.as_ref().map_or(true, |u| u.is_empty()) {
-                                logo.thumbnail_url
-                            } else {
-                                logo.url.unwrap()
-                            };
+                            let main_url = logo
+                                .url
+                                .filter(|u| !u.is_empty())
+                                .unwrap_or(logo.thumbnail_url);
                             images.push(main_url);
                         }
                         if let Some(shots) = cf_mod.screenshots {
                             for s in shots {
-                                let img_url = if s.url.as_ref().map_or(true, |u| u.is_empty()) {
-                                    s.thumbnail_url
-                                } else {
-                                    s.url.unwrap()
-                                };
+                                let img_url = s
+                                    .url
+                                    .filter(|u| !u.is_empty())
+                                    .unwrap_or(s.thumbnail_url);
                                 if !images.contains(&img_url) {
                                     images.push(img_url);
                                 }

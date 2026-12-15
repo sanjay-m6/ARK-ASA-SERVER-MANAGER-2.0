@@ -1014,29 +1014,7 @@ impl DiscordBridgeService {
             })
         };
 
-        // 1. Try ASA discord_bridge_config
-        if let Ok(cfg) = conn.query_row(
-            "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
-                    game_to_discord, discord_to_game,
-                    server_list_enabled, server_list_channel_id, server_list_message_id,
-                    player_list_enabled, player_list_channel_id, player_list_message_id,
-                    show_tribe_names, show_playtime, admin_channel_id,
-                    admin_role_ids, moderator_role_ids,
-                    notifications_channel_id, notify_player_join_leave, notify_server_crashes,
-                    notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
-                    notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
-             FROM discord_bridge_config WHERE enabled = 1 LIMIT 1",
-            [],
-            &parse_row,
-        ) {
-            return Some(cfg);
-        }
-
-        // 2. Try ASE ase_discord_bridge_config (ensure optional columns exist first)
-        let _ = conn.execute("ALTER TABLE ase_discord_bridge_config ADD COLUMN admin_role_ids TEXT DEFAULT '[]'", []);
-        let _ = conn.execute("ALTER TABLE ase_discord_bridge_config ADD COLUMN moderator_role_ids TEXT DEFAULT '[]'", []);
-        let _ = conn.execute("ALTER TABLE ase_discord_bridge_config ADD COLUMN status_update_interval INTEGER DEFAULT 60", []);
-
+        // ASA discord_bridge loads exclusively from discord_bridge_config (ASE uses ase_discord_bridge_config)
         conn.query_row(
             "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
                     game_to_discord, discord_to_game,
@@ -1047,7 +1025,7 @@ impl DiscordBridgeService {
                     notifications_channel_id, notify_player_join_leave, notify_server_crashes,
                     notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
                     notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
-             FROM ase_discord_bridge_config WHERE enabled = 1 LIMIT 1",
+             FROM discord_bridge_config WHERE enabled = 1 LIMIT 1",
             [],
             &parse_row,
         ).ok()

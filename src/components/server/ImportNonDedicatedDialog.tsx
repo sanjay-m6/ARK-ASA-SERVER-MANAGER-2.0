@@ -93,37 +93,38 @@ export default function ImportNonDedicatedDialog({ onClose, servers }: Props) {
 
     const dialogContent = (
         <div
-            className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-[100] p-4"
+            className="fixed inset-0 bg-black/75 flex items-center justify-center z-[100] p-4"
             onClick={(e) => e.target === e.currentTarget && !isImporting && onClose()}
         >
-            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 border border-slate-700/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
                 {/* Header */}
-                <div className="relative p-6 border-b border-slate-700/50">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-xl bg-orange-500/20 flex items-center justify-center">
-                            <Save className="w-6 h-6 text-orange-400" />
+                <div className="relative p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                    <div className="flex items-center gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center">
+                            <Save className="w-5 h-5 text-amber-400" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h2 className="text-xl font-bold text-white">{t('dialogs.importSave.title')}</h2>
-                            <p className="text-sm text-slate-400">{t('dialogs.importSave.subtitle')}</p>
+                            <h2 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.importSave.title')}</h2>
+                            <p className="text-xs text-[var(--text-secondary)]">{t('dialogs.importSave.subtitle')}</p>
                         </div>
                     </div>
                     {!isImporting && (
                         <button
                             onClick={onClose}
-                            className="absolute top-4 right-4 p-2 hover:bg-white/10 rounded-xl transition-colors"
+                            aria-label={t('common.close', 'Close')}
+                            className="absolute top-4 right-4 p-2 hover:bg-[var(--surface-hover)] rounded-lg transition-colors cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                         >
-                            <X className="w-5 h-5 text-slate-400" />
+                            <X className="w-5 h-5" strokeWidth={1.5} />
                         </button>
                     )}
                 </div>
 
                 {/* Content */}
-                <div className="p-6 space-y-6">
+                <div className="p-6 space-y-5">
 
                     {/* Target Server Selection */}
                     <div>
-                        <label className="text-sm font-medium text-slate-300 mb-2 block">
+                        <label className="text-xs font-medium text-[var(--text-secondary)] mb-2 block">
                             {t('dialogs.importSave.targetLabel')}
                         </label>
                         <ServerSelect
@@ -134,13 +135,13 @@ export default function ImportNonDedicatedDialog({ onClose, servers }: Props) {
                             className="w-full"
                         />
                         {servers.length === 0 && (
-                            <p className="text-xs text-red-400 mt-2">{t('dialogs.importSave.noServers')}</p>
+                            <p className="text-xs text-rose-400 mt-2">{t('dialogs.importSave.noServers')}</p>
                         )}
                     </div>
 
                     {/* Source Selection */}
                     <div>
-                        <label className="text-sm font-medium text-slate-300 mb-2 block">
+                        <label className="text-xs font-medium text-[var(--text-secondary)] mb-2 block">
                             {t('dialogs.importSave.sourceLabel')}
                         </label>
                         <div className="flex flex-col gap-3">
@@ -148,29 +149,29 @@ export default function ImportNonDedicatedDialog({ onClose, servers }: Props) {
                                 <button
                                     onClick={handleSelectFile}
                                     disabled={isImporting}
-                                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border transition-all ${importType === 'file' && sourcePath
-                                        ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
-                                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border transition-colors text-xs font-medium cursor-pointer ${importType === 'file' && sourcePath
+                                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                        : 'bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                         }`}
                                 >
-                                    <FileUp className="w-5 h-5" />
+                                    <FileUp className="w-4 h-4" strokeWidth={1.5} />
                                     <span>{t('dialogs.importSave.selectFile')}</span>
                                 </button>
                                 <button
                                     onClick={handleSelectFolder}
                                     disabled={isImporting}
-                                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border transition-all ${importType === 'folder' && sourcePath
-                                        ? 'bg-orange-500/20 border-orange-500/50 text-orange-300'
-                                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl border transition-colors text-xs font-medium cursor-pointer ${importType === 'folder' && sourcePath
+                                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                        : 'bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                         }`}
                                 >
-                                    <FolderOpen className="w-5 h-5" />
+                                    <FolderOpen className="w-4 h-4" strokeWidth={1.5} />
                                     <span>{t('dialogs.importSave.selectFolder')}</span>
                                 </button>
                             </div>
 
                             {sourcePath && (
-                                <div className="px-4 py-2 bg-slate-900/50 rounded-lg border border-slate-700 text-xs font-mono text-slate-400 break-all">
+                                <div className="px-3.5 py-2 bg-[var(--bg-primary)] rounded-lg border border-[var(--border)] text-xs font-mono text-[var(--text-secondary)] break-all">
                                     {sourcePath}
                                 </div>
                             )}
@@ -178,12 +179,12 @@ export default function ImportNonDedicatedDialog({ onClose, servers }: Props) {
                     </div>
 
                     {/* Warning / Info */}
-                    <div className="flex items-start gap-3 p-4 bg-orange-500/10 border border-orange-500/30 rounded-xl">
-                        <Info className="w-5 h-5 text-orange-400 flex-shrink-0 mt-0.5" />
-                        <div className="text-sm text-orange-300/80">
-                            <p className="font-medium mb-1">{t('dialogs.importSave.importantNote')}</p>
+                    <div className="flex items-start gap-3 p-4 bg-amber-500/10 border border-amber-500/25 rounded-xl">
+                        <Info className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                        <div className="text-xs text-amber-200/85">
+                            <p className="font-semibold text-amber-300 mb-1">{t('dialogs.importSave.importantNote')}</p>
                             <p className="mb-2">{t('dialogs.importSave.backupWarning')}</p>
-                            <ul className="list-disc list-inside text-xs space-y-0.5 opacity-80">
+                            <ul className="list-disc list-inside text-xs space-y-0.5 opacity-90">
                                 <li><strong>{t('dialogs.importSave.fileImportDesc').split(':')[0]}:</strong>{t('dialogs.importSave.fileImportDesc').split(':')[1]}</li>
                                 <li><strong>{t('dialogs.importSave.folderImportDesc').split(':')[0]}:</strong>{t('dialogs.importSave.folderImportDesc').split(':')[1]}</li>
                             </ul>
@@ -192,35 +193,35 @@ export default function ImportNonDedicatedDialog({ onClose, servers }: Props) {
 
                     {/* Error Message */}
                     {error && (
-                        <div className="flex items-start gap-3 p-4 bg-red-500/10 border border-red-500/30 rounded-xl">
-                            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-red-300">{error}</p>
+                        <div className="flex items-start gap-3 p-3.5 bg-rose-500/10 border border-rose-500/25 rounded-xl">
+                            <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                            <p className="text-xs text-rose-300">{error}</p>
                         </div>
                     )}
                 </div>
 
                 {/* Footer */}
-                <div className="p-6 border-t border-slate-700/50 flex gap-3">
+                <div className="p-5 border-t border-[var(--border)] bg-[var(--bg-deep)] flex gap-2.5">
                     <button
                         onClick={onClose}
                         disabled={isImporting}
-                        className="flex-1 px-4 py-3 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded-xl transition-colors font-medium"
+                        className="flex-1 px-4 py-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] disabled:opacity-50 text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg transition-colors text-xs font-medium cursor-pointer"
                     >
                         {t('common.cancel')}
                     </button>
                     <button
                         onClick={handleImport}
                         disabled={isImporting || !sourcePath || !selectedServerId}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl transition-colors font-medium"
+                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors text-xs font-semibold cursor-pointer"
                     >
                         {isImporting ? (
                             <>
-                                <Loader2 className="w-5 h-5 animate-spin" />
+                                <Loader2 className="w-4 h-4 animate-spin" />
                                 {t('dialogs.importServer.importing')}
                             </>
                         ) : (
                             <>
-                                <CheckCircle className="w-5 h-5" />
+                                <CheckCircle className="w-4 h-4" strokeWidth={1.5} />
                                 {t('dialogs.importSave.startImport')}
                             </>
                         )}

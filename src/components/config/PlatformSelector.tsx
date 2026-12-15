@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Laptop, Gamepad2, Smartphone, Monitor, ShieldCheck, Terminal, 
-  Check, Info, Copy, CheckCheck, Sparkles, Layers, Globe
+  Check, Info, Copy, CheckCheck, SlidersHorizontal, Layers, Globe
 } from 'lucide-react';
 import { useServerStore } from '../../stores/serverStore';
 import { updateServerSettings } from '../../utils/tauri';
@@ -264,12 +264,12 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
 
     if (compact) {
         return (
-            <div className="glass-panel rounded-2xl p-4 space-y-3">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 text-violet-400" /> {t('platformSelector.compatibility', 'Platform Compatibility')}
+                    <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-sky-400" strokeWidth={1.5} /> {t('platformSelector.compatibility', 'Platform Compatibility')}
                     </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-400 border border-violet-500/30 font-semibold">
+                    <span className="text-xs font-mono tabular-nums px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/25 font-medium">
                         {t('platformSelector.enabledCount', { defaultValue: '{{count}}/4 Enabled', count: activeCount })}
                     </span>
                 </div>
@@ -283,19 +283,19 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
                                 key={p.id}
                                 onClick={() => handleToggle(p.id)}
                                 className={cn(
-                                    "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium border transition-all duration-200 text-left cursor-pointer",
+                                    "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium border transition-colors text-left cursor-pointer",
                                     isChecked
-                                        ? "bg-violet-600/20 border-violet-500/50 text-[var(--text-primary)] shadow-sm"
-                                        : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                                        ? "bg-sky-500/15 border-sky-500/40 text-[var(--text-primary)]"
+                                        : "bg-[var(--bg-primary)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
                                 )}
                             >
                                 <div className={cn(
-                                    "w-4 h-4 rounded-md flex items-center justify-center border transition-all",
-                                    isChecked ? "bg-violet-600 border-violet-400 text-white" : "border-[var(--border)] bg-[var(--surface)]"
+                                    "w-4 h-4 rounded-md flex items-center justify-center border transition-colors",
+                                    isChecked ? "bg-sky-500 border-sky-400 text-slate-950" : "border-[var(--border)] bg-[var(--surface)]"
                                 )}>
                                     {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
                                 </div>
-                                <Icon className="w-4 h-4 text-[var(--text-secondary)]" />
+                                <Icon className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                                 <span className="truncate">{p.name.split(' ')[0]}</span>
                             </button>
                         );
@@ -306,100 +306,96 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
     }
 
     return (
-        <div className="relative glass-panel rounded-3xl p-6 shadow-2xl space-y-6 overflow-hidden">
-            {/* Ambient Background Glow Spots */}
-            <div className="absolute -top-24 -right-24 w-80 h-80 bg-violet-600/15 blur-3xl rounded-full pointer-events-none" />
-            <div className="absolute -bottom-24 -left-24 w-80 h-80 bg-cyan-600/10 blur-3xl rounded-full pointer-events-none" />
-
+        <div className="relative bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 space-y-6 overflow-hidden">
             {/* Header Section */}
             <div className="relative flex flex-col gap-4 border-b border-[var(--border)] pb-5">
                 <div className="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-4">
                     <div className="flex items-start gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 border border-violet-400/30 flex items-center justify-center shadow-lg shadow-violet-600/30 shrink-0 mt-0.5">
-                            <ShieldCheck className="w-5 h-5 text-white" />
+                        <div className="w-11 h-11 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0 mt-0.5 text-sky-400">
+                            <ShieldCheck className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div className="min-w-0">
                             <div className="flex items-center gap-2.5 flex-wrap">
-                                <h3 className="text-lg font-bold text-[var(--text-primary)] tracking-tight whitespace-nowrap">
+                                <h3 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight whitespace-nowrap">
                                     {t('platformSelector.title', 'Platform Access Control')}
                                 </h3>
                                 <span className={cn(
-                                    "px-2.5 py-0.5 rounded-full text-xs font-semibold border flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                                    "px-2.5 py-0.5 rounded-full text-xs font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums",
                                     isFullCrossplay
                                         ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
                                         : isPcOnly
-                                        ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-400"
-                                        : "bg-violet-500/15 border-violet-500/30 text-violet-400"
+                                        ? "bg-sky-500/15 border-sky-500/30 text-sky-400"
+                                        : "bg-amber-500/15 border-amber-500/30 text-amber-400"
                                 )}>
                                     <span className={cn(
                                         "w-1.5 h-1.5 rounded-full",
-                                        isFullCrossplay ? "bg-emerald-400" : isPcOnly ? "bg-cyan-400" : "bg-violet-400"
+                                        isFullCrossplay ? "bg-emerald-400" : isPcOnly ? "bg-sky-400" : "bg-amber-400"
                                     )} />
                                     {isFullCrossplay ? t('platformSelector.fullCrossplay', 'Full Crossplay') : isPcOnly ? t('platformSelector.pcExclusive', 'PC Exclusive') : isConsolesOnly ? t('platformSelector.consolesOnly', 'Consoles Only') : t('platformSelector.custom', { defaultValue: 'Custom ({{count}}/4)', count: activeCount })}
                                 </span>
                             </div>
                             <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-                                {t('platformSelector.description', 'Control multi-platform player connectivity with native Unreal Engine')} <code className="text-violet-400 font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)] whitespace-nowrap">-ServerPlatform</code> {t('platformSelector.descriptionSuffix', 'arguments.')}
+                                {t('platformSelector.description', 'Control multi-platform player connectivity with native Unreal Engine')} <code className="text-sky-400 font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)] whitespace-nowrap">-ServerPlatform</code> {t('platformSelector.descriptionSuffix', 'arguments.')}
                             </p>
                         </div>
                     </div>
 
                     {/* 1-Click Fast Presets */}
                     <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1 mr-1">
-                            <Sparkles className="w-3.5 h-3.5 text-violet-400" /> {t('platformSelector.presets', 'Presets:')}
+                        <span className="text-xs font-medium text-[var(--text-muted)] flex items-center gap-1 mr-1">
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} /> {t('platformSelector.presets', 'Presets:')}
                         </span>
 
                         <button
                             type="button"
                             onClick={() => applyPreset('fullCrossplay')}
                             className={cn(
-                                "px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                                "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                                 isFullCrossplay
-                                    ? "bg-violet-600 border-violet-400 text-white shadow-lg shadow-violet-600/30"
-                                    : "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                    ? "bg-sky-500 border-sky-400 text-slate-950 font-semibold"
+                                    : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <Globe className="w-3.5 h-3.5" /> {t('platformSelector.fullCrossplay', 'Full Crossplay')}
+                            <Globe className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('platformSelector.fullCrossplay', 'Full Crossplay')}
                         </button>
 
                         <button
                             type="button"
                             onClick={() => applyPreset('pcOnly')}
                             className={cn(
-                                "px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                                "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                                 isPcOnly
-                                    ? "bg-cyan-600 border-cyan-400 text-white shadow-lg shadow-cyan-600/30"
-                                    : "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                    ? "bg-sky-500 border-sky-400 text-slate-950 font-semibold"
+                                    : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <Laptop className="w-3.5 h-3.5" /> {t('platformSelector.pcOnly', 'PC Only')}
+                            <Laptop className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('platformSelector.pcOnly', 'PC Only')}
                         </button>
 
                         <button
                             type="button"
                             onClick={() => applyPreset('consolesOnly')}
                             className={cn(
-                                "px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                                "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                                 isConsolesOnly
-                                    ? "bg-blue-600 border-blue-400 text-white shadow-lg shadow-blue-600/30"
-                                    : "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                    ? "bg-sky-500 border-sky-400 text-slate-950 font-semibold"
+                                    : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <Gamepad2 className="w-3.5 h-3.5" /> {t('platformSelector.consolesOnly', 'Consoles Only')}
+                            <Gamepad2 className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('platformSelector.consolesOnly', 'Consoles Only')}
                         </button>
 
                         <button
                             type="button"
                             onClick={() => applyPreset('allPcClients')}
                             className={cn(
-                                "px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                                "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                                 isAllPcClients
-                                    ? "bg-sky-600 border-sky-400 text-white shadow-lg shadow-sky-600/30"
-                                    : "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                    ? "bg-sky-500 border-sky-400 text-slate-950 font-semibold"
+                                    : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <Layers className="w-3.5 h-3.5" /> {t('platformSelector.allPcStores', 'All PC Stores')}
+                            <Layers className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('platformSelector.allPcStores', 'All PC Stores')}
                         </button>
                     </div>
                 </div>
@@ -416,32 +412,32 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
                             key={p.id}
                             onClick={() => handleToggle(p.id)}
                             className={cn(
-                                "group relative p-5 rounded-2xl border transition-all duration-200 cursor-pointer select-none flex flex-col justify-between min-h-[195px] hover:scale-[1.01] active:scale-[0.99]",
+                                "group relative p-5 rounded-xl border transition-colors cursor-pointer select-none flex flex-col justify-between min-h-[190px]",
                                 isChecked
-                                    ? "bg-sky-500/10 border-sky-500/40 shadow-[0_0_20px_rgba(14,165,233,0.15)] ring-1 ring-sky-500/20"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)] shadow-md"
+                                    ? "bg-sky-500/10 border-sky-500/40"
+                                    : "bg-[var(--bg-primary)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]"
                             )}
                         >
-                            {/* Top row: Brand Icon & Deterministic iOS-style Pill Switch */}
+                            {/* Top row: Brand Icon & Deterministic Pill Switch */}
                             <div className="flex items-center justify-between gap-3 mb-3">
                                 <div className={cn(
-                                    "w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-all",
+                                    "w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors",
                                     isChecked
-                                        ? "bg-sky-500/20 border-sky-500/40 text-sky-400 shadow-sm"
-                                        : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
+                                        ? "bg-sky-500/15 border-sky-500/35 text-sky-400"
+                                        : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
                                 )}>
-                                    <Icon className="w-5 h-5" />
+                                    <Icon className="w-5 h-5" strokeWidth={1.5} />
                                 </div>
 
-                                {/* Deterministic iOS-style Pill Switch */}
+                                {/* Pill Switch */}
                                 <div className={cn(
-                                    "w-11 h-6 rounded-full p-0.5 transition-all duration-200 ease-in-out relative border shrink-0",
+                                    "w-11 h-6 rounded-full p-0.5 transition-colors relative border shrink-0",
                                     isChecked
-                                        ? "bg-sky-500 border-sky-400 shadow-sm"
+                                        ? "bg-sky-500 border-sky-400"
                                         : "bg-[var(--surface-hover)] border-[var(--border)]"
                                 )}>
                                     <div className={cn(
-                                        "w-5 h-5 rounded-full bg-white shadow-md flex items-center justify-center transition-all duration-200 ease-out",
+                                        "w-5 h-5 rounded-full bg-white flex items-center justify-center transition-transform duration-150",
                                         isChecked ? "translate-x-5" : "translate-x-0"
                                     )}>
                                         {isChecked ? (
@@ -456,13 +452,13 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
                             {/* Middle row: Platform Name, Tag, Description */}
                             <div className="space-y-1.5 mb-3.5 flex-1">
                                 <div className="flex items-center justify-between gap-2">
-                                    <h4 className="text-sm font-bold tracking-tight text-[var(--text-primary)] truncate">
+                                    <h4 className="text-sm font-semibold tracking-tight text-[var(--text-primary)] truncate">
                                         {p.name}
                                     </h4>
                                 </div>
                                 <span className={cn(
-                                    "inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md border",
-                                    isChecked ? "bg-sky-500/15 border-sky-500/30 text-sky-400" : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-muted)]"
+                                    "inline-block text-xs font-medium px-2 py-0.5 rounded-md border",
+                                    isChecked ? "bg-sky-500/15 border-sky-500/30 text-sky-400" : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
                                 )}>
                                     {p.tag}
                                 </span>
@@ -474,16 +470,16 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
                             {/* Bottom row: Status & Engine Tag */}
                             <div className="pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-xs font-mono">
                                 <div className="flex items-center gap-2">
-                                    <span className={cn("w-2 h-2 rounded-full", isChecked ? "bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.8)]" : "bg-slate-400")} />
-                                    <span className={isChecked ? "text-emerald-500 font-bold" : "text-[var(--text-muted)] font-medium"}>
+                                    <span className={cn("w-2 h-2 rounded-full", isChecked ? "bg-emerald-400" : "bg-[var(--text-muted)]")} />
+                                    <span className={isChecked ? "text-emerald-400 font-semibold" : "text-[var(--text-muted)] font-medium"}>
                                         {isChecked ? t('platformSelector.allowed', 'Allowed') : t('platformSelector.blocked', 'Blocked')}
                                     </span>
                                 </div>
                                 <span className={cn(
-                                    "px-2 py-0.5 rounded border text-[10px] font-bold",
+                                    "px-2 py-0.5 rounded border text-xs font-medium",
                                     isChecked
-                                        ? "bg-sky-500/20 border-sky-500/30 text-sky-400 shadow-sm"
-                                        : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-muted)]"
+                                        ? "bg-sky-500/15 border-sky-500/30 text-sky-400"
+                                        : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]"
                                 )}>
                                     {p.flagCode}
                                 </span>
@@ -494,16 +490,16 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
             </div>
 
             {/* Generated Command Preview Box */}
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
-                        <Terminal className="w-4 h-4" />
+                    <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
+                        <Terminal className="w-4 h-4" strokeWidth={1.5} />
                     </div>
                     <div className="min-w-0">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
+                        <span className="text-xs font-medium text-[var(--text-muted)] block">
                             {t('platformSelector.activeFlag', 'Active Generated Engine Flag')}
                         </span>
-                        <code className="text-xs font-mono font-bold text-emerald-500 truncate block">
+                        <code className="text-xs font-mono font-semibold text-emerald-400 truncate block">
                             {generatedFlag}
                         </code>
                     </div>
@@ -513,13 +509,13 @@ export const PlatformSelector: React.FC<PlatformSelectorProps> = ({
                     <button
                         type="button"
                         onClick={handleCopyFlag}
-                        className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] flex items-center gap-1.5 transition-all cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] flex items-center gap-1.5 transition-colors cursor-pointer"
                         title={t('platformSelector.copyFlag', 'Copy launch flag')}
                     >
-                        {copied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copied ? t('platformSelector.copied', 'Copied') : t('common.copy', 'Copy')}</span>
                     </button>
-                    <div className="text-[11px] text-[var(--text-muted)] hidden md:flex items-center gap-1.5 border-l border-[var(--border)] pl-2.5">
+                    <div className="text-xs text-[var(--text-muted)] hidden md:flex items-center gap-1.5 border-l border-[var(--border)] pl-2.5">
                         <Info className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                         {t('platformSelector.autoInjected', 'Auto-injected on launch')}
                     </div>

@@ -280,7 +280,49 @@ impl SchedulerService {
                             let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "cheat DestroyWildDinos".into(), state.clone()).await;
                         });
                     }
-                    "backup" => {
+                    "stop" | "Stop" => {
+                        let _ = crate::ase::commands::server::stop_ase_server(task.server_id, state.clone()).await;
+                    }
+                    "start" | "Start" => {
+                        let app = (*app_handle).clone();
+                        let server_id = task.server_id;
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<AppState>();
+                            let _ = crate::ase::commands::server::start_ase_server(app.clone(), server_id, state).await;
+                        });
+                    }
+                    "rcon-command" | "RconCommand" => {
+                        if let Some(ref cmd) = task.command {
+                            let app = (*app_handle).clone();
+                            let server_id = task.server_id;
+                            let cmd_str = cmd.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let state = app.state::<AppState>();
+                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &cmd_str, &state).await;
+                            });
+                        }
+                    }
+                    "announcement" | "Announcement" => {
+                        if let Some(ref msg) = task.message {
+                            let app = (*app_handle).clone();
+                            let server_id = task.server_id;
+                            let safe_msg = msg.replace('"', "'");
+                            tauri::async_runtime::spawn(async move {
+                                let state = app.state::<AppState>();
+                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &format!("ServerChat \"{}\"", safe_msg), &state).await;
+                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &format!("Broadcast \"{}\"", safe_msg), &state).await;
+                            });
+                        }
+                    }
+                    "save-world" | "SaveWorld" => {
+                        let app = (*app_handle).clone();
+                        let server_id = task.server_id;
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<AppState>();
+                            let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, "SaveWorld", &state).await;
+                        });
+                    }
+                    "backup" | "Backup" => {
                         let _ = crate::ase::commands::backup::create_ase_backup(task.server_id, state.clone()).await;
                     }
                     "update" => {

@@ -128,16 +128,32 @@ export default function ASEServerManager() {
       if (document.visibilityState === 'visible') refreshServers();
     }, 10000);
 
-    // Listen for backend status change events
+    // Listen for backend status change events with strict unmount guard
+    let isMounted = true;
+    const unlisteners: Array<() => void> = [];
+
     const setupListener = async () => {
       const { listen } = await import('@tauri-apps/api/event');
-      
-      const unlistenStatus = await listen('server-status-change', (event) => {
-        const { server_id, status } = event.payload as { server_id: number; status: string };
-        updateServerStatus(server_id, status as any);
-      });
 
-      const unlistenProgress = await listen<any>('install-progress', (event) => {
+      const register = async <T,>(eventName: string, handler: (event: { payload: T }) => void) => {
+        const unsub = await listen<T>(eventName, handler);
+        if (!isMounted) {
+          unsub();
+          return;
+        }
+        unlisteners.push(unsub);
+      };
+
+      await register<{ server_id: number; status: string; is_ase?: boolean; server_type?: string }>(
+        'server-status-change',
+        (event) => {
+          const payload = event.payload;
+          if (payload.is_ase === false || payload.server_type === 'ASA') return;
+          updateServerStatus(payload.server_id, payload.status as any);
+        }
+      );
+
+      await register<any>('install-progress', (event) => {
         const payload = event.payload;
         const currentServers = useAseServerStore.getState().servers;
         const server = currentServers.find(s => normalizePath(s.installPath) === normalizePath(payload.installPath));
@@ -165,7 +181,7 @@ export default function ASEServerManager() {
         }
       });
 
-      const unlistenConsole = await listen<any>('install-console', (event) => {
+      await register<any>('install-console', (event) => {
         const payload = event.payload;
         const currentServers = useAseServerStore.getState().servers;
         const server = currentServers.find(s => normalizePath(s.installPath) === normalizePath(payload.installPath));
@@ -184,11 +200,11 @@ export default function ASEServerManager() {
         }
       });
 
-      const unlistenConfigSync = await listen('server-config-synced', () => {
+      await register('server-config-synced', () => {
         refreshServers();
       });
 
-      const unlistenMoveProgress = await listen<{
+      await register<{
         server_id: number;
         is_ase?: boolean;
         status: string;
@@ -216,21 +232,13 @@ export default function ASEServerManager() {
           }, 2500);
         }
       });
-
-      return () => {
-        unlistenStatus();
-        unlistenProgress();
-        unlistenConsole();
-        unlistenConfigSync();
-        unlistenMoveProgress();
-      };
     };
-    let unlistenPromise = setupListener();
+    setupListener();
 
     return () => {
+      isMounted = false;
       clearInterval(intervalId);
-      // Cleanup event listener
-      unlistenPromise.then((unlisten) => unlisten());
+      unlisteners.forEach((unlisten) => unlisten());
     };
   }, []);
 

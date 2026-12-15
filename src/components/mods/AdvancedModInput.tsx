@@ -198,13 +198,13 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
                         disabled={!inputText}
                         className={cn(
                             "px-3 py-1.5 rounded-lg text-sm font-medium",
-                            "bg-white/5 border border-white/10",
-                            "text-white/70 hover:text-white hover:bg-white/10",
+                            "bg-[var(--surface-hover)] border border-[var(--border)]",
+                            "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]",
                             "disabled:opacity-40 disabled:cursor-not-allowed",
-                            "transition-all flex items-center gap-1.5"
+                            "transition-colors flex items-center gap-1.5 cursor-pointer"
                         )}
                     >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                         {t('common.clear', 'Clear')}
                     </button>
 
@@ -212,15 +212,13 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
                         onClick={handleImport}
                         disabled={parsedIds.length === 0 || isLoading}
                         className={cn(
-                            "px-4 py-1.5 rounded-lg text-sm font-medium",
-                            "bg-gradient-to-r from-orange-500 to-amber-500",
-                            "text-white shadow-lg shadow-orange-500/20",
-                            "hover:shadow-orange-500/40 hover:scale-[1.02]",
-                            "disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100",
-                            "transition-all flex items-center gap-1.5"
+                            "px-4 py-1.5 rounded-lg text-sm font-semibold",
+                            "bg-sky-500 hover:bg-sky-400 text-slate-950",
+                            "disabled:opacity-40 disabled:cursor-not-allowed",
+                            "transition-colors flex items-center gap-1.5 cursor-pointer"
                         )}
                     >
-                        <Upload className="w-3.5 h-3.5" />
+                        <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
                         {isLoading ? t('advancedModInput.importing', 'Importing...') : t('modManager.importMods', 'Import Mods')}
                     </button>
                 </div>

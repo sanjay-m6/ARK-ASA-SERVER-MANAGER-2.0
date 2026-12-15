@@ -46,7 +46,7 @@ export const CodeEditor = ({ value, onChange, className, readOnly = false }: Cod
                 readOnly={readOnly}
                 className={cn(
                     "flex-1 bg-transparent p-4 text-[var(--text-primary)] outline-none resize-none leading-6 whitespace-pre",
-                    "font-[Consolas,Monaco,'Courier_New',monospace] selection:bg-purple-500/30"
+                    "font-[Consolas,Monaco,'Courier_New',monospace] selection:bg-sky-500/25"
                 )}
                 spellCheck={false}
                 autoCorrect="off"

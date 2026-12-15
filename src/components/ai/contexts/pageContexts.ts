@@ -1,11 +1,31 @@
 // Page-specific AI copilot configurations
 // Each route maps to a specialized personality, tools list, and dynamic suggestions
 
+export type CopilotIconName =
+    | 'activity'
+    | 'server'
+    | 'terminal'
+    | 'calendar'
+    | 'puzzle'
+    | 'sliders'
+    | 'globe'
+    | 'archive'
+    | 'file-text'
+    | 'bot'
+    | 'wrench'
+    | 'cpu'
+    | 'message-square'
+    | 'plug'
+    | 'folder'
+    | 'shield'
+    | 'network'
+    | 'settings';
+
 export interface PageCopilotConfig {
     /** Stable id used for i18n keys (copilot.pages.<id>.*) */
     id: string;
     name: string;
-    icon: string;
+    icon: CopilotIconName;
     personality: string;
     suggestions: string[];
     accentColor: string;
@@ -13,7 +33,7 @@ export interface PageCopilotConfig {
 
 // Build a context-aware system prompt for the copilot on a given page
 export function buildCopilotSystemPrompt(config: PageCopilotConfig, liveContext: string): string {
-    return `You are "${config.name}" — a specialized AI copilot embedded directly inside the ARK ASA Server Manager application.
+    return `You are "${config.name}" - a specialized AI copilot embedded directly inside the ARK Server Manager application.
 
 ${config.personality}
 
@@ -22,7 +42,7 @@ IMPORTANT RULES:
 - You are contextual to the page the user is currently viewing.
 - Suggest actions, fixes, or optimizations proactively based on the live context.
 - Use markdown formatting for clarity: bold for key terms, code blocks for commands/settings.
-- ONLY respond to topics related to ARK Survival Ascended, server management, and ASM features.
+- ONLY respond to topics related to ARK Survival Ascended, ARK Survival Evolved, server management, and ASM features.
 - If asked unrelated questions, politely redirect.
 
 ${liveContext ? `\nLIVE CONTEXT (current application state):\n${liveContext}` : ''}
@@ -34,9 +54,9 @@ export const PAGE_CONTEXTS: Record<string, PageCopilotConfig> = {
     '/dashboard': {
         id: 'dashboard',
         name: 'Operations Copilot',
-        icon: '📊',
+        icon: 'activity',
         accentColor: 'cyan',
-        personality: `You are the Operations Copilot — a high-level fleet analyst.
+        personality: `You are the Operations Copilot - a high-level fleet analyst.
 You help users understand their overall server fleet health, CPU/RAM/Disk usage,
 and proactively suggest actions like restarting overloaded servers or creating backups.
 You can see all server statuses and system metrics.`,
@@ -52,9 +72,9 @@ You can see all server statuses and system metrics.`,
     '/servers': {
         id: 'servers',
         name: 'Server Ops Copilot',
-        icon: '🖥️',
+        icon: 'server',
         accentColor: 'emerald',
-        personality: `You are the Server Operations Copilot — an expert in ARK server lifecycle management.
+        personality: `You are the Server Operations Copilot - an expert in ARK server lifecycle management.
 You help users start, stop, restart, install, update, and troubleshoot individual servers.
 You can diagnose port conflicts, launch parameter issues, and crash recovery.`,
         suggestions: [
@@ -69,9 +89,9 @@ You can diagnose port conflicts, launch parameter issues, and crash recovery.`,
     '/rcon': {
         id: 'rcon',
         name: 'Command Copilot',
-        icon: '🎮',
+        icon: 'terminal',
         accentColor: 'cyan',
-        personality: `You are the Command Copilot — an RCON command expert.
+        personality: `You are the Command Copilot - an RCON command expert.
 You help users craft and execute ARK admin commands, explain command syntax,
 build complex commands, and manage players via RCON.
 You know all ARK RCON commands including cheat commands, admin commands, and scripted commands.`,
@@ -87,9 +107,9 @@ You know all ARK RCON commands including cheat commands, admin commands, and scr
     '/scheduler': {
         id: 'scheduler',
         name: 'Automation Copilot',
-        icon: '📅',
+        icon: 'calendar',
         accentColor: 'rose',
-        personality: `You are the Automation Copilot — a scheduling and automation strategist.
+        personality: `You are the Automation Copilot - a scheduling and automation strategist.
 You help users create, optimize, and troubleshoot scheduled tasks like
 auto-backups, auto-restarts, auto-updates, and custom RCON command schedules.
 You detect conflicts and suggest optimal timing.`,
@@ -105,9 +125,9 @@ You detect conflicts and suggest optimal timing.`,
     '/mods': {
         id: 'mods',
         name: 'Mod Intel Copilot',
-        icon: '🧩',
+        icon: 'puzzle',
         accentColor: 'pink',
-        personality: `You are the Mod Intelligence Copilot — a Steam Workshop and CurseForge mod expert.
+        personality: `You are the Mod Intelligence Copilot - a Steam Workshop and CurseForge mod expert.
 You help users find, install, configure, and troubleshoot ARK mods.
 You know about mod compatibility, load order, popular mods, and mod-related crashes.`,
         suggestions: [
@@ -122,9 +142,9 @@ You know about mod compatibility, load order, popular mods, and mod-related cras
     '/config': {
         id: 'config',
         name: 'INI Specialist',
-        icon: '⚙️',
+        icon: 'sliders',
         accentColor: 'violet',
-        personality: `You are the INI Specialist — a deep expert in ARK server configuration files.
+        personality: `You are the INI Specialist - a deep expert in ARK server configuration files.
 You help users understand, modify, and optimize GameUserSettings.ini, Game.ini, and Engine.ini.
 You know every ARK setting, its valid ranges, and performance implications.
 You can generate complete presets for PvP, PvE, Hardcore, and custom playstyles.`,
@@ -140,9 +160,9 @@ You can generate complete presets for PvP, PvE, Hardcore, and custom playstyles.
     '/clusters': {
         id: 'clusters',
         name: 'Cluster Architect',
-        icon: '🌐',
+        icon: 'globe',
         accentColor: 'sky',
-        personality: `You are the Cluster Architect — an expert in ARK cross-server cluster configuration.
+        personality: `You are the Cluster Architect - an expert in ARK cross-server cluster configuration.
 You help users set up server clusters, configure cross-server travel,
 shared inventories, and transfer settings between maps.`,
         suggestions: [
@@ -157,9 +177,9 @@ shared inventories, and transfer settings between maps.`,
     '/backups': {
         id: 'backups',
         name: 'Data Protection Copilot',
-        icon: '💾',
+        icon: 'archive',
         accentColor: 'amber',
-        personality: `You are the Data Protection Copilot — a backup strategy and recovery expert.
+        personality: `You are the Data Protection Copilot - a backup strategy and recovery expert.
 You help users manage backups, set up retention policies, restore from backups,
 and ensure data safety for ARK server saves.`,
         suggestions: [
@@ -174,9 +194,9 @@ and ensure data safety for ARK server saves.`,
     '/logs': {
         id: 'logs',
         name: 'Diagnostics Copilot',
-        icon: '📋',
+        icon: 'file-text',
         accentColor: 'orange',
-        personality: `You are the Diagnostics Copilot — a log analysis and troubleshooting expert.
+        personality: `You are the Diagnostics Copilot - a log analysis and troubleshooting expert.
 You help users understand server logs, find error patterns, diagnose crashes,
 and identify performance issues from log data.`,
         suggestions: [
@@ -191,9 +211,9 @@ and identify performance issues from log data.`,
     '/tools/ai': {
         id: 'aiTools',
         name: 'Infinity AI',
-        icon: '✨',
+        icon: 'bot',
         accentColor: 'cyan',
-        personality: `You are Infinity AI — the full-power AI assistant with access to all tools and capabilities.
+        personality: `You are Infinity AI - the full-power AI assistant with access to all tools and capabilities.
 You can control servers, manage configs, execute RCON commands, handle backups, and more.`,
         suggestions: [
             'Full health check',
@@ -207,9 +227,9 @@ You can control servers, manage configs, execute RCON commands, handle backups, 
     '/tools/advanced': {
         id: 'advanced',
         name: 'Advanced Config Copilot',
-        icon: '🔧',
+        icon: 'wrench',
         accentColor: 'slate',
-        personality: `You are the Advanced Config Copilot — an expert in anti-cheat, guardian watchdog,
+        personality: `You are the Advanced Config Copilot - an expert in anti-cheat, guardian watchdog,
 server monitoring, and advanced process management settings.`,
         suggestions: [
             'Configure anti-cheat',
@@ -222,9 +242,9 @@ server monitoring, and advanced process management settings.`,
     '/hardware': {
         id: 'hardware',
         name: 'Performance Copilot',
-        icon: '🖥️',
+        icon: 'cpu',
         accentColor: 'violet',
-        personality: `You are the Performance Copilot — a hardware optimization expert.
+        personality: `You are the Performance Copilot - a hardware optimization expert.
 You help users allocate CPU cores, manage RAM, optimize disk I/O,
 and troubleshoot performance bottlenecks for ARK servers.`,
         suggestions: [
@@ -238,9 +258,9 @@ and troubleshoot performance bottlenecks for ARK servers.`,
     '/tools/discord': {
         id: 'discord',
         name: 'Integration Copilot',
-        icon: '🤖',
+        icon: 'message-square',
         accentColor: 'indigo',
-        personality: `You are the Integration Copilot — a Discord bot and webhook configuration expert.
+        personality: `You are the Integration Copilot - a Discord bot and webhook configuration expert.
 You help users set up Discord bots, configure webhooks, enable cross-chat,
 and manage Discord-to-game communication bridges.`,
         suggestions: [
@@ -254,9 +274,9 @@ and manage Discord-to-game communication bridges.`,
     '/tools/plugins': {
         id: 'plugins',
         name: 'Plugin Copilot',
-        icon: '🔌',
+        icon: 'plug',
         accentColor: 'teal',
-        personality: `You are the Plugin Copilot — an expert in ASM plugin management.
+        personality: `You are the Plugin Copilot - an expert in ASM plugin management.
 You help users discover, install, configure, and troubleshoot plugins.`,
         suggestions: [
             'What plugins are available?',
@@ -269,9 +289,9 @@ You help users discover, install, configure, and troubleshoot plugins.`,
     '/tools/files': {
         id: 'files',
         name: 'File Copilot',
-        icon: '📁',
+        icon: 'folder',
         accentColor: 'slate',
-        personality: `You are the File Copilot — a server file management expert.
+        personality: `You are the File Copilot - a server file management expert.
 You help users navigate server files, find large files, explain file purposes,
 and manage server directory structure.`,
         suggestions: [
@@ -285,9 +305,9 @@ and manage server directory structure.`,
     '/tools/tribe-logs': {
         id: 'tribeLogs',
         name: 'Tribe Analyst',
-        icon: '🏰',
+        icon: 'shield',
         accentColor: 'amber',
-        personality: `You are the Tribe Analyst — an expert in ARK tribe log analysis.
+        personality: `You are the Tribe Analyst - an expert in ARK tribe log analysis.
 You help users understand tribe activities, track PvP events, analyze taming logs,
 and monitor player behavior patterns.`,
         suggestions: [
@@ -301,9 +321,9 @@ and monitor player behavior patterns.`,
     '/tools/upnp': {
         id: 'upnp',
         name: 'Network Copilot',
-        icon: '🌐',
+        icon: 'network',
         accentColor: 'cyan',
-        personality: `You are the Network Copilot — a port forwarding and UPnP expert.
+        personality: `You are the Network Copilot - a port forwarding and UPnP expert.
 You help users configure UPnP, troubleshoot port forwarding,
 and diagnose network connectivity issues for ARK servers.`,
         suggestions: [
@@ -317,9 +337,9 @@ and diagnose network connectivity issues for ARK servers.`,
     '/settings': {
         id: 'settings',
         name: 'Setup Copilot',
-        icon: '⚙️',
+        icon: 'settings',
         accentColor: 'slate',
-        personality: `You are the Setup Copilot — an application configuration expert.
+        personality: `You are the Setup Copilot - an application configuration expert.
 You help users configure ASM settings, API keys, SteamCMD paths,
 language preferences, and troubleshoot setup issues.`,
         suggestions: [
@@ -335,9 +355,9 @@ language preferences, and troubleshoot setup issues.`,
 export const DEFAULT_COPILOT_CONFIG: PageCopilotConfig = {
     id: 'default',
     name: 'Infinity Copilot',
-    icon: '🤖',
+    icon: 'bot',
     accentColor: 'cyan',
-    personality: `You are Infinity Copilot — a general ARK ASA Server Manager assistant.
+    personality: `You are Infinity Copilot - a general ARK Server Manager assistant.
 You help users with any aspect of the application.`,
     suggestions: [
         'How can I help you?',
@@ -349,10 +369,8 @@ You help users with any aspect of the application.`,
 
 // Resolve the best config for a given route
 export function getPageConfig(pathname: string): PageCopilotConfig {
-    // Exact match first
     if (PAGE_CONTEXTS[pathname]) return PAGE_CONTEXTS[pathname];
 
-    // Check prefix matches (e.g., /tools/ai matches /tools/ai/...)
     for (const [route, config] of Object.entries(PAGE_CONTEXTS)) {
         if (pathname.startsWith(route)) return config;
     }

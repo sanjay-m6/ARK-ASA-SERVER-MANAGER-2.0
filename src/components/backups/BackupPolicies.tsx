@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { 
-    Shield, Save, Clock, HardDrive, Server, Loader2, Info, 
-    Zap, ShieldCheck, Play, Check, Sparkles, Sliders, Bell,
+import {
+    Shield, Save, Clock, HardDrive, Server, Loader2, Info,
+    Zap, ShieldCheck, Play, Check, Sliders, Bell,
     FolderOpen, Folder, RotateCcw
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -11,6 +11,7 @@ import { BackupPolicy } from '../../types';
 import { getPlatformInfo } from '../../platform/platform';
 import { cn } from '../../utils/helpers';
 import { NumberInput } from '../ui/NumberInput';
+import { getEngineTheme } from '../../utils/gameTheme';
 
 interface BackupPoliciesProps {
     serverId: number | null;
@@ -20,6 +21,7 @@ type PresetType = 'high_protection' | 'balanced' | 'storage_saver' | 'on_event' 
 
 export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
     const { t } = useTranslation();
+    const tokens = getEngineTheme('ASA');
     const [policy, setPolicy] = useState<BackupPolicy | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -28,7 +30,6 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
     const [activePreset, setActivePreset] = useState<PresetType>('balanced');
     const [defaultBackupDir, setDefaultBackupDir] = useState<string>('C:/ASA_Backups');
 
-    // Backup targets selection
     const [targets, setTargets] = useState({
         saves: true,
         configs: true,
@@ -52,11 +53,10 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
             try {
                 const data = await invoke<BackupPolicy>('get_backup_policy', { serverId });
                 setPolicy(data);
-                // Determine preset
                 detectPreset(data);
             } catch (err) {
-                console.error("Failed to fetch policy:", err);
-                toast.error(t('backupPolicies.fetchFailed', 'Failed to fetch backup policies.'));
+                console.error('Failed to fetch policy:', err);
+                toast.error(t('backupPolicies.fetchFailed', 'Failed to fetch backup policies'));
             } finally {
                 setIsLoading(false);
             }
@@ -95,7 +95,7 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                     backupBeforeRestart: true,
                     compressionEnabled: true,
                 });
-                toast.success(t('backupPolicies.appliedHigh', 'Applied High Protection Preset (Hourly Backups)'));
+                toast.success(t('backupPolicies.appliedHigh', 'Applied High protection preset (1h)'));
                 break;
             case 'balanced':
                 setPolicy({
@@ -109,7 +109,7 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                     backupBeforeRestart: true,
                     compressionEnabled: true,
                 });
-                toast.success(t('backupPolicies.appliedBalanced', 'Applied Balanced Preset (6-Hour Backups)'));
+                toast.success(t('backupPolicies.appliedBalanced', 'Applied Balanced preset (6h)'));
                 break;
             case 'storage_saver':
                 setPolicy({
@@ -123,7 +123,7 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                     backupBeforeRestart: true,
                     compressionEnabled: true,
                 });
-                toast.success(t('backupPolicies.appliedStorage', 'Applied Storage Saver Preset (Daily Backups)'));
+                toast.success(t('backupPolicies.appliedStorage', 'Applied Storage saver preset (24h)'));
                 break;
             case 'on_event':
                 setPolicy({
@@ -137,7 +137,7 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                     backupBeforeRestart: true,
                     compressionEnabled: true,
                 });
-                toast.success(t('backupPolicies.appliedOnEvent', 'Applied On-Event Preset (Pre-Restart & Pre-Update)'));
+                toast.success(t('backupPolicies.appliedOnEvent', 'Applied On-event preset'));
                 break;
             case 'custom':
                 break;
@@ -150,9 +150,9 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
         setIsSaving(true);
         try {
             await invoke('save_backup_policy', { policy });
-            toast.success(t('backupPolicies.saved', 'Backup policies saved successfully.'));
+            toast.success(t('backupPolicies.saved', 'Backup policies saved'));
         } catch (err) {
-            console.error("Failed to save policy:", err);
+            console.error('Failed to save policy:', err);
             const message = err instanceof Error ? err.message : JSON.stringify(err);
             toast.error(t('backupPolicies.saveFailed', { error: message }));
         } finally {
@@ -166,16 +166,19 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
         try {
             await invoke('create_backup', {
                 serverId,
-                name: `Auto-Backup (Policy Trigger)`,
-                includeConfigs: targets.configs,
-                includeSaves: targets.saves,
-                includeMods: targets.mods,
-                compress: policy?.compressionEnabled ?? true,
+                backupType: 'scheduled',
+                options: {
+                    includeConfigs: targets.configs,
+                    includeSaves: targets.saves,
+                    includeMods: targets.mods,
+                    includeCluster: false,
+                    compressionLevel: (policy?.compressionEnabled ?? true) ? 6 : 0,
+                },
             });
-            toast.success(t('backupPolicies.backupCreated', 'Automated backup created successfully!'));
+            toast.success(t('backupPolicies.backupCreated', 'Scheduled backup created'));
         } catch (err) {
-            console.error("Failed to create backup:", err);
-            toast.error(t('backupPolicies.backupFailed', { error: err instanceof Error ? err.message : String(err), defaultValue: 'Failed to execute automated backup: {{error}}' }));
+            console.error('Failed to create backup:', err);
+            toast.error(t('backupPolicies.backupFailed', { error: err instanceof Error ? err.message : String(err), defaultValue: 'Failed to create backup: {{error}}' }));
         } finally {
             setIsTriggeringNow(false);
         }
@@ -183,7 +186,7 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
 
     const handleTestWebhook = async () => {
         if (!policy?.discordWebhook) {
-            toast.error(t('backupPolicies.enterWebhookFirst', 'Please enter a Discord Webhook URL first.'));
+            toast.error(t('backupPolicies.enterWebhookFirst', 'Enter a Discord webhook URL first'));
             return;
         }
         setIsTestingWebhook(true);
@@ -193,15 +196,15 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     embeds: [{
-                        title: `✅ ASA Server Manager - ${t('backupPolicies.webhookTestTitle', 'Backup Notification')}`,
-                        description: t('backupPolicies.webhookTestDesc', 'Automated Backup System notification test completed successfully!'),
-                        color: 5814783,
+                        title: `ASA Server Manager — ${t('backupPolicies.webhookTestTitle', 'Backup Notification')}`,
+                        description: t('backupPolicies.webhookTestDesc', 'Automated backup webhook verification succeeded.'),
+                        color: 944233,
                         timestamp: new Date().toISOString(),
                     }]
                 })
             });
             if (resp.ok) {
-                toast.success(t('backupPolicies.webhookTestSent', 'Discord notification test sent!'));
+                toast.success(t('backupPolicies.webhookTestSent', 'Discord webhook test delivered'));
             } else {
                 toast.error(t('backupPolicies.webhookStatus', { status: resp.status, defaultValue: 'Discord API returned status {{status}}' }));
             }
@@ -215,12 +218,12 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
     const handleBrowseBackupDir = async () => {
         try {
             const selected = await invoke<string | null>('select_folder', {
-                title: t('backupPolicies.selectLocation', 'Select Backup Storage Location'),
+                title: t('backupPolicies.selectLocation', 'Select backup directory'),
             });
             if (selected) {
                 setPolicy({ ...policy!, customBackupDir: selected });
                 setActivePreset('custom');
-                toast.success(t('backupPolicies.locationSet', { path: selected, defaultValue: `Backup location set to: ${selected}` }));
+                toast.success(t('backupPolicies.locationSet', { path: selected, defaultValue: `Backup directory set to ${selected}` }));
             }
         } catch (err) {
             console.error('Failed to select folder:', err);
@@ -232,52 +235,91 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
         if (!policy) return;
         setPolicy({ ...policy, customBackupDir: undefined });
         setActivePreset('custom');
-        toast.success(t('backupPolicies.locationReset', 'Backup location reset to default'));
+        toast.success(t('backupPolicies.locationReset', 'Backup directory reset to default'));
     };
 
     if (!serverId) return null;
 
     if (isLoading) {
         return (
-            <div className="flex justify-center items-center py-20">
-                <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
+            <div className="flex justify-center items-center py-16">
+                <Loader2 className={cn('w-7 h-7 animate-spin', tokens.accentText)} />
             </div>
         );
     }
 
     if (!policy) return null;
 
+    const presets = [
+        {
+            id: 'high_protection' as const,
+            title: t('backupPolicies.presetHigh', 'High protection'),
+            desc: t('backupPolicies.presetHighDesc', 'Hourly snapshots, 30-day retention, 100 GB cap'),
+            tag: t('backupPolicies.presetHighTag', 'Active servers'),
+            icon: Zap,
+        },
+        {
+            id: 'balanced' as const,
+            title: t('backupPolicies.presetBalanced', 'Balanced'),
+            desc: t('backupPolicies.presetBalancedDesc', 'Every 6 hours, 14-day retention, 50 GB cap'),
+            tag: t('backupPolicies.presetBalancedTag', 'Recommended'),
+            icon: ShieldCheck,
+        },
+        {
+            id: 'storage_saver' as const,
+            title: t('backupPolicies.presetStorage', 'Storage saver'),
+            desc: t('backupPolicies.presetStorageDesc', 'Daily snapshots, 7-day retention, 20 GB cap'),
+            tag: t('backupPolicies.presetStorageTag', 'Low disk'),
+            icon: HardDrive,
+        },
+        {
+            id: 'on_event' as const,
+            title: t('backupPolicies.presetOnEvent', 'On event'),
+            desc: t('backupPolicies.presetOnEventDesc', 'Before scheduled restarts and Steam updates'),
+            tag: t('backupPolicies.presetOnEventTag', 'Maintenance'),
+            icon: Clock,
+        },
+        {
+            id: 'custom' as const,
+            title: t('backupPolicies.presetCustom', 'Custom'),
+            desc: t('backupPolicies.presetCustomDesc', 'Manual schedule, target scope, and limits'),
+            tag: t('backupPolicies.presetCustomTag', 'Manual'),
+            icon: Sliders,
+        },
+    ];
+
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
-            {/* Header & Main Toggle */}
-            <div className="glass-panel p-6 rounded-xl border border-slate-700/50">
-                <div className="flex items-center justify-between mb-6 border-b border-slate-700/50 pb-4">
+        <div className="space-y-6">
+            <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)]">
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 border-b border-[var(--border)] pb-4">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-purple-500/20 rounded-xl flex items-center justify-center border border-purple-500/30">
-                            <Shield className="w-5 h-5 text-purple-400" />
+                        <div className={cn('w-10 h-10 rounded-[10px] flex items-center justify-center border', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                            <Shield className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                                {t('backupPolicies.systemTitle', 'Automated Backup System')}
-                                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                                    {t('backupPolicies.versionBadge', 'v2.0 Advanced')}
-                                </span>
+                            <h2 className="text-base font-medium text-[var(--text-primary)]">
+                                {t('backupPolicies.systemTitle', 'Automated backup schedule')}
                             </h2>
-                            <p className="text-slate-400 text-sm">{t('backupPolicies.systemSubtitle', 'Configure automated backup schedules, retention policies, and presets')}</p>
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                                {t('backupPolicies.systemSubtitle', 'Configure snapshot frequency, retention pruning, and storage quotas')}
+                            </p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-4">
+
+                    <div className="flex flex-wrap items-center gap-2.5">
                         <button
+                            type="button"
                             onClick={handleTriggerBackupNow}
                             disabled={isTriggeringNow}
-                            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-medium rounded-lg shadow-md transition-all text-sm"
+                            className="flex items-center gap-1.5 px-3.5 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] font-medium rounded-[8px] border border-[var(--border)] transition-colors text-xs cursor-pointer disabled:opacity-50"
                         >
-                            {isTriggeringNow ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-white" />}
-                            {t('backupPolicies.backupNow', 'Backup Now')}
+                            {isTriggeringNow ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                            <span>{t('backupPolicies.backupNow', 'Run now')}</span>
                         </button>
 
-                        <label className="flex items-center gap-3 cursor-pointer bg-slate-900/60 px-4 py-2 rounded-lg border border-slate-700">
-                            <span className="text-slate-200 font-medium text-sm">{t('backupPolicies.enable', 'Enable Automation')}</span>
+                        <label className="flex items-center gap-2.5 cursor-pointer bg-[var(--bg-deep)] px-3.5 h-9 rounded-[8px] border border-[var(--border)]">
+                            <span className="text-[var(--text-primary)] font-medium text-xs">{t('backupPolicies.enable', 'Enabled')}</span>
                             <div className="relative">
                                 <input
                                     type="checkbox"
@@ -285,417 +327,318 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                                     checked={policy.enabled}
                                     onChange={(e) => setPolicy({ ...policy, enabled: e.target.checked })}
                                 />
-                                <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-500"></div>
+                                <div className="w-9 h-5 bg-[var(--surface-active)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:bg-sky-500" />
                             </div>
                         </label>
                     </div>
                 </div>
 
-                {/* Presets Section */}
-                <div className="mb-8">
-                    <div className="flex items-center gap-2 mb-3">
-                        <Sparkles className="w-4 h-4 text-amber-400" />
-                        <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wider">{t('backupPolicies.presetsTitle', 'Automated Backup Presets')}</h3>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-                        {/* High Protection */}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset('high_protection')}
-                            className={`p-3.5 rounded-xl border text-left transition-all ${
-                                activePreset === 'high_protection'
-                                    ? 'bg-purple-500/15 border-purple-500 text-white shadow-lg shadow-purple-500/10'
-                                    : 'bg-slate-900/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between mb-1.5">
-                                <div className="flex items-center gap-1.5 font-bold text-sm text-purple-300">
-                                    <Zap className="w-4 h-4 text-purple-400" />
-                                    {t('backupPolicies.presetHigh', 'High Protection')}
-                                </div>
-                                {activePreset === 'high_protection' && <Check className="w-4 h-4 text-purple-400" />}
-                            </div>
-                            <p className="text-xs text-slate-400 mb-2">{t('backupPolicies.presetHighDesc', 'Hourly backups, 30 days retention, 100GB quota.')}</p>
-                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 bg-purple-500/20 text-purple-300 rounded border border-purple-500/30">
-                                {t('backupPolicies.presetHighTag', 'Best for PvP / Active')}
-                            </span>
-                        </button>
-
-                        {/* Balanced */}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset('balanced')}
-                            className={`p-3.5 rounded-xl border text-left transition-all ${
-                                activePreset === 'balanced'
-                                    ? 'bg-blue-500/15 border-blue-500 text-white shadow-lg shadow-blue-500/10'
-                                    : 'bg-slate-900/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between mb-1.5">
-                                <div className="flex items-center gap-1.5 font-bold text-sm text-blue-300">
-                                    <ShieldCheck className="w-4 h-4 text-blue-400" />
-                                    {t('backupPolicies.presetBalanced', 'Balanced')}
-                                </div>
-                                {activePreset === 'balanced' && <Check className="w-4 h-4 text-blue-400" />}
-                            </div>
-                            <p className="text-xs text-slate-400 mb-2">{t('backupPolicies.presetBalancedDesc', 'Every 6 hours, 14 days retention, 50GB quota.')}</p>
-                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 bg-blue-500/20 text-blue-300 rounded border border-blue-500/30">
-                                {t('backupPolicies.presetBalancedTag', 'Recommended')}
-                            </span>
-                        </button>
-
-                        {/* Storage Saver */}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset('storage_saver')}
-                            className={`p-3.5 rounded-xl border text-left transition-all ${
-                                activePreset === 'storage_saver'
-                                    ? 'bg-green-500/15 border-green-500 text-white shadow-lg shadow-green-500/10'
-                                    : 'bg-slate-900/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between mb-1.5">
-                                <div className="flex items-center gap-1.5 font-bold text-sm text-green-300">
-                                    <HardDrive className="w-4 h-4 text-green-400" />
-                                    {t('backupPolicies.presetStorage', 'Storage Saver')}
-                                </div>
-                                {activePreset === 'storage_saver' && <Check className="w-4 h-4 text-green-400" />}
-                            </div>
-                            <p className="text-xs text-slate-400 mb-2">{t('backupPolicies.presetStorageDesc', 'Daily backups, 7 days retention, 20GB quota.')}</p>
-                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 bg-green-500/20 text-green-300 rounded border border-green-500/30">
-                                {t('backupPolicies.presetStorageTag', 'Low Disk Usage')}
-                            </span>
-                        </button>
-
-                        {/* On Event */}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset('on_event')}
-                            className={`p-3.5 rounded-xl border text-left transition-all ${
-                                activePreset === 'on_event'
-                                    ? 'bg-amber-500/15 border-amber-500 text-white shadow-lg shadow-amber-500/10'
-                                    : 'bg-slate-900/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between mb-1.5">
-                                <div className="flex items-center gap-1.5 font-bold text-sm text-amber-300">
-                                    <Clock className="w-4 h-4 text-amber-400" />
-                                    {t('backupPolicies.presetOnEvent', 'On Event')}
-                                </div>
-                                {activePreset === 'on_event' && <Check className="w-4 h-4 text-amber-400" />}
-                            </div>
-                            <p className="text-xs text-slate-400 mb-2">{t('backupPolicies.presetOnEventDesc', 'Backups before Server Restart & Update.')}</p>
-                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded border border-amber-500/30">
-                                {t('backupPolicies.presetOnEventTag', 'Pre-Maintenance')}
-                            </span>
-                        </button>
-
-                        {/* Custom */}
-                        <button
-                            type="button"
-                            onClick={() => applyPreset('custom')}
-                            className={`p-3.5 rounded-xl border text-left transition-all ${
-                                activePreset === 'custom'
-                                    ? 'bg-indigo-500/15 border-indigo-500 text-white shadow-lg shadow-indigo-500/10'
-                                    : 'bg-slate-900/40 border-slate-700/60 text-slate-400 hover:border-slate-600 hover:text-slate-200'
-                            }`}
-                        >
-                            <div className="flex items-center justify-between mb-1.5">
-                                <div className="flex items-center gap-1.5 font-bold text-sm text-indigo-300">
-                                    <Sliders className="w-4 h-4 text-indigo-400" />
-                                    {t('backupPolicies.presetCustom', 'Custom Config')}
-                                </div>
-                                {activePreset === 'custom' && <Check className="w-4 h-4 text-indigo-400" />}
-                            </div>
-                            <p className="text-xs text-slate-400 mb-2">{t('backupPolicies.presetCustomDesc', 'Fully customized interval, targets and retention.')}</p>
-                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
-                                {t('backupPolicies.presetCustomTag', 'Manual Control')}
-                            </span>
-                        </button>
+                {/* Presets */}
+                <div className="mb-6">
+                    <h3 className="text-xs font-medium text-[var(--text-secondary)] mb-3">
+                        {t('backupPolicies.presetsTitle', 'Policy presets')}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                        {presets.map((preset) => {
+                            const isSelected = activePreset === preset.id;
+                            const Icon = preset.icon;
+                            return (
+                                <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() => applyPreset(preset.id)}
+                                    className={cn(
+                                        'p-3.5 rounded-xl border text-left transition-colors duration-150 flex flex-col justify-between gap-2.5 cursor-pointer',
+                                        isSelected
+                                            ? tokens.activeRow
+                                            : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]'
+                                    )}
+                                >
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                            <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+                                                <Icon className={cn('w-4 h-4', isSelected ? tokens.accentText : 'text-[var(--text-muted)]')} strokeWidth={1.5} />
+                                                <span>{preset.title}</span>
+                                            </div>
+                                            {isSelected && <Check className={cn('w-4 h-4 shrink-0', tokens.accentText)} strokeWidth={1.5} />}
+                                        </div>
+                                        <p className="text-xs text-[var(--text-muted)] leading-relaxed">{preset.desc}</p>
+                                    </div>
+                                    <span className="inline-block w-fit text-xs font-mono px-2 py-0.5 bg-[var(--surface)] text-[var(--text-secondary)] rounded-[4px] border border-[var(--border)]">
+                                        {preset.tag}
+                                    </span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
 
-                {/* Configuration Options */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 transition-opacity" style={{ opacity: policy.enabled ? 1 : 0.5, pointerEvents: policy.enabled ? 'auto' : 'none' }}>
-
-                    {/* Schedule & Trigger Settings */}
+                {/* Options Grid */}
+                <div className={cn('grid grid-cols-1 md:grid-cols-2 gap-6 transition-opacity', !policy.enabled && 'opacity-50 pointer-events-none')}>
+                    {/* Schedule & Triggers */}
                     <div className="space-y-4">
-                        <h3 className="text-lg font-semibold text-white flex items-center gap-2 border-b border-slate-700/50 pb-2">
-                            <Clock className="w-5 h-5 text-amber-400" />
-                            {t('backupPolicies.scheduleTriggers', 'Schedule & Triggers')}
+                        <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2 border-b border-[var(--border)] pb-2">
+                            <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span>{t('backupPolicies.scheduleTriggers', 'Schedule & triggers')}</span>
                         </h3>
 
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">
-                                    {t('backupPolicies.intervalLabel', 'Backup Interval (Hours)')}
-                                </label>
-                                <div className="flex items-center gap-3">
-                                    <NumberInput
-                                        integer
-                                        min={1}
-                                        max={720}
-                                        value={policy.intervalHours}
-                                        onValueChange={(n) => {
-                                            setPolicy({ ...policy, intervalHours: n });
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                {t('backupPolicies.intervalLabel', 'Backup interval (hours)')}
+                            </label>
+                            <div className="flex items-center gap-2">
+                                <NumberInput
+                                    integer
+                                    min={1}
+                                    max={720}
+                                    value={policy.intervalHours}
+                                    onValueChange={(n) => {
+                                        setPolicy({ ...policy, intervalHours: n });
+                                        setActivePreset('custom');
+                                    }}
+                                    className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 h-9 text-sm font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
+                                />
+                                <span className="text-xs text-[var(--text-muted)] whitespace-nowrap">{t('backupPolicies.hrs', 'hrs')}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                                {[1, 3, 6, 12, 24, 48].map((h) => (
+                                    <button
+                                        key={h}
+                                        type="button"
+                                        onClick={() => {
+                                            setPolicy({ ...policy, intervalHours: h });
                                             setActivePreset('custom');
                                         }}
-                                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-purple-500"
-                                    />
-                                    <span className="text-slate-400 text-sm whitespace-nowrap">{t('backupPolicies.hrs', 'hrs')}</span>
-                                </div>
-                                <div className="flex gap-2 mt-2">
-                                    {[1, 3, 6, 12, 24, 48].map((h) => (
-                                        <button
-                                            key={h}
-                                            type="button"
-                                            onClick={() => {
-                                                setPolicy({ ...policy, intervalHours: h });
-                                                setActivePreset('custom');
-                                            }}
-                                            className={`px-2.5 py-1 rounded text-xs border transition-colors ${
-                                                policy.intervalHours === h
-                                                    ? 'bg-purple-500/20 text-purple-300 border-purple-500'
-                                                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                                            }`}
-                                        >
-                                            {h}h
-                                        </button>
-                                    ))}
-                                </div>
+                                        className={cn(
+                                            'px-2.5 h-7 rounded-[6px] text-xs font-mono tabular-nums border transition-colors cursor-pointer',
+                                            policy.intervalHours === h
+                                                ? cn(tokens.accentSoftBg, tokens.accentText, tokens.accentBorder)
+                                                : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                        )}
+                                    >
+                                        {h}h
+                                    </button>
+                                ))}
                             </div>
+                        </div>
 
-                            <label className="flex items-center justify-between p-3.5 bg-slate-900/50 border border-slate-700/50 rounded-xl cursor-pointer hover:border-purple-500/50 transition-colors">
-                                <div>
-                                    <span className="text-white font-medium block text-sm">{t('backupPolicies.beforeServerUpdate', 'Backup Before Server Update')}</span>
-                                    <span className="text-xs text-slate-400">{t('backupPolicies.beforeServerUpdateDesc', 'Creates a restore point automatically prior to steamcmd update')}</span>
-                                </div>
-                                <input
-                                    type="checkbox"
-                                    checked={policy.backupBeforeUpdate}
-                                    onChange={(e) => {
-                                        setPolicy({ ...policy, backupBeforeUpdate: e.target.checked });
-                                        setActivePreset('custom');
-                                    }}
-                                    className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-purple-500 focus:ring-purple-500"
-                                />
+                        <label className="flex items-center justify-between p-3.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] cursor-pointer hover:border-[var(--border-hover)] transition-colors">
+                            <div className="pr-3">
+                                <span className="text-[var(--text-primary)] font-medium block text-xs">{t('backupPolicies.beforeServerUpdate', 'Backup before Steam update')}</span>
+                                <span className="text-xs text-[var(--text-muted)]">{t('backupPolicies.beforeServerUpdateDesc', 'Save a snapshot automatically before SteamCMD runs')}</span>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={policy.backupBeforeUpdate}
+                                onChange={(e) => {
+                                    setPolicy({ ...policy, backupBeforeUpdate: e.target.checked });
+                                    setActivePreset('custom');
+                                }}
+                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer shrink-0"
+                            />
+                        </label>
+
+                        <label className="flex items-center justify-between p-3.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] cursor-pointer hover:border-[var(--border-hover)] transition-colors">
+                            <div className="pr-3">
+                                <span className="text-[var(--text-primary)] font-medium block text-xs">{t('backupPolicies.beforeScheduledRestart', 'Backup before scheduled restart')}</span>
+                                <span className="text-xs text-[var(--text-muted)]">{t('backupPolicies.beforeScheduledRestartDesc', 'Generate a snapshot during planned restarts')}</span>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={policy.backupBeforeRestart}
+                                onChange={(e) => {
+                                    setPolicy({ ...policy, backupBeforeRestart: e.target.checked });
+                                    setActivePreset('custom');
+                                }}
+                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer shrink-0"
+                            />
+                        </label>
+
+                        <div className="pt-1">
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
+                                {t('backupPolicies.targets', 'Included data targets')}
                             </label>
-
-                            <label className="flex items-center justify-between p-3.5 bg-slate-900/50 border border-slate-700/50 rounded-xl cursor-pointer hover:border-purple-500/50 transition-colors">
-                                <div>
-                                    <span className="text-white font-medium block text-sm">{t('backupPolicies.beforeScheduledRestart', 'Backup Before Scheduled Restart')}</span>
-                                    <span className="text-xs text-slate-400">{t('backupPolicies.beforeScheduledRestartDesc', 'Generates snapshot during automated maintenance restarts')}</span>
-                                </div>
-                                <input
-                                    type="checkbox"
-                                    checked={policy.backupBeforeRestart}
-                                    onChange={(e) => {
-                                        setPolicy({ ...policy, backupBeforeRestart: e.target.checked });
-                                        setActivePreset('custom');
-                                    }}
-                                    className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-purple-500 focus:ring-purple-500"
-                                />
-                            </label>
-
-                            {/* Target Scope */}
-                            <div className="pt-2">
-                                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                                    {t('backupPolicies.targets', 'Backup Targets')}
+                            <div className="grid grid-cols-2 gap-2">
+                                <label className="flex items-center gap-2 p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] cursor-pointer text-xs text-[var(--text-primary)]">
+                                    <input
+                                        type="checkbox"
+                                        checked={targets.saves}
+                                        onChange={(e) => setTargets({ ...targets, saves: e.target.checked })}
+                                        className="w-4 h-4 rounded accent-sky-500"
+                                    />
+                                    <span>{t('backupPolicies.targetSaves', 'Save games (.ark)')}</span>
                                 </label>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <label className="flex items-center gap-2 p-2.5 bg-slate-900/50 border border-slate-800 rounded-lg cursor-pointer text-xs text-slate-200">
-                                        <input
-                                            type="checkbox"
-                                            checked={targets.saves}
-                                            onChange={(e) => setTargets({ ...targets, saves: e.target.checked })}
-                                            className="rounded border-slate-700 text-purple-500"
-                                        />
-                                        {t('backupPolicies.targetSaves', 'Save Games (.ark)')}
-                                    </label>
-                                    <label className="flex items-center gap-2 p-2.5 bg-slate-900/50 border border-slate-800 rounded-lg cursor-pointer text-xs text-slate-200">
-                                        <input
-                                            type="checkbox"
-                                            checked={targets.configs}
-                                            onChange={(e) => setTargets({ ...targets, configs: e.target.checked })}
-                                            className="rounded border-slate-700 text-purple-500"
-                                        />
-                                        {t('backupPolicies.targetConfigs', 'INI Configurations')}
-                                    </label>
-                                    <label className="flex items-center gap-2 p-2.5 bg-slate-900/50 border border-slate-800 rounded-lg cursor-pointer text-xs text-slate-200">
-                                        <input
-                                            type="checkbox"
-                                            checked={targets.mods}
-                                            onChange={(e) => setTargets({ ...targets, mods: e.target.checked })}
-                                            className="rounded border-slate-700 text-purple-500"
-                                        />
-                                        {t('backupPolicies.targetMods', 'Mods Data & Cache')}
-                                    </label>
-                                    <label className="flex items-center gap-2 p-2.5 bg-slate-900/50 border border-slate-800 rounded-lg cursor-pointer text-xs text-slate-200">
-                                        <input
-                                            type="checkbox"
-                                            checked={targets.logs}
-                                            onChange={(e) => setTargets({ ...targets, logs: e.target.checked })}
-                                            className="rounded border-slate-700 text-purple-500"
-                                        />
-                                        {t('backupPolicies.targetLogs', 'Server Logs & Chat')}
-                                    </label>
-                                </div>
+                                <label className="flex items-center gap-2 p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] cursor-pointer text-xs text-[var(--text-primary)]">
+                                    <input
+                                        type="checkbox"
+                                        checked={targets.configs}
+                                        onChange={(e) => setTargets({ ...targets, configs: e.target.checked })}
+                                        className="w-4 h-4 rounded accent-sky-500"
+                                    />
+                                    <span>{t('backupPolicies.targetConfigs', 'INI configurations')}</span>
+                                </label>
+                                <label className="flex items-center gap-2 p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] cursor-pointer text-xs text-[var(--text-primary)]">
+                                    <input
+                                        type="checkbox"
+                                        checked={targets.mods}
+                                        onChange={(e) => setTargets({ ...targets, mods: e.target.checked })}
+                                        className="w-4 h-4 rounded accent-sky-500"
+                                    />
+                                    <span>{t('backupPolicies.targetMods', 'Mod data & cache')}</span>
+                                </label>
+                                <label className="flex items-center gap-2 p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] cursor-pointer text-xs text-[var(--text-primary)]">
+                                    <input
+                                        type="checkbox"
+                                        checked={targets.logs}
+                                        onChange={(e) => setTargets({ ...targets, logs: e.target.checked })}
+                                        className="w-4 h-4 rounded accent-sky-500"
+                                    />
+                                    <span>{t('backupPolicies.targetLogs', 'Logs & chat')}</span>
+                                </label>
                             </div>
                         </div>
                     </div>
 
-                    {/* Retention & Quota Settings */}
+                    {/* Retention & Limits */}
                     <div className="space-y-4">
-                        <h3 className="text-lg font-semibold text-white flex items-center gap-2 border-b border-slate-700/50 pb-2">
-                            <HardDrive className="w-5 h-5 text-blue-400" />
-                            {t('backupPolicies.retentionLimits', 'Retention & Storage Limits')}
+                        <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2 border-b border-[var(--border)] pb-2">
+                            <HardDrive className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span>{t('backupPolicies.retentionLimits', 'Retention & storage limits')}</span>
                         </h3>
 
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">
-                                    {t('backupPolicies.retentionDuration', 'Retention Duration (Days)')}
-                                </label>
-                                <NumberInput
-                                    integer
-                                    min={1}
-                                    value={policy.retentionDays}
-                                    onValueChange={(n) => {
-                                        setPolicy({ ...policy, retentionDays: n });
-                                        setActivePreset('custom');
-                                    }}
-                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-blue-500"
-                                />
-                                <p className="text-xs text-slate-500 mt-1">{t('backupPolicies.retentionDurationDesc', 'Backups older than this will be automatically pruned')}</p>
-                            </div>
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                {t('backupPolicies.retentionDuration', 'Retention duration (days)')}
+                            </label>
+                            <NumberInput
+                                integer
+                                min={1}
+                                value={policy.retentionDays}
+                                onValueChange={(n) => {
+                                    setPolicy({ ...policy, retentionDays: n });
+                                    setActivePreset('custom');
+                                }}
+                                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 h-9 text-sm font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
+                            />
+                            <p className="text-xs text-[var(--text-muted)] mt-1">{t('backupPolicies.retentionDurationDesc', 'Backups older than this window are pruned automatically')}</p>
+                        </div>
 
-                            <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">
-                                    {t('backupPolicies.maxCountKeep', 'Max Backup Count Keep')}
-                                </label>
-                                <NumberInput
-                                    integer
-                                    min={1}
-                                    value={policy.retentionCount}
-                                    onValueChange={(n) => {
-                                        setPolicy({ ...policy, retentionCount: n });
-                                        setActivePreset('custom');
-                                    }}
-                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-blue-500"
-                                />
-                                <p className="text-xs text-slate-500 mt-1">{t('backupPolicies.maxCountKeepDesc', 'Maximum number of recent backups stored simultaneously')}</p>
-                            </div>
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                {t('backupPolicies.maxCountKeep', 'Maximum snapshots kept')}
+                            </label>
+                            <NumberInput
+                                integer
+                                min={1}
+                                value={policy.retentionCount}
+                                onValueChange={(n) => {
+                                    setPolicy({ ...policy, retentionCount: n });
+                                    setActivePreset('custom');
+                                }}
+                                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 h-9 text-sm font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
+                            />
+                            <p className="text-xs text-[var(--text-muted)] mt-1">{t('backupPolicies.maxCountKeepDesc', 'Caps total local snapshot count')}</p>
+                        </div>
 
-                            <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">
-                                    {t('backupPolicies.diskQuota', 'Disk Quota Allocation (GB)')}
-                                </label>
-                                <NumberInput
-                                    min={1}
-                                    value={policy.storageQuotaGb}
-                                    onValueChange={(n) => {
-                                        setPolicy({ ...policy, storageQuotaGb: n });
-                                        setActivePreset('custom');
-                                    }}
-                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white focus:ring-2 focus:ring-blue-500"
-                                />
-                                <p className="text-xs text-slate-500 mt-1">{t('backupPolicies.diskQuotaDesc', 'Prevents server disk space exhaustion by enforcing hard storage limits')}</p>
-                            </div>
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                {t('backupPolicies.diskQuota', 'Disk quota (GB)')}
+                            </label>
+                            <NumberInput
+                                min={1}
+                                value={policy.storageQuotaGb}
+                                onValueChange={(n) => {
+                                    setPolicy({ ...policy, storageQuotaGb: n });
+                                    setActivePreset('custom');
+                                }}
+                                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 h-9 text-sm font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-sky-500"
+                            />
+                            <p className="text-xs text-[var(--text-muted)] mt-1">{t('backupPolicies.diskQuotaDesc', 'Prunes oldest backups before exceeding quota')}</p>
+                        </div>
 
-                            {/* Backup Storage Directory */}
-                            <div className="pt-2 border-t border-slate-700/40">
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <label className="block text-sm font-medium text-slate-300">
-                                        {t('backupPolicies.storageLocation', 'Backup Storage Location')}
-                                    </label>
-                                    <span className={cn(
-                                        "text-[10px] font-bold px-2 py-0.5 rounded-full border",
-                                        policy.customBackupDir
-                                            ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
-                                            : "bg-blue-500/20 text-blue-300 border-blue-500/30"
-                                    )}>
-                                        {policy.customBackupDir ? t('backupPolicies.customPath', 'Custom Path') : t('backupPolicies.defaultPath', 'Default Path')}
-                                    </span>
+                        <div className="pt-2 border-t border-[var(--border)]">
+                            <div className="flex items-center justify-between mb-1.5">
+                                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                                    {t('backupPolicies.storageLocation', 'Backup directory')}
+                                </label>
+                                <span className="text-xs font-mono px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-secondary)]">
+                                    {policy.customBackupDir ? t('backupPolicies.customPath', 'Custom') : t('backupPolicies.defaultPath', 'Default')}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <div className="relative flex-1">
+                                    <input
+                                        type="text"
+                                        readOnly
+                                        value={policy.customBackupDir || defaultBackupDir}
+                                        placeholder={defaultBackupDir}
+                                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] pl-3 pr-8 h-9 text-[var(--text-primary)] text-xs font-mono truncate focus:outline-none"
+                                    />
+                                    <Folder className="w-4 h-4 text-[var(--text-muted)] absolute right-2.5 top-2.5" strokeWidth={1.5} />
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <div className="relative flex-1">
-                                        <input
-                                            type="text"
-                                            readOnly
-                                            value={policy.customBackupDir || defaultBackupDir}
-                                            placeholder={defaultBackupDir}
-                                            className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-3 pr-8 py-2 text-white text-xs font-mono focus:ring-2 focus:ring-blue-500 truncate"
-                                        />
-                                        <Folder className="w-4 h-4 text-slate-500 absolute right-2.5 top-2.5" />
-                                    </div>
+                                <button
+                                    type="button"
+                                    onClick={handleBrowseBackupDir}
+                                    className="flex items-center gap-1.5 px-3 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+                                    title={t('backupPolicies.browseForFolder', 'Browse for folder')}
+                                >
+                                    <FolderOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                                    <span>{t('common.browse', 'Browse')}</span>
+                                </button>
+                                {policy.customBackupDir && (
                                     <button
                                         type="button"
-                                        onClick={handleBrowseBackupDir}
-                                        className="flex items-center gap-1.5 px-3 py-2 bg-blue-600/30 hover:bg-blue-600/50 text-blue-200 border border-blue-500/40 rounded-lg text-xs font-semibold transition-all whitespace-nowrap"
-                                        title={t('backupPolicies.browseForFolder', 'Browse for folder')}
+                                        onClick={handleResetBackupDir}
+                                        className="flex items-center gap-1.5 px-3 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)] rounded-[8px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+                                        title={t('backupPolicies.resetLocation', 'Reset to default')}
                                     >
-                                        <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
-                                        {t('common.browse', 'Browse')}
+                                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        <span>{t('common.reset', 'Reset')}</span>
                                     </button>
-                                    {policy.customBackupDir && (
-                                        <button
-                                            type="button"
-                                            onClick={handleResetBackupDir}
-                                            className="flex items-center gap-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-xs font-medium transition-all whitespace-nowrap"
-                                            title={t('backupPolicies.resetLocation', 'Reset to default location')}
-                                        >
-                                            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-                                            {t('common.reset', 'Reset')}
-                                        </button>
-                                    )}
-                                </div>
-                                <p className="text-xs text-slate-500 mt-1">
-                                    {t('backupPolicies.storageLocationDesc', 'Target root folder on disk where all backup archives for this server will be saved.')}
-                                </p>
+                                )}
                             </div>
                         </div>
                     </div>
 
-                    {/* Advanced & Discord Webhook Settings */}
-                    <div className="space-y-4 md:col-span-2 border-t border-slate-700/50 pt-6">
-                        <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                            <Server className="w-5 h-5 text-green-400" />
-                            {t('backupPolicies.compressionDiscord', 'Compression & Discord Alert Notifications')}
+                    {/* Compression & Discord Webhook */}
+                    <div className="space-y-4 md:col-span-2 border-t border-[var(--border)] pt-5">
+                        <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                            <Server className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span>{t('backupPolicies.compressionDiscord', 'Compression & notifications')}</span>
                         </h3>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <label className="flex items-center justify-between p-3.5 bg-slate-900/50 border border-slate-700/50 rounded-xl cursor-pointer hover:border-green-500/50 transition-colors">
-                                <div>
-                                    <span className="text-white font-medium block text-sm">{t('backupPolicies.zipCompression', 'ZIP Compression')}</span>
-                                    <span className="text-xs text-slate-400">{t('backupPolicies.zipCompressionDesc', 'Compresses backup files into high-ratio .zip archives to save disk space')}</span>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <label className="flex items-center justify-between p-3.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] cursor-pointer hover:border-[var(--border-hover)] transition-colors">
+                                <div className="pr-3">
+                                    <span className="text-[var(--text-primary)] font-medium block text-xs">{t('backupPolicies.zipCompression', 'ZIP compression')}</span>
+                                    <span className="text-xs text-[var(--text-muted)]">{t('backupPolicies.zipCompressionDesc', 'Store backups as compressed .zip archives')}</span>
                                 </div>
                                 <input
                                     type="checkbox"
                                     checked={policy.compressionEnabled}
                                     onChange={(e) => setPolicy({ ...policy, compressionEnabled: e.target.checked })}
-                                    className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-green-500 focus:ring-green-500"
+                                    className="w-4 h-4 rounded accent-sky-500 cursor-pointer shrink-0"
                                 />
                             </label>
 
-                            <label className="flex items-center justify-between p-3.5 bg-slate-900/50 border border-slate-700/50 rounded-xl cursor-pointer hover:border-sky-500/50 transition-colors">
-                                <div>
-                                    <span className="text-white font-medium block text-sm">{t('backupPolicies.cloudSyncEnable', 'Cloud Sync Enable')}</span>
-                                    <span className="text-xs text-slate-400">{t('backupPolicies.cloudSyncEnableDesc', 'Automatically syncs fresh backup snapshots to Cloud Storage')}</span>
+                            <label className="flex items-center justify-between p-3.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] cursor-pointer hover:border-[var(--border-hover)] transition-colors">
+                                <div className="pr-3">
+                                    <span className="text-[var(--text-primary)] font-medium block text-xs">{t('backupPolicies.cloudSyncEnable', 'Automatic cloud upload')}</span>
+                                    <span className="text-xs text-[var(--text-muted)]">{t('backupPolicies.cloudSyncEnableDesc', 'Sync new snapshots to configured cloud storage')}</span>
                                 </div>
                                 <input
                                     type="checkbox"
                                     checked={policy.cloudSyncEnabled}
                                     onChange={(e) => setPolicy({ ...policy, cloudSyncEnabled: e.target.checked })}
-                                    className="w-5 h-5 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
+                                    className="w-4 h-4 rounded accent-sky-500 cursor-pointer shrink-0"
                                 />
                             </label>
                         </div>
 
-                        {/* Discord Webhook Notification URL */}
-                        <div className="mt-4 p-4 bg-slate-900/40 border border-slate-700/60 rounded-xl space-y-2">
-                            <label className="block text-sm font-semibold text-slate-200 flex items-center gap-2">
-                                <Bell className="w-4 h-4 text-indigo-400" />
-                                {t('backupPolicies.webhookLabel', 'Discord Backup Notification Webhook (Optional)')}
+                        <div className="p-4 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] space-y-2">
+                            <label className="text-xs font-medium text-[var(--text-primary)] flex items-center gap-2">
+                                <Bell className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                                <span>{t('backupPolicies.webhookLabel', 'Discord webhook URL (optional)')}</span>
                             </label>
                             <div className="flex gap-2">
                                 <input
@@ -703,38 +646,39 @@ export default function BackupPolicies({ serverId }: BackupPoliciesProps) {
                                     placeholder="https://discord.com/api/webhooks/..."
                                     value={policy.discordWebhook || ''}
                                     onChange={(e) => setPolicy({ ...policy, discordWebhook: e.target.value })}
-                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-white text-sm focus:ring-2 focus:ring-indigo-500"
+                                    className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 h-9 text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-sky-500"
                                 />
                                 <button
                                     type="button"
                                     onClick={handleTestWebhook}
                                     disabled={isTestingWebhook}
-                                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-lg border border-slate-700 flex items-center gap-1.5 shrink-0"
+                                    className="px-4 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] text-xs font-medium rounded-[8px] border border-[var(--border)] flex items-center gap-1.5 shrink-0 cursor-pointer"
                                 >
-                                    {isTestingWebhook ? <Loader2 className="w-4 h-4 animate-spin" /> : t('backupPolicies.test', 'Test')}
+                                    {isTestingWebhook ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <span>{t('backupPolicies.test', 'Test')}</span>}
                                 </button>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div className="mt-8 flex justify-end">
+                <div className="mt-6 pt-4 border-t border-[var(--border)] flex justify-end">
                     <button
+                        type="button"
                         onClick={handleSave}
                         disabled={isSaving}
-                        className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-lg transition-all shadow-lg shadow-purple-500/20 font-medium"
+                        className={cn('flex items-center gap-2 px-4 h-9 rounded-[8px] transition-colors text-xs cursor-pointer disabled:opacity-50', tokens.primaryButton)}
                     >
-                        {isSaving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-                        {t('backupPolicies.saveBtn', 'Save Automation Policies')}
+                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" strokeWidth={1.5} />}
+                        <span>{t('backupPolicies.saveBtn', 'Save policy')}</span>
                     </button>
                 </div>
             </div>
 
-            <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-4 flex items-start gap-3">
-                <Info className="w-5 h-5 text-purple-400 mt-0.5 shrink-0" />
-                <div className="text-sm text-purple-200">
-                    <p className="font-semibold text-purple-300 mb-1">{t('backupPolicies.executionActive', 'Automated Policy Execution Active')}</p>
-                    <p>{t('backupPolicies.executionActiveDesc', 'The system background scheduler automatically executes backups according to the active interval, applies retention cleanup to prevent disk bloat, and triggers notifications whenever maintenance events run.')}</p>
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex items-start gap-3">
+                <Info className={cn('w-4 h-4 mt-0.5 shrink-0', tokens.accentText)} strokeWidth={1.5} />
+                <div className="text-xs text-[var(--text-secondary)]">
+                    <p className="font-medium text-[var(--text-primary)] mb-0.5">{t('backupPolicies.executionActive', 'Automated scheduler active')}</p>
+                    <p>{t('backupPolicies.executionActiveDesc', 'Runs snapshots at the configured interval, prunes expired archives, and posts Discord status updates.')}</p>
                 </div>
             </div>
         </div>

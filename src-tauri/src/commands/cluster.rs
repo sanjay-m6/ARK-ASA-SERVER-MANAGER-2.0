@@ -1045,6 +1045,42 @@ pub async fn restart_cluster(
 }
 
 /// Toggle cross-server chat for a cluster
+pub fn auto_clean_map_name(map_name: &str) -> String {
+    let lower = map_name.to_lowercase();
+    if lower.contains("theisland") || lower.contains("island") {
+        "Island".to_string()
+    } else if lower.contains("scorched") {
+        "Scorched Earth".to_string()
+    } else if lower.contains("aberration") {
+        "Aberration".to_string()
+    } else if lower.contains("extinction") {
+        "Extinction".to_string()
+    } else if lower.contains("blinkingfluid") || lower.contains("genesis") {
+        "Genesis".to_string()
+    } else if lower.contains("ragnarok") {
+        "Ragnarok".to_string()
+    } else if lower.contains("valguero") {
+        "Valguero".to_string()
+    } else if lower.contains("crystalisles") || lower.contains("crystal") {
+        "Crystal Isles".to_string()
+    } else if lower.contains("center") {
+        "The Center".to_string()
+    } else if lower.contains("lostisland") {
+        "Lost Island".to_string()
+    } else if lower.contains("fjordur") {
+        "Fjordur".to_string()
+    } else if lower.contains("astral") {
+        "Astral".to_string()
+    } else {
+        let clean = map_name.trim_end_matches("_WP").trim_end_matches("_P");
+        if clean.is_empty() {
+            map_name.to_string()
+        } else {
+            clean.to_string()
+        }
+    }
+}
+
 /// EXPERIMENTAL FEATURE
 #[tauri::command]
 pub async fn toggle_cluster_cross_chat(
@@ -1086,42 +1122,6 @@ pub async fn toggle_cluster_cross_chat(
             .map_err(|e| e.to_string())?;
         }
     }
-
-pub fn auto_clean_map_name(map_name: &str) -> String {
-    let lower = map_name.to_lowercase();
-    if lower.contains("theisland") || lower.contains("island") {
-        "Island".to_string()
-    } else if lower.contains("scorched") {
-        "Scorched Earth".to_string()
-    } else if lower.contains("aberration") {
-        "Aberration".to_string()
-    } else if lower.contains("extinction") {
-        "Extinction".to_string()
-    } else if lower.contains("blinkingfluid") || lower.contains("genesis") {
-        "Genesis".to_string()
-    } else if lower.contains("ragnarok") {
-        "Ragnarok".to_string()
-    } else if lower.contains("valguero") {
-        "Valguero".to_string()
-    } else if lower.contains("crystalisles") || lower.contains("crystal") {
-        "Crystal Isles".to_string()
-    } else if lower.contains("center") {
-        "The Center".to_string()
-    } else if lower.contains("lostisland") {
-        "Lost Island".to_string()
-    } else if lower.contains("fjordur") {
-        "Fjordur".to_string()
-    } else if lower.contains("astral") {
-        "Astral".to_string()
-    } else {
-        let clean = map_name.trim_end_matches("_WP").trim_end_matches("_P");
-        if clean.is_empty() {
-            map_name.to_string()
-        } else {
-            clean.to_string()
-        }
-    }
-}
 
     let mode: String = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -1184,6 +1184,7 @@ pub fn auto_clean_map_name(map_name: &str) -> String {
                         rcon_address: ip_addr.unwrap_or_else(|| "127.0.0.1".to_string()),
                         rcon_port: rcon_port as u16,
                         rcon_password: rcon_pwd.unwrap_or_default(),
+                        is_ase: false,
                     })
                 })
                 .map_err(|e| e.to_string())?;
@@ -1600,7 +1601,18 @@ pub async fn apply_lacc_mod_to_cluster(
                 "UPDATE servers SET mods = ?1 WHERE id = ?2",
                 rusqlite::params![updated_mods, server_id],
             );
+            let _ = conn.execute(
+                "UPDATE server_configs SET active_mods = ?1 WHERE server_id = ?2",
+                rusqlite::params![updated_mods, server_id],
+            );
         }
+        // Also ensure LACC exists and is enabled in the relational `mods` table used by launcher/watchdog
+        let _ = conn.execute(
+            "INSERT INTO mods (server_id, mod_id, name, enabled, load_order)
+             VALUES (?1, ?2, 'Cross-ARK Chat (LACC)', 1, 999)
+             ON CONFLICT(server_id, mod_id) DO UPDATE SET enabled = 1",
+            rusqlite::params![server_id, lacc_mod_id],
+        );
         count += 1;
     }
 
@@ -1684,16 +1696,31 @@ pub async fn test_mysql_connection(
     host: String,
     port: u16,
 ) -> Result<bool, String> {
-    let addr = format!("{}:{}", host, port);
-    match tokio::time::timeout(
+    let trimmed_host = host.trim();
+    if trimmed_host.is_empty() || port == 0 {
+        return Err("MySQL host and valid port are required".to_string());
+    }
+    let addr = format!("{}:{}", trimmed_host, port);
+    let mut stream = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         tokio::net::TcpStream::connect(&addr),
     )
     .await
-    {
-        Ok(Ok(_)) => Ok(true),
-        Ok(Err(e)) => Err(format!("Connection failed on {}: {}", addr, e)),
-        Err(_) => Err(format!("Connection timed out reaching {}", addr)),
+    .map_err(|_| format!("Connection timed out reaching {}", addr))?
+    .map_err(|e| format!("Connection failed on {}: {}", addr, e))?;
+
+    // Verify the remote service sends a MySQL/MariaDB server greeting packet (protocol byte 0x0A at offset 4)
+    use tokio::io::AsyncReadExt;
+    let mut greeting = [0u8; 64];
+    match tokio::time::timeout(std::time::Duration::from_secs(2), stream.read(&mut greeting)).await {
+        Ok(Ok(n)) if n >= 5 && greeting[4] == 0x0a => Ok(true),
+        Ok(Ok(n)) if n > 0 => Err(format!(
+            "Service on {} accepted TCP ({} bytes), but did not send a valid MySQL/MariaDB handshake packet",
+            addr, n
+        )),
+        Ok(Ok(_)) => Err(format!("Remote host {} closed connection before MySQL handshake", addr)),
+        Ok(Err(e)) => Err(format!("Failed reading MySQL handshake from {}: {}", addr, e)),
+        Err(_) => Err(format!("Timed out waiting for MySQL/MariaDB greeting on {}", addr)),
     }
 }
 
@@ -1739,10 +1766,11 @@ pub async fn validate_cluster_configuration(
 
     // Load all servers linked to this cluster (including ports & args)
     #[allow(clippy::type_complexity)]
-    let servers: Vec<(i64, String, u16, u16, u16, Option<String>, Option<String>)> = {
+    let servers: Vec<(i64, String, u16, u16, u16, Option<String>, Option<String>, Option<String>, bool, i32)> = {
         let mut stmt = conn
             .prepare(
-                "SELECT s.id, s.name, s.game_port, s.query_port, s.rcon_port, s.custom_args, s.install_path
+                "SELECT s.id, s.name, s.game_port, s.query_port, s.rcon_port, s.custom_args, s.install_path,
+                        s.mods, COALESCE(s.crossplay, 1), s.max_players
                  FROM servers s
                  INNER JOIN cluster_servers cs ON s.id = cs.server_id
                  WHERE cs.cluster_id = ?1",
@@ -1760,6 +1788,9 @@ pub async fn validate_cluster_configuration(
                 row.get::<_, u16>(4).unwrap_or(27020),
                 row.get::<_, Option<String>>(5).unwrap_or(None),
                 row.get::<_, Option<String>>(6).unwrap_or(None),
+                row.get::<_, Option<String>>(7).unwrap_or(None),
+                row.get::<_, i32>(8).unwrap_or(1) != 0,
+                row.get::<_, i32>(9).unwrap_or(70),
             ));
         }
         out
@@ -1795,9 +1826,71 @@ pub async fn validate_cluster_configuration(
     let mut query_ports: HashMap<u16, i64> = HashMap::new();
     let mut rcon_ports: HashMap<u16, i64> = HashMap::new();
 
-    for (server_id, server_name, game_port, query_port, rcon_port, custom_args, install_path) in
+    // Baseline signatures for Cluster Consistency Auditor (mods, crossplay, PvE, transfer rules)
+    let mut baseline_mods: Option<(String, String)> = None;
+    let mut baseline_crossplay: Option<(bool, String)> = None;
+    let mut baseline_pve: Option<(String, String)> = None;
+    let mut baseline_transfers: Option<(String, String)> = None;
+
+    for (server_id, server_name, game_port, query_port, rcon_port, custom_args, install_path, mods_csv, crossplay_db, _max_players) in
         &servers
     {
+        let normalized_mods = mods_csv
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(|m| m.trim())
+            .filter(|m| !m.is_empty())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        if let Some((ref expected_mods, ref first_srv)) = baseline_mods {
+            if &normalized_mods != expected_mods {
+                issues.push(ClusterValidationIssue {
+                    server_id: *server_id,
+                    server_name: server_name.clone(),
+                    level: "warning".to_string(),
+                    message: format!(
+                        "Cluster Consistency Auditor: Mod list differs from '{}' (cluster travel may break modded items/dinos)",
+                        first_srv
+                    ),
+                });
+            }
+        } else {
+            baseline_mods = Some((normalized_mods, server_name.clone()));
+        }
+
+        let effective_crossplay = custom_args
+            .as_deref()
+            .map(|a| {
+                let l = a.to_lowercase();
+                if l.contains("-useserverpconly") || l.contains("-nocrossplay") || l.contains("-serverplatform=pc") {
+                    false
+                } else if l.contains("-crossplay") || l.contains("-serverplatform=all") {
+                    true
+                } else {
+                    *crossplay_db
+                }
+            })
+            .unwrap_or(*crossplay_db);
+
+        if let Some((expected_cp, ref first_srv)) = baseline_crossplay {
+            if effective_crossplay != expected_cp {
+                issues.push(ClusterValidationIssue {
+                    server_id: *server_id,
+                    server_name: server_name.clone(),
+                    level: "warning".to_string(),
+                    message: format!(
+                        "Cluster Consistency Auditor: Crossplay mode ({}) differs from '{}' ({})",
+                        if effective_crossplay { "Enabled" } else { "PC-Only" },
+                        first_srv,
+                        if expected_cp { "Enabled" } else { "PC-Only" }
+                    ),
+                });
+            }
+        } else {
+            baseline_crossplay = Some((effective_crossplay, server_name.clone()));
+        }
         // Game port
         if let Some(existing) = game_ports.insert(*game_port, *server_id) {
             issues.push(ClusterValidationIssue {
@@ -1865,19 +1958,28 @@ pub async fn validate_cluster_configuration(
             }
         }
 
-        // 4) Ensure GameUserSettings.ini has matching ClusterDirOverride
+        // 4) Ensure GameUserSettings.ini has matching ClusterDirOverride & consistent cluster policies
         if let Some(install_path) = install_path {
-            let ini_path = PathBuf::from(install_path)
+            let install_buf = PathBuf::from(install_path);
+            let sub_dir = crate::platform::Platform::server_config_subdir(&install_buf, "ASA");
+            let ini_path = install_buf
                 .join("ShooterGame")
                 .join("Saved")
                 .join("Config")
-                .join("WindowsServer")
+                .join(sub_dir)
                 .join("GameUserSettings.ini");
 
             if let Ok(content) = std::fs::read_to_string(&ini_path) {
                 let mut found = false;
+                let mut pve_val = String::new();
+                let mut no_tribute = String::new();
+                let mut prev_dino = String::new();
+                let mut prev_item = String::new();
+                let mut prev_surv = String::new();
+
                 for line in content.lines() {
-                    if let Some(value) = line.strip_prefix("ClusterDirOverride=") {
+                    let trimmed = line.trim();
+                    if let Some(value) = trimmed.strip_prefix("ClusterDirOverride=") {
                         found = true;
                         if value.trim().replace('\\', "/") != cluster_path.replace('\\', "/") {
                             issues.push(ClusterValidationIssue {
@@ -1891,8 +1993,52 @@ pub async fn validate_cluster_configuration(
                                 ),
                             });
                         }
-                        break;
+                    } else if let Some(v) = trimmed.strip_prefix("ServerPVE=") {
+                        pve_val = v.trim().to_ascii_lowercase();
+                    } else if let Some(v) = trimmed.strip_prefix("NoTributeDownloads=") {
+                        no_tribute = v.trim().to_ascii_lowercase();
+                    } else if let Some(v) = trimmed.strip_prefix("PreventUploadDinos=") {
+                        prev_dino = v.trim().to_ascii_lowercase();
+                    } else if let Some(v) = trimmed.strip_prefix("PreventUploadItems=") {
+                        prev_item = v.trim().to_ascii_lowercase();
+                    } else if let Some(v) = trimmed.strip_prefix("PreventUploadSurvivors=") {
+                        prev_surv = v.trim().to_ascii_lowercase();
                     }
+                }
+
+                if !pve_val.is_empty() {
+                    if let Some((ref exp_pve, ref first_srv)) = baseline_pve {
+                        if &pve_val != exp_pve {
+                            issues.push(ClusterValidationIssue {
+                                server_id: *server_id,
+                                server_name: server_name.clone(),
+                                level: "warning".to_string(),
+                                message: format!(
+                                    "Cluster Consistency Auditor: ServerPVE={} differs from '{}' ({})",
+                                    pve_val, first_srv, exp_pve
+                                ),
+                            });
+                        }
+                    } else {
+                        baseline_pve = Some((pve_val, server_name.clone()));
+                    }
+                }
+
+                let transfer_sig = format!("{}:{}:{}:{}", no_tribute, prev_dino, prev_item, prev_surv);
+                if let Some((ref exp_tx, ref first_srv)) = baseline_transfers {
+                    if &transfer_sig != exp_tx {
+                        issues.push(ClusterValidationIssue {
+                            server_id: *server_id,
+                            server_name: server_name.clone(),
+                            level: "warning".to_string(),
+                            message: format!(
+                                "Cluster Consistency Auditor: Cross-ARK transfer rules differ from '{}'",
+                                first_srv
+                            ),
+                        });
+                    }
+                } else {
+                    baseline_transfers = Some((transfer_sig, server_name.clone()));
                 }
                 if !found {
                     issues.push(ClusterValidationIssue {

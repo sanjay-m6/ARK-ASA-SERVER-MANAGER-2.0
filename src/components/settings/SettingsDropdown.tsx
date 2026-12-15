@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronDown } from 'lucide-react';
 
 interface Option {
     value: string;
@@ -41,40 +42,38 @@ export function SettingsDropdown({
     return (
         <div
             ref={dropdownRef}
-            className="bg-slate-800/50 rounded-lg p-4 border border-slate-700/50 hover:border-cyan-500/30 transition-colors relative"
+            className="bg-[var(--surface)] rounded-xl p-4 border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors relative"
         >
-            <label className="text-white font-medium block mb-1">{label}</label>
+            <label className="text-[var(--text-primary)] text-sm font-medium block mb-1">{label}</label>
             {description && (
-                <p className="text-slate-400 text-sm mb-3">{description}</p>
+                <p className="text-[var(--text-secondary)] text-xs mb-3">{description}</p>
             )}
 
             <button
+                type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className="w-full flex items-center justify-between bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-left hover:border-cyan-500/50 transition-colors"
+                className="w-full flex items-center justify-between bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-sm text-left hover:border-[var(--border-hover)] transition-colors cursor-pointer"
             >
-                <span className="text-white">{selectedOption?.label || value}</span>
-                <svg
-                    className={`w-5 h-5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
+                <span className="text-[var(--text-primary)]">{selectedOption?.label || value}</span>
+                <ChevronDown
+                    className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                    strokeWidth={1.5}
+                />
             </button>
 
             {isOpen && (
-                <div className="absolute left-0 right-0 top-full mt-2 bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50 max-h-60 overflow-y-auto">
+                <div className="absolute left-0 right-0 top-full mt-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl z-50 max-h-60 overflow-y-auto">
                     {options.map((option) => (
                         <button
                             key={option.value}
+                            type="button"
                             onClick={() => {
                                 onChange(option.value);
                                 setIsOpen(false);
                             }}
-                            className={`w-full px-4 py-3 text-left hover:bg-slate-700 transition-colors ${option.value === value
-                                ? 'text-cyan-400 bg-slate-700/50'
-                                : 'text-white'
+                            className={`w-full px-3.5 py-2.5 text-sm text-left hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${option.value === value
+                                ? 'text-sky-400 bg-sky-500/10 font-medium'
+                                : 'text-[var(--text-primary)]'
                                 }`}
                         >
                             {option.label}
@@ -82,11 +81,11 @@ export function SettingsDropdown({
                     ))}
 
                     {/* Custom Value Option */}
-                    <div className="border-t border-slate-700 p-2">
+                    <div className="border-t border-[var(--border)] p-2">
                         <input
                             type="text"
                             placeholder={t('settingsDropdown.customPlaceholder', 'Enter custom value...')}
-                            className="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500"
+                            className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-[var(--text-primary)] text-xs focus:outline-none focus:border-sky-500"
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                     onChange(e.currentTarget.value);
@@ -95,7 +94,7 @@ export function SettingsDropdown({
                             }}
                             onClick={(e) => e.stopPropagation()}
                         />
-                        <p className="text-xs text-slate-500 mt-1 pl-1">{t('settingsDropdown.pressEnter', 'Press Enter to set custom value')}</p>
+                        <p className="text-xs text-[var(--text-muted)] mt-1 pl-1">{t('settingsDropdown.pressEnter', 'Press Enter to set custom value')}</p>
                     </div>
                 </div>
             )}

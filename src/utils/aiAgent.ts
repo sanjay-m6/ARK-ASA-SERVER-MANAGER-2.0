@@ -249,13 +249,21 @@ export const TOOL_REGISTRY: Record<string, ToolDefinition> = {
         description: 'Installs and configures a new ARK server instance',
         requiresConfirmation: true,
         execute: async (args) => {
+            const name = (args.name as string) || 'AI Managed Server';
             return await invoke('install_server', {
-                installPath: args.install_path as string || joinPlatformPath(getDefaultServerDir(), 'AIServer'),
-                name: args.name as string || 'AI Managed Server',
-                mapName: args.map_name as string || 'TheIsland_WP',
+                installPath: (args.install_path as string) || joinPlatformPath(getDefaultServerDir(), 'AIServer'),
+                name,
+                sessionName: (args.session_name as string) || name,
+                mapName: (args.map_name as string) || 'TheIsland_WP',
                 gamePort: Number(args.game_port) || 7777,
                 queryPort: Number(args.query_port) || 27015,
                 rconPort: Number(args.rcon_port) || 27020,
+                pveMode: Boolean(args.pve_mode ?? true),
+                crossplay: Boolean(args.crossplay ?? true),
+                serverType: (args.server_type as string) || 'ASA',
+                maxPlayers: Number(args.max_players) || 70,
+                adminPassword: (args.admin_password as string) || null,
+                serverPassword: (args.server_password as string) || null,
             });
         },
     },
@@ -300,7 +308,9 @@ export const TOOL_REGISTRY: Record<string, ToolDefinition> = {
         requiresConfirmation: false,
         execute: async (args) => {
             return await invoke('create_backup', {
-                serverId: args.server_id as number,
+                serverId: Number(args.server_id),
+                backupType: (args.backup_type as string) || 'manual',
+                options: null,
             });
         },
     },
@@ -531,7 +541,15 @@ export const TOOL_REGISTRY: Record<string, ToolDefinition> = {
         requiresConfirmation: true,
         execute: async (args) => {
             return await invoke('create_scheduled_task', {
-                task: args,
+                request: {
+                    serverId: Number(args.server_id),
+                    taskName: (args.task_name as string) || null,
+                    taskType: (args.task_type as string) || 'restart',
+                    cronExpression: (args.cron_expression as string) || '0 */6 * * *',
+                    command: (args.command as string) || null,
+                    message: (args.message as string) || null,
+                    preWarningMinutes: Number(args.pre_warning_minutes) || 5,
+                },
             });
         },
     },
@@ -570,7 +588,7 @@ export const TOOL_REGISTRY: Record<string, ToolDefinition> = {
         execute: async (args) => {
             return await invoke('search_mods', {
                 query: args.query as string,
-                source: (args.source as string) || 'curseforge',
+                serverType: (args.server_type as string) || ((args.source as string) === 'steam' ? 'ASE' : 'ASA'),
             });
         },
     },

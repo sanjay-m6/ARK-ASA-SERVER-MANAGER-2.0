@@ -412,7 +412,7 @@ export default function InstallServerDialog({ onClose }: Props) {
 
     const dialogContent = (
         <div
-            className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-[100] p-4"
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[100] p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="install-dialog-title"
@@ -420,61 +420,54 @@ export default function InstallServerDialog({ onClose }: Props) {
         >
             <div
                 ref={dialogRef}
-                className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 border border-slate-700/50 rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+                className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
             >
                 {/* Header with Steps - Fixed at top */}
-                <div className="relative flex-shrink-0 flex flex-col">
+                <div className="relative flex-shrink-0 flex flex-col border-b border-[var(--border)] bg-[var(--bg-deep)]">
                     {/* Top Actions Bar */}
-                    <div className="flex justify-end items-center px-4 pt-4 pb-2 z-20">
-                        <div className="flex items-center gap-2">
+                    <div className="flex justify-between items-center px-5 pt-4 pb-3 gap-4">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-10 h-10 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-sky-400">
+                                <Server className="w-5 h-5" strokeWidth={1.5} />
+                            </div>
+                            <div className="min-w-0">
+                                <h2 id="install-dialog-title" className="text-base sm:text-lg font-semibold text-[var(--text-primary)] truncate">
+                                    {t('dialogs.installServer.title', 'Deploy new server')}
+                                </h2>
+                                <p id="install-dialog-description" className="text-xs text-[var(--text-secondary)] truncate">
+                                    {t('dialogs.installServer.subtitle', { map: selectedMap.name, desc: selectedMap.description })}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
                             <button
+                                type="button"
                                 onClick={handleMinimize}
-                                className="p-1.5 sm:p-2 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/20 rounded-xl transition-all duration-200 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-sky-500/40 flex items-center gap-1.5 shadow-sm"
+                                className="px-3 h-8 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-sky-400 border border-[var(--border)] rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
                                 aria-label={t('dialogs.installServer.minimizeAria', 'Minimize installation')}
-                                title={t('dialogs.installServer.minimize', 'Minimize to Background')}
+                                title={t('dialogs.installServer.minimize', 'Minimize to background')}
                             >
-                                <Minus className="w-4 h-4" />
-                                <span className="text-xs font-semibold pr-0.5">{t('dialogs.installServer.minimizeBtn', 'Minimize')}</span>
+                                <Minus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span className="text-xs font-medium">{t('dialogs.installServer.minimizeBtn', 'Minimize')}</span>
                             </button>
                             {!isInstalling && (
                                 <button
+                                    type="button"
                                     onClick={handleClose}
-                                    className="p-1.5 sm:p-2 bg-slate-800/50 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-slate-700/50 hover:border-red-500/30 rounded-xl transition-all duration-200 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-red-500/40 shadow-sm"
+                                    className="p-1.5 bg-[var(--surface)] hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 border border-[var(--border)] hover:border-red-500/30 rounded-lg transition-colors cursor-pointer"
                                     aria-label={t('dialogs.installServer.closeAria', 'Close dialog')}
                                 >
-                                    <X className="w-5 h-5" />
+                                    <X className="w-4 h-4" strokeWidth={1.5} />
                                 </button>
                             )}
                         </div>
                     </div>
 
-                    {/* Map Preview Banner - Compact on small screens */}
-                    <div
-                        className="h-24 sm:h-32 relative overflow-hidden transition-all duration-300"
-                        style={{
-                            background: `linear-gradient(135deg, ${selectedMap.color}30 0%, ${selectedMap.color}10 50%, transparent 100%)`
-                        }}
-                    >
-                        <div className="absolute inset-0 flex items-center justify-between px-4 sm:px-8">
-                            <div className="flex items-center gap-3 sm:gap-4">
-                                <div
-                                    className="w-12 h-12 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl flex items-center justify-center text-2xl sm:text-4xl shadow-lg transition-all duration-200 hover:scale-105"
-                                    style={{ backgroundColor: `${selectedMap.color}30` }}
-                                >
-                                    {selectedMap.icon}
-                                </div>
-                                <div>
-                                    <h2 id="install-dialog-title" className="text-lg sm:text-2xl font-bold text-white">{t('dialogs.installServer.title', 'Deploy New Server')}</h2>
-                                    <p id="install-dialog-description" className="text-sm sm:text-base text-slate-400">{t('dialogs.installServer.subtitle', { map: selectedMap.name, desc: selectedMap.description })}</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step Indicators - Compact on small screens */}
+                    {/* Step Indicators */}
                     {!isInstalling && (
-                        <div className="flex justify-center -mt-4 sm:-mt-6 relative z-10 px-4 sm:px-8">
-                            <div className="bg-slate-800/90 backdrop-blur-sm rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex gap-1 sm:gap-2 border border-slate-700/50">
+                        <div className="flex justify-center px-4 pb-3">
+                            <div className="bg-[var(--surface)] rounded-lg p-1 flex gap-1 border border-[var(--border)]">
                                 {STEPS.map((s) => {
                                     const Icon = s.icon;
                                     const isActive = step === s.id;
@@ -482,6 +475,7 @@ export default function InstallServerDialog({ onClose }: Props) {
                                     return (
                                         <button
                                             key={s.id}
+                                            type="button"
                                             onClick={() => {
                                                 if (s.id < step) {
                                                     setStepDirection('backward');
@@ -491,28 +485,28 @@ export default function InstallServerDialog({ onClose }: Props) {
                                             disabled={s.id > step}
                                             aria-label={`${s.title} - ${isCompleted ? t('dialogs.installServer.stepCompleted', 'Completed') : isActive ? t('dialogs.installServer.stepCurrent', 'Current step') : t('dialogs.installServer.stepUnavailable', 'Not yet available')}`}
                                             aria-current={isActive ? 'step' : undefined}
-                                            className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl transition-all duration-300 ${isActive
-                                                ? 'bg-white/10 text-white scale-105'
+                                            className={`flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors ${isActive
+                                                ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
                                                 : isCompleted
-                                                    ? 'text-emerald-400 hover:bg-white/5 hover:scale-102'
-                                                    : 'text-slate-500'
+                                                    ? 'text-[#4cc38a] hover:bg-[var(--surface-hover)] cursor-pointer'
+                                                    : 'text-[var(--text-muted)]'
                                                 }`}
                                         >
-                                            <div className={`w-6 h-6 sm:w-8 sm:h-8 rounded-md sm:rounded-lg flex items-center justify-center transition-all duration-300 ${isActive
-                                                ? 'bg-white/10 animate-pulse'
+                                            <div className={`w-6 h-6 rounded flex items-center justify-center ${isActive
+                                                ? 'bg-sky-500/20 text-sky-400'
                                                 : isCompleted
-                                                    ? 'bg-emerald-500/20'
-                                                    : 'bg-slate-700/50'
+                                                    ? 'bg-[#30a46c]/15 text-[#4cc38a]'
+                                                    : 'bg-[var(--bg-deep)] text-[var(--text-muted)]'
                                                 }`}>
                                                 {isCompleted ? (
-                                                    <CheckCircle className="w-3 h-3 sm:w-4 sm:h-4" />
+                                                    <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 ) : (
-                                                    <Icon className="w-3 h-3 sm:w-4 sm:h-4" />
+                                                    <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 )}
                                             </div>
                                             <div className="hidden md:block text-left">
-                                                <div className="text-xs sm:text-sm font-medium">{s.title}</div>
-                                                <div className="text-xs opacity-60">{s.description}</div>
+                                                <div className="text-xs font-medium leading-tight">{s.title}</div>
+                                                <div className="text-[11px] opacity-75">{s.description}</div>
                                             </div>
                                         </button>
                                     );
@@ -523,11 +517,11 @@ export default function InstallServerDialog({ onClose }: Props) {
                 </div>
 
                 {/* Content Area - Scrollable */}
-                <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar">
+                <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar bg-[var(--surface)]">
                     <div
-                        className={`p-4 sm:p-8 transition-all duration-300 ease-out ${stepDirection === 'forward' ? 'animate-slide-in-right' : 'animate-slide-in-left'
+                        className={`p-4 sm:p-6 ${stepDirection === 'forward' ? 'animate-slide-in-right' : 'animate-slide-in-left'
                             }`}
-                        key={step} // Re-trigger animation on step change
+                        key={step}
                     >
                         {/* Screen reader announcement for progress */}
                         {progress && (
@@ -543,40 +537,41 @@ export default function InstallServerDialog({ onClose }: Props) {
                         {/* Step 1: Map Selection */}
                         {step === 1 && !isInstalling && (
                             <div className="space-y-6">
-                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                     <div>
-                                        <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.chooseMap', 'Choose Your Map')}</h3>
-                                        <p className="text-slate-400 mt-1">{t('dialogs.installServer.chooseMapDesc', 'Select the world you want to host')}</p>
+                                        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.installServer.chooseMap', 'Choose map')}</h3>
+                                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('dialogs.installServer.chooseMapDesc', 'Select the world you want to host')}</p>
                                     </div>
                                     <button
                                         type="button"
                                         onClick={() => syncOfficialMaps(true)}
                                         disabled={isSyncingOfficialMaps}
-                                        className="self-start sm:self-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/70 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer disabled:opacity-50"
-                                        title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and real artwork')}
+                                        className="self-start sm:self-auto inline-flex items-center gap-2 px-3 h-8 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-medium text-sky-400 transition-colors cursor-pointer disabled:opacity-50"
+                                        title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and artwork')}
                                     >
-                                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOfficialMaps ? 'animate-spin' : ''}`} />
-                                        <span>{isSyncingOfficialMaps ? t('dialogs.installServer.syncingMaps', 'Syncing...') : t('dialogs.installServer.syncOfficialMaps', 'Sync Official Maps')}</span>
+                                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOfficialMaps ? 'animate-spin' : ''}`} strokeWidth={1.5} />
+                                        <span>{isSyncingOfficialMaps ? t('dialogs.installServer.syncingMaps', 'Syncing...') : t('dialogs.installServer.syncOfficialMaps', 'Sync official maps')}</span>
                                     </button>
                                 </div>
 
                                 {/* Released Official Maps */}
                                 <div>
-                                    <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
-                                        {t('dialogs.installServer.officialMaps', 'Official Maps')}
-                                        <span className="text-xs font-normal text-emerald-500/70 normal-case">({MAPS_ASA.released.length})</span>
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5 flex items-center gap-2 tabular-nums">
+                                        <span className="w-2 h-2 bg-sky-500 rounded-full" />
+                                        {t('dialogs.installServer.officialMaps', 'Official maps')}
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">({MAPS_ASA.released.length})</span>
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.released.map((map) => (
                                             <button
                                                 key={map.id}
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, mapName: map.id })}
-                                                className={`rounded-xl border-2 transition-all text-left relative group overflow-hidden ${formData.mapName === map.id
-                                                    ? 'border-emerald-500 scale-[1.02] ring-4 ring-emerald-500/30 shadow-[0_0_15px_rgba(16,185,129,0.4)] z-10'
-                                                    : 'border-slate-700/50 hover:border-slate-500 hover:scale-[1.01]'
+                                                className={`rounded-lg border transition-colors text-left relative group overflow-hidden cursor-pointer ${formData.mapName === map.id
+                                                    ? 'border-sky-500 ring-2 ring-sky-500/30 z-10'
+                                                    : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                                                     }`}
-                                                style={{ minHeight: '140px' }}
+                                                style={{ minHeight: '132px' }}
                                             >
                                                 <img
                                                     src={map.image}
@@ -586,25 +581,25 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                             e.currentTarget.src = map.fallbackImage;
                                                         }
                                                     }}
-                                                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
+                                                    className="absolute inset-0 w-full h-full object-cover"
                                                 />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
                                                 <div className="absolute top-2 right-2 flex items-center gap-1">
                                                     {map.isNewRelease && (
-                                                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/80 text-white font-bold uppercase tracking-wider">
-                                                            {t('dialogs.installServer.badgeNew', 'NEW')}
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#30a46c] text-slate-950 font-semibold">
+                                                            {t('dialogs.installServer.badgeNew', 'New')}
                                                         </span>
                                                     )}
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-sm text-slate-300 font-medium">{map.size}</span>
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-slate-200 font-medium">{map.size}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
-                                                    <div className="absolute top-2 left-2 bg-black/40 rounded-full p-0.5 backdrop-blur-sm border border-emerald-500/50">
-                                                        <CheckCircle className="w-5 h-5 text-emerald-400 drop-shadow-lg" />
+                                                    <div className="absolute top-2 left-2 bg-black/60 rounded-full p-0.5 border border-sky-400">
+                                                        <CheckCircle className="w-4 h-4 text-sky-400" strokeWidth={2} />
                                                     </div>
                                                 )}
-                                                <div className="absolute bottom-0 left-0 right-0 p-3">
-                                                    <div className="font-semibold text-white text-sm drop-shadow-lg">{map.name}</div>
-                                                    <div className="text-[11px] text-slate-300/80 mt-0.5 drop-shadow-md">{map.description}</div>
+                                                <div className="absolute bottom-0 left-0 right-0 p-2.5">
+                                                    <div className="font-semibold text-white text-sm truncate">{map.name}</div>
+                                                    <div className="text-[11px] text-slate-300 mt-0.5 truncate">{map.description}</div>
                                                 </div>
                                             </button>
                                         ))}
@@ -613,21 +608,22 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                 {/* DLC Maps */}
                                 <div>
-                                    <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-violet-500 rounded-full"></span>
-                                        {t('dialogs.installServer.dlcMaps', 'Official DLC Expansions')}
-                                        <span className="text-xs font-normal text-violet-400/70 normal-case">({MAPS_ASA.dlc.length})</span>
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5 flex items-center gap-2 tabular-nums">
+                                        <span className="w-2 h-2 bg-sky-400 rounded-full" />
+                                        {t('dialogs.installServer.dlcMaps', 'Official DLC expansions')}
+                                        <span className="text-xs font-normal text-[var(--text-muted)]">({MAPS_ASA.dlc.length})</span>
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.dlc.map((map) => (
                                             <button
                                                 key={map.id}
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, mapName: map.id })}
-                                                className={`rounded-xl border-2 transition-all text-left relative group overflow-hidden ${formData.mapName === map.id
-                                                    ? 'border-violet-500 scale-[1.02] ring-4 ring-violet-500/30 shadow-[0_0_15px_rgba(139,92,246,0.4)] z-10'
-                                                    : 'border-slate-700/50 hover:border-slate-500 hover:scale-[1.01]'
+                                                className={`rounded-lg border transition-colors text-left relative group overflow-hidden cursor-pointer ${formData.mapName === map.id
+                                                    ? 'border-sky-500 ring-2 ring-sky-500/30 z-10'
+                                                    : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                                                     }`}
-                                                style={{ minHeight: '140px' }}
+                                                style={{ minHeight: '132px' }}
                                             >
                                                 <img
                                                     src={map.image}
@@ -637,25 +633,25 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                             e.currentTarget.src = map.fallbackImage;
                                                         }
                                                     }}
-                                                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
+                                                    className="absolute inset-0 w-full h-full object-cover"
                                                 />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
                                                 <div className="absolute top-2 right-2 flex items-center gap-1">
                                                     {map.isNewRelease && (
-                                                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/80 text-white font-bold uppercase tracking-wider">
-                                                            {t('dialogs.installServer.badgeNew', 'NEW')}
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#30a46c] text-slate-950 font-semibold">
+                                                            {t('dialogs.installServer.badgeNew', 'New')}
                                                         </span>
                                                     )}
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-violet-500/40 backdrop-blur-sm text-violet-200 font-medium">{t('dialogs.installServer.badgeDlc', 'DLC')}</span>
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-sky-300 font-medium border border-sky-500/30">{t('dialogs.installServer.badgeDlc', 'DLC')}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
-                                                    <div className="absolute top-2 left-2 bg-black/40 rounded-full p-0.5 backdrop-blur-sm border border-violet-500/50">
-                                                        <CheckCircle className="w-5 h-5 text-violet-400 drop-shadow-lg" />
+                                                    <div className="absolute top-2 left-2 bg-black/60 rounded-full p-0.5 border border-sky-400">
+                                                        <CheckCircle className="w-4 h-4 text-sky-400" strokeWidth={2} />
                                                     </div>
                                                 )}
-                                                <div className="absolute bottom-0 left-0 right-0 p-3">
-                                                    <div className="font-semibold text-white text-sm drop-shadow-lg">{map.name}</div>
-                                                    <div className="text-[11px] text-slate-300/80 mt-0.5 drop-shadow-md">{map.description}</div>
+                                                <div className="absolute bottom-0 left-0 right-0 p-2.5">
+                                                    <div className="font-semibold text-white text-sm truncate">{map.name}</div>
+                                                    <div className="text-[11px] text-slate-300 mt-0.5 truncate">{map.description}</div>
                                                 </div>
                                             </button>
                                         ))}
@@ -664,34 +660,35 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                 {/* Premium Mod Maps */}
                                 <div>
-                                    <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-pink-500 rounded-full"></span>
-                                        {t('dialogs.installServer.premiumMaps', 'Premium Mod Maps')}
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5 flex items-center gap-2">
+                                        <span className="w-2 h-2 bg-amber-400 rounded-full" />
+                                        {t('dialogs.installServer.premiumMaps', 'Premium mod maps')}
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.premiumMods.map((map) => (
                                             <button
                                                 key={map.id}
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, mapName: map.id })}
-                                                className={`rounded-xl border-2 transition-all text-left relative group overflow-hidden ${formData.mapName === map.id
-                                                    ? 'border-pink-500 scale-[1.02] ring-4 ring-pink-500/30 shadow-[0_0_15px_rgba(236,72,153,0.4)] z-10'
-                                                    : 'border-slate-700/50 hover:border-slate-500 hover:scale-[1.01]'
+                                                className={`rounded-lg border transition-colors text-left relative group overflow-hidden cursor-pointer ${formData.mapName === map.id
+                                                    ? 'border-sky-500 ring-2 ring-sky-500/30 z-10'
+                                                    : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                                                     }`}
-                                                style={{ minHeight: '140px' }}
+                                                style={{ minHeight: '132px' }}
                                             >
-                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110" />
+                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover" />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
                                                 <div className="absolute top-2 right-2">
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-pink-500/40 backdrop-blur-sm text-pink-200 font-medium">{t('dialogs.installServer.badgeMod', 'MOD')}</span>
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-amber-300 font-medium border border-amber-500/30">{t('dialogs.installServer.badgeMod', 'Mod')}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
-                                                    <div className="absolute top-2 left-2 bg-black/40 rounded-full p-0.5 backdrop-blur-sm border border-pink-500/50">
-                                                        <CheckCircle className="w-5 h-5 text-pink-400 drop-shadow-lg" />
+                                                    <div className="absolute top-2 left-2 bg-black/60 rounded-full p-0.5 border border-sky-400">
+                                                        <CheckCircle className="w-4 h-4 text-sky-400" strokeWidth={2} />
                                                     </div>
                                                 )}
-                                                <div className="absolute bottom-0 left-0 right-0 p-3">
-                                                    <div className="font-semibold text-white text-sm drop-shadow-lg">{map.name}</div>
-                                                    <div className="text-[11px] text-slate-300/80 mt-0.5 drop-shadow-md">{map.description}</div>
+                                                <div className="absolute bottom-0 left-0 right-0 p-2.5">
+                                                    <div className="font-semibold text-white text-sm truncate">{map.name}</div>
+                                                    <div className="text-[11px] text-slate-300 mt-0.5 truncate">{map.description}</div>
                                                 </div>
                                             </button>
                                         ))}
@@ -700,70 +697,71 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                 {/* Modded Expansion Maps */}
                                 <div>
-                                    <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-orange-500 rounded-full"></span>
-                                        {t('dialogs.installServer.moddedMaps', 'Modded Expansion Maps')}
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5 flex items-center gap-2">
+                                        <span className="w-2 h-2 bg-[#4cc38a] rounded-full" />
+                                        {t('dialogs.installServer.moddedMaps', 'Modded expansion maps')}
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.moddedMaps.map((map) => (
                                             <button
                                                 key={map.id}
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, mapName: map.id })}
-                                                className={`rounded-xl border-2 transition-all text-left relative group overflow-hidden ${formData.mapName === map.id
-                                                    ? 'border-orange-500 scale-[1.02] ring-4 ring-orange-500/30 shadow-[0_0_15px_rgba(249,115,22,0.4)] z-10'
-                                                    : 'border-slate-700/50 hover:border-slate-500 hover:scale-[1.01]'
+                                                className={`rounded-lg border transition-colors text-left relative group overflow-hidden cursor-pointer ${formData.mapName === map.id
+                                                    ? 'border-sky-500 ring-2 ring-sky-500/30 z-10'
+                                                    : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                                                     }`}
-                                                style={{ minHeight: '140px' }}
+                                                style={{ minHeight: '132px' }}
                                             >
-                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-110" />
+                                                <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover" />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
                                                 <div className="absolute top-2 right-2">
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-orange-500/40 backdrop-blur-sm text-orange-200 font-medium">{t('dialogs.installServer.badgeModded', 'MODDED')}</span>
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-[#4cc38a] font-medium border border-[#30a46c]/30">{t('dialogs.installServer.badgeModded', 'Modded')}</span>
                                                 </div>
                                                 {formData.mapName === map.id && (
-                                                    <div className="absolute top-2 left-2 bg-black/40 rounded-full p-0.5 backdrop-blur-sm border border-orange-500/50">
-                                                        <CheckCircle className="w-5 h-5 text-orange-400 drop-shadow-lg" />
+                                                    <div className="absolute top-2 left-2 bg-black/60 rounded-full p-0.5 border border-sky-400">
+                                                        <CheckCircle className="w-4 h-4 text-sky-400" strokeWidth={2} />
                                                     </div>
                                                 )}
-                                                <div className="absolute bottom-0 left-0 right-0 p-3">
-                                                    <div className="font-semibold text-white text-sm drop-shadow-lg">{map.name}</div>
+                                                <div className="absolute bottom-0 left-0 right-0 p-2.5">
+                                                    <div className="font-semibold text-white text-sm truncate">{map.name}</div>
                                                     {(map as any).author && (
-                                                        <div className="text-[10px] text-amber-400 font-semibold drop-shadow-md">
+                                                        <div className="text-[10px] text-amber-300 font-medium">
                                                             {t('dialogs.installServer.byAuthor', { defaultValue: 'By {{author}}', author: (map as any).author })}
                                                         </div>
                                                     )}
-                                                    <div className="text-[11px] text-slate-300/80 mt-0.5 drop-shadow-md line-clamp-1">{map.description}</div>
+                                                    <div className="text-[11px] text-slate-300 mt-0.5 line-clamp-1">{map.description}</div>
                                                 </div>
                                             </button>
                                         ))}
                                     </div>
-                                    <p className="mt-2 text-xs text-emerald-400 flex items-center gap-1.5 font-medium">
-                                        <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-ping" />
-                                        <span>{t('dialogs.installServer.moddedMapSuccess', '✓ Launch configuration will be set automatically')}</span>
+                                    <p className="mt-2 text-xs text-[#4cc38a] flex items-center gap-1.5 font-medium">
+                                        <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                                        <span>{t('dialogs.installServer.moddedMapSuccess', 'Launch configuration will be set automatically')}</span>
                                     </p>
                                 </div>
 
                                 {/* Upcoming Maps */}
                                 <div>
-                                    <h4 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <span className="w-2 h-2 bg-amber-500 rounded-full animate-pulse"></span>
-                                        {t('dialogs.installServer.upcomingMaps', 'Coming Soon')}
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5 flex items-center gap-2">
+                                        <span className="w-2 h-2 bg-[#e5933a] rounded-full" />
+                                        {t('dialogs.installServer.upcomingMaps', 'Coming soon')}
                                     </h4>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                         {MAPS_ASA.upcoming.map((map) => (
                                             <div
                                                 key={map.id}
-                                                className="rounded-xl border-2 border-slate-700/30 text-left relative overflow-hidden opacity-60 cursor-not-allowed"
-                                                style={{ minHeight: '140px' }}
+                                                className="rounded-lg border border-[var(--border)] text-left relative overflow-hidden opacity-60 cursor-not-allowed"
+                                                style={{ minHeight: '132px' }}
                                             >
                                                 <img src={map.image} alt={map.name} className="absolute inset-0 w-full h-full object-cover grayscale" />
                                                 <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-black/30" />
                                                 <div className="absolute top-2 right-2">
-                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/30 backdrop-blur-sm text-amber-300 font-medium">{t('dialogs.installServer.badgeSoon', 'SOON')}</span>
+                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/70 text-[#e5933a] font-medium">{t('dialogs.installServer.badgeSoon', 'Soon')}</span>
                                                 </div>
-                                                <div className="absolute bottom-0 left-0 right-0 p-3">
-                                                    <div className="font-semibold text-slate-300 text-sm">{map.name}</div>
-                                                    <div className="text-[11px] text-slate-500 mt-0.5">{map.description}</div>
+                                                <div className="absolute bottom-0 left-0 right-0 p-2.5">
+                                                    <div className="font-semibold text-slate-200 text-sm">{map.name}</div>
+                                                    <div className="text-[11px] text-slate-400 mt-0.5">{map.description}</div>
                                                 </div>
                                             </div>
                                         ))}
@@ -771,17 +769,17 @@ export default function InstallServerDialog({ onClose }: Props) {
                                 </div>
 
                                 {/* Custom Map Option */}
-                                <div className="bg-slate-800/30 rounded-xl p-4 border border-slate-700/50">
+                                <div className="bg-[var(--bg-deep)] rounded-lg p-3.5 border border-[var(--border)]">
                                     <div className="flex items-center gap-3">
-                                        <div className="w-10 h-10 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                                            <Settings className="w-5 h-5 text-slate-400" />
+                                        <div className="w-9 h-9 rounded-md bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0">
+                                            <Settings className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
                                         </div>
                                         <div className="flex-1">
-                                            <div className="text-sm font-medium text-white">{t('dialogs.installServer.customMap', 'Custom Map')}</div>
+                                            <div className="text-xs font-medium text-[var(--text-primary)]">{t('dialogs.installServer.customMap', 'Custom map')}</div>
                                             <input
                                                 type="text"
                                                 placeholder={t('dialogs.installServer.enterMapName', 'Enter map ID (e.g. MyCustomMap_WP)')}
-                                                className="mt-1 w-full bg-transparent border-none text-slate-300 text-sm focus:outline-none placeholder-slate-600"
+                                                className="mt-1 w-full bg-transparent border-none text-[var(--text-primary)] text-xs font-mono focus:outline-none placeholder-[var(--text-muted)]"
                                                 onChange={(e) => e.target.value && setFormData({ ...formData, mapName: e.target.value })}
                                             />
                                         </div>
@@ -792,47 +790,47 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                         {/* Step 2: Server Details */}
                         {step === 2 && !isInstalling && (
-                            <div className="space-y-6 max-w-lg mx-auto">
-                                <div className="text-center mb-6">
-                                    <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.serverDetails', 'Server Details')}</h3>
-                                    <p className="text-slate-400 mt-1">{t('dialogs.installServer.serverDetailsDesc', 'Name & location')}</p>
+                            <div className="space-y-5 max-w-lg mx-auto">
+                                <div className="text-center mb-4">
+                                    <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.installServer.serverDetails', 'Server details')}</h3>
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('dialogs.installServer.serverDetailsDesc', 'Profile name and installation folder')}</p>
                                 </div>
 
                                 <div className="space-y-4">
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <Server className="w-4 h-4 text-cyan-400" />
-                                            {t('dialogs.installServer.serverName', 'Server Profile Name')}
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <Server className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            {t('dialogs.installServer.serverName', 'Server profile name')}
                                         </label>
                                         <input
                                             type="text"
                                             value={formData.name}
                                             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-cyan-400 font-mono text-base focus:outline-none focus:ring-2 focus:ring-cyan-500/30 focus:border-cyan-500/50 transition-all"
+                                            className="w-full px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400 font-mono text-sm focus:outline-none focus:border-sky-500 transition-colors"
                                             placeholder="server1"
                                         />
-                                        <p className="text-xs text-slate-500 mt-1">{t('dialogs.installServer.profileNameHint', 'Unique profile name for this server (e.g. server1, Aberration_PVP...).')}</p>
+                                        <p className="text-xs text-[var(--text-muted)] mt-1">{t('dialogs.installServer.profileNameHint', 'Unique profile name for this server (e.g. server1, Aberration_PVP).')}</p>
                                     </div>
 
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <Globe className="w-4 h-4 text-emerald-400" />
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <Globe className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
                                             {t('dialogs.installServer.sessionName')}
-                                            <span className="text-xs text-emerald-500 font-normal">{t('dialogs.installServer.publicVisibility')}</span>
+                                            <span className="text-xs text-[#4cc38a] font-normal">{t('dialogs.installServer.publicVisibility')}</span>
                                         </label>
                                         <input
                                             type="text"
                                             value={formData.sessionName ?? ''}
                                             onChange={(e) => setFormData({ ...formData, sessionName: e.target.value })}
-                                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white text-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/50 transition-all"
+                                            className="w-full px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-sm focus:outline-none focus:border-sky-500 transition-colors"
                                             placeholder={t('dialogs.installServer.sessionNamePlaceholder', 'My ASA Server')}
                                         />
-                                        <p className="text-xs text-slate-500 mt-1">🌐 {t('dialogs.installServer.sessionNameDesc')}</p>
+                                        <p className="text-xs text-[var(--text-muted)] mt-1">{t('dialogs.installServer.sessionNameDesc')}</p>
                                     </div>
 
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <HardDrive className="w-4 h-4" />
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <HardDrive className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             {t('dialogs.installServer.baseFolder')}
                                         </label>
                                         <div className="flex gap-2">
@@ -840,24 +838,25 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 type="text"
                                                 value={baseDir}
                                                 onChange={(e) => setBaseDir(e.target.value)}
-                                                className="flex-1 px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-white/20 focus:border-transparent transition-all"
+                                                className="flex-1 px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-sky-500 transition-colors"
                                                 placeholder={isWindowsOS() ? "C:\\ARKServers" : "~/ASA-SERVERS"}
                                             />
                                             <button
+                                                type="button"
                                                 onClick={handleSelectFolder}
-                                                className="px-4 py-3 bg-slate-700 hover:bg-slate-600 rounded-xl transition-colors"
-                                                title={t('dialogs.installServer.selectBaseFolder', 'Select Base Folder')}
+                                                className="px-3.5 h-10 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg transition-colors cursor-pointer"
+                                                title={t('dialogs.installServer.selectBaseFolder', 'Select base folder')}
                                             >
-                                                <Folder className="w-5 h-5 text-white" />
+                                                <Folder className="w-4 h-4 text-[var(--text-primary)]" strokeWidth={1.5} />
                                             </button>
                                         </div>
                                     </div>
 
                                     <div>
-                                        <label className="flex items-center justify-between text-sm font-medium text-slate-300 mb-2">
+                                        <label className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                             <span className="flex items-center gap-2">
-                                                <Folder className="w-4 h-4 text-sky-400" />
-                                                {t('dialogs.installServer.folderName', 'Server Folder Name')}
+                                                <Folder className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                                {t('dialogs.installServer.folderName', 'Server folder name')}
                                             </span>
                                             {folderManuallyEdited && (
                                                 <button
@@ -866,7 +865,7 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                         setFolderManuallyEdited(false);
                                                         setFolderName(deriveDefaultFolderName(formData.name));
                                                     }}
-                                                    className="text-xs text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+                                                    className="text-xs text-sky-400 hover:underline cursor-pointer"
                                                 >
                                                     {t('dialogs.installServer.syncFromProfile', 'Sync with profile name')}
                                                 </button>
@@ -879,60 +878,61 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 setFolderManuallyEdited(true);
                                                 setFolderName(sanitizeFolderNameInput(e.target.value));
                                             }}
-                                            className={`w-full px-4 py-3 bg-slate-800/50 border rounded-xl text-sky-300 font-mono text-sm focus:outline-none focus:ring-2 transition-all ${
+                                            className={`w-full px-3.5 h-10 bg-[var(--bg-deep)] border rounded-lg text-sky-300 font-mono text-xs focus:outline-none transition-colors ${
                                                 folderNameError
-                                                    ? 'border-rose-500/60 focus:ring-rose-500/30 focus:border-rose-500'
-                                                    : 'border-slate-700/50 focus:ring-sky-500/30 focus:border-sky-500/50'
+                                                    ? 'border-red-500/60 focus:border-red-500'
+                                                    : 'border-[var(--border)] focus:border-sky-500'
                                             }`}
                                             placeholder="server1"
                                         />
                                         {folderNameError && (
-                                            <p className="text-xs text-rose-400 mt-1">{folderNameError}</p>
+                                            <p className="text-xs text-red-400 mt-1">{folderNameError}</p>
                                         )}
 
                                         {/* Path Preview */}
-                                        <div className="mt-2 p-3 bg-slate-900/50 rounded-lg border border-slate-800 flex items-start gap-2">
-                                            <div className="mt-0.5 text-slate-500">↳</div>
-                                            <div className="text-xs font-mono text-slate-400 break-all">
-                                                {t('dialogs.installServer.willInstallTo')} <span className="text-emerald-400">{formData.installPath}</span>
+                                        <div className="mt-2 p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] flex items-start gap-2">
+                                            <div className="text-xs font-mono text-[var(--text-secondary)] break-all">
+                                                {t('dialogs.installServer.willInstallTo')} <span className="text-[#4cc38a]">{formData.installPath}</span>
                                             </div>
                                         </div>
-                                        <p className="text-xs text-slate-500 mt-2">
+                                        <p className="text-xs text-[var(--text-muted)] mt-1.5">
                                             {t('dialogs.installServer.uniqueFolder')}
                                         </p>
                                     </div>
 
                                     {/* PvE/PvP Toggle */}
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-3">
-                                            <Shield className="w-4 h-4" />
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                                            <Shield className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             {t('dialogs.installServer.gameMode')}
                                         </label>
-                                        <div className="flex gap-2">
+                                        <div className="flex gap-2.5">
                                             <button
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, pveMode: true })}
-                                                className={`flex-1 flex items-center justify-center gap-3 px-4 py-4 rounded-xl border-2 transition-all ${formData.pveMode !== false
-                                                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
-                                                    : 'bg-slate-800/50 border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                                className={`flex-1 flex items-center justify-center gap-2.5 px-3.5 py-3 rounded-lg border transition-colors cursor-pointer ${formData.pveMode !== false
+                                                    ? 'bg-[#30a46c]/15 border-[#30a46c]/50 text-[#4cc38a]'
+                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                                     }`}
                                             >
-                                                <span className="text-2xl">🌿</span>
+                                                <Shield className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                                 <div className="text-left">
-                                                    <div className="font-bold">{t('dialogs.installServer.pve')}</div>
-                                                    <div className="text-xs opacity-70">{t('dialogs.installServer.pveDesc')}</div>
+                                                    <div className="font-semibold text-xs">{t('dialogs.installServer.pve')}</div>
+                                                    <div className="text-[11px] opacity-75">{t('dialogs.installServer.pveDesc')}</div>
                                                 </div>
                                             </button>
                                             <button
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, pveMode: false })}
-                                                className={`flex-1 flex items-center justify-center gap-3 px-4 py-4 rounded-xl border-2 transition-all ${formData.pveMode === false
-                                                    ? 'bg-red-500/20 border-red-500 text-red-400'
-                                                    : 'bg-slate-800/50 border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                                className={`flex-1 flex items-center justify-center gap-2.5 px-3.5 py-3 rounded-lg border transition-colors cursor-pointer ${formData.pveMode === false
+                                                    ? 'bg-red-500/15 border-red-500/50 text-red-400'
+                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                                     }`}
                                             >
-                                                <span className="text-2xl">⚔️</span>
+                                                <Zap className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                                 <div className="text-left">
-                                                    <div className="font-bold">{t('dialogs.installServer.pvp')}</div>
-                                                    <div className="text-xs opacity-70">{t('dialogs.installServer.pvpDesc')}</div>
+                                                    <div className="font-semibold text-xs">{t('dialogs.installServer.pvp')}</div>
+                                                    <div className="text-[11px] opacity-75">{t('dialogs.installServer.pvpDesc')}</div>
                                                 </div>
                                             </button>
                                         </div>
@@ -940,92 +940,94 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                     {/* Crossplay Toggle */}
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-3">
-                                            <Globe className="w-4 h-4" />
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                                            <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             {t('dialogs.installServer.crossplay')}
                                         </label>
-                                        <div className="flex gap-2">
+                                        <div className="flex gap-2.5">
                                             <button
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, crossplay: false })}
-                                                className={`flex-1 flex items-center justify-center gap-3 px-4 py-4 rounded-xl border-2 transition-all ${formData.crossplay !== true
-                                                    ? 'bg-slate-500/20 border-slate-500 text-slate-300'
-                                                    : 'bg-slate-800/50 border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                                className={`flex-1 flex items-center justify-center gap-2.5 px-3.5 py-3 rounded-lg border transition-colors cursor-pointer ${formData.crossplay !== true
+                                                    ? 'bg-sky-500/15 border-sky-500/50 text-sky-400'
+                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                                     }`}
                                             >
-                                                <span className="text-2xl">🖥️</span>
+                                                <Server className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                                 <div className="text-left">
-                                                    <div className="font-bold">{t('dialogs.installServer.pcOnly')}</div>
-                                                    <div className="text-xs opacity-70">{t('dialogs.installServer.pcOnlyDesc')}</div>
+                                                    <div className="font-semibold text-xs">{t('dialogs.installServer.pcOnly')}</div>
+                                                    <div className="text-[11px] opacity-75">{t('dialogs.installServer.pcOnlyDesc')}</div>
                                                 </div>
                                             </button>
                                             <button
+                                                type="button"
                                                 onClick={() => setFormData({ ...formData, crossplay: true })}
-                                                className={`flex-1 flex items-center justify-center gap-3 px-4 py-4 rounded-xl border-2 transition-all ${formData.crossplay === true
-                                                    ? 'bg-purple-500/20 border-purple-500 text-purple-400'
-                                                    : 'bg-slate-800/50 border-slate-700/50 text-slate-400 hover:border-slate-600'
+                                                className={`flex-1 flex items-center justify-center gap-2.5 px-3.5 py-3 rounded-lg border transition-colors cursor-pointer ${formData.crossplay === true
+                                                    ? 'bg-sky-500/15 border-sky-500/50 text-sky-400'
+                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                                     }`}
                                             >
-                                                <span className="text-2xl">🎮</span>
+                                                <Globe className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                                 <div className="text-left">
-                                                    <div className="font-bold">{t('dialogs.installServer.crossplay')}</div>
-                                                    <div className="text-xs opacity-70">{t('dialogs.installServer.crossplayDesc')}</div>
+                                                    <div className="font-semibold text-xs">{t('dialogs.installServer.crossplay')}</div>
+                                                    <div className="text-[11px] opacity-75">{t('dialogs.installServer.crossplayDesc')}</div>
                                                 </div>
                                             </button>
                                         </div>
-                                        <p className="text-xs text-slate-500 mt-2">
-                                            🎮 {t('dialogs.installServer.crossplayInfo')}
+                                        <p className="text-xs text-[var(--text-muted)] mt-1.5">
+                                            {t('dialogs.installServer.crossplayInfo')}
                                         </p>
                                     </div>
 
                                     {/* Max Players */}
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <Users className="w-4 h-4 text-emerald-400" />
-                                            {t('dialogs.installServer.maxPlayers', 'Max Players')}
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <Users className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
+                                            {t('dialogs.installServer.maxPlayers', 'Max players')}
                                         </label>
                                         <NumberInput
                                             integer
                                             value={formData.maxPlayers ?? 70}
                                             onValueChange={(n) => setFormData({ ...formData, maxPlayers: n })}
-                                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white text-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500/50 transition-all font-mono"
+                                            className="w-full px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-sm focus:outline-none focus:border-sky-500 transition-colors font-mono tabular-nums"
                                             placeholder="70"
                                             min={1}
                                             max={250}
                                         />
-                                        <p className="text-xs text-slate-500 mt-1">{t('dialogs.installServer.maxPlayersDesc', 'Maximum number of players allowed on the server')}</p>
+                                        <p className="text-xs text-[var(--text-muted)] mt-1">{t('dialogs.installServer.maxPlayersDesc', 'Maximum number of players allowed on the server')}</p>
                                     </div>
 
                                     {/* Admin Password */}
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <Key className="w-4 h-4 text-amber-400" />
-                                            {t('dialogs.installServer.adminPassword', 'Admin Password')}
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <Key className="w-3.5 h-3.5 text-[#e5933a]" strokeWidth={1.5} />
+                                            {t('dialogs.installServer.adminPassword', 'Admin password')}
                                         </label>
                                         <input
                                             type="password"
                                             value={formData.adminPassword ?? ''}
                                             onChange={(e) => setFormData({ ...formData, adminPassword: e.target.value })}
-                                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white text-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500/50 transition-all font-mono"
+                                            className="w-full px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-sm focus:outline-none focus:border-sky-500 transition-colors font-mono"
                                             placeholder="admin123"
                                         />
-                                        <p className="text-xs text-slate-500 mt-1">{t('dialogs.installServer.adminPasswordDesc', 'Password used to gain admin rights on the server (default: admin123)')}</p>
+                                        <p className="text-xs text-[var(--text-muted)] mt-1">{t('dialogs.installServer.adminPasswordDesc', 'Password used to gain admin rights on the server (default: admin123)')}</p>
                                     </div>
 
                                     {/* Server Password */}
                                     <div>
-                                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
-                                            <Lock className="w-4 h-4 text-sky-400" />
-                                            {t('dialogs.installServer.serverPassword', 'Server Password')}
-                                            <span className="text-xs text-slate-500 font-normal ml-1">({t('common.optional', 'Optional')})</span>
+                                        <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            <Lock className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            {t('dialogs.installServer.serverPassword', 'Server password')}
+                                            <span className="text-xs text-[var(--text-muted)] font-normal ml-1">({t('common.optional', 'Optional')})</span>
                                         </label>
                                         <input
                                             type="password"
                                             value={formData.serverPassword ?? ''}
                                             onChange={(e) => setFormData({ ...formData, serverPassword: e.target.value })}
-                                            className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white text-lg focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500/50 transition-all font-mono"
+                                            className="w-full px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-sm focus:outline-none focus:border-sky-500 transition-colors font-mono"
                                             placeholder={t('dialogs.installServer.serverPasswordPlaceholder', 'Leave empty for public access')}
                                         />
-                                        <p className="text-xs text-slate-500 mt-1">{t('dialogs.installServer.serverPasswordDesc', 'Password required for players to join the server')}</p>
+                                        <p className="text-xs text-[var(--text-muted)] mt-1">{t('dialogs.installServer.serverPasswordDesc', 'Password required for players to join the server')}</p>
                                     </div>
                                 </div>
                             </div>
@@ -1033,30 +1035,30 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                         {/* Step 3: Network Configuration */}
                         {step === 3 && !isInstalling && (
-                            <div className="space-y-6 max-w-lg mx-auto">
-                                <div className="text-center mb-6 flex flex-col items-center">
-                                    <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.networkConfig', 'Network Config')}</h3>
-                                    <p className="text-slate-400 mt-1 mb-3">{t('dialogs.installServer.configurePorts', 'Configure Ports')}</p>
+                            <div className="space-y-5 max-w-lg mx-auto">
+                                <div className="text-center mb-4 flex flex-col items-center">
+                                    <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.installServer.networkConfig', 'Network config')}</h3>
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">{t('dialogs.installServer.configurePorts', 'Configure ports')}</p>
                                     <button
                                         type="button"
                                         onClick={handleAutoAllocatePorts}
-                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded-xl text-xs font-semibold transition-all hover:scale-105 active:scale-95 shadow-md shadow-sky-500/10"
+                                        className="inline-flex items-center gap-1.5 px-3.5 h-8 bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                                     >
-                                        <Wand2 className="w-3.5 h-3.5 text-sky-400" />
-                                        <span>{t('dialogs.installServer.autoAllocate', 'Auto-Allocate Free Ports')}</span>
+                                        <Wand2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        <span>{t('dialogs.installServer.autoAllocate', 'Auto-allocate free ports')}</span>
                                     </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-4">
-                                    <div className="bg-slate-800/30 rounded-xl p-4 border border-slate-700/50">
-                                        <div className="flex items-center justify-between">
+                                <div className="grid grid-cols-1 gap-3">
+                                    <div className="bg-[var(--bg-deep)] rounded-lg p-3.5 border border-[var(--border)]">
+                                        <div className="flex items-center justify-between gap-3">
                                             <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
-                                                    <Zap className="w-5 h-5 text-emerald-400" />
+                                                <div className="w-9 h-9 rounded-md bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0">
+                                                    <Zap className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
                                                 </div>
                                                 <div>
-                                                    <div className="font-medium text-white">{t('dialogs.installServer.gamePort')}</div>
-                                                    <div className="text-xs text-slate-500">{t('dialogs.installServer.gamePortDesc')}</div>
+                                                    <div className="text-xs font-medium text-[var(--text-primary)]">{t('dialogs.installServer.gamePort')}</div>
+                                                    <div className="text-[11px] text-[var(--text-muted)]">{t('dialogs.installServer.gamePortDesc')}</div>
                                                 </div>
                                             </div>
                                             <NumberInput
@@ -1065,20 +1067,20 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 max={65535}
                                                 value={formData.gamePort}
                                                 onValueChange={(n) => setFormData({ ...formData, gamePort: n })}
-                                                className="w-24 px-3 py-2 bg-slate-700/50 border border-slate-600/50 rounded-lg text-white text-center font-mono focus:outline-none focus:ring-2 focus:ring-white/20"
+                                                className="w-24 px-3 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-center font-mono tabular-nums text-xs focus:outline-none focus:border-sky-500"
                                             />
                                         </div>
                                     </div>
 
-                                    <div className="bg-slate-800/30 rounded-xl p-4 border border-slate-700/50">
-                                        <div className="flex items-center justify-between">
+                                    <div className="bg-[var(--bg-deep)] rounded-lg p-3.5 border border-[var(--border)]">
+                                        <div className="flex items-center justify-between gap-3">
                                             <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
-                                                    <Network className="w-5 h-5 text-blue-400" />
+                                                <div className="w-9 h-9 rounded-md bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0">
+                                                    <Network className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                                                 </div>
                                                 <div>
-                                                    <div className="font-medium text-white">{t('dialogs.installServer.queryPort')}</div>
-                                                    <div className="text-xs text-slate-500">{t('dialogs.installServer.queryPortDesc')}</div>
+                                                    <div className="text-xs font-medium text-[var(--text-primary)]">{t('dialogs.installServer.queryPort')}</div>
+                                                    <div className="text-[11px] text-[var(--text-muted)]">{t('dialogs.installServer.queryPortDesc')}</div>
                                                 </div>
                                             </div>
                                             <NumberInput
@@ -1087,20 +1089,20 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 max={65535}
                                                 value={formData.queryPort}
                                                 onValueChange={(n) => setFormData({ ...formData, queryPort: n })}
-                                                className="w-24 px-3 py-2 bg-slate-700/50 border border-slate-600/50 rounded-lg text-white text-center font-mono focus:outline-none focus:ring-2 focus:ring-white/20"
+                                                className="w-24 px-3 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-center font-mono tabular-nums text-xs focus:outline-none focus:border-sky-500"
                                             />
                                         </div>
                                     </div>
 
-                                    <div className="bg-slate-800/30 rounded-xl p-4 border border-slate-700/50">
-                                        <div className="flex items-center justify-between">
+                                    <div className="bg-[var(--bg-deep)] rounded-lg p-3.5 border border-[var(--border)]">
+                                        <div className="flex items-center justify-between gap-3">
                                             <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
-                                                    <Shield className="w-5 h-5 text-amber-400" />
+                                                <div className="w-9 h-9 rounded-md bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0">
+                                                    <Shield className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
                                                 </div>
                                                 <div>
-                                                    <div className="font-medium text-white">{t('dialogs.installServer.rconPort')}</div>
-                                                    <div className="text-xs text-slate-500">{t('dialogs.installServer.rconPortDesc')}</div>
+                                                    <div className="text-xs font-medium text-[var(--text-primary)]">{t('dialogs.installServer.rconPort')}</div>
+                                                    <div className="text-[11px] text-[var(--text-muted)]">{t('dialogs.installServer.rconPortDesc')}</div>
                                                 </div>
                                             </div>
                                             <NumberInput
@@ -1109,22 +1111,22 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                 max={65535}
                                                 value={formData.rconPort}
                                                 onValueChange={(n) => setFormData({ ...formData, rconPort: n })}
-                                                className="w-24 px-3 py-2 bg-slate-700/50 border border-slate-600/50 rounded-lg text-white text-center font-mono focus:outline-none focus:ring-2 focus:ring-white/20"
+                                                className="w-24 px-3 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-center font-mono tabular-nums text-xs focus:outline-none focus:border-sky-500"
                                             />
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
-                                    <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-                                    <div className="text-sm text-amber-300/80">
+                                <div className="bg-[#e5933a]/10 border border-[#e5933a]/25 rounded-lg p-3.5 flex items-start gap-2.5">
+                                    <AlertCircle className="w-4 h-4 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                    <div className="text-xs text-[var(--text-secondary)]">
                                         {t('dialogs.installServer.portsWarning')}
                                     </div>
                                 </div>
                             </div>
                         )}
 
-                        {/* Step 4: Pre-flight Review (before install starts) */}
+                        {/* Step 4: Pre-flight Review */}
                         {step === 4 && !isInstalling && !progress && (() => {
                             const hasDuplicatePorts = formData.gamePort === formData.queryPort || formData.gamePort === formData.rconPort || formData.queryPort === formData.rconPort;
                             const hasPrivilegedPorts = formData.gamePort < 1024 || formData.queryPort < 1024 || formData.rconPort < 1024;
@@ -1137,204 +1139,212 @@ export default function InstallServerDialog({ onClose }: Props) {
                             return (
                                 <div className="space-y-4 max-w-lg mx-auto">
                                     <div>
-                                        <h3 className="text-sm font-semibold text-white mb-1 flex items-center gap-2"><Download className="w-4 h-4 text-emerald-400" />{t('dialogs.installServer.preflight', 'Pre-flight Review')}</h3>
-                                        <p className="text-xs text-slate-500">{t('dialogs.installServer.preflightDesc', 'Verify every detail before the installation begins')}</p>
+                                        <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-0.5 flex items-center gap-2"><Download className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />{t('dialogs.installServer.preflight', 'Pre-flight review')}</h3>
+                                        <p className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.preflightDesc', 'Verify every detail before installation begins')}</p>
                                     </div>
 
                                     {/* Global Status Banner */}
-                                    <div className={`flex items-center gap-3 p-3 rounded-xl border text-xs font-medium ${hasWarnings
-                                            ? 'bg-amber-500/5 border-amber-500/15 text-amber-300/90'
-                                            : 'bg-emerald-500/5 border-emerald-500/15 text-emerald-300/90'
+                                    <div className={`flex items-center gap-2.5 p-3 rounded-lg border text-xs font-medium ${hasWarnings
+                                            ? 'bg-[#e5933a]/10 border-[#e5933a]/25 text-[#e5933a]'
+                                            : 'bg-[#30a46c]/10 border-[#30a46c]/25 text-[#4cc38a]'
                                         }`}>
                                         {hasWarnings ? (
-                                            <><AlertTriangle className="w-4 h-4 flex-shrink-0" />{t('dialogs.installServer.preflightWarning', 'Some settings need attention — review the warnings below')}</>
+                                            <><AlertTriangle className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} />{t('dialogs.installServer.preflightWarning', 'Some settings need attention - review the warnings below')}</>
                                         ) : (
-                                            <><CheckCircle className="w-4 h-4 flex-shrink-0" />{t('dialogs.installServer.preflightOk', 'All settings look good — ready to deploy')}</>
+                                            <><CheckCircle className="w-4 h-4 flex-shrink-0" strokeWidth={1.5} />{t('dialogs.installServer.preflightOk', 'All settings look good - ready to deploy')}</>
                                         )}
                                     </div>
 
                                     {/* Map Preview Card */}
-                                    <div className="relative h-24 rounded-xl overflow-hidden border border-white/10 shadow-lg">
+                                    <div className="relative h-24 rounded-lg overflow-hidden border border-[var(--border)] bg-[var(--bg-deep)]">
                                         {selectedMap.image ? (
-                                            <img src={selectedMap.image} alt={selectedMap.name} className="w-full h-full object-cover opacity-60" />
+                                            <img src={selectedMap.image} alt={selectedMap.name} className="w-full h-full object-cover opacity-65" />
                                         ) : (
-                                            <div className="w-full h-full bg-gradient-to-br from-slate-700 to-slate-800" />
+                                            <div className="w-full h-full bg-[var(--surface-hover)]" />
                                         )}
                                         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
                                         <div className="absolute bottom-3 left-4">
-                                            <p className="text-sm font-bold text-white">{selectedMap.name}</p>
-                                            <p className="text-[10px] text-slate-300 leading-normal">{selectedMap.description}</p>
+                                            <p className="text-sm font-semibold text-white">{selectedMap.name}</p>
+                                            <p className="text-xs text-slate-300 leading-normal">{selectedMap.description}</p>
                                         </div>
                                         <div className="absolute top-3 right-3">
-                                            <span className="text-2xl">{selectedMap.icon}</span>
+                                            <span className="p-1.5 rounded-md bg-black/60 border border-white/15 inline-flex text-sky-400">
+                                                <Globe className="w-4 h-4" strokeWidth={1.5} />
+                                            </span>
                                         </div>
                                     </div>
 
                                     {/* Section: Identity */}
-                                    <div className="rounded-xl border border-white/5 overflow-hidden">
-                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                            <Server className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">{t('dialogs.installServer.reviewIdentity', 'Identity')}</span>
-                                            <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                            <Server className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-secondary)]">{t('dialogs.installServer.reviewIdentity', 'Identity')}</span>
+                                            <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                         </div>
-                                        <div className="divide-y divide-white/5">
+                                        <div className="divide-y divide-[var(--border)]">
                                             {[
-                                                { label: t('dialogs.installServer.serverName', 'Server Name'), value: formData.name },
-                                                { label: t('dialogs.installServer.sessionName', 'Session Name'), value: formData.sessionName || formData.name, sub: t('dialogs.installServer.publicVisibility', 'Shown in server browser') },
-                                                { label: t('dialogs.installServer.maxPlayers', 'Max Players'), value: String(formData.maxPlayers ?? 70) },
+                                                { label: t('dialogs.installServer.serverName', 'Server name'), value: formData.name },
+                                                { label: t('dialogs.installServer.sessionName', 'Session name'), value: formData.sessionName || formData.name, sub: t('dialogs.installServer.publicVisibility', 'Shown in server browser') },
+                                                { label: t('dialogs.installServer.maxPlayers', 'Max players'), value: String(formData.maxPlayers ?? 70) },
                                             ].map(row => (
-                                                <div key={row.label} className="flex items-center justify-between px-3.5 py-2.5">
+                                                <div key={row.label} className="flex items-center justify-between px-3.5 py-2">
                                                     <div>
-                                                        <span className="text-[11px] text-slate-500">{row.label}</span>
-                                                        {row.sub && <span className="text-[9px] text-slate-600 ml-1.5">({row.sub})</span>}
+                                                        <span className="text-xs text-[var(--text-muted)]">{row.label}</span>
+                                                        {row.sub && <span className="text-[11px] text-[var(--text-muted)] ml-1.5">({row.sub})</span>}
                                                     </div>
-                                                    <span className="text-xs font-semibold text-white font-mono truncate max-w-[180px]" title={row.value}>{row.value}</span>
+                                                    <span className="text-xs font-medium text-[var(--text-primary)] font-mono tabular-nums truncate max-w-[180px]" title={row.value}>{row.value}</span>
                                                 </div>
                                             ))}
                                         </div>
                                     </div>
 
                                     {/* Section: Game Mode */}
-                                    <div className="rounded-xl border border-white/5 overflow-hidden">
-                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                            <Settings className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">{t('dialogs.installServer.reviewGameMode', 'Game Mode')}</span>
-                                            <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                            <Settings className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-secondary)]">{t('dialogs.installServer.reviewGameMode', 'Game mode')}</span>
+                                            <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                         </div>
-                                        <div className="divide-y divide-white/5">
-                                            <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                <span className="text-[11px] text-slate-500">{t('dialogs.installServer.gameMode', 'Mode')}</span>
-                                                <div className="flex items-center gap-2">
-                                                    <span className="text-lg">{formData.pveMode !== false ? '🌿' : '⚔️'}</span>
-                                                    <span className="text-xs font-semibold text-white">{formData.pveMode !== false ? t('dialogs.installServer.pve', 'PvE') : t('dialogs.installServer.pvp', 'PvP')}</span>
+                                        <div className="divide-y divide-[var(--border)]">
+                                            <div className="flex items-center justify-between px-3.5 py-2">
+                                                <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.gameMode', 'Mode')}</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    {formData.pveMode !== false ? (
+                                                        <Shield className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
+                                                    ) : (
+                                                        <Zap className="w-3.5 h-3.5 text-red-400" strokeWidth={1.5} />
+                                                    )}
+                                                    <span className="text-xs font-medium text-[var(--text-primary)]">{formData.pveMode !== false ? t('dialogs.installServer.pve', 'PvE') : t('dialogs.installServer.pvp', 'PvP')}</span>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                <span className="text-[11px] text-slate-500">{t('dialogs.installServer.crossplay', 'Crossplay')}</span>
-                                                <div className="flex items-center gap-2">
-                                                    <span className="text-lg">{formData.crossplay === true ? '🎮' : '🖥️'}</span>
-                                                    <span className="text-xs font-semibold text-white">{formData.crossplay === true ? t('dialogs.installServer.crossplay', 'Crossplay') : t('dialogs.installServer.pcOnly', 'PC Only')}</span>
+                                            <div className="flex items-center justify-between px-3.5 py-2">
+                                                <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.crossplay', 'Crossplay')}</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    {formData.crossplay === true ? (
+                                                        <Globe className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                                    ) : (
+                                                        <Server className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                                                    )}
+                                                    <span className="text-xs font-medium text-[var(--text-primary)]">{formData.crossplay === true ? t('dialogs.installServer.crossplay', 'Crossplay') : t('dialogs.installServer.pcOnly', 'PC only')}</span>
                                                 </div>
                                             </div>
                                         </div>
                                     </div>
 
                                     {/* Section: Network */}
-                                    <div className="rounded-xl border border-white/5 overflow-hidden">
-                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                            <Network className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">{t('dialogs.installServer.reviewNetwork', 'Network')}</span>
+                                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                            <Network className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-secondary)]">{t('dialogs.installServer.reviewNetwork', 'Network')}</span>
                                             {(hasDuplicatePorts || hasPrivilegedPorts) ? (
-                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 ml-auto" />
+                                                <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] ml-auto" strokeWidth={1.5} />
                                             ) : (
-                                                <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                                <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                             )}
                                         </div>
-                                        <div className="divide-y divide-white/5">
+                                        <div className="divide-y divide-[var(--border)]">
                                             {[
-                                                { label: t('dialogs.installServer.gamePort', 'Game Port'), value: formData.gamePort, protocol: 'UDP' },
-                                                { label: t('dialogs.installServer.queryPort', 'Query Port'), value: formData.queryPort, protocol: 'UDP/TCP' },
-                                                { label: t('dialogs.installServer.rconPort', 'RCON Port'), value: formData.rconPort, protocol: 'TCP' },
+                                                { label: t('dialogs.installServer.gamePort', 'Game port'), value: formData.gamePort, protocol: 'UDP' },
+                                                { label: t('dialogs.installServer.queryPort', 'Query port'), value: formData.queryPort, protocol: 'UDP/TCP' },
+                                                { label: t('dialogs.installServer.rconPort', 'RCON port'), value: formData.rconPort, protocol: 'TCP' },
                                             ].map(row => (
-                                                <div key={row.label} className="flex items-center justify-between px-3.5 py-2.5">
+                                                <div key={row.label} className="flex items-center justify-between px-3.5 py-2">
+                                                    <span className="text-xs text-[var(--text-muted)]">{row.label}</span>
                                                     <div className="flex items-center gap-2">
-                                                        <span className="text-[11px] text-slate-500">{row.label}</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-[9px] font-mono text-slate-600">{row.protocol}</span>
-                                                        <span className="text-xs font-bold text-white font-mono">{row.value}</span>
+                                                        <span className="text-[11px] font-mono text-[var(--text-muted)]">{row.protocol}</span>
+                                                        <span className="text-xs font-semibold text-[var(--text-primary)] font-mono tabular-nums">{row.value}</span>
                                                     </div>
                                                 </div>
                                             ))}
                                         </div>
                                         {hasDuplicatePorts && (
-                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/5 border-t border-red-500/10">
-                                                <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" />
-                                                <span className="text-[10px] text-red-300/80">{t('dialogs.installServer.portCollision', 'Port collision detected — game, query, and RCON ports must all be different')}</span>
+                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/10 border-t border-red-500/20">
+                                                <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                <span className="text-[11px] text-red-400">{t('dialogs.installServer.portCollision', 'Port collision detected - game, query, and RCON ports must be unique')}</span>
                                             </div>
                                         )}
                                         {hasPrivilegedPorts && (
-                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-amber-500/5 border-t border-amber-500/10">
-                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                                                <span className="text-[10px] text-amber-300/80">{t('dialogs.installServer.privilegedPorts', 'Ports below 1024 are privileged and may require administrator access')}</span>
+                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-[#e5933a]/10 border-t border-[#e5933a]/20">
+                                                <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                <span className="text-[11px] text-[#e5933a]">{t('dialogs.installServer.privilegedPorts', 'Ports below 1024 are privileged and may require administrator access')}</span>
                                             </div>
                                         )}
                                     </div>
 
                                     {/* Section: Security */}
-                                    <div className="rounded-xl border border-white/5 overflow-hidden">
-                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                            <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">{t('dialogs.installServer.reviewSecurity', 'Security')}</span>
+                                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                            <Shield className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-secondary)]">{t('dialogs.installServer.reviewSecurity', 'Security')}</span>
                                             {weakPassword ? (
-                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 ml-auto" />
+                                                <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] ml-auto" strokeWidth={1.5} />
                                             ) : (
-                                                <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                                <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                             )}
                                         </div>
-                                        <div className="divide-y divide-white/5">
-                                            <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                <span className="text-[11px] text-slate-500">{t('dialogs.installServer.adminPassword', 'Admin Password')}</span>
-                                                <span className="text-xs font-mono text-white tracking-widest">{'•'.repeat(Math.min((formData.adminPassword ?? '').length, 12)) || '—'}</span>
+                                        <div className="divide-y divide-[var(--border)]">
+                                            <div className="flex items-center justify-between px-3.5 py-2">
+                                                <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.adminPassword', 'Admin password')}</span>
+                                                <span className="text-xs font-mono text-[var(--text-primary)]">{'*'.repeat(Math.min((formData.adminPassword ?? '').length, 12)) || 'None'}</span>
                                             </div>
-                                            <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                <span className="text-[11px] text-slate-500">{t('dialogs.installServer.serverPassword', 'Server Password')}</span>
-                                                <span className="text-xs font-mono text-white tracking-widest">{(formData.serverPassword ?? '').length > 0 ? '•'.repeat(Math.min((formData.serverPassword ?? '').length, 12)) : t('dialogs.installServer.publicAccess', 'Public')}</span>
+                                            <div className="flex items-center justify-between px-3.5 py-2">
+                                                <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.serverPassword', 'Server password')}</span>
+                                                <span className="text-xs font-mono text-[var(--text-primary)]">{(formData.serverPassword ?? '').length > 0 ? '*'.repeat(Math.min((formData.serverPassword ?? '').length, 12)) : t('dialogs.installServer.publicAccess', 'Public')}</span>
                                             </div>
                                         </div>
                                         {weakPassword && (
-                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-amber-500/5 border-t border-amber-500/10">
-                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                                                <span className="text-[10px] text-amber-300/80">{t('dialogs.installServer.weakPassword', 'Password is short — consider using 6+ characters for better security')}</span>
+                                            <div className="flex items-start gap-2 px-3.5 py-2 bg-[#e5933a]/10 border-t border-[#e5933a]/20">
+                                                <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                <span className="text-[11px] text-[#e5933a]">{t('dialogs.installServer.weakPassword', 'Password is short - use 6+ characters for better security')}</span>
                                             </div>
                                         )}
                                     </div>
 
                                     {/* Section: Storage */}
-                                    <div className="rounded-xl border border-white/5 overflow-hidden">
-                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                            <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
-                                            <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">{t('dialogs.installServer.reviewStorage', 'Storage')}</span>
-                                            <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                        <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                            <HardDrive className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-secondary)]">{t('dialogs.installServer.reviewStorage', 'Storage')}</span>
+                                            <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                         </div>
-                                        <div className="px-3.5 py-2.5">
+                                        <div className="px-3.5 py-2">
                                             <div className="flex items-center justify-between mb-1">
-                                                <span className="text-[11px] text-slate-500">{t('dialogs.installServer.installPath', 'Install Path')}</span>
+                                                <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.installPath', 'Install path')}</span>
                                             </div>
-                                            <span className="text-[10px] font-mono text-white/80 break-all leading-relaxed" title={formData.installPath}>{formData.installPath}</span>
+                                            <span className="text-[11px] font-mono text-[var(--text-primary)] break-all leading-relaxed" title={formData.installPath}>{formData.installPath}</span>
                                         </div>
                                     </div>
 
-                                    {/* Section: System Readiness & Same-PC Host+Play */}
+                                    {/* Section: System Readiness */}
                                     {hardwareSpecs && (
-                                        <div className="rounded-xl border border-white/5 overflow-hidden">
-                                            <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-800/50 border-b border-white/5">
-                                                <Server className="w-3.5 h-3.5 text-sky-400" />
-                                                <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-                                                    {t('dialogs.installServer.systemReadiness', 'System & Same-PC Readiness')}
+                                        <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden">
+                                            <div className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface)] border-b border-[var(--border)]">
+                                                <Server className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                                                    {t('dialogs.installServer.systemReadiness', 'System & host readiness')}
                                                 </span>
                                                 {(criticalRam || lowDiskSpace) ? (
-                                                    <AlertTriangle className="w-3.5 h-3.5 text-red-400 ml-auto" />
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-red-400 ml-auto" strokeWidth={1.5} />
                                                 ) : samePcRamAdvisory ? (
-                                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 ml-auto" />
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] ml-auto" strokeWidth={1.5} />
                                                 ) : (
-                                                    <Check className="w-3.5 h-3.5 text-emerald-400 ml-auto" />
+                                                    <Check className="w-3.5 h-3.5 text-[#4cc38a] ml-auto" strokeWidth={1.5} />
                                                 )}
                                             </div>
-                                            <div className="divide-y divide-white/5">
-                                                <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                    <span className="text-[11px] text-slate-500">{t('dialogs.installServer.systemMemory', 'System RAM (Total / Free)')}</span>
-                                                    <span className={`text-xs font-mono font-semibold ${
-                                                        criticalRam ? 'text-red-400' : samePcRamAdvisory ? 'text-amber-300' : 'text-emerald-300'
+                                            <div className="divide-y divide-[var(--border)]">
+                                                <div className="flex items-center justify-between px-3.5 py-2">
+                                                    <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.systemMemory', 'System RAM (total / free)')}</span>
+                                                    <span className={`text-xs font-mono tabular-nums font-medium ${
+                                                        criticalRam ? 'text-red-400' : samePcRamAdvisory ? 'text-[#e5933a]' : 'text-[#4cc38a]'
                                                     }`}>
                                                         {hardwareSpecs.ramTotalGb.toFixed(1)} GB / {hardwareSpecs.ramFreeGb.toFixed(1)} GB
                                                     </span>
                                                 </div>
                                                 {hardwareSpecs.destinationTotalGb > 0 && (
-                                                    <div className="flex items-center justify-between px-3.5 py-2.5">
-                                                        <span className="text-[11px] text-slate-500">{t('dialogs.installServer.targetDriveFree', 'Target Drive Free Space')}</span>
-                                                        <span className={`text-xs font-mono font-semibold ${
-                                                            lowDiskSpace ? 'text-red-400' : 'text-emerald-300'
+                                                    <div className="flex items-center justify-between px-3.5 py-2">
+                                                        <span className="text-xs text-[var(--text-muted)]">{t('dialogs.installServer.targetDriveFree', 'Target drive free space')}</span>
+                                                        <span className={`text-xs font-mono tabular-nums font-medium ${
+                                                            lowDiskSpace ? 'text-red-400' : 'text-[#4cc38a]'
                                                         }`}>
                                                             {hardwareSpecs.destinationFreeGb.toFixed(1)} GB / {hardwareSpecs.destinationTotalGb.toFixed(0)} GB
                                                         </span>
@@ -1343,24 +1353,24 @@ export default function InstallServerDialog({ onClose }: Props) {
                                             </div>
                                             {criticalRam && (
                                                 <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/10 border-t border-red-500/20">
-                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" />
-                                                    <span className="text-[10px] text-red-300">
+                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                    <span className="text-[11px] text-red-400">
                                                         {t('dialogs.installServer.ramBelow16Warning', 'Less than 16 GB RAM detected. An ASA dedicated server needs 16 GB+ on a standalone host (32 GB+ to also play the game on this PC).')}
                                                     </span>
                                                 </div>
                                             )}
                                             {!criticalRam && samePcRamAdvisory && (
-                                                <div className="flex items-start gap-2 px-3.5 py-2 bg-amber-500/10 border-t border-amber-500/20">
-                                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                                                    <span className="text-[10px] text-amber-300/90">
-                                                        {t('dialogs.installServer.ramSamePcWarning', 'Same-PC host + play notice: 32 GB+ RAM is recommended to run both the ASA dedicated server and game client smoothly at the same time.')}
+                                                <div className="flex items-start gap-2 px-3.5 py-2 bg-[#e5933a]/10 border-t border-[#e5933a]/20">
+                                                    <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                    <span className="text-[11px] text-[#e5933a]">
+                                                        {t('dialogs.installServer.ramSamePcWarning', 'Same-PC host + play notice: 32 GB+ RAM is recommended to run both the ASA dedicated server and game client smoothly.')}
                                                     </span>
                                                 </div>
                                             )}
                                             {lowDiskSpace && (
                                                 <div className="flex items-start gap-2 px-3.5 py-2 bg-red-500/10 border-t border-red-500/20">
-                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" />
-                                                    <span className="text-[10px] text-red-300">
+                                                    <AlertCircle className="w-3.5 h-3.5 text-red-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
+                                                    <span className="text-[11px] text-red-400">
                                                         {t('dialogs.installServer.diskBelow65Warning', 'Target drive has less than 65 GB free. Dedicated server files need ~60+ GB plus world saves and updates.')}
                                                     </span>
                                                 </div>
@@ -1368,16 +1378,16 @@ export default function InstallServerDialog({ onClose }: Props) {
                                         </div>
                                     )}
 
-                                    {/* Download Warning & Existing Game Files Clarification */}
-                                    <div className="p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl space-y-1.5">
+                                    {/* Download Warning */}
+                                    <div className="p-3 bg-[#e5933a]/10 border border-[#e5933a]/20 rounded-lg space-y-1">
                                         <div className="flex items-center gap-2">
-                                            <HardDrive className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                                            <span className="text-xs text-amber-300/90 font-medium">{t('dialogs.installServer.downloadWarning', 'SteamCMD will download ~60 GB of server files (AppID 2430930)')}</span>
+                                            <HardDrive className="w-4 h-4 text-[#e5933a] flex-shrink-0" strokeWidth={1.5} />
+                                            <span className="text-xs text-[#e5933a] font-medium">{t('dialogs.installServer.downloadWarning', 'SteamCMD will download ~60 GB of server files (AppID 2430930)')}</span>
                                         </div>
-                                        <p className="text-[11px] text-slate-400 pl-6 leading-relaxed">
+                                        <p className="text-xs text-[var(--text-secondary)] pl-6 leading-relaxed">
                                             {t(
                                                 'dialogs.installServer.clientReuseNote',
-                                                'Steam game client files (AppID 2399830) cannot directly run as the dedicated server. After installing here, you can migrate an existing Singleplayer / Non-Dedicated world via Import Save.'
+                                                'Steam game client files (AppID 2399830) cannot directly run as the dedicated server. You can migrate a Singleplayer world later via Import Save.'
                                             )}
                                         </p>
                                     </div>
@@ -1385,112 +1395,100 @@ export default function InstallServerDialog({ onClose }: Props) {
                             );
                         })()}
 
-                        {/* Step 4: Installing (after install starts) */}
+                        {/* Step 4: Installing */}
                         {(step === 4 || isInstalling) && progress && (
-                            <div className="space-y-6 max-w-lg mx-auto">
+                            <div className="space-y-5 max-w-lg mx-auto">
                                 {/* Server Card */}
-                                <div
-                                    className="p-5 rounded-2xl border"
-                                    style={{
-                                        backgroundColor: `${selectedMap.color}08`,
-                                        borderColor: `${selectedMap.color}30`
-                                    }}
-                                >
-                                    <div className="flex items-center gap-4">
-                                        <div
-                                            className="w-14 h-14 rounded-xl flex items-center justify-center text-3xl"
-                                            style={{ backgroundColor: `${selectedMap.color}20` }}
-                                        >
-                                            {selectedMap.icon}
+                                <div className="p-4 rounded-lg border border-[var(--border)] bg-[var(--bg-deep)]">
+                                    <div className="flex items-center gap-3.5">
+                                        <div className="w-11 h-11 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-sky-400 shrink-0">
+                                            <Globe className="w-5 h-5" strokeWidth={1.5} />
                                         </div>
-                                        <div className="flex-1">
-                                            <h4 className="font-bold text-white text-lg">{formData.name}</h4>
-                                            <p className="text-sm text-slate-400">{selectedMap.name}</p>
+                                        <div className="flex-1 min-w-0">
+                                            <h4 className="font-semibold text-[var(--text-primary)] text-sm truncate">{formData.name}</h4>
+                                            <p className="text-xs text-[var(--text-secondary)] truncate">{selectedMap.name}</p>
                                         </div>
                                     </div>
                                 </div>
 
                                 {/* Progress Indicator */}
-                                <div className="text-center py-8">
+                                <div className="text-center py-4">
                                     {progress.isComplete ? (
-                                        <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-emerald-500/20 mb-4">
-                                            <CheckCircle className="w-12 h-12 text-emerald-400" />
+                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-[#30a46c]/15 border border-[#30a46c]/30 mb-3">
+                                            <CheckCircle className="w-8 h-8 text-[#4cc38a]" strokeWidth={1.5} />
                                         </div>
                                     ) : progress.isError ? (
-                                        <div className="space-y-5">
-                                            <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-red-500/20 mb-2">
-                                                <AlertCircle className="w-10 h-10 text-red-400" />
+                                        <div className="space-y-4">
+                                            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-500/15 border border-red-500/30 mb-1">
+                                                <AlertCircle className="w-8 h-8 text-red-400" strokeWidth={1.5} />
                                             </div>
-                                            <h3 className="text-xl font-bold text-white">{t('dialogs.installServer.installationFailed', 'Installation Failed')}</h3>
-                                            <p className="text-red-300/80 text-sm max-w-md mx-auto bg-red-500/10 border border-red-500/20 rounded-xl p-3">{progress.message}</p>
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t('dialogs.installServer.installationFailed', 'Installation failed')}</h3>
+                                            <p className="text-red-300 text-xs max-w-md mx-auto bg-red-500/10 border border-red-500/25 rounded-lg p-3">{progress.message}</p>
 
                                             {/* Recovery Actions */}
-                                            <div className="flex flex-wrap justify-center gap-3 pt-2">
+                                            <div className="flex flex-wrap justify-center gap-2 pt-1">
                                                 <button
+                                                    type="button"
                                                     onClick={() => { removeInstall(formData.installPath); handleInstall(); }}
-                                                    className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-emerald-500/20 text-sm"
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer"
                                                 >
-                                                    <Zap className="w-4 h-4" />
-                                                    {t('dialogs.installServer.tryAgain', 'Try Again')}
+                                                    <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    {t('dialogs.installServer.tryAgain', 'Try again')}
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     onClick={async () => {
                                                         try {
                                                             const { repairSteamcmd } = await import('../../utils/tauri');
                                                             toast.loading(t('dialogs.installServer.repairing', 'Repairing SteamCMD...'), { id: 'repair' });
                                                             await repairSteamcmd();
-                                                            toast.success(t('dialogs.installServer.repaired', 'SteamCMD repaired! Try installing again.'), { id: 'repair' });
+                                                            toast.success(t('dialogs.installServer.repaired', 'SteamCMD repaired. Try installing again.'), { id: 'repair' });
                                                         } catch (e) { toast.error(t('dialogs.installServer.repairFailed', { defaultValue: 'Repair failed: {{error}}', error: String(e) }), { id: 'repair' }); }
                                                     }}
-                                                    className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-amber-500/20 text-sm"
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#e5933a] hover:bg-amber-400 text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer"
                                                 >
-                                                    <Settings className="w-4 h-4" />
+                                                    <Settings className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                     {t('dialogs.installServer.repairSteamcmd', 'Repair SteamCMD')}
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     onClick={async () => {
                                                         try {
                                                             const { clearSteamcmdCache } = await import('../../utils/tauri');
                                                             toast.loading(t('dialogs.installServer.clearingCache', 'Clearing cache...'), { id: 'cache' });
                                                             await clearSteamcmdCache();
-                                                            toast.success(t('dialogs.installServer.cacheCleared', 'Cache cleared! Try installing again.'), { id: 'cache' });
+                                                            toast.success(t('dialogs.installServer.cacheCleared', 'Cache cleared. Try installing again.'), { id: 'cache' });
                                                         } catch (e) { toast.error(t('dialogs.installServer.clearCacheFailed', { defaultValue: 'Clear cache failed: {{error}}', error: String(e) }), { id: 'cache' }); }
                                                     }}
-                                                    className="flex items-center gap-2 px-5 py-2.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl font-semibold transition-all text-sm"
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg font-medium transition-colors text-xs cursor-pointer"
                                                 >
-                                                    <HardDrive className="w-4 h-4" />
-                                                    {t('dialogs.installServer.clearCache', 'Clear Cache')}
+                                                    <HardDrive className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    {t('dialogs.installServer.clearCache', 'Clear cache')}
                                                 </button>
                                             </div>
 
                                             {/* Diagnostic Tips */}
-                                            <div className="text-left bg-slate-800/50 border border-slate-700/50 rounded-xl p-4 text-xs space-y-1.5 max-w-md mx-auto">
-                                                <p className="text-slate-300 font-semibold mb-2">{t('dialogs.installServer.diagnosticTips', 'Troubleshooting Tips')}:</p>
-                                                <p className="text-slate-400">• {t('dialogs.installServer.tips.disk', 'Ensure at least 60 GB of free disk space')}</p>
-                                                <p className="text-slate-400">• {t('dialogs.installServer.tips.antivirus', "Check that your antivirus isn't blocking SteamCMD")}</p>
-                                                <p className="text-slate-400">• {t('dialogs.installServer.tips.internet', 'Verify stable internet connection')}</p>
-                                                <p className="text-slate-400">• {t('dialogs.installServer.tips.admin', 'Try running the app as Administrator')}</p>
-                                                <p className="text-slate-400">• {t('dialogs.installServer.tips.path', 'Avoid special characters or spaces in install path')}</p>
+                                            <div className="text-left bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg p-3.5 text-xs space-y-1 max-w-md mx-auto">
+                                                <p className="text-[var(--text-primary)] font-medium mb-1.5">{t('dialogs.installServer.diagnosticTips', 'Troubleshooting tips')}:</p>
+                                                <p className="text-[var(--text-secondary)]">- {t('dialogs.installServer.tips.disk', 'Ensure at least 60 GB of free disk space')}</p>
+                                                <p className="text-[var(--text-secondary)]">- {t('dialogs.installServer.tips.antivirus', "Check that antivirus is not blocking SteamCMD")}</p>
+                                                <p className="text-[var(--text-secondary)]">- {t('dialogs.installServer.tips.internet', 'Verify stable internet connection')}</p>
+                                                <p className="text-[var(--text-secondary)]">- {t('dialogs.installServer.tips.admin', 'Try running the app as Administrator')}</p>
+                                                <p className="text-[var(--text-secondary)]">- {t('dialogs.installServer.tips.path', 'Avoid non-ASCII characters in install path')}</p>
                                             </div>
                                         </div>
                                     ) : (
-                                        <div
-                                            className="inline-flex items-center justify-center w-24 h-24 rounded-full mb-4"
-                                            style={{ backgroundColor: `${selectedMap.color}20` }}
-                                        >
-                                            <Loader2
-                                                className="w-12 h-12 animate-spin"
-                                                style={{ color: selectedMap.color }}
-                                            />
+                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-sky-500/15 border border-sky-500/30 mb-3">
+                                            <Loader2 className="w-8 h-8 animate-spin text-sky-400" strokeWidth={1.5} />
                                         </div>
                                     )}
 
                                     {!progress.isError && (
                                         <>
-                                            <h3 className="text-xl font-bold text-white">
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)]">
                                                 {progress.isComplete ? t('dialogs.installServer.readyToPlay') : t('dialogs.installServer.installing')}
                                             </h3>
-                                            <p className="text-slate-400 mt-2">{progress.message}</p>
+                                            <p className="text-xs text-[var(--text-secondary)] mt-1">{progress.message}</p>
                                         </>
                                     )}
                                 </div>
@@ -1498,60 +1496,60 @@ export default function InstallServerDialog({ onClose }: Props) {
                                 {/* Progress Bar */}
                                 {!progress.isError && (
                                     <div>
-                                        <div className="flex justify-between text-sm mb-2">
-                                            <span className="text-slate-400 capitalize">{progress.stage}</span>
-                                            <span className="text-white font-mono">{Math.round(progress.progress)}%</span>
+                                        <div className="flex justify-between text-xs mb-1.5">
+                                            <span className="text-[var(--text-secondary)] capitalize">{progress.stage}</span>
+                                            <span className="text-[var(--text-primary)] font-mono tabular-nums">{Math.round(progress.progress)}%</span>
                                         </div>
-                                        <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+                                        <div className="h-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-full overflow-hidden">
                                             <div
-                                                className="h-full rounded-full transition-all duration-500"
+                                                className="h-full w-full origin-left rounded-full transition-transform duration-300"
                                                 style={{
-                                                    width: `${progress.progress}%`,
-                                                    backgroundColor: progress.isComplete ? '#22c55e' : selectedMap.color
+                                                    transform: `scaleX(${Math.max(0, Math.min(100, progress.progress)) / 100})`,
+                                                    backgroundColor: progress.isComplete ? '#30a46c' : '#0ea5e9'
                                                 }}
                                             />
                                         </div>
                                     </div>
                                 )}
 
-                                {/* Terminal Console - Enhanced */}
-                                <div className="rounded-xl overflow-hidden border border-slate-700/50 bg-slate-950">
-                                    <div className="flex items-center justify-between px-3 sm:px-4 py-2 bg-slate-800/50 border-b border-slate-700/50">
+                                {/* Terminal Console */}
+                                <div className="rounded-lg overflow-hidden border border-[var(--border)] bg-[#0f0f10]">
+                                    <div className="flex items-center justify-between px-3.5 py-2 bg-[var(--bg-deep)] border-b border-[var(--border)]">
                                         <div className="flex items-center gap-2">
-                                            <Terminal className="w-4 h-4 text-slate-400" />
-                                            <span className="text-xs sm:text-sm font-medium text-slate-300">{t('dialogs.installServer.steamCmdOutput')}</span>
-                                            <span className="text-xs text-slate-500 hidden sm:inline">({consoleLogs.length} {t('common.lines')})</span>
+                                            <Terminal className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('dialogs.installServer.steamCmdOutput')}</span>
+                                            <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums hidden sm:inline">({consoleLogs.length} {t('common.lines')})</span>
                                         </div>
                                         <div className="flex items-center gap-1">
-                                            {/* Toggle Timestamps */}
                                             <button
+                                                type="button"
                                                 onClick={() => setShowTimestamps(!showTimestamps)}
-                                                className={`p-1.5 rounded transition-all ${showTimestamps ? 'bg-white/10 text-slate-300' : 'hover:bg-white/10 text-slate-500'}`}
+                                                className={`p-1.5 rounded transition-colors cursor-pointer ${showTimestamps ? 'bg-[var(--surface)] text-[var(--text-primary)]' : 'hover:bg-[var(--surface)] text-[var(--text-muted)]'}`}
                                                 title={showTimestamps ? t('dialogs.installServer.hideTimestamps', 'Hide timestamps') : t('dialogs.installServer.showTimestamps', 'Show timestamps')}
                                                 aria-label={showTimestamps ? t('dialogs.installServer.hideTimestamps', 'Hide timestamps') : t('dialogs.installServer.showTimestamps', 'Show timestamps')}
                                             >
-                                                <Clock className="w-3.5 h-3.5" />
+                                                <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             </button>
-                                            {/* Copy Logs */}
                                             <button
+                                                type="button"
                                                 onClick={copyLogsToClipboard}
-                                                className="p-1.5 hover:bg-white/10 rounded transition-all text-slate-400 hover:text-slate-200 disabled:opacity-50"
-                                                title={t('dialogs.installServer.copyLogs', 'Copy logs to clipboard')}
-                                                aria-label={t('dialogs.installServer.copyLogs', 'Copy logs to clipboard')}
+                                                className="p-1.5 hover:bg-[var(--surface)] rounded transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                                                title={t('dialogs.installServer.copyLogs', 'Copy logs')}
+                                                aria-label={t('dialogs.installServer.copyLogs', 'Copy logs')}
                                                 disabled={consoleLogs.length === 0}
                                             >
-                                                <Copy className="w-3.5 h-3.5" />
+                                                <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             </button>
-                                            {/* Toggle Console */}
                                             <button
+                                                type="button"
                                                 onClick={() => setShowConsole(!showConsole)}
-                                                className="p-1.5 hover:bg-white/10 rounded transition-all"
+                                                className="p-1.5 hover:bg-[var(--surface)] rounded transition-colors cursor-pointer"
                                                 aria-label={showConsole ? t('dialogs.installServer.collapseConsole', 'Collapse console') : t('dialogs.installServer.expandConsole', 'Expand console')}
                                             >
                                                 {showConsole ? (
-                                                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                                                    <ChevronUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
                                                 ) : (
-                                                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                                                    <ChevronDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
                                                 )}
                                             </button>
                                         </div>
@@ -1561,23 +1559,23 @@ export default function InstallServerDialog({ onClose }: Props) {
                                             <div
                                                 ref={consoleRef}
                                                 onScroll={handleConsoleScroll}
-                                                className="h-32 sm:h-48 overflow-y-auto p-2 sm:p-3 font-mono text-xs leading-relaxed custom-scrollbar"
+                                                className="h-36 sm:h-48 overflow-y-auto p-3 font-mono text-xs leading-relaxed custom-scrollbar"
                                             >
                                                 {consoleLogs.length === 0 ? (
-                                                    <div className="text-slate-600 italic flex items-center gap-2">
-                                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                                    <div className="text-[var(--text-muted)] flex items-center gap-2">
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                                                         {t('dialogs.installServer.waitingOutput')}
                                                     </div>
                                                 ) : (
                                                     consoleLogs.map((log, idx) => (
-                                                        <div key={idx} className="flex gap-2 hover:bg-white/5 px-1 -mx-1 rounded transition-colors">
+                                                        <div key={idx} className="flex gap-2 hover:bg-white/[0.03] px-1 rounded transition-colors">
                                                             {showTimestamps && (
-                                                                <span className="text-slate-600 flex-shrink-0 text-xs">[{log.timestamp}]</span>
+                                                                <span className="text-slate-600 flex-shrink-0 text-xs tabular-nums">[{log.timestamp}]</span>
                                                             )}
                                                             <span className={
                                                                 log.lineType === 'error' ? 'text-red-400' :
-                                                                    log.lineType === 'success' ? 'text-emerald-400' :
-                                                                        log.lineType === 'warning' ? 'text-amber-400' :
+                                                                    log.lineType === 'success' ? 'text-[#4cc38a]' :
+                                                                        log.lineType === 'warning' ? 'text-[#e5933a]' :
                                                                             log.lineType === 'progress' ? 'text-sky-400' :
                                                                                 'text-slate-300'
                                                             }>
@@ -1587,15 +1585,15 @@ export default function InstallServerDialog({ onClose }: Props) {
                                                     ))
                                                 )}
                                             </div>
-                                            {/* Scroll to Bottom FAB */}
                                             {showScrollToBottom && consoleLogs.length > 5 && (
                                                 <button
+                                                    type="button"
                                                     onClick={scrollToBottom}
-                                                    className="absolute bottom-2 right-2 p-2 bg-slate-700 hover:bg-slate-600 rounded-full shadow-lg transition-all hover:scale-110"
+                                                    className="absolute bottom-2 right-2 p-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-full transition-colors cursor-pointer"
                                                     title={t('dialogs.installServer.scrollBottom', 'Scroll to bottom')}
                                                     aria-label={t('dialogs.installServer.scrollBottomAria', 'Scroll to bottom of console')}
                                                 >
-                                                    <ArrowDownToLine className="w-4 h-4 text-slate-300" />
+                                                    <ArrowDownToLine className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={1.5} />
                                                 </button>
                                             )}
                                         </div>
@@ -1607,69 +1605,70 @@ export default function InstallServerDialog({ onClose }: Props) {
                 </div>
 
                 {/* Footer Buttons - Fixed at bottom */}
-                <div className="p-4 sm:p-6 bg-slate-900 border-t border-slate-700/50 flex justify-between items-center relative z-20">
+                <div className="px-5 py-3.5 bg-[var(--bg-deep)] border-t border-[var(--border)] flex justify-between items-center relative z-20">
                     {isInstalling ? (
                         <div className="relative z-50">
                             <button
+                                type="button"
                                 onClick={() => setShowCancelMenu(!showCancelMenu)}
                                 disabled={isCancelling}
-                                className="flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 hover:border-red-500/50 font-semibold text-xs sm:text-sm transition-all shadow-lg shadow-red-500/10"
+                                className="flex items-center gap-2 px-4 h-9 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 font-medium text-xs transition-colors cursor-pointer"
                             >
-                                <XCircle className="w-4 h-4 text-red-400" />
-                                <span>{isCancelling ? t('dialogs.installServer.cancelling', 'Cancelling...') : t('dialogs.installServer.cancelInstall', 'Cancel Installation')}</span>
-                                <ChevronUp className={`w-4 h-4 text-red-300 transition-transform ${showCancelMenu ? 'rotate-180' : ''}`} />
+                                <XCircle className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{isCancelling ? t('dialogs.installServer.cancelling', 'Cancelling...') : t('dialogs.installServer.cancelInstall', 'Cancel installation')}</span>
+                                <ChevronUp className={`w-3.5 h-3.5 transition-transform ${showCancelMenu ? 'rotate-180' : ''}`} strokeWidth={1.5} />
                             </button>
 
                             {showCancelMenu && (
-                                <div className="absolute left-0 bottom-14 w-80 bg-slate-900/95 backdrop-blur-xl border border-red-500/30 rounded-2xl p-2 shadow-2xl z-50 animate-in fade-in slide-in-from-bottom-2 duration-200">
-                                    <div className="text-[11px] font-semibold text-slate-400 px-3 py-1.5 uppercase tracking-wider border-b border-slate-800 flex items-center justify-between">
-                                        <span>{t('dialogs.installServer.cancelOptionsTitle', 'Cancellation Options')}</span>
-                                        <XCircle className="w-3.5 h-3.5 text-slate-500 cursor-pointer hover:text-slate-300" onClick={() => setShowCancelMenu(false)} />
+                                <div className="absolute left-0 bottom-12 w-80 bg-[var(--surface)] border border-red-500/30 rounded-xl p-2 shadow-2xl z-50">
+                                    <div className="text-xs font-medium text-[var(--text-secondary)] px-3 py-1.5 border-b border-[var(--border)] flex items-center justify-between">
+                                        <span>{t('dialogs.installServer.cancelOptionsTitle', 'Cancellation options')}</span>
+                                        <XCircle className="w-3.5 h-3.5 text-[var(--text-muted)] cursor-pointer hover:text-[var(--text-primary)]" strokeWidth={1.5} onClick={() => setShowCancelMenu(false)} />
                                     </div>
 
-                                    {/* Option 1: Keep partial files */}
                                     <button
+                                        type="button"
                                         onClick={() => handleCancelInstall(false, false)}
-                                        className="w-full text-left flex items-start gap-3 p-2.5 rounded-xl hover:bg-slate-800/80 transition-colors group mt-1"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors mt-1 cursor-pointer"
                                     >
-                                        <PauseCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                                        <PauseCircle className="w-4 h-4 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>
-                                            <div className="text-xs font-bold text-white group-hover:text-amber-300 transition-colors">
-                                                {t('dialogs.installServer.cancelKeepFiles', 'Stop & Keep Partial Download')}
+                                            <div className="text-xs font-medium text-[var(--text-primary)]">
+                                                {t('dialogs.installServer.cancelKeepFiles', 'Stop & keep partial download')}
                                             </div>
-                                            <div className="text-[10px] text-slate-400 mt-0.5">
+                                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                                                 {t('dialogs.installServer.cancelKeepFilesDesc', 'Stops SteamCMD. Keeps downloaded files to resume later.')}
                                             </div>
                                         </div>
                                     </button>
 
-                                    {/* Option 2: Clean delete */}
                                     <button
+                                        type="button"
                                         onClick={() => handleCancelInstall(true, false)}
-                                        className="w-full text-left flex items-start gap-3 p-2.5 rounded-xl hover:bg-red-500/15 transition-colors group"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-red-500/15 transition-colors cursor-pointer"
                                     >
-                                        <Trash2 className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
+                                        <Trash2 className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>
-                                            <div className="text-xs font-bold text-white group-hover:text-red-300 transition-colors">
-                                                {t('dialogs.installServer.cancelDeleteFiles', 'Stop & Delete Server Folder')}
+                                            <div className="text-xs font-medium text-[var(--text-primary)]">
+                                                {t('dialogs.installServer.cancelDeleteFiles', 'Stop & delete server folder')}
                                             </div>
-                                            <div className="text-[10px] text-slate-400 mt-0.5">
-                                                {t('dialogs.installServer.cancelDeleteFilesDesc', 'Stops process and completely removes target directory.')}
+                                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                                                {t('dialogs.installServer.cancelDeleteFilesDesc', 'Stops process and removes target directory.')}
                                             </div>
                                         </div>
                                     </button>
 
-                                    {/* Option 3: Purge cache */}
                                     <button
+                                        type="button"
                                         onClick={() => handleCancelInstall(true, true)}
-                                        className="w-full text-left flex items-start gap-3 p-2.5 rounded-xl hover:bg-slate-800/80 transition-colors group"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                                     >
-                                        <RefreshCw className="w-5 h-5 text-sky-400 flex-shrink-0 mt-0.5" />
+                                        <RefreshCw className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>
-                                            <div className="text-xs font-bold text-white group-hover:text-sky-300 transition-colors">
-                                                {t('dialogs.installServer.cancelPurgeCache', 'Stop & Purge SteamCMD Cache')}
+                                            <div className="text-xs font-medium text-[var(--text-primary)]">
+                                                {t('dialogs.installServer.cancelPurgeCache', 'Stop & purge SteamCMD cache')}
                                             </div>
-                                            <div className="text-[10px] text-slate-400 mt-0.5">
+                                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                                                 {t('dialogs.installServer.cancelPurgeCacheDesc', 'Stops process, purges download cache, and resets.')}
                                             </div>
                                         </div>
@@ -1679,25 +1678,25 @@ export default function InstallServerDialog({ onClose }: Props) {
                         </div>
                     ) : (
                         <button
+                            type="button"
                             onClick={prevStep}
-                            className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl hover:bg-white/5 text-slate-400 hover:text-white transition-all font-medium text-sm sm:text-base disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="flex items-center gap-1.5 px-4 h-9 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors font-medium text-xs disabled:opacity-50 cursor-pointer"
                             disabled={isInstalling}
                         >
-                            <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                            <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
                             {step === 1 ? t('common.cancel', 'Cancel') : t('common.back', 'Back')}
                         </button>
                     )}
 
                     <button
+                        type="button"
                         onClick={() => {
                             if (progress?.isComplete) {
-                                // Clean up and close
                                 if (currentlyViewingPath) {
                                     removeInstall(currentlyViewingPath);
                                 }
                                 onClose();
                             } else if (progress?.isError) {
-                                // Clean up and close on error
                                 if (currentlyViewingPath) {
                                     removeInstall(currentlyViewingPath);
                                 }
@@ -1707,39 +1706,39 @@ export default function InstallServerDialog({ onClose }: Props) {
                             }
                         }}
                         disabled={!canProceed() || isInstalling}
-                        className={`flex items-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 rounded-xl font-bold text-sm sm:text-base transition-all shadow-lg ${progress?.isComplete
-                            ? 'bg-emerald-500 hover:bg-emerald-400 text-white shadow-emerald-500/20 hover:scale-105'
+                        className={`flex items-center gap-1.5 px-5 h-9 rounded-lg font-semibold text-xs transition-colors ${progress?.isComplete
+                            ? 'bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 cursor-pointer'
                             : progress?.isError
-                                ? 'bg-red-500/80 hover:bg-red-500 text-white shadow-red-500/20 hover:scale-105'
+                                ? 'bg-red-500 hover:bg-red-400 text-white cursor-pointer'
                                 : !canProceed() || isInstalling
-                                    ? 'bg-slate-700 text-slate-500 cursor-not-allowed'
-                                    : 'bg-emerald-500 hover:bg-emerald-400 text-white shadow-emerald-500/20 hover:scale-105'
+                                    ? 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)] cursor-not-allowed'
+                                    : 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer'
                             }`}
                     >
                         {isInstalling ? (
                             <>
-                                <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                                 Installing...
                             </>
                         ) : progress?.isComplete ? (
                             <>
-                                <CheckCircle className="w-4 h-4 sm:w-5 sm:h-5" />
+                                <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 {t('common.done', 'Done')}
                             </>
                         ) : progress?.isError ? (
                             <>
-                                <X className="w-4 h-4 sm:w-5 sm:h-5" />
+                                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 {t('common.close', 'Close')}
                             </>
                         ) : step === 4 ? (
                             <>
-                                <Download className="w-4 h-4 sm:w-5 sm:h-5" />
+                                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 {t('dialogs.installServer.install', 'Install')}
                             </>
                         ) : (
                             <>
                                 {t('common.next')}
-                                <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
                             </>
                         )}
                     </button>

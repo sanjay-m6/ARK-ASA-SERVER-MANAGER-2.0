@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../hooks/useTauriEvent';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useServerStore } from '../stores/serverStore';
@@ -708,39 +708,20 @@ export default function RconConsole() {
         }
     }, [selectedServerId, isStreamingLogs]);
 
-    // Listen for live log streaming events
-    useEffect(() => {
-        let active = true;
-        let unlistenFn: (() => void) | null = null;
-        
-        async function setupListener() {
-            if (!selectedServerId || !isStreamingLogs) return;
-            try {
-                const unlisten = await listen<{ server_id: number; line: string }>('server_log_line', (event) => {
-                    if (!active) return;
-                    const { server_id, line } = event.payload;
-                    if (server_id === selectedServerId) {
-                        setLogStream((prev) => {
-                            const next = [...prev, { line, timestamp: new Date() }];
-                            return next.slice(-1000); // Buffer size limit
-                        });
-                    }
+    // Listen for live log streaming events safely
+    useTauriEvent<{ server_id: number; line: string }>(
+        'server_log_line',
+        useCallback((payload) => {
+            const { server_id, line } = payload;
+            if (server_id === selectedServerId) {
+                setLogStream((prev) => {
+                    const next = [...prev, { line, timestamp: new Date() }];
+                    return next.slice(-1000); // Buffer size limit
                 });
-                unlistenFn = unlisten;
-            } catch (err) {
-                console.error('Failed to listen to log stream:', err);
             }
-        }
-        
-        setupListener();
-        
-        return () => {
-            active = false;
-            if (unlistenFn) {
-                unlistenFn();
-            }
-        };
-    }, [selectedServerId, isStreamingLogs]);
+        }, [selectedServerId]),
+        Boolean(selectedServerId && isStreamingLogs)
+    );
 
     const addToHistory = useCallback((cmd: string, response: string, success: boolean) => {
         if (!selectedServerId) return;

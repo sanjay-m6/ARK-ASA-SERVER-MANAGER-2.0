@@ -63,11 +63,6 @@ use crate::AppState;
 use tauri::Manager;
 
 #[cfg(target_os = "windows")]
-use std::os::windows::io::AsRawHandle;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::System::Threading::{SetProcessAffinityMask, SetPriorityClass, HIGH_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS};
-
-#[cfg(target_os = "windows")]
 mod window_hider {
     use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
@@ -1052,6 +1047,20 @@ pub struct ProcessManager {
 pub struct ServerStatusEvent {
     pub server_id: i64,
     pub status: String,
+    pub is_ase: bool,
+    pub server_type: &'static str,
+}
+
+impl ServerStatusEvent {
+    pub fn from_signed_id(raw_id: i64, status: impl Into<String>) -> Self {
+        let is_ase = raw_id < 0;
+        Self {
+            server_id: raw_id.abs(),
+            status: status.into(),
+            is_ase,
+            server_type: if is_ase { "ASE" } else { "ASA" },
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -1543,10 +1552,7 @@ impl ProcessManager {
 
                         let _ = monitor_handle.emit(
                             "server-status-change",
-                            ServerStatusEvent {
-                                server_id: id,
-                                status: "startup_timeout".to_string(),
-                            },
+                            ServerStatusEvent::from_signed_id(id, "startup_timeout"),
                         );
                     }
                 }
@@ -1555,10 +1561,7 @@ impl ProcessManager {
                 for (id, status) in status_updates {
                     let _ = monitor_handle.emit(
                         "server-status-change",
-                        ServerStatusEvent {
-                            server_id: id,
-                            status: status.clone(),
-                        },
+                        ServerStatusEvent::from_signed_id(id, status.as_str()),
                     );
                     // Update DB status to persist "online" vs "running"
                     if let Some(state) = monitor_handle.try_state::<AppState>() {
@@ -1656,10 +1659,7 @@ impl ProcessManager {
                     // Emit status change event
                     let _ = monitor_handle.emit(
                         "server-status-change",
-                        ServerStatusEvent {
-                            server_id: id,
-                            status: status.to_string(),
-                        },
+                        ServerStatusEvent::from_signed_id(id, status),
                     );
 
                     // Update database status
@@ -1917,19 +1917,13 @@ impl ProcessManager {
                         for &(_, db_id, _, _, _) in &adopted_entries {
                             let _ = monitor_handle.emit(
                                 "server-status-change",
-                                ServerStatusEvent {
-                                    server_id: db_id,
-                                    status: "online".to_string(),
-                                },
+                                ServerStatusEvent::from_signed_id(db_id, "online"),
                             );
                         }
                         for &(db_id, _) in &stale_entries {
                             let _ = monitor_handle.emit(
                                 "server-status-change",
-                                ServerStatusEvent {
-                                    server_id: db_id,
-                                    status: "stopped".to_string(),
-                                },
+                                ServerStatusEvent::from_signed_id(db_id, "stopped"),
                             );
                         }
                     }
@@ -1943,10 +1937,7 @@ impl ProcessManager {
     fn emit_status_change(&self, server_id: i64, status: &str) {
         let _ = self.app_handle.emit(
             "server-status-change",
-            ServerStatusEvent {
-                server_id,
-                status: status.to_string(),
-            },
+            ServerStatusEvent::from_signed_id(server_id, status),
         );
     }
 
@@ -2354,7 +2345,7 @@ impl ProcessManager {
         }
 
         // Automatically check GameUserSettings.ini for Culture setting and sanitize legacy ActiveMapMod keys
-        let sub_dir = if server_type == "ASE" { "WindowsServer" } else { "WindowsServer" };
+        let sub_dir = crate::platform::Platform::server_config_subdir(&install_path, server_type);
         let gus_path = install_path
             .join("ShooterGame")
             .join("Saved")
@@ -2518,6 +2509,37 @@ impl ProcessManager {
             }
         }
 
+        // Query persisted ASA flags (`crossplay`, `use_store`) from DB
+        let (db_crossplay, db_use_store): (bool, bool) =
+            if let Some(st) = self.app_handle.try_state::<AppState>() {
+                if let Ok(db) = st.db.lock() {
+                    if let Ok(conn) = db.get_connection() {
+                        conn.query_row(
+                            "SELECT COALESCE(crossplay, 1), COALESCE(use_store, 0) FROM servers WHERE id = ?1",
+                            [server_id],
+                            |row| Ok((row.get::<_, i32>(0)? != 0, row.get::<_, i32>(1)? != 0)),
+                        )
+                        .unwrap_or((true, false))
+                    } else {
+                        (true, false)
+                    }
+                } else {
+                    (true, false)
+                }
+            } else {
+                (true, false)
+            };
+
+        if db_use_store
+            && server_type == "ASA"
+            && !args.iter().any(|a| {
+                let l = a.to_lowercase();
+                l == "-usestore" || l == "-converttostore"
+            })
+        {
+            args.push("-usestore".to_string());
+        }
+
         // Platform & Crossplay Resolution for ASA dedicated server
         let has_crossplay = args.iter().any(|arg| arg.to_lowercase() == "-crossplay");
         let has_platform_flag = args.iter().any(|arg| arg.to_lowercase().starts_with("-serverplatform="));
@@ -2543,10 +2565,16 @@ impl ProcessManager {
                 args.push("-crossplay".to_string());
             }
         } else if !has_crossplay {
-            // Default for ASA: Full Crossplay enabled (PC + PS5 + Xbox)
-            println!("  🌐 Defaulting ASA server {} to Full Crossplay (-ServerPlatform=ALL -crossplay)", server_id);
-            args.push("-ServerPlatform=ALL".to_string());
-            args.push("-crossplay".to_string());
+            if !db_crossplay {
+                println!("  🔒 DB crossplay=false for server {} — launching in PC-Only mode (-ServerPlatform=PC -UseServerPCOnly)", server_id);
+                args.push("-ServerPlatform=PC".to_string());
+                args.push("-UseServerPCOnly".to_string());
+            } else {
+                // Default for ASA: Full Crossplay enabled (PC + PS5 + Xbox)
+                println!("  🌐 Defaulting ASA server {} to Full Crossplay (-ServerPlatform=ALL -crossplay)", server_id);
+                args.push("-ServerPlatform=ALL".to_string());
+                args.push("-crossplay".to_string());
+            }
         }
 
         println!("  🚀 Executing Command: {:?} {:?}", executable, args);
@@ -2594,62 +2622,28 @@ impl ProcessManager {
                 let child_pid = child.id();
 
         // [NEW] Apply Hardware Allocation (CPU Affinity & Priority)
-        #[cfg(target_os = "windows")]
-        {
-            if let Some(state) = self.app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let stmt = conn.prepare("SELECT use_all_cores, cpu_affinity, process_priority FROM hardware_allocation WHERE server_id = ?1");
-                        if let Ok(mut stmt) = stmt {
-                            let result = stmt.query_row([server_id], |row| {
-                                Ok((
-                                    row.get::<_, i32>(0)? != 0,
-                                    row.get::<_, String>(1).unwrap_or_else(|_| "[]".to_string()),
-                                    row.get::<_, String>(2).unwrap_or_else(|_| "Normal".to_string()),
-                                ))
-                            });
-                            
-                            if let Ok((use_all_cores, cpu_affinity_json, process_priority)) = result {
-                                let handle = child.as_raw_handle() as *mut std::ffi::c_void;
-                                
-                                // Apply Priority
-                                let priority_flag = match process_priority.as_str() {
-                                    "RealTime" => {
-                                        // REALTIME_PRIORITY_CLASS is extremely dangerous in Windows.
-                                        // It preempts operating system threads, input drivers, disk cache flushes, and thermal control threads.
-                                        // This can lead to system freezes, watchdog timeouts, or complete thermal shutdowns.
-                                        // For safety and system stability, we downgrade RealTime to High priority.
-                                        println!("  ⚠️ [SAFETY-FIX] Downgrading RealTime process priority to High to prevent Windows freezing/shutdown.");
-                                        HIGH_PRIORITY_CLASS
-                                    }
-                                    "High" => HIGH_PRIORITY_CLASS,
-                                    "AboveNormal" => ABOVE_NORMAL_PRIORITY_CLASS,
-                                    "BelowNormal" => BELOW_NORMAL_PRIORITY_CLASS,
-                                    "Idle" => IDLE_PRIORITY_CLASS,
-                                    _ => NORMAL_PRIORITY_CLASS,
-                                };
-                                unsafe { SetPriorityClass(handle, priority_flag) };
-                                
-                                // Apply Affinity
-                                if !use_all_cores {
-                                    if let Ok(cores) = serde_json::from_str::<Vec<usize>>(&cpu_affinity_json) {
-                                        if !cores.is_empty() {
-                                            let mut mask: usize = 0;
-                                            for core in cores {
-                                                if core < 64 {
-                                                    mask |= 1usize << core;
-                                                }
-                                            }
-                                            if mask > 0 {
-                                                unsafe { SetProcessAffinityMask(handle, mask) };
-                                                println!("  ✅ Applied CPU Affinity Mask: {} for Server {}", mask, server_id);
-                                            }
-                                        }
-                                    }
-                                }
-                                println!("  ✅ Applied Process Priority: {} for Server {}", process_priority, server_id);
-                            }
-                        }
+        let pid = child.id();
+        if let Some(state) = self.app_handle.try_state::<AppState>() {
+            if let Ok(db) = state.db.lock() {
+                if let Ok(conn) = db.get_connection() {
+                    if let Ok((use_all_cores, cpu_affinity_json, process_priority)) = conn.query_row(
+                        "SELECT use_all_cores, cpu_affinity, process_priority FROM hardware_allocation WHERE server_id = ?1 AND server_type = ?2",
+                        rusqlite::params![server_id, server_type],
+                        |row| {
+                            Ok((
+                                row.get::<_, i32>(0)? != 0,
+                                row.get::<_, String>(1).unwrap_or_else(|_| "[]".to_string()),
+                                row.get::<_, String>(2).unwrap_or_else(|_| "Normal".to_string()),
+                            ))
+                        },
+                    ) {
+                        crate::commands::hardware::apply_process_hardware_limits_to_pid(
+                            pid,
+                            use_all_cores,
+                            &cpu_affinity_json,
+                            &process_priority,
+                            server_id,
+                        );
                     }
                 }
             }
@@ -2714,10 +2708,10 @@ impl ProcessManager {
                             startup_confirmed_stdout.store(true, Ordering::Relaxed);
                             
                             // Force immediate UI update
-                            let _ = app_handle_stdout.emit("server-status-change", serde_json::json!({
-                                "server_id": server_id_stdout,
-                                "status": "online"
-                            }));
+                            let _ = app_handle_stdout.emit(
+                                "server-status-change",
+                                ServerStatusEvent::from_signed_id(server_id_stdout, "online"),
+                            );
                             
                             // Update DB immediately
                             if let Some(state) = app_handle_stdout.try_state::<AppState>() {
@@ -2824,10 +2818,10 @@ impl ProcessManager {
                             startup_confirmed_stderr.store(true, Ordering::Relaxed);
 
                             // Force immediate UI update
-                            let _ = app_handle_stderr.emit("server-status-change", serde_json::json!({
-                                "server_id": server_id_stderr,
-                                "status": "online"
-                            }));
+                            let _ = app_handle_stderr.emit(
+                                "server-status-change",
+                                ServerStatusEvent::from_signed_id(server_id_stderr, "online"),
+                            );
 
                             // Update DB immediately
                             if let Some(state) = app_handle_stderr.try_state::<AppState>() {
@@ -3009,10 +3003,10 @@ impl ProcessManager {
                                         startup_confirmed_clone.store(true, Ordering::Relaxed);
                                         
                                         // Force immediate UI update
-                                        let _ = app_handle.emit("server-status-change", serde_json::json!({
-                                            "server_id": server_id,
-                                            "status": "online"
-                                        }));
+                                        let _ = app_handle.emit(
+                                            "server-status-change",
+                                            ServerStatusEvent::from_signed_id(server_id, "online"),
+                                        );
                                         
                                         // Update DB immediately
                                         if let Some(state) = app_handle.try_state::<AppState>() {
@@ -3281,33 +3275,36 @@ impl ProcessManager {
             reasons.insert(server_id, reason.clone());
         }
 
-        // Notify Guardian watchdog synchronously BEFORE killing so watchdog never mistakes shutdown for a crash.
-        if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-            let mut marked_sync = false;
-            if let Ok(guard) = guardian.0.try_lock() {
-                if let Ok(mut stopping) = guard.stopping_servers.try_lock() {
-                    stopping.insert(server_id);
-                    stopping.insert(-server_id);
-                    marked_sync = true;
-                    println!("🛡️ Guardian: Marked server {} as intentionally stopping (sync)", server_id);
-                }
-            }
-            if !marked_sync {
-                let guardian_inner = guardian.0.clone();
-                tauri::async_runtime::spawn(async move {
-                    let guard = guardian_inner.lock().await;
-                    guard.mark_as_stopping(server_id).await;
-                    guard.mark_as_stopping(-server_id).await;
-                });
-            }
-        }
-
         // 1. Read target server ports + stored PID in one short DB scope (immediately released).
         let stop_info = if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
             fetch_stop_target_info(&state.db, server_id, None)
         } else {
             StopTargetInfo::default()
         };
+        let guardian_key = match stop_info.is_ase {
+            Some(true) => -server_id.abs(),
+            Some(false) => server_id.abs(),
+            None => server_id,
+        };
+
+        // Notify Guardian watchdog synchronously BEFORE killing so watchdog never mistakes shutdown for a crash.
+        if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
+            let mut marked_sync = false;
+            if let Ok(guard) = guardian.0.try_lock() {
+                if let Ok(mut stopping) = guard.stopping_servers.try_lock() {
+                    stopping.insert(guardian_key);
+                    marked_sync = true;
+                    println!("🛡️ Guardian: Marked server {} (key {}) as intentionally stopping (sync)", server_id, guardian_key);
+                }
+            }
+            if !marked_sync {
+                let guardian_inner = guardian.0.clone();
+                tauri::async_runtime::spawn(async move {
+                    let guard = guardian_inner.lock().await;
+                    guard.mark_as_stopping(guardian_key).await;
+                });
+            }
+        }
 
         // 2. Remove from active `processes` map and snapshot other tracked PIDs (immediately released).
         let (other_tracked_pids, removed_proc) = {

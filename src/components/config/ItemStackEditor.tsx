@@ -280,7 +280,7 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
                 </div>
             ) : (
                 <div className="rounded-xl border border-[var(--border)] overflow-hidden">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] bg-[var(--surface-hover)]">
+                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-3 py-2 text-xs font-medium text-[var(--text-muted)] bg-[var(--surface-hover)]">
                         <span>{t('itemStackEditor.item', 'Item')}</span>
                         <span className="w-24 text-center">{t('itemStackEditor.maxQuantity', 'Max stack')}</span>
                         <span className="w-28 text-center">{t('itemStackEditor.ignoreMultiplierShort', 'Ignore multiplier')}</span>

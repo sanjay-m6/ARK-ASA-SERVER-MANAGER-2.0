@@ -17,7 +17,7 @@ export default function ServerSelect({
     value,
     onChange,
     servers: customServers,
-    accentColor = 'amber',
+    accentColor = 'sky',
     className
 }: ServerSelectProps) {
     const { t } = useTranslation();
@@ -41,8 +41,7 @@ export default function ServerSelect({
         if (buttonRef.current) {
             const rect = buttonRef.current.getBoundingClientRect();
             const viewportHeight = window.innerHeight;
-            // Est. height of dropdown: padding + items * height
-            const dropdownHeight = Math.min(300, (displayServers.length * 40) + 12);
+            const dropdownHeight = Math.min(288, (displayServers.length * 36) + 12);
             const spaceBelow = viewportHeight - rect.bottom;
             const spaceAbove = rect.top;
 
@@ -52,7 +51,7 @@ export default function ServerSelect({
             }
 
             setCoords({
-                top: direction === 'down' ? rect.bottom + window.scrollY : rect.top + window.scrollY - dropdownHeight - 8,
+                top: direction === 'down' ? rect.bottom + window.scrollY + 4 : rect.top + window.scrollY - dropdownHeight - 4,
                 left: rect.left + window.scrollX,
                 width: rect.width,
                 direction
@@ -60,11 +59,10 @@ export default function ServerSelect({
         }
     };
 
-    // Close dropdown on click outside
     useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (
-                containerRef.current && 
+                containerRef.current &&
                 !containerRef.current.contains(event.target as Node) &&
                 listRef.current &&
                 !listRef.current.contains(event.target as Node)
@@ -76,7 +74,6 @@ export default function ServerSelect({
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    // Calculate coordinates when open
     useEffect(() => {
         if (isOpen) {
             updateCoords();
@@ -89,7 +86,6 @@ export default function ServerSelect({
         };
     }, [isOpen, displayServers.length]);
 
-    // Track highlighted index & keyboard navigation
     useEffect(() => {
         if (isOpen) {
             const selectedIdx = displayServers.findIndex(s => s.id === value);
@@ -97,7 +93,6 @@ export default function ServerSelect({
         }
     }, [isOpen, value, displayServers]);
 
-    // Scroll highlighted item into view
     useEffect(() => {
         if (isOpen && listRef.current && highlightedIndex >= 0) {
             const activeElement = listRef.current.children[highlightedIndex] as HTMLElement;
@@ -134,62 +129,39 @@ export default function ServerSelect({
         }
     };
 
-    // Color theme mapping
-    const themeStyles = {
-        amber: {
-            border: 'hover:border-amber-500/30 focus:ring-amber-500/40',
-            active: 'bg-amber-500/20 text-amber-300 border-amber-500/20',
-            check: 'text-amber-400'
-        },
-        blue: {
-            border: 'hover:border-blue-500/30 focus:ring-blue-500/40',
-            active: 'bg-blue-500/20 text-blue-300 border-blue-500/20',
-            check: 'text-blue-400'
-        },
-        purple: {
-            border: 'hover:border-purple-500/30 focus:ring-purple-500/40',
-            active: 'bg-purple-500/20 text-purple-300 border-purple-500/20',
-            check: 'text-purple-400'
-        },
-        sky: {
-            border: 'hover:border-sky-500/30 focus:ring-sky-500/40',
-            active: 'bg-sky-500/20 text-sky-300 border-sky-500/20',
-            check: 'text-sky-400'
-        },
-        emerald: {
-            border: 'hover:border-emerald-500/30 focus:ring-emerald-500/40',
-            active: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/20',
-            check: 'text-emerald-400'
-        },
-        cyan: {
-            border: 'hover:border-cyan-500/30 focus:ring-cyan-500/40',
-            active: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/20',
-            check: 'text-cyan-400'
+    const isAmber = accentColor === 'amber';
+    const activeStyles = isAmber
+        ? {
+            border: 'hover:border-amber-500/40 focus-visible:ring-amber-500/35',
+            active: 'bg-amber-500/14 text-amber-600 dark:text-amber-400 border-amber-500/25',
+            check: 'text-amber-500 dark:text-amber-400',
         }
-    };
-
-    const activeTheme = themeStyles[accentColor] || themeStyles.amber;
+        : {
+            border: 'hover:border-sky-500/40 focus-visible:ring-sky-500/35',
+            active: 'bg-sky-500/14 text-sky-600 dark:text-sky-400 border-sky-500/25',
+            check: 'text-sky-600 dark:text-sky-400',
+        };
 
     if (displayServers.length === 0) return null;
 
     return (
-        <div ref={containerRef} className={cn("relative flex-shrink-0", className)}>
+        <div ref={containerRef} className={cn('relative flex-shrink-0', className)}>
             <button
                 ref={buttonRef}
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
                 onKeyDown={handleKeyDown}
                 className={cn(
-                    "flex items-center justify-between gap-3 px-5 py-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-xs font-black uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] focus:outline-none focus:ring-2 backdrop-blur-xl h-[42px] transition-all duration-300 min-w-[170px] cursor-pointer shadow-lg select-none",
-                    activeTheme.border
+                    'flex items-center justify-between gap-3 px-3.5 h-10 bg-[var(--surface)] border border-[var(--border)] rounded-[10px] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-hover)] focus-visible:outline-none focus-visible:ring-2 transition-colors duration-150 min-w-[180px] cursor-pointer select-none',
+                    activeStyles.border
                 )}
             >
-                <span className="truncate">{currentServer ? currentServer.name : t('serverSelect.placeholder', 'Select Server')}</span>
-                <ChevronDown className={cn("w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-300 flex-shrink-0", isOpen && "rotate-180")} />
+                <span className="truncate">{currentServer ? currentServer.name : t('serverSelect.placeholder', 'Select server')}</span>
+                <ChevronDown className={cn('w-4 h-4 text-[var(--text-muted)] transition-transform duration-150 flex-shrink-0', isOpen && 'rotate-180')} strokeWidth={1.5} />
             </button>
 
             {isOpen && createPortal(
-                <div 
+                <div
                     ref={listRef}
                     style={{
                         position: 'absolute',
@@ -198,10 +170,7 @@ export default function ServerSelect({
                         width: coords.width,
                         zIndex: 9999,
                     }}
-                    className={cn(
-                        "bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl backdrop-blur-2xl p-1.5 overflow-y-auto max-h-[300px] scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent select-none transition-all duration-200 animate-in fade-in",
-                        coords.direction === 'up' ? "slide-in-from-bottom-2" : "slide-in-from-top-2"
-                    )}
+                    className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-[10px] shadow-lg p-1 overflow-y-auto max-h-72 select-none"
                 >
                     {displayServers.map((server, idx) => {
                         const isSelected = server.id === value;
@@ -216,16 +185,16 @@ export default function ServerSelect({
                                 }}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
                                 className={cn(
-                                    "w-full text-left px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-between cursor-pointer select-none",
-                                    isSelected 
-                                        ? activeTheme.active
+                                    'w-full text-left px-3 h-9 rounded-[6px] text-xs font-medium transition-colors duration-150 flex items-center justify-between cursor-pointer select-none border border-transparent',
+                                    isSelected
+                                        ? activeStyles.active
                                         : isHighlighted
-                                            ? "text-[var(--text-primary)] bg-[var(--surface-active)]"
-                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                            ? 'text-[var(--text-primary)] bg-[var(--surface-active)]'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                                 )}
                             >
                                 <span className="truncate mr-2">{server.name}</span>
-                                {isSelected && <Check className={cn("w-3.5 h-3.5 flex-shrink-0", activeTheme.check)} />}
+                                {isSelected && <Check className={cn('w-4 h-4 flex-shrink-0', activeStyles.check)} strokeWidth={1.5} />}
                             </button>
                         );
                     })}

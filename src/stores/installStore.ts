@@ -4,6 +4,7 @@ import type { ServerType } from '../types';
 import { toast } from 'react-hot-toast';
 import i18n from '../i18n';
 import { useServerStore } from './serverStore';
+import { useAseServerStore } from '../ase/stores/aseServerStore';
 import { normalizePath } from '../utils/helpers';
 
 export { normalizePath };
@@ -46,6 +47,9 @@ export interface DraftSetup {
 interface InstallStore {
     activeInstalls: Record<string, InstallTask>;
     currentlyViewingPath: string | null;
+    isInstallCenterOpen: boolean;
+    setInstallCenterOpen: (open: boolean) => void;
+    toggleInstallCenter: () => void;
     startInstall: (installPath: string, name: string, mapName: string, serverType: ServerType) => void;
     updateProgress: (installPath: string, progress: InstallProgressData) => void;
     addLog: (installPath: string, log: ConsoleOutputData) => void;
@@ -61,9 +65,12 @@ interface InstallStore {
 export const useInstallStore = create<InstallStore>((set) => ({
     activeInstalls: {},
     currentlyViewingPath: null,
+    isInstallCenterOpen: false,
     draftSetup: null,
     isDraftOpen: false,
 
+    setInstallCenterOpen: (isInstallCenterOpen) => set({ isInstallCenterOpen }),
+    toggleInstallCenter: () => set((state) => ({ isInstallCenterOpen: !state.isInstallCenterOpen })),
     setDraftSetup: (draftSetup) => set({ draftSetup }),
     setDraftOpen: (isDraftOpen) => set({ isDraftOpen }),
 
@@ -92,13 +99,13 @@ export const useInstallStore = create<InstallStore>((set) => ({
         const normalized = normalizePath(installPath);
         let task = state.activeInstalls[normalized];
         if (!task) {
-            const servers = useServerStore.getState().servers;
-            const matchingServer = servers.find(s => normalizePath(s.installPath) === normalized);
+            const asaMatch = useServerStore.getState().servers.find(s => normalizePath(s.installPath) === normalized);
+            const aseMatch = asaMatch ? null : useAseServerStore.getState().servers.find(s => normalizePath(s.installPath) === normalized);
             task = {
                 installPath,
-                name: matchingServer?.name || 'ARK Server',
-                mapName: matchingServer?.config.mapName || 'TheIsland_WP',
-                serverType: matchingServer?.serverType || 'ASA',
+                name: asaMatch?.name || aseMatch?.name || 'ARK Server',
+                mapName: asaMatch?.config.mapName || aseMatch?.mapName || 'TheIsland_WP',
+                serverType: asaMatch?.serverType || (aseMatch ? 'ASE' : 'ASA'),
                 progress: progressData.progress,
                 stage: progressData.stage,
                 message: progressData.message,
@@ -144,13 +151,13 @@ export const useInstallStore = create<InstallStore>((set) => ({
         const normalized = normalizePath(installPath);
         let task = state.activeInstalls[normalized];
         if (!task) {
-            const servers = useServerStore.getState().servers;
-            const matchingServer = servers.find(s => normalizePath(s.installPath) === normalized);
+            const asaMatch = useServerStore.getState().servers.find(s => normalizePath(s.installPath) === normalized);
+            const aseMatch = asaMatch ? null : useAseServerStore.getState().servers.find(s => normalizePath(s.installPath) === normalized);
             task = {
                 installPath,
-                name: matchingServer?.name || 'ARK Server',
-                mapName: matchingServer?.config.mapName || 'TheIsland_WP',
-                serverType: matchingServer?.serverType || 'ASA',
+                name: asaMatch?.name || aseMatch?.name || 'ARK Server',
+                mapName: asaMatch?.config.mapName || aseMatch?.mapName || 'TheIsland_WP',
+                serverType: asaMatch?.serverType || (aseMatch ? 'ASE' : 'ASA'),
                 progress: 0,
                 stage: 'updating',
                 message: i18n.t('installStore.updating', 'Updating...'),

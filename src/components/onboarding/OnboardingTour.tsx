@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { X, ArrowRight, Check } from 'lucide-react';
-
+import { X, ArrowRight, Check, Gamepad2, Server, Puzzle, Settings, Database, Rocket } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {
@@ -15,36 +14,34 @@ export default function OnboardingTour({ onComplete }: Props) {
         {
             title: t('onboarding.steps.welcome.title'),
             description: t('onboarding.steps.welcome.description'),
-            image: '🎮',
+            icon: Gamepad2,
         },
         {
             title: t('onboarding.steps.manager.title'),
             description: t('onboarding.steps.manager.description'),
-            image: '🖥️',
+            icon: Server,
         },
         {
             title: t('onboarding.steps.mods.title'),
             description: t('onboarding.steps.mods.description'),
-            image: '🧩',
+            icon: Puzzle,
         },
         {
             title: t('onboarding.steps.config.title'),
             description: t('onboarding.steps.config.description'),
-            image: '⚙️',
+            icon: Settings,
         },
         {
             title: t('onboarding.steps.backups.title'),
             description: t('onboarding.steps.backups.description'),
-            image: '💾',
+            icon: Database,
         },
         {
             title: t('onboarding.steps.ready.title'),
             description: t('onboarding.steps.ready.description'),
-            image: '🚀',
+            icon: Rocket,
         },
     ];
-
-
 
     const handleNext = () => {
         if (step < TOUR_STEPS.length - 1) {
@@ -59,45 +56,54 @@ export default function OnboardingTour({ onComplete }: Props) {
     };
 
     const currentStep = TOUR_STEPS[step];
+    const StepIcon = currentStep.icon;
 
     return (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
-            <div className="bg-dark-900 border border-dark-800 rounded-xl w-full max-w-lg p-8">
+        <div className="fixed inset-0 bg-black/65 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
+            <div className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl w-full max-w-lg p-6 shadow-xl">
                 {/* Progress */}
-                <div className="flex items-center justify-between mb-6">
-                    <span className="text-sm text-dark-400">{t('onboarding.step', { current: step + 1, total: TOUR_STEPS.length })}</span>
-                    <button onClick={handleSkip} className="text-dark-400 hover:text-white transition-colors" title={t('onboarding.skip')}>
-                        <X className="w-5 h-5" />
+                <div className="flex items-center justify-between mb-4">
+                    <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                        {t('onboarding.step', { current: step + 1, total: TOUR_STEPS.length })}
+                    </span>
+                    <button
+                        onClick={handleSkip}
+                        className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                        title={t('onboarding.skip')}
+                    >
+                        <X className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 </div>
 
-                <div className="w-full bg-dark-800 rounded-full h-2 mb-8">
+                <div className="w-full bg-[var(--bg-deep)] border border-[var(--border)] rounded-full h-1.5 mb-7 overflow-hidden">
                     <div
-                        className="bg-primary-600 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${((step + 1) / TOUR_STEPS.length) * 100}%` }}
+                        className="bg-sky-500 h-full w-full origin-left rounded-full transition-transform duration-200"
+                        style={{ transform: `scaleX(${(step + 1) / TOUR_STEPS.length})` }}
                     />
                 </div>
 
                 {/* Content */}
-                <div className="text-center mb-8">
-                    <div className="text-6xl mb-4">{currentStep.image}</div>
-                    <h2 className="text-2xl font-bold text-white mb-3">{currentStep.title}</h2>
-                    <p className="text-dark-300">{currentStep.description}</p>
+                <div className="text-center mb-7">
+                    <div className="w-14 h-14 rounded-2xl bg-sky-500/12 border border-sky-500/25 flex items-center justify-center text-sky-600 dark:text-sky-400 mx-auto mb-4">
+                        <StepIcon className="w-7 h-7" strokeWidth={1.5} />
+                    </div>
+                    <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-2">{currentStep.title}</h2>
+                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{currentStep.description}</p>
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between pt-4 border-t border-[var(--border)]">
                     {step > 0 ? (
                         <button
                             onClick={() => setStep(step - 1)}
-                            className="px-4 py-2 text-dark-400 hover:text-white transition-colors"
+                            className="h-9 px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
                             {t('onboarding.back')}
                         </button>
                     ) : (
                         <button
                             onClick={handleSkip}
-                            className="px-4 py-2 text-dark-400 hover:text-white transition-colors"
+                            className="h-9 px-3.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
                             {t('onboarding.skip')}
                         </button>
@@ -105,13 +111,13 @@ export default function OnboardingTour({ onComplete }: Props) {
 
                     <button
                         onClick={handleNext}
-                        className="flex items-center space-x-2 px-6 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors"
+                        className="flex items-center gap-2 h-9 px-5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-medium text-xs rounded-lg transition-colors cursor-pointer"
                     >
                         <span>{step === TOUR_STEPS.length - 1 ? t('onboarding.start') : t('onboarding.next')}</span>
                         {step === TOUR_STEPS.length - 1 ? (
-                            <Check className="w-4 h-4" />
+                            <Check className="w-4 h-4" strokeWidth={1.5} />
                         ) : (
-                            <ArrowRight className="w-4 h-4" />
+                            <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
                         )}
                     </button>
                 </div>

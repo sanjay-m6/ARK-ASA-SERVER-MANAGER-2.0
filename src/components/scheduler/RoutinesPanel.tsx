@@ -4,12 +4,13 @@ import toast from 'react-hot-toast';
 import {
     ListOrdered, Play, Pencil, Trash2, Plus, ChevronUp, ChevronDown, X, Loader2, CheckCircle2, XCircle, Ban,
     Megaphone, Timer, Hourglass, Terminal, Save, Power, PowerOff, RotateCw, Archive, Download,
-    SlidersHorizontal, Skull, Clock, CalendarDays, Sparkles, Wrench,
+    SlidersHorizontal, Skull, Clock, CalendarDays, Layers, Wrench, Flame,
 } from 'lucide-react';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { NumberInput } from '../ui/NumberInput';
 import { getAllCategories } from '../../data/configMappings';
 import { cn } from '../../utils/helpers';
+import { getEngineTheme } from '../../utils/gameTheme';
 import {
     Routine, RoutineStep, RoutineStepType, RunningRoutine, RoutineProgressEvent, RoutineSchedule,
     getRoutines, saveRoutine, deleteRoutine, setRoutineEnabled, runRoutineNow, cancelRoutine, getRunningRoutines,
@@ -29,6 +30,7 @@ const STEP_TYPES: { type: RoutineStepType; icon: typeof Play; label: string }[] 
     { type: 'updateServer', icon: Download, label: 'Update server (SteamCMD)' },
     { type: 'rcon', icon: Terminal, label: 'RCON command' },
     { type: 'destroyWildDinos', icon: Skull, label: 'Wipe wild dinos' },
+    { type: 'wipeWorld', icon: Flame, label: 'Seasonal world wipe' },
 ];
 
 const DAY_DEFAULTS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -40,29 +42,56 @@ function newStep(type: RoutineStepType, t: (k: string, d: string) => string): Ro
         case 'wait': return { type, minutes: 1 };
         case 'rcon': return { type, command: '' };
         case 'setConfig': return { type, file: 'GameUserSettings', section: 'ServerSettings', key: '', value: '' };
+        case 'wipeWorld': return { type, archiveFirst: true, wipeCluster: false };
         default: return { type } as RoutineStep;
     }
 }
 
-function emptyRoutine(serverId: number): Routine {
-    return { id: 0, serverId, name: '', enabled: true, cronExpression: '0 18 * * *', runOnce: false, steps: [] };
+function emptyRoutine(serverId: number, serverType: 'ASA' | 'ASE'): Routine {
+    return { id: 0, serverId, serverType, name: '', enabled: true, cronExpression: '0 18 * * *', runOnce: false, steps: [] };
+}
+
+function nextCronDateApprox(cronExpr: string): Date | null {
+    const parts = cronExpr.trim().split(/\s+/);
+    if (parts.length !== 5) return null;
+    const min = Number(parts[0]);
+    const hr = Number(parts[1]);
+    if (!Number.isInteger(min) || !Number.isInteger(hr)) return null;
+    const now = new Date();
+    if (/^\d+$/.test(parts[2]) && /^\d+$/.test(parts[3])) {
+        const dt = new Date(now.getFullYear(), Number(parts[3]) - 1, Number(parts[2]), hr, min, 0, 0);
+        if (dt <= now) dt.setFullYear(dt.getFullYear() + 1);
+        return dt;
+    }
+    const candidate = new Date(now);
+    candidate.setHours(hr, min, 0, 0);
+    if (candidate <= now) candidate.setDate(candidate.getDate() + 1);
+    const dows = parts[4] === '*'
+        ? null
+        : parts[4].split(',').map(Number).filter((n) => !Number.isNaN(n));
+    for (let i = 0; i < 8; i++) {
+        if (!dows || dows.includes(candidate.getDay())) return candidate;
+        candidate.setDate(candidate.getDate() + 1);
+    }
+    return candidate;
 }
 
 // ────────────────────────────────────────────────────────────────────────────────
 
-export function RoutinesPanel({ serverId }: { serverId: number | null }) {
+export function RoutinesPanel({ serverId, serverType = 'ASA' }: { serverId: number | null; serverType?: 'ASA' | 'ASE' }) {
     const { t } = useTranslation();
     const [routines, setRoutines] = useState<Routine[]>([]);
     const [running, setRunning] = useState<RunningRoutine[]>([]);
     const [loading, setLoading] = useState(false);
     const [editing, setEditing] = useState<Routine | null>(null);
     const [showTemplates, setShowTemplates] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
 
     const reload = useCallback(async () => {
         if (!serverId) return;
         setLoading(true);
         try {
-            const [list, run] = await Promise.all([getRoutines(serverId), getRunningRoutines()]);
+            const [list, run] = await Promise.all([getRoutines(serverId, serverType), getRunningRoutines()]);
             setRoutines(list);
             setRunning(run);
         } catch (e) {
@@ -70,26 +99,51 @@ export function RoutinesPanel({ serverId }: { serverId: number | null }) {
         } finally {
             setLoading(false);
         }
-    }, [serverId]);
+    }, [serverId, serverType]);
 
     useEffect(() => { reload(); }, [reload]);
 
+    useEffect(() => {
+        const timer = setInterval(() => setNowMs(Date.now()), 30000);
+        return () => clearInterval(timer);
+    }, []);
+
     useTauriEvent<RoutineProgressEvent>('routine-progress', useCallback((ev) => {
+        if (ev.serverType && ev.serverType.toUpperCase() !== serverType) return;
         if (ev.status === 'running') {
             setRunning(prev => [
-                ...prev.filter(r => r.serverId !== ev.serverId),
-                { ...ev, startedAt: prev.find(r => r.serverId === ev.serverId)?.startedAt ?? new Date().toISOString() },
+                ...prev.filter(r => !(r.serverId === ev.serverId && (r.serverType ?? 'ASA').toUpperCase() === serverType)),
+                { ...ev, serverType, startedAt: prev.find(r => r.serverId === ev.serverId && (r.serverType ?? 'ASA').toUpperCase() === serverType)?.startedAt ?? new Date().toISOString() },
             ]);
             return;
         }
-        setRunning(prev => prev.filter(r => r.serverId !== ev.serverId));
+        setRunning(prev => prev.filter(r => !(r.serverId === ev.serverId && (r.serverType ?? 'ASA').toUpperCase() === serverType)));
         if (ev.status === 'success') toast.success(t('routines.toast.finished', { name: ev.name, defaultValue: 'Routine "{{name}}" finished' }));
         if (ev.status === 'failed') toast.error(t('routines.toast.failed', { name: ev.name, error: ev.message ?? '', defaultValue: 'Routine "{{name}}" failed: {{error}}' }), { duration: 8000 });
         if (ev.status === 'cancelled') toast(t('routines.toast.cancelled', { name: ev.name, defaultValue: 'Routine "{{name}}" cancelled' }));
         reload();
-    }, [t, reload]));
+    }, [t, reload, serverType]));
 
-    const runningHere = running.find(r => r.serverId === serverId);
+    const runningHere = running.find(r => r.serverId === serverId && (r.serverType ?? 'ASA').toUpperCase() === serverType);
+
+    const nextWipeBanner = useMemo(() => {
+        const enabledWipes = routines.filter((r) => r.enabled && r.steps.some((s) => s.type === 'wipeWorld'));
+        let best: { routine: Routine; at: Date } | null = null;
+        for (const r of enabledWipes) {
+            const dt = nextCronDateApprox(r.cronExpression);
+            if (dt && (!best || dt < best.at)) best = { routine: r, at: dt };
+        }
+        if (!best) return null;
+        const diffMs = Math.max(0, best.at.getTime() - nowMs);
+        const daysLeft = Math.floor(diffMs / 86400000);
+        const hoursLeft = Math.floor((diffMs % 86400000) / 3600000);
+        const minsLeft = Math.floor((diffMs % 3600000) / 60000);
+        return {
+            name: best.routine.name,
+            at: best.at,
+            countdown: `${daysLeft}d ${hoursLeft}h ${minsLeft}m`,
+        };
+    }, [routines, nowMs]);
 
     const handleSave = async (routine: Routine) => {
         try {
@@ -119,36 +173,51 @@ export function RoutinesPanel({ serverId }: { serverId: number | null }) {
         <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                        <ListOrdered className="w-4 h-4 text-cyan-400" /> {t('routines.title', 'Routines & Events')}
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <ListOrdered className={cn("w-4 h-4", getEngineTheme(serverType).accentText)} strokeWidth={1.5} /> {t('routines.title', 'Routines & Events')}
                     </h2>
                     <p className="text-xs text-[var(--text-muted)] mt-0.5">
                         {t('routines.subtitle', 'Chain steps on a schedule: opening hours, maintenance, timed config changes for events.')}
                     </p>
                 </div>
                 <div className="flex gap-2">
-                    <button onClick={() => setShowTemplates(true)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-400" /> {t('routines.fromTemplate', 'From template')}
+                    <button onClick={() => setShowTemplates(true)} className="px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer transition-colors">
+                        <Layers className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} /> {t('routines.fromTemplate', 'From template')}
                     </button>
-                    <button onClick={() => setEditing(emptyRoutine(serverId))} className="px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5 cursor-pointer">
-                        <Plus className="w-3.5 h-3.5" /> {t('routines.new', 'New routine')}
+                    <button onClick={() => setEditing(emptyRoutine(serverId, serverType))} className={cn("px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors", getEngineTheme(serverType).primaryButton)}>
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('routines.new', 'New routine')}
                     </button>
                 </div>
             </div>
 
+            {nextWipeBanner && (
+                <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs">
+                    <div className="flex items-center gap-2 text-rose-200 font-semibold">
+                        <Flame className="w-4 h-4 text-rose-400" />
+                        <span>Seasonal Wipe Countdown — {nextWipeBanner.name}</span>
+                    </div>
+                    <div className="font-mono text-rose-300 font-bold">
+                        T-minus {nextWipeBanner.countdown} ({nextWipeBanner.at.toLocaleString()})
+                    </div>
+                </div>
+            )}
+
             {runningHere && (
-                <div className="flex items-center gap-3 p-3 rounded-lg border border-cyan-500/40 bg-cyan-500/10">
-                    <Loader2 className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />
+                <div className={cn("flex items-center gap-3 p-3 rounded-lg border", getEngineTheme(serverType).accentBorder, getEngineTheme(serverType).accentSoftBg)}>
+                    <Loader2 className={cn("w-4 h-4 animate-spin shrink-0", getEngineTheme(serverType).accentText)} />
                     <div className="flex-1 min-w-0">
                         <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{runningHere.name}</div>
-                        <div className="text-xs text-[var(--text-muted)]">
+                        <div className="text-xs text-[var(--text-muted)] tabular-nums">
                             {t('routines.runningStep', { current: runningHere.stepIndex + 1, total: runningHere.stepCount, step: runningHere.stepLabel, defaultValue: 'Step {{current}}/{{total}}: {{step}}' })}
                         </div>
                         <div className="mt-1.5 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
-                            <div className="h-full bg-cyan-500 transition-all" style={{ width: `${((runningHere.stepIndex + 1) / runningHere.stepCount) * 100}%` }} />
+                            <div
+                                className={cn("h-full w-full origin-left transition-transform duration-300", getEngineTheme(serverType).progressBar)}
+                                style={{ transform: `scaleX(${Math.min(1, Math.max(0, (runningHere.stepIndex + 1) / Math.max(1, runningHere.stepCount)))})` }}
+                            />
                         </div>
                     </div>
-                    <button onClick={() => cancelRoutine(runningHere.serverId)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 flex items-center gap-1 cursor-pointer">
+                    <button onClick={() => cancelRoutine(runningHere.serverId, serverType)} className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 flex items-center gap-1 cursor-pointer">
                         <Ban className="w-3.5 h-3.5" /> {t('routines.cancel', 'Cancel')}
                     </button>
                 </div>
@@ -181,7 +250,7 @@ export function RoutinesPanel({ serverId }: { serverId: number | null }) {
             )}
 
             {editing && <RoutineEditor initial={editing} onCancel={() => setEditing(null)} onSave={handleSave} />}
-            {showTemplates && <TemplateWizard serverId={serverId} onCancel={() => setShowTemplates(false)} onCreate={handleCreateMany} />}
+            {showTemplates && <TemplateWizard serverId={serverId} serverType={serverType} onCancel={() => setShowTemplates(false)} onCreate={handleCreateMany} />}
         </div>
     );
 }
@@ -217,11 +286,13 @@ function RoutineRow({ routine, isRunning, anyRunning, onToggle, onRun, onEdit, o
     const [confirmDelete, setConfirmDelete] = useState(false);
     const status = routine.lastStatus;
 
+    const theme = getEngineTheme(routine.serverType ?? 'ASA');
+
     return (
-        <div className={cn("flex flex-col md:flex-row md:items-center gap-3 p-3 rounded-lg border bg-[var(--surface-hover)]", isRunning ? "border-cyan-500/50" : "border-[var(--border)]", !routine.enabled && "opacity-60")}>
+        <div className={cn("flex flex-col md:flex-row md:items-center gap-3 p-3 rounded-lg border bg-[var(--surface-hover)]", isRunning ? theme.accentBorder : "border-[var(--border)]", !routine.enabled && "opacity-60")}>
             <label className="relative inline-flex items-center cursor-pointer shrink-0" title={t('routines.enabled', 'Enabled')}>
                 <input type="checkbox" checked={routine.enabled} onChange={e => onToggle(e.target.checked)} className="sr-only peer" />
-                <div className="w-9 h-5 bg-slate-700 rounded-full peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-500" />
+                <div className={cn("w-9 h-5 bg-[var(--surface-active)] rounded-full peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform", (routine.serverType ?? 'ASA') === 'ASE' ? 'peer-checked:bg-amber-500' : 'peer-checked:bg-sky-500')} />
             </label>
             <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{routine.name}</div>
@@ -271,11 +342,11 @@ function RoutineRow({ routine, isRunning, anyRunning, onToggle, onRun, onEdit, o
 
 // ────────────────────────────────────────────────────────────────────────────────
 
-const inputCls = "w-full px-3 py-2 text-sm rounded-lg bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-cyan-500";
+const inputCls = "w-full px-3 py-2 text-sm rounded-lg bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--border-hover)]";
 
 function Modal({ title, children, onClose, footer }: { title: string; children: React.ReactNode; onClose: () => void; footer: React.ReactNode }) {
     return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
             <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl">
                 <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)]">
                     <h3 className="text-lg font-bold text-[var(--text-primary)]">{title}</h3>
@@ -288,8 +359,9 @@ function Modal({ title, children, onClose, footer }: { title: string; children: 
     );
 }
 
-function DayPicker({ days, onChange }: { days: number[]; onChange: (days: number[]) => void }) {
+function DayPicker({ days, onChange, serverType = 'ASA' }: { days: number[]; onChange: (days: number[]) => void; serverType?: 'ASA' | 'ASE' }) {
     const { t } = useTranslation();
+    const theme = getEngineTheme(serverType);
     return (
         <div className="flex flex-wrap gap-1.5">
             {[1, 2, 3, 4, 5, 6, 0].map(d => (
@@ -297,7 +369,7 @@ function DayPicker({ days, onChange }: { days: number[]; onChange: (days: number
                     key={d}
                     type="button"
                     onClick={() => onChange(days.includes(d) ? days.filter(x => x !== d) : [...days, d])}
-                    className={cn("min-w-11 px-2 h-8 rounded-md text-xs font-semibold border cursor-pointer", days.includes(d) ? "bg-cyan-600 border-cyan-500 text-white" : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-muted)]")}
+                    className={cn("min-w-11 px-2 h-8 rounded-md text-xs font-semibold border cursor-pointer transition-colors", days.includes(d) ? theme.primaryButton : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]")}
                 >
                     {t(`routines.days.${d}`, DAY_DEFAULTS[d])}
                 </button>
@@ -306,8 +378,9 @@ function DayPicker({ days, onChange }: { days: number[]; onChange: (days: number
     );
 }
 
-function ScheduleEditor({ schedule, onChange }: { schedule: RoutineSchedule; onChange: (s: RoutineSchedule) => void }) {
+function ScheduleEditor({ schedule, onChange, serverType = 'ASA' }: { schedule: RoutineSchedule; onChange: (s: RoutineSchedule) => void; serverType?: 'ASA' | 'ASE' }) {
     const { t } = useTranslation();
+    const theme = getEngineTheme(serverType);
     const kinds: { kind: RoutineSchedule['kind']; label: string }[] = [
         { kind: 'weekly', label: t('routines.schedule.weekly', 'Days of week') },
         { kind: 'date', label: t('routines.schedule.date', 'Specific date') },
@@ -325,14 +398,14 @@ function ScheduleEditor({ schedule, onChange }: { schedule: RoutineSchedule; onC
         <div className="space-y-3">
             <div className="flex flex-wrap gap-1.5">
                 {kinds.map(k => (
-                    <button key={k.kind} type="button" onClick={() => switchKind(k.kind)} className={cn("px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer", schedule.kind === k.kind ? "bg-cyan-600 border-cyan-500 text-white" : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)]")}>
+                    <button key={k.kind} type="button" onClick={() => switchKind(k.kind)} className={cn("px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors", schedule.kind === k.kind ? theme.primaryButton : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]")}>
                         {k.label}
                     </button>
                 ))}
             </div>
             {schedule.kind === 'weekly' && (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <DayPicker days={schedule.days} onChange={days => onChange({ ...schedule, days })} />
+                    <DayPicker days={schedule.days} onChange={days => onChange({ ...schedule, days })} serverType={serverType} />
                     <input type="time" value={schedule.time} onChange={e => onChange({ ...schedule, time: e.target.value })} className={cn(inputCls, "sm:w-32")} />
                 </div>
             )}
@@ -424,13 +497,37 @@ function StepFields({ step, onChange }: { step: RoutineStep; onChange: (s: Routi
                     <input value={step.section} onChange={e => onChange({ ...step, section: e.target.value })} className={cn(inputCls, "sm:col-span-3 font-mono text-xs")} placeholder={t('routines.fields.section', 'Section (e.g. ServerSettings)')} />
                 </div>
             );
+        case 'wipeWorld':
+            return (
+                <div className="space-y-2 text-xs text-[var(--text-secondary)]">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={step.archiveFirst}
+                            onChange={e => onChange({ ...step, archiveFirst: e.target.checked })}
+                            className="accent-rose-500"
+                        />
+                        {t('routines.fields.archiveBeforeWipe', 'Archive SavedArks into a zip before deleting save files')}
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={Boolean(step.wipeCluster)}
+                            onChange={e => onChange({ ...step, wipeCluster: e.target.checked })}
+                            className="accent-rose-500"
+                        />
+                        {t('routines.fields.wipeCluster', 'Also wipe linked Cluster transfer data')}
+                    </label>
+                </div>
+            );
         default:
             return null;
     }
 }
 
-function StepsEditor({ steps, onChange }: { steps: RoutineStep[]; onChange: (steps: RoutineStep[]) => void }) {
+function StepsEditor({ steps, onChange, serverType = 'ASA' }: { steps: RoutineStep[]; onChange: (steps: RoutineStep[]) => void; serverType?: 'ASA' | 'ASE' }) {
     const { t } = useTranslation();
+    const theme = getEngineTheme(serverType);
     const move = (i: number, d: number) => {
         const next = [...steps];
         [next[i], next[i + d]] = [next[i + d], next[i]];
@@ -445,13 +542,13 @@ function StepsEditor({ steps, onChange }: { steps: RoutineStep[]; onChange: (ste
                 return (
                     <div key={i} className="flex gap-2 p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-hover)]">
                         <div className="flex flex-col items-center gap-1 pt-0.5">
-                            <span className="w-6 h-6 flex items-center justify-center rounded-full bg-cyan-600/30 text-cyan-300 text-[11px] font-bold">{i + 1}</span>
+                            <span className={cn("w-6 h-6 flex items-center justify-center rounded-full text-xs font-semibold tabular-nums border", theme.accentSoftBg, theme.accentBorder, theme.accentText)}>{i + 1}</span>
                             <button disabled={i === 0} onClick={() => move(i, -1)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-20 cursor-pointer"><ChevronUp className="w-4 h-4" /></button>
                             <button disabled={i === steps.length - 1} onClick={() => move(i, 1)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-20 cursor-pointer"><ChevronDown className="w-4 h-4" /></button>
                         </div>
                         <div className="flex-1 min-w-0 space-y-2">
                             <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                                <Icon className="w-4 h-4 text-cyan-400" /> {t(`routines.steps.${step.type}`, meta.label)}
+                                <Icon className={cn("w-4 h-4", theme.accentText)} strokeWidth={1.5} /> {t(`routines.steps.${step.type}`, meta.label)}
                             </div>
                             <StepFields step={step} onChange={s => onChange(steps.map((x, j) => (j === i ? s : x)))} />
                         </div>
@@ -480,6 +577,8 @@ function StepsEditor({ steps, onChange }: { steps: RoutineStep[]; onChange: (ste
 
 function RoutineEditor({ initial, onCancel, onSave }: { initial: Routine; onCancel: () => void; onSave: (r: Routine) => void }) {
     const { t } = useTranslation();
+    const routineServerType = (initial.serverType ?? 'ASA') as 'ASA' | 'ASE';
+    const theme = getEngineTheme(routineServerType);
     const [name, setName] = useState(initial.name);
     const [schedule, setSchedule] = useState<RoutineSchedule>(() => cronToSchedule(initial.cronExpression, initial.runOnce));
     const [steps, setSteps] = useState<RoutineStep[]>(initial.steps);
@@ -497,21 +596,21 @@ function RoutineEditor({ initial, onCancel, onSave }: { initial: Routine; onCanc
             title={initial.id ? t('routines.editTitle', 'Edit routine') : t('routines.newTitle', 'New routine')}
             onClose={onCancel}
             footer={<>
-                <button onClick={onCancel} className="px-4 py-2 rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer">{t('common.cancel', 'Cancel')}</button>
-                <button onClick={submit} className="px-4 py-2 rounded-lg text-sm font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer">{t('common.save', 'Save')}</button>
+                <button onClick={onCancel} className="px-4 py-2 rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors">{t('common.cancel', 'Cancel')}</button>
+                <button onClick={submit} className={cn("px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition-colors", theme.primaryButton)}>{t('common.save', 'Save')}</button>
             </>}
         >
             <div>
-                <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">{t('routines.fields.name', 'Name')}</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('routines.fields.name', 'Name')}</label>
                 <input value={name} onChange={e => setName(e.target.value)} className={cn(inputCls, "mt-1")} placeholder={t('routines.fields.namePlaceholder', 'e.g. Weekend 3x XP event')} />
             </div>
             <div>
-                <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider flex items-center gap-1.5"><CalendarDays className="w-3.5 h-3.5" /> {t('routines.fields.when', 'When')}</label>
-                <div className="mt-2"><ScheduleEditor schedule={schedule} onChange={setSchedule} /></div>
+                <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5"><CalendarDays className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('routines.fields.when', 'When')}</label>
+                <div className="mt-2"><ScheduleEditor schedule={schedule} onChange={setSchedule} serverType={routineServerType} /></div>
             </div>
             <div>
-                <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider flex items-center gap-1.5"><ListOrdered className="w-3.5 h-3.5" /> {t('routines.fields.steps', 'Steps (run in order)')}</label>
-                <div className="mt-2"><StepsEditor steps={steps} onChange={setSteps} /></div>
+                <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5"><ListOrdered className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('routines.fields.steps', 'Steps (run in order)')}</label>
+                <div className="mt-2"><StepsEditor steps={steps} onChange={setSteps} serverType={routineServerType} /></div>
             </div>
         </Modal>
     );
@@ -520,11 +619,11 @@ function RoutineEditor({ initial, onCancel, onSave }: { initial: Routine; onCanc
 // ────────────────────────────────────────────────────────────────────────────────
 // Templates: generate one or two ready-made routines from a few questions
 
-type TemplateKind = 'hours' | 'maintenance' | 'event';
+type TemplateKind = 'hours' | 'maintenance' | 'event' | 'wipe';
 
 interface ConfigChange { key: string; section: string; file: 'GameUserSettings' | 'Game'; eventValue: string; normalValue: string }
 
-function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; onCancel: () => void; onCreate: (r: Routine[]) => void }) {
+function TemplateWizard({ serverId, serverType = 'ASA', onCancel, onCreate }: { serverId: number; serverType?: 'ASA' | 'ASE'; onCancel: () => void; onCreate: (r: Routine[]) => void }) {
     const { t } = useTranslation();
     const configKeys = useConfigKeys();
     const [kind, setKind] = useState<TemplateKind>('hours');
@@ -534,6 +633,8 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
     const [warnings, setWarnings] = useState('15, 10, 5, 1');
     const [withBackup, setWithBackup] = useState(true);
     const [withUpdate, setWithUpdate] = useState(true);
+    const [wipeDate, setWipeDate] = useState(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
+    const [wipeClusterToo, setWipeClusterToo] = useState(false);
     const [eventName, setEventName] = useState('');
     const [eventMode, setEventMode] = useState<'weekly' | 'date'>('weekly');
     const [startDays, setStartDays] = useState<number[]>([5]);
@@ -560,7 +661,7 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
         return scheduleToCron({ kind: 'date', date: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`, time: `${pad(dt.getHours())}:${pad(dt.getMinutes())}` });
     };
     const base = (name: string, cron: { cronExpression: string; runOnce: boolean }, steps: RoutineStep[]): Routine =>
-        ({ id: 0, serverId, name, enabled: true, steps, ...cron });
+        ({ id: 0, serverId, serverType, name, enabled: true, steps, ...cron });
 
     const build = (): Routine[] | string => {
         if (kind === 'hours') {
@@ -580,6 +681,14 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
                 { type: 'saveWorld' }, { type: 'stop' },
                 ...(withBackup ? [{ type: 'backup' } as RoutineStep] : []),
                 ...(withUpdate ? [{ type: 'updateServer' } as RoutineStep] : []),
+                { type: 'start' },
+            ])];
+        }
+        if (kind === 'wipe') {
+            if (!wipeDate) return t('routines.validation.date', 'Pick a wipe date');
+            return [base(`Seasonal World Wipe (${wipeDate})`, dateAt(wipeDate, closeTime, lead), [
+                ...countdown('SEASONAL WIPE in {minutes} minute(s)! Transfer off or say goodbye to your builds!'),
+                { type: 'wipeWorld', archiveFirst: withBackup, wipeCluster: wipeClusterToo },
                 { type: 'start' },
             ])];
         }
@@ -610,10 +719,14 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
         onCreate(result);
     };
 
+    const theme = getEngineTheme(serverType);
+    const checkAccent = serverType === 'ASE' ? 'accent-amber-500' : 'accent-sky-500';
+
     const kinds: { kind: TemplateKind; icon: typeof Play; title: string; desc: string }[] = [
         { kind: 'hours', icon: Clock, title: t('routines.templates.hours', 'Opening hours'), desc: t('routines.templates.hoursDesc', 'Server online only between two times.') },
         { kind: 'maintenance', icon: Wrench, title: t('routines.templates.maintenance', 'Maintenance'), desc: t('routines.templates.maintenanceDesc', 'Warn, save, stop, backup, update and start again.') },
-        { kind: 'event', icon: Sparkles, title: t('routines.templates.event', 'Event'), desc: t('routines.templates.eventDesc', 'Change config values for a period, then restore them.') },
+        { kind: 'event', icon: SlidersHorizontal, title: t('routines.templates.event', 'Event'), desc: t('routines.templates.eventDesc', 'Change config values for a period, then restore them.') },
+        { kind: 'wipe', icon: Flame, title: t('routines.templates.wipe', 'Seasonal Wipe'), desc: t('routines.templates.wipeDesc', 'Countdown warnings, archive save, reset map, and reboot fresh.') },
     ];
 
     const timeInput = (value: string, set: (v: string) => void) => (
@@ -625,33 +738,48 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
             title={t('routines.templates.title', 'Create from template')}
             onClose={onCancel}
             footer={<>
-                <button onClick={onCancel} className="px-4 py-2 rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer">{t('common.cancel', 'Cancel')}</button>
-                <button onClick={submit} className="px-4 py-2 rounded-lg text-sm font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer">{t('routines.templates.create', 'Create routines')}</button>
+                <button onClick={onCancel} className="px-4 py-2 rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors">{t('common.cancel', 'Cancel')}</button>
+                <button onClick={submit} className={cn("px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition-colors", theme.primaryButton)}>{t('routines.templates.create', 'Create routines')}</button>
             </>}
         >
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 {kinds.map(k => {
                     const Icon = k.icon;
                     return (
-                        <button key={k.kind} onClick={() => setKind(k.kind)} className={cn("text-left p-3 rounded-xl border cursor-pointer", kind === k.kind ? "border-cyan-500 bg-cyan-500/10" : "border-[var(--border)] bg-[var(--surface-hover)]")}>
-                            <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]"><Icon className="w-4 h-4 text-cyan-400" /> {k.title}</div>
-                            <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-snug">{k.desc}</p>
+                        <button key={k.kind} onClick={() => setKind(k.kind)} className={cn("text-left p-3 rounded-xl border cursor-pointer transition-colors", kind === k.kind ? cn(theme.accentBorder, theme.accentSoftBg) : "border-[var(--border)] bg-[var(--surface-hover)] hover:border-[var(--border-hover)]")}>
+                            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]"><Icon className={cn("w-4 h-4", theme.accentText)} strokeWidth={1.5} /> {k.title}</div>
+                            <p className="text-xs text-[var(--text-muted)] mt-1 leading-snug">{k.desc}</p>
                         </button>
                     );
                 })}
             </div>
 
-            {kind !== 'event' && (
+            {kind === 'wipe' && (
                 <div className="space-y-3">
-                    <DayPicker days={days} onChange={setDays} />
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)]">
+                        <span>Wipe date:</span>
+                        <input type="date" value={wipeDate} onChange={e => setWipeDate(e.target.value)} className={cn(inputCls, "w-44")} />
+                        <span>at</span>
+                        {timeInput(closeTime, setCloseTime)}
+                    </div>
+                    <div className="flex flex-wrap gap-4 text-sm text-[var(--text-secondary)]">
+                        <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={withBackup} onChange={e => setWithBackup(e.target.checked)} className="accent-rose-500" /> Archive pre-wipe save</label>
+                        <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={wipeClusterToo} onChange={e => setWipeClusterToo(e.target.checked)} className="accent-rose-500" /> Also wipe cluster storage</label>
+                    </div>
+                </div>
+            )}
+
+            {(kind === 'hours' || kind === 'maintenance') && (
+                <div className="space-y-3">
+                    <DayPicker days={days} onChange={setDays} serverType={serverType} />
                     <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)]">
                         {kind === 'hours' && <>{t('routines.templates.opensAt', 'Opens at')} {timeInput(openTime, setOpenTime)}</>}
                         {kind === 'hours' ? t('routines.templates.closesAt', 'closes at') : t('routines.templates.stopsAt', 'Stops at')} {timeInput(closeTime, setCloseTime)}
                     </div>
                     {kind === 'maintenance' && (
                         <div className="flex gap-4 text-sm text-[var(--text-secondary)]">
-                            <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={withBackup} onChange={e => setWithBackup(e.target.checked)} className="accent-cyan-500" /> {t('routines.steps.backup', 'Backup')}</label>
-                            <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={withUpdate} onChange={e => setWithUpdate(e.target.checked)} className="accent-cyan-500" /> {t('routines.steps.updateServer', 'Update server (SteamCMD)')}</label>
+                            <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={withBackup} onChange={e => setWithBackup(e.target.checked)} className={checkAccent} /> {t('routines.steps.backup', 'Backup')}</label>
+                            <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={withUpdate} onChange={e => setWithUpdate(e.target.checked)} className={checkAccent} /> {t('routines.steps.updateServer', 'Update server (SteamCMD)')}</label>
                         </div>
                     )}
                 </div>
@@ -662,25 +790,25 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
                     <input value={eventName} onChange={e => setEventName(e.target.value)} className={inputCls} placeholder={t('routines.templates.eventNamePlaceholder', 'Event name (e.g. Weekend 3x)')} />
                     <div className="flex gap-1.5">
                         {(['weekly', 'date'] as const).map(m => (
-                            <button key={m} onClick={() => setEventMode(m)} className={cn("px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer", eventMode === m ? "bg-cyan-600 border-cyan-500 text-white" : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)]")}>
+                            <button key={m} onClick={() => setEventMode(m)} className={cn("px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors", eventMode === m ? theme.primaryButton : "bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]")}>
                                 {m === 'weekly' ? t('routines.templates.everyWeek', 'Every week') : t('routines.templates.onceDates', 'Once (specific dates)')}
                             </button>
                         ))}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="space-y-2">
-                            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">{t('routines.templates.starts', 'Starts')}</div>
-                            {eventMode === 'weekly' ? <DayPicker days={startDays} onChange={setStartDays} /> : <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className={cn(inputCls, "w-44")} />}
+                            <div className="text-xs font-medium text-[var(--text-secondary)]">{t('routines.templates.starts', 'Starts')}</div>
+                            {eventMode === 'weekly' ? <DayPicker days={startDays} onChange={setStartDays} serverType={serverType} /> : <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className={cn(inputCls, "w-44")} />}
                             {timeInput(openTime, setOpenTime)}
                         </div>
                         <div className="space-y-2">
-                            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">{t('routines.templates.ends', 'Ends')}</div>
-                            {eventMode === 'weekly' ? <DayPicker days={endDays} onChange={setEndDays} /> : <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className={cn(inputCls, "w-44")} />}
+                            <div className="text-xs font-medium text-[var(--text-secondary)]">{t('routines.templates.ends', 'Ends')}</div>
+                            {eventMode === 'weekly' ? <DayPicker days={endDays} onChange={setEndDays} serverType={serverType} /> : <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className={cn(inputCls, "w-44")} />}
                             {timeInput(closeTime, setCloseTime)}
                         </div>
                     </div>
                     <div className="space-y-2">
-                        <div className="grid grid-cols-[1fr_6rem_6rem_2rem] gap-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                        <div className="grid grid-cols-[1fr_6rem_6rem_2rem] gap-2 text-xs font-medium text-[var(--text-muted)]">
                             <span>{t('routines.fields.key', 'INI key (e.g. XPMultiplier)')}</span>
                             <span>{t('routines.templates.duringEvent', 'During')}</span>
                             <span>{t('routines.templates.afterEvent', 'After')}</span>
@@ -697,15 +825,15 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
                                     }}
                                     className={cn(inputCls, "font-mono")}
                                 />
-                                <input value={c.eventValue} onChange={e => setChanges(changes.map((x, j) => j === i ? { ...x, eventValue: e.target.value } : x))} className={cn(inputCls, "font-mono")} />
-                                <input value={c.normalValue} onChange={e => setChanges(changes.map((x, j) => j === i ? { ...x, normalValue: e.target.value } : x))} className={cn(inputCls, "font-mono")} />
+                                <input value={c.eventValue} onChange={e => setChanges(changes.map((x, j) => j === i ? { ...x, eventValue: e.target.value } : x))} className={cn(inputCls, "font-mono tabular-nums")} />
+                                <input value={c.normalValue} onChange={e => setChanges(changes.map((x, j) => j === i ? { ...x, normalValue: e.target.value } : x))} className={cn(inputCls, "font-mono tabular-nums")} />
                                 <button onClick={() => setChanges(changes.filter((_, j) => j !== i))} className="text-[var(--text-muted)] hover:text-red-400 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                             </div>
                         ))}
                         <datalist id="routine-config-keys-tpl">
                             {configKeys.map(k => <option key={k.key} value={k.key}>{k.label}</option>)}
                         </datalist>
-                        <button onClick={() => setChanges([...changes, { key: '', section: 'ServerSettings', file: 'GameUserSettings', eventValue: '', normalValue: '' }])} className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer">
+                        <button onClick={() => setChanges([...changes, { key: '', section: 'ServerSettings', file: 'GameUserSettings', eventValue: '', normalValue: '' }])} className={cn("text-xs flex items-center gap-1 cursor-pointer hover:underline", theme.accentText)}>
                             <Plus className="w-3.5 h-3.5" /> {t('routines.templates.addChange', 'Add value')}
                         </button>
                     </div>
@@ -713,9 +841,9 @@ function TemplateWizard({ serverId, onCancel, onCreate }: { serverId: number; on
             )}
 
             <div>
-                <label className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">{t('routines.templates.warnings', 'Player warnings (minutes before)')}</label>
-                <input value={warnings} onChange={e => setWarnings(e.target.value)} className={cn(inputCls, "mt-1 font-mono")} placeholder="15, 10, 5, 1" />
-                <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('routines.templates.warnings', 'Player warnings (minutes before)')}</label>
+                <input value={warnings} onChange={e => setWarnings(e.target.value)} className={cn(inputCls, "mt-1 font-mono tabular-nums")} placeholder="15, 10, 5, 1" />
+                <p className="text-xs text-[var(--text-muted)] mt-1">
                     {t('routines.templates.warningsHelp', { minutes: lead, defaultValue: 'Warnings start {{minutes}} min earlier so the stop happens exactly at the chosen time.' })}
                 </p>
             </div>

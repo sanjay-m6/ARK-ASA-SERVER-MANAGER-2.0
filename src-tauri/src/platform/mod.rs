@@ -198,6 +198,52 @@ impl Platform {
 
         Ok(())
     }
+
+    /// Resolve ShooterGame/Saved/Config/<subdir> safely for both ASA and ASE on Windows/Linux.
+    /// ASA runs as a Win64 executable (directly on Windows or under Wine/Proton on Linux),
+    /// so it uses "WindowsServer", while native Linux ASE uses "LinuxServer".
+    pub fn server_config_subdir(install_path: &Path, server_type: &str) -> &'static str {
+        if server_type.eq_ignore_ascii_case("ASA") {
+            return "WindowsServer";
+        }
+
+        let is_win_binary = install_path
+            .join("ShooterGame")
+            .join("Binaries")
+            .join("Win64")
+            .join("ShooterGameServer.exe")
+            .exists();
+        let win_config_exists = install_path
+            .join("ShooterGame")
+            .join("Saved")
+            .join("Config")
+            .join("WindowsServer")
+            .exists();
+        if is_win_binary || win_config_exists {
+            return "WindowsServer";
+        }
+
+        let is_linux_binary = install_path
+            .join("ShooterGame")
+            .join("Binaries")
+            .join("Linux")
+            .exists();
+        let linux_config_exists = install_path
+            .join("ShooterGame")
+            .join("Saved")
+            .join("Config")
+            .join("LinuxServer")
+            .exists();
+        if is_linux_binary || linux_config_exists {
+            return "LinuxServer";
+        }
+
+        if cfg!(target_os = "linux") {
+            "LinuxServer"
+        } else {
+            "WindowsServer"
+        }
+    }
 }
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -229,5 +275,38 @@ impl CommandNoWindowExt for tokio::process::Command {
             self.creation_flags(0x08000000);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod platform_unit_tests {
+    use super::Platform;
+
+    #[test]
+    fn server_config_subdir_detects_asa_and_ase_platforms() {
+        let root = std::env::temp_dir().join(format!("ark_platform_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let asa_dir = root.join("asa");
+        std::fs::create_dir_all(&asa_dir).unwrap();
+        assert_eq!(Platform::server_config_subdir(&asa_dir, "ASA"), "WindowsServer");
+
+        let ase_win = root.join("ase_win");
+        std::fs::create_dir_all(ase_win.join("ShooterGame/Binaries/Win64")).unwrap();
+        std::fs::write(
+            ase_win.join("ShooterGame/Binaries/Win64/ShooterGameServer.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        assert_eq!(Platform::server_config_subdir(&ase_win, "ASE"), "WindowsServer");
+
+        let ase_linux = root.join("ase_linux");
+        std::fs::create_dir_all(ase_linux.join("ShooterGame/Saved/Config/LinuxServer")).unwrap();
+        assert_eq!(
+            Platform::server_config_subdir(&ase_linux, "ASE"),
+            "LinuxServer"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -308,18 +308,16 @@ impl ServerInstaller {
         }
 
         let normalized_path_str = install_path.to_string_lossy().to_string();
-        let drive_comp = install_path.components().next();
-        if drive_comp.is_none() {
+        let Some(drive_comp) = install_path.components().next() else {
             let err = format!(
                 "Invalid target install path: '{}'. Path must contain a valid root drive.",
                 normalized_path_str
             );
             self.emit_error(&err);
             return Err(err.to_string());
-        }
+        };
 
         let root_drive_str = drive_comp
-            .unwrap()
             .as_os_str()
             .to_string_lossy()
             .to_string();
@@ -395,8 +393,7 @@ impl ServerInstaller {
 
         // Smart Up-To-Date Check: Verify local BuildID against Steam API
         let local_build = get_local_build_id(&install_path, app_id);
-        if server_exe.exists() && local_build.is_some() {
-            let current_local = local_build.clone().unwrap();
+        if let (true, Some(current_local)) = (server_exe.exists(), local_build.as_deref()) {
             self.emit_console(
                 "Checking Steam Web API for latest server build version...",
                 "info",
@@ -741,17 +738,27 @@ impl ServerInstaller {
         if let Some(b) = &branch {
             let b_trimmed = b.trim();
             if !b_trimmed.is_empty()
-                && b_trimmed != "default"
-                && b_trimmed != "latest"
-                && b_trimmed != "public"
+                && !b_trimmed.eq_ignore_ascii_case("default")
+                && !b_trimmed.eq_ignore_ascii_case("latest")
+                && !b_trimmed.eq_ignore_ascii_case("public")
             {
                 steamcmd_args.push("-beta".to_string());
                 steamcmd_args.push(b_trimmed.to_string());
             } else {
                 clear_beta_from_manifest(&install_path, app_id);
+                // On ASE (376030), explicitly pass `-beta public` when reverting from a beta branch
+                // so SteamCMD resets its depot branch cleanly back to the live public build.
+                if server_type == "ASE" {
+                    steamcmd_args.push("-beta".to_string());
+                    steamcmd_args.push("public".to_string());
+                }
             }
         } else {
             clear_beta_from_manifest(&install_path, app_id);
+            if server_type == "ASE" {
+                steamcmd_args.push("-beta".to_string());
+                steamcmd_args.push("public".to_string());
+            }
         }
 
         // Only append "validate" on forced updates or when an existing installation is present.
@@ -901,6 +908,25 @@ impl ServerInstaller {
                     );
                     self.emit_complete("Server installed successfully!");
                     restore_plugins(&install_path, api_backup);
+
+                    // Validate BattlEye runtime directory for Windows dedicated server installs
+                    let battleye_dir = install_path
+                        .join("ShooterGame")
+                        .join("Binaries")
+                        .join("Win64")
+                        .join("BattlEye");
+                    let exe_win64 = install_path
+                        .join("ShooterGame")
+                        .join("Binaries")
+                        .join("Win64")
+                        .join("ArkAscendedServer.exe");
+                    let be_dll = battleye_dir.join("BEServer_x64.dll");
+                    if exe_win64.exists() && (!battleye_dir.exists() || !be_dll.exists()) {
+                        self.emit_console(
+                            "  ⚠️ BattlEye directory/BEServer_x64.dll is missing under ShooterGame/Binaries/Win64/BattlEye — clients may fail BattlEye handshake unless you run Validate or pass -NoBattlEye.",
+                            "warning",
+                        );
+                    }
                     return Ok(true);
                 }
 
@@ -1784,20 +1810,30 @@ fn clear_beta_from_manifest(install_path: &std::path::Path, app_id: &str) {
         .join(format!("appmanifest_{}.acf", app_id));
     if manifest_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&manifest_path) {
-            let mut new_lines = Vec::new();
-            let mut modified = false;
-            for line in content.lines() {
-                if line.contains("\"BetaName\"") || line.contains("\"betakey\"") {
-                    modified = true;
-                    continue; // Skip these lines to clear the beta branch
-                }
-                new_lines.push(line);
-            }
-            if modified {
-                let _ = std::fs::write(&manifest_path, new_lines.join("\n"));
+            if let Some(updated) = strip_beta_lines_from_acf(&content) {
+                let _ = std::fs::write(&manifest_path, updated);
                 log_to_file("[SteamCMD Fix] Cleared beta branch configuration from appmanifest.");
             }
         }
+    }
+}
+
+/// Strips case-insensitive `"BetaKey"` / `"BetaName"` entries from an ACF manifest when present.
+pub(crate) fn strip_beta_lines_from_acf(content: &str) -> Option<String> {
+    let mut new_lines = Vec::new();
+    let mut modified = false;
+    for line in content.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("\"betaname\"") || lower.contains("\"betakey\"") {
+            modified = true;
+            continue;
+        }
+        new_lines.push(line);
+    }
+    if modified {
+        Some(new_lines.join("\n"))
+    } else {
+        None
     }
 }
 
@@ -1971,6 +2007,16 @@ mod tests {
             extract_remote_build_id_from_json(&flat_branches_shape, "376030").as_deref(),
             Some("9876543")
         );
+    }
+
+    #[test]
+    fn test_strip_beta_lines_from_acf_handles_mixed_case_betakey() {
+        let acf = "\"AppState\"\n{\n  \"UserConfig\"\n  {\n    \"BetaKey\" \"preaquatica\"\n    \"BetaName\" \"legacy\"\n    \"language\" \"english\"\n  }\n}";
+        let stripped = strip_beta_lines_from_acf(acf).expect("should remove BetaKey/BetaName");
+        assert!(!stripped.contains("BetaKey"));
+        assert!(!stripped.contains("BetaName"));
+        assert!(stripped.contains("\"language\" \"english\""));
+        assert!(strip_beta_lines_from_acf("\"AppState\"\n{\n}").is_none());
     }
 
     #[test]

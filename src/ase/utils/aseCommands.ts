@@ -183,8 +183,8 @@ export async function listAseBackups(serverId: number): Promise<AseBackup[]> {
     return invoke('list_ase_backups', { serverId });
 }
 
-export async function restoreAseBackup(backupId: number): Promise<void> {
-    return invoke('restore_ase_backup', { backupId });
+export async function restoreAseBackup(backupId: number, serverId: number): Promise<void> {
+    return invoke('restore_ase_backup', { backupId, serverId });
 }
 
 export async function deleteAseBackup(backupId: number): Promise<void> {

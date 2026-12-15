@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Lock, Eye, EyeOff, ExternalLink, CheckCircle, AlertCircle, HelpCircle, ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 
@@ -36,7 +35,7 @@ export default function ApiKeyCard({
     placeholder,
     isVerified,
     onVerify,
-    verifyButtonText = "Verify Key",
+    verifyButtonText = 'Verify key',
     helpContent,
     links,
     statusMessage
@@ -48,17 +47,15 @@ export default function ApiKeyCard({
     const themeColors = {
         sky: {
             bg: 'bg-sky-500/10',
-            border: 'border-sky-500/20',
+            border: 'border-sky-500/25',
             text: 'text-sky-400',
-            focus: 'focus:ring-sky-500',
-            button: 'bg-sky-600 hover:bg-sky-500 shadow-sky-500/20',
+            focus: 'focus:border-sky-500/60',
         },
         violet: {
-            bg: 'bg-violet-500/10',
-            border: 'border-violet-500/20',
-            text: 'text-violet-400',
-            focus: 'focus:ring-violet-500',
-            button: 'bg-violet-600 hover:bg-violet-500 shadow-violet-500/20',
+            bg: 'bg-amber-500/10',
+            border: 'border-amber-500/25',
+            text: 'text-amber-400',
+            focus: 'focus:border-amber-500/60',
         },
     };
 
@@ -75,35 +72,31 @@ export default function ApiKeyCard({
     };
 
     return (
-        <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="glass-panel rounded-2xl p-6 lg:p-8 relative overflow-hidden group"
-        >
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
             {/* Header */}
-            <div className="flex items-start gap-5 mb-8 relative z-10">
-                <div className={cn("p-4 rounded-2xl border transition-all duration-300 group-hover:scale-110", styles.bg, styles.border)}>
-                    <div className={cn("w-8 h-8", styles.text)}>
+            <div className="flex items-start gap-4 mb-5">
+                <div className={cn('p-2.5 rounded-lg border shrink-0 bg-[var(--bg-deep)]', styles.border)}>
+                    <div className={cn('w-6 h-6', styles.text)}>
                         {icon}
                     </div>
                 </div>
                 <div className="flex-1">
-                    <h2 className="text-2xl font-bold text-white mb-2">{title}</h2>
-                    <p className="text-slate-400 text-sm leading-relaxed max-w-2xl">
+                    <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-1">{title}</h2>
+                    <p className="text-[var(--text-secondary)] text-sm leading-relaxed max-w-2xl">
                         {description}
                     </p>
                 </div>
             </div>
 
             {/* Input Section */}
-            <div className="space-y-6 relative z-10">
-                <div className="relative group/input">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2 ml-1">
-                        API Key Configuration
+            <div className="space-y-4">
+                <div>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                        API key configuration
                     </label>
                     <div className="relative">
-                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 transition-colors group-focus-within/input:text-white">
-                            <Lock className="w-5 h-5" />
+                        <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]">
+                            <Lock className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                         <input
                             type={showKey ? 'text' : 'password'}
@@ -111,41 +104,43 @@ export default function ApiKeyCard({
                             onChange={(e) => onChange(e.target.value)}
                             placeholder={placeholder}
                             className={cn(
-                                "w-full pl-12 pr-14 py-4 bg-slate-900/50 border border-slate-700/50 rounded-xl text-white placeholder-slate-600 font-mono text-sm transition-all duration-300",
-                                "focus:outline-none focus:ring-2 focus:border-transparent focus:bg-slate-900",
+                                'w-full pl-10 pr-12 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] font-mono text-xs transition-colors focus:outline-none',
                                 styles.focus
                             )}
                         />
                         <button
                             type="button"
                             onClick={() => setShowKey(!showKey)}
-                            className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors p-1 rounded-lg hover:bg-slate-800"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors p-1 rounded-md hover:bg-[var(--surface-hover)] cursor-pointer"
                         >
-                            {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            {showKey ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                         </button>
                     </div>
                 </div>
 
                 {/* Actions & Status */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 w-full sm:w-auto">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 w-full sm:w-auto flex-wrap">
                         {onVerify && (
                             <button
+                                type="button"
                                 onClick={handleVerifyClick}
                                 disabled={!value || isVerifying}
                                 className={cn(
-                                    "flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-medium text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto",
-                                    isVerified ? "bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-500/20" : "bg-slate-700 hover:bg-slate-600 border border-slate-600"
+                                    'flex items-center justify-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto cursor-pointer',
+                                    isVerified
+                                        ? 'bg-[#30a46c] hover:bg-[#38b87b] text-slate-950'
+                                        : 'bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]'
                                 )}
                             >
                                 {isVerifying ? (
-                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                                 ) : isVerified ? (
-                                    <CheckCircle className="w-4 h-4" />
+                                    <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 ) : (
-                                    <CheckCircle className="w-4 h-4 opacity-50" />
+                                    <CheckCircle className="w-3.5 h-3.5 opacity-60" strokeWidth={1.5} />
                                 )}
-                                <span>{isVerified ? "Verified" : isVerifying ? "Verifying..." : verifyButtonText}</span>
+                                <span>{isVerified ? 'Verified' : isVerifying ? 'Verifying...' : verifyButtonText}</span>
                             </button>
                         )}
 
@@ -155,11 +150,9 @@ export default function ApiKeyCard({
                                 href={link.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className={cn(
-                                    "flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-xl transition-all font-medium w-full sm:w-auto text-sm"
-                                )}
+                                className="flex items-center justify-center gap-2 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-lg transition-colors font-medium w-full sm:w-auto text-xs"
                             >
-                                {link.icon || <ExternalLink className="w-4 h-4" />}
+                                {link.icon || <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                 <span>{link.label}</span>
                             </a>
                         ))}
@@ -167,15 +160,15 @@ export default function ApiKeyCard({
 
                     {statusMessage && (
                         <div className={cn(
-                            "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium w-full sm:w-auto justify-center sm:justify-end",
-                            statusMessage.type === 'success' && "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20",
-                            statusMessage.type === 'warning' && "bg-amber-500/10 text-amber-400 border border-amber-500/20",
-                            statusMessage.type === 'error' && "bg-red-500/10 text-red-400 border border-red-500/20",
-                            statusMessage.type === 'info' && "bg-slate-500/10 text-slate-400 border border-slate-500/20",
+                            'flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium w-full sm:w-auto justify-center sm:justify-end border',
+                            statusMessage.type === 'success' && 'bg-[#30a46c]/15 text-[#4cc38a] border-[#30a46c]/30',
+                            statusMessage.type === 'warning' && 'bg-[#e5933a]/15 text-[#e5933a] border-[#e5933a]/30',
+                            statusMessage.type === 'error' && 'bg-red-500/15 text-red-400 border-red-500/30',
+                            statusMessage.type === 'info' && 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)]',
                         )}>
-                            {statusMessage.type === 'success' && <CheckCircle className="w-4 h-4" />}
-                            {statusMessage.type === 'warning' && <AlertCircle className="w-4 h-4" />}
-                            {statusMessage.type === 'error' && <AlertCircle className="w-4 h-4" />}
+                            {statusMessage.type === 'success' && <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                            {statusMessage.type === 'warning' && <AlertCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                            {statusMessage.type === 'error' && <AlertCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
                             <span>{statusMessage.text}</span>
                         </div>
                     )}
@@ -183,36 +176,25 @@ export default function ApiKeyCard({
 
                 {/* Collapsible Help */}
                 {helpContent && (
-                    <div className="border-t border-slate-800/50 pt-4">
+                    <div className="border-t border-[var(--border)] pt-3.5">
                         <button
+                            type="button"
                             onClick={() => setShowHelp(!showHelp)}
-                            className="flex items-center gap-2 text-sm text-slate-500 hover:text-white transition-colors group/help outline-none"
+                            className="flex items-center gap-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
-                            <HelpCircle className="w-4 h-4 group-hover/help:text-sky-400 transition-colors" />
+                            <HelpCircle className="w-4 h-4" strokeWidth={1.5} />
                             <span>How do I get this key?</span>
-                            {showHelp ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                            {showHelp ? <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.5} /> : <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />}
                         </button>
 
-                        <AnimatePresence>
-                            {showHelp && (
-                                <motion.div
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: 'auto', opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    className="overflow-hidden"
-                                >
-                                    <div className="pt-4 text-sm text-slate-400 space-y-2 pl-6 border-l-2 border-slate-800 ml-2 mt-2">
-                                        {helpContent}
-                                    </div>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
+                        {showHelp && (
+                            <div className="pt-3 text-xs text-[var(--text-secondary)] space-y-2 pl-4 border-l border-[var(--border)] ml-2 mt-2">
+                                {helpContent}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>
-
-            {/* Background Decor */}
-            <div className={cn("absolute top-0 right-0 w-64 h-64 bg-gradient-to-br opacity-5 rounded-full blur-3xl -z-0 pointer-events-none transform translate-x-1/3 -translate-y-1/3", styles.text)} />
-        </motion.div>
+        </div>
     );
 }

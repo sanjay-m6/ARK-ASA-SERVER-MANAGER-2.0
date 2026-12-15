@@ -399,6 +399,8 @@ pub async fn request_admin_privileges(app: tauri::AppHandle) -> Result<(), Strin
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
 
         let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+        let current_pid = std::process::id();
+        let wait_arg = format!("--wait-pid {}", current_pid);
 
         let operation: Vec<u16> = OsStr::new("runas")
             .encode_wide()
@@ -409,12 +411,12 @@ pub async fn request_admin_privileges(app: tauri::AppHandle) -> Result<(), Strin
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let parameters: Vec<u16> = OsStr::new("")
+        let parameters: Vec<u16> = OsStr::new(&wait_arg)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
 
-        unsafe {
+        let launched = unsafe {
             let result = ShellExecuteW(
                 std::ptr::null_mut(),
                 operation.as_ptr(),
@@ -423,23 +425,22 @@ pub async fn request_admin_privileges(app: tauri::AppHandle) -> Result<(), Strin
                 std::ptr::null(),
                 SW_SHOW,
             );
+            result as isize > 32
+        };
 
-            if result as isize > 32 {
-                // Small delay to allow WebView2 to cleanup properly
-                // This prevents the Chrome_WidgetWin_0 error 1412
-                // Close all windows first to ensure WebView2 cleans up nicely
-                let windows = app.webview_windows();
-                for (_, window) in windows {
-                    let _ = window.close();
-                }
-
-                // Give a moment for windows to close
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                app.exit(0);
-                Ok(())
-            } else {
-                Err("Failed to request admin privileges".to_string())
+        if launched {
+            // Release all WebView2 windows first so the elevated instance starts without
+            // EBWebView / SQLite lock conflicts while waiting on --wait-pid.
+            let windows = app.webview_windows();
+            for (_, window) in windows {
+                let _ = window.close();
             }
+
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            app.exit(0);
+            Ok(())
+        } else {
+            Err("Failed to request admin privileges".to_string())
         }
     }
     #[cfg(not(windows))]
@@ -580,44 +581,52 @@ pub fn get_app_logs_dir(app: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn rollback_to_version(version: String) -> Result<(), String> {
+    if !cfg!(target_os = "windows") {
+        return Err(format!(
+            "Automated EXE rollback is only supported on Windows. Please download release v{} manually from GitHub.",
+            version.trim_start_matches('v')
+        ));
+    }
+
+    let clean_ver = version.trim_start_matches('v');
     let url = format!(
         "https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/download/v{}/ARK.Server.Manager_{}_x64-setup.exe",
-        version, version
+        clean_ver, clean_ver
     );
-    
+
     let temp_dir = std::env::temp_dir();
-    let file_name = format!("ARK.Server.Manager_{}_setup.exe", version);
+    let file_name = format!("ARK.Server.Manager_{}_setup.exe", clean_ver);
     let file_path = temp_dir.join(file_name);
-    
+
     println!("Downloading rollback installer from {} to {:?}", url, file_path);
-    
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|e| e.to_string())?;
-        
+
     let response = client.get(&url)
         .header("User-Agent", "ARK-ASA-Server-Manager")
         .send()
         .await
         .map_err(|e| format!("Failed to download update: {}", e))?;
-        
+
     if !response.status().is_success() {
         return Err(format!("Server returned error status: {}", response.status()));
     }
-    
+
     let bytes = response.bytes().await
         .map_err(|e| format!("Failed to read update bytes: {}", e))?;
-        
+
     std::fs::write(&file_path, bytes)
         .map_err(|e| format!("Failed to write update file: {}", e))?;
-        
+
     println!("Launching installer: {:?}", file_path);
-    
+
     std::process::Command::new(&file_path)
         .spawn()
         .map_err(|e| format!("Failed to execute installer: {}", e))?;
-        
+
     std::process::exit(0);
 }
 
@@ -649,6 +658,34 @@ pub struct AppUpdateInfo {
     pub download_url: Option<String>,
 }
 
+fn parse_semver_parts(v: &str) -> ((u64, u64, u64), bool) {
+    let trimmed = v.trim().trim_start_matches(['v', 'V']);
+    let (core, is_prerelease) = match trimmed.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (trimmed, false),
+    };
+    let mut nums = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    let major = nums.next().unwrap_or(0);
+    let minor = nums.next().unwrap_or(0);
+    let patch = nums.next().unwrap_or(0);
+    ((major, minor, patch), is_prerelease)
+}
+
+/// Returns true strictly when `candidate` represents a newer semantic version than `current`.
+pub fn is_newer_semver(candidate: &str, current: &str) -> bool {
+    let clean_cand = candidate.trim();
+    if clean_cand.is_empty() {
+        return false;
+    }
+    let (cand_core, cand_pre) = parse_semver_parts(clean_cand);
+    let (curr_core, curr_pre) = parse_semver_parts(current);
+    match cand_core.cmp(&curr_core) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => curr_pre && !cand_pre,
+    }
+}
+
 #[tauri::command]
 pub async fn check_app_update(app: tauri::AppHandle) -> Result<AppUpdateInfo, String> {
     let current_version = app.package_info().version.to_string();
@@ -668,22 +705,23 @@ pub async fn check_app_update(app: tauri::AppHandle) -> Result<AppUpdateInfo, St
             let tag_name = json["tag_name"]
                 .as_str()
                 .unwrap_or("")
-                .trim_start_matches('v')
+                .trim_start_matches(['v', 'V'])
                 .to_string();
-            
+
             let release_notes = json["body"].as_str().unwrap_or("No release notes available.").to_string();
             let release_date = json["published_at"].as_str().unwrap_or("").to_string();
             let html_url = json["html_url"].as_str().map(|s| s.to_string());
 
-            let update_available = if !tag_name.is_empty() {
-                tag_name != current_version
+            let update_available = is_newer_semver(&tag_name, &current_version);
+            let latest_version = if tag_name.is_empty() {
+                current_version.clone()
             } else {
-                false
+                tag_name
             };
 
             Ok(AppUpdateInfo {
                 current_version,
-                latest_version: if tag_name.is_empty() { "4.6.3".to_string() } else { tag_name },
+                latest_version,
                 update_available,
                 release_notes,
                 release_date,
@@ -706,31 +744,38 @@ pub async fn check_app_update(app: tauri::AppHandle) -> Result<AppUpdateInfo, St
 #[tauri::command]
 pub async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    
-    if let Ok(updater) = app.updater() {
-        if let Ok(Some(update)) = updater.check().await {
-            let mut downloaded = 0;
-            let _ = update
-                .download_and_install(
-                    move |chunk_length, content_length| {
-                        downloaded += chunk_length;
-                        println!("downloaded {downloaded} from {content_length:?}");
-                    },
-                    || {
-                        println!("download finished");
-                    },
-                )
-                .await;
 
-            app.restart();
-        }
-    }
+    let updater = app
+        .updater()
+        .map_err(|e| format!("In-app updater unavailable: {}", e))?;
 
-    // Fallback: Open release download page in browser
-    let url = "https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/latest";
-    use tauri_plugin_opener::OpenerExt;
-    let _ = app.opener().open_url(url, None::<&str>);
-    Ok(())
+    let update_opt = updater
+        .check()
+        .await
+        .map_err(|e| format!("Failed to check updater feed: {}", e))?;
+
+    let Some(update) = update_opt else {
+        let url = "https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/latest";
+        use tauri_plugin_opener::OpenerExt;
+        let _ = app.opener().open_url(url, None::<&str>);
+        return Err("No signed in-app update package found for this platform; opened the GitHub release page.".to_string());
+    };
+
+    let mut downloaded = 0usize;
+    update
+        .download_and_install(
+            move |chunk_length, content_length| {
+                downloaded += chunk_length;
+                println!("downloaded {downloaded} from {content_length:?}");
+            },
+            || {
+                println!("download finished");
+            },
+        )
+        .await
+        .map_err(|e| format!("Failed to download/install update: {}", e))?;
+
+    app.restart();
 }
 
 #[derive(serde::Serialize)]
@@ -758,6 +803,21 @@ pub async fn get_platform_info() -> Result<PlatformInfoResponse, String> {
         default_server_dir: Platform::default_server_dir().to_string_lossy().to_string(),
         steamcmd_executable: Platform::steamcmd_executable_name(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer_semver;
+
+    #[test]
+    fn semver_comparison_avoids_downgrade_false_positives() {
+        assert!(!is_newer_semver("4.6.37", "4.6.38"));
+        assert!(!is_newer_semver("v4.6.37", "4.6.37"));
+        assert!(is_newer_semver("v4.6.38", "4.6.37"));
+        assert!(is_newer_semver("4.10.0", "4.9.9"));
+        assert!(is_newer_semver("4.6.38", "4.6.38-beta.1"));
+        assert!(!is_newer_semver("", "4.6.37"));
+    }
 }
 
 

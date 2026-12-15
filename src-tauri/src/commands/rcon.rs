@@ -468,7 +468,7 @@ fn parse_player_id_from_bytes(data: &[u8]) -> Option<u64> {
                     let after_null = null_pos + 1;
                     
                     if after_null + 8 + 4 + 1 + 8 <= data.len() {
-                        let value_size = i64::from_le_bytes(data[after_null..after_null+8].try_into().unwrap());
+                        let value_size = i64::from_le_bytes(data[after_null..after_null+8].try_into().ok()?);
                         if value_size == 8 {
                             let id_bytes = data[after_null + 8 + 4 + 1..after_null + 8 + 4 + 1 + 8].try_into().ok()?;
                             let id = u64::from_le_bytes(id_bytes);

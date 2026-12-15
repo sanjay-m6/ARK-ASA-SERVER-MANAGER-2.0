@@ -802,7 +802,7 @@ impl ComponentHandler {
                 let rcon_service = &rcon.inner().0;
                 match rcon_service.send_command(srv_id, &cmd_str).await {
                     Ok(output) => {
-                        let raw_out = output.message.trim();
+                        let raw_out = output.data.as_deref().unwrap_or(&output.message).trim();
                         let sanitized = if raw_out.is_empty() {
                             "Command executed successfully (no output returned)."
                         } else {

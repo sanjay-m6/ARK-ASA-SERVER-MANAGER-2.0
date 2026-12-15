@@ -414,46 +414,57 @@ pub async fn test_ase_discord_bridge_connection(
         .await
 }
 
-/// Generate the correct bot invite URL with proper permissions
+/// Generate the correct bot invite URL with proper permissions.
+/// Accepts either `client_id` directly or `bot_token` (to resolve the application ID via Discord API).
 #[tauri::command]
-pub async fn generate_ase_bot_invite_url(bot_token: String) -> Result<String, String> {
-    if bot_token.is_empty() {
-        return Err("Bot token is required".to_string());
-    }
+pub async fn generate_ase_bot_invite_url(
+    bot_token: Option<String>,
+    client_id: Option<String>,
+) -> Result<String, String> {
+    let resolved_id = if let Some(cid) = client_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !cid.chars().all(|c| c.is_ascii_digit()) {
+            return Err("Discord Client ID must be a numeric snowflake ID".to_string());
+        }
+        cid.to_string()
+    } else {
+        let token = bot_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Discord Client ID or Bot Token is required".to_string())?;
 
-    // Fetch bot's application ID via /users/@me
-    let client = reqwest::Client::new();
-    let response = client
-        .get("https://discord.com/api/v10/users/@me")
-        .header("Authorization", format!("Bot {}", bot_token))
-        .send()
-        .await
-        .map_err(|e| format!("Connection failed: {}", e))?;
+        let client = reqwest::Client::new();
+        let response = client
+            .get("https://discord.com/api/v10/users/@me")
+            .header("Authorization", format!("Bot {}", token))
+            .send()
+            .await
+            .map_err(|e| format!("Connection failed: {}", e))?;
 
-    if !response.status().is_success() {
-        return Err(
-            "Invalid bot token. Check your token in Discord Developer Portal → Bot → Reset Token."
-                .to_string(),
-        );
-    }
+        if !response.status().is_success() {
+            return Err(
+                "Invalid bot token. Check your token in Discord Developer Portal → Bot → Reset Token."
+                    .to_string(),
+            );
+        }
 
-    let bot_info: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse bot info: {}", e))?;
+        let bot_info: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| format!("Failed to parse bot info: {}", e))?;
 
-    let bot_id = bot_info["id"].as_str().unwrap_or("");
-    if bot_id.is_empty() {
-        return Err("Could not determine bot application ID.".to_string());
-    }
+        let bot_id = bot_info["id"].as_str().unwrap_or("");
+        if bot_id.is_empty() {
+            return Err("Could not determine bot application ID.".to_string());
+        }
+        bot_id.to_string()
+    };
 
     // Permissions: View Channels (1024) + Send Messages (2048) + Manage Messages (8192) + Read Message History (65536) = 76800
-    let invite_url = format!(
+    Ok(format!(
         "https://discord.com/api/oauth2/authorize?client_id={}&permissions=76800&scope=bot",
-        bot_id
-    );
-
-    Ok(invite_url)
+        resolved_id
+    ))
 }
 
 /// Send a Discord webhook status update with live server data from the backend.

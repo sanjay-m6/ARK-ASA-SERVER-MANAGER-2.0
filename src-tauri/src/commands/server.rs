@@ -424,11 +424,11 @@ pub async fn install_server(
     installer.emit_console("═══════════════════════════════════════════════════════════", "info");
     installer.emit_console("", "info");
 
-    let final_admin_pwd = if admin_password.as_deref().unwrap_or("").trim().is_empty() {
-        "admin123".to_string()
-    } else {
-        admin_password.clone().unwrap()
-    };
+    let final_admin_pwd = admin_password
+        .as_deref()
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or("admin123")
+        .to_string();
 
     let validation = crate::services::system_analyzer::validate_server_details(
         &name,
@@ -530,8 +530,8 @@ pub async fn install_server(
 
         conn.execute(
             "INSERT INTO servers (name, install_path, status, game_port, query_port, rcon_port, 
-             max_players, admin_password, server_password, map_name, session_name, server_type, custom_args, battleye) 
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             max_players, admin_password, server_password, map_name, session_name, server_type, custom_args, battleye, crossplay, pve_mode) 
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             (
                 &unique_name,
                 &sanitized_install_path,
@@ -547,6 +547,8 @@ pub async fn install_server(
                 &server_type, // Server type - ARK: Survival Ascended or Evolved
                 &custom_args,
                 1, // default to enabled (1)
+                if crossplay { 1 } else { 0 },
+                if pve_mode { 1 } else { 0 },
             ),
         )
         .map_err(|e: rusqlite::Error| e.to_string())?;
@@ -1247,7 +1249,7 @@ async fn perform_server_startup(
 
     // Emit initial status & progress immediately so UI never stalls on "Starting SteamCMD wrapper process..."
     if update_on_start {
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating" }));
+        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": false, "server_type": "ASA" }));
         if let Some(ref path) = early_install_path {
             crate::services::server_installer::emit_install_step(
                 app_handle,
@@ -1259,7 +1261,7 @@ async fn perform_server_startup(
             );
         }
     } else {
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "starting" }));
+        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "starting", "is_ase": false, "server_type": "ASA" }));
     }
 
     let result = perform_server_startup_inner(app_handle, server_id, update_on_start, force_wipe_dinos).await;
@@ -1277,7 +1279,7 @@ async fn perform_server_startup(
                 let _ = conn.execute("UPDATE servers SET status = 'stopped' WHERE id = ?1", [server_id]);
             });
         });
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped" }));
+        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": false, "server_type": "ASA" }));
         let _ = app_handle.emit("server_log", serde_json::json!({
             "server_id": server_id,
             "line": format!("❌ Startup failed: {}", e),
@@ -1884,7 +1886,7 @@ async fn perform_server_startup_inner(
             .map_err(|e: rusqlite::Error| e.to_string())?;
         }
 
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating" }));
+        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": false, "server_type": "ASA" }));
         crate::services::server_installer::emit_install_step(
             app_handle,
             &install_path,
@@ -3697,11 +3699,12 @@ fn detect_map_name(install_path: &std::path::Path, server_type: &str) -> Option<
     }
 
     // 2. Check GameUserSettings.ini for ServerMap= or MapName= under [ServerSettings]
+    let sub_dir = crate::platform::Platform::server_config_subdir(install_path, "AUTO");
     let gus_path = install_path
         .join("ShooterGame")
         .join("Saved")
         .join("Config")
-        .join("WindowsServer")
+        .join(sub_dir)
         .join("GameUserSettings.ini");
 
     if gus_path.exists() {
@@ -3746,11 +3749,12 @@ fn detect_ip_address(install_path: &std::path::Path) -> Option<String> {
     }
 
     // 2. Check GameUserSettings.ini for MultiHome=
+    let sub_dir = crate::platform::Platform::server_config_subdir(install_path, "AUTO");
     let gus_path = install_path
         .join("ShooterGame")
         .join("Saved")
         .join("Config")
-        .join("WindowsServer")
+        .join(sub_dir)
         .join("GameUserSettings.ini");
 
     if gus_path.exists() {
@@ -3994,11 +3998,12 @@ pub fn parse_import_settings(install_path: &std::path::Path, server_type: &str) 
     let mut imported_values = HashMap::new();
     let mut missing_settings = Vec::new();
 
+    let sub_dir = crate::platform::Platform::server_config_subdir(install_path, "AUTO");
     let config_dir = install_path
         .join("ShooterGame")
         .join("Saved")
         .join("Config")
-        .join("WindowsServer");
+        .join(sub_dir);
 
     let gus_path = config_dir.join("GameUserSettings.ini");
     let game_ini_path = config_dir.join("Game.ini");
@@ -4832,6 +4837,7 @@ pub async fn check_port_conflicts(
     let mut my_ports: Vec<(&str, u16, bool)> = Vec::new();
     if game_port > 0 {
         my_ports.push(("Game", game_port, true)); // UDP
+        my_ports.push(("Peer", game_port.saturating_add(1), true)); // UDP (game_port + 1 peer socket)
     }
     if query_port > 0 {
         my_ports.push(("Query", query_port, true)); // UDP
@@ -4850,27 +4856,56 @@ pub async fn check_port_conflicts(
         let mut owner_name = None;
         let mut owner_is_running = false;
 
-        let mut stmt = conn
-            .prepare("SELECT id, name, game_port, query_port, rcon_port, status, COALESCE(rcon_enabled, 1) FROM servers WHERE id != ?1")
-            .map_err(|e| e.to_string())?;
-        let mut rows = stmt.query([server_id]).map_err(|e| e.to_string())?;
+        // Check peer ASA servers
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, name, game_port, query_port, rcon_port, status, COALESCE(rcon_enabled, 1) FROM servers WHERE id != ?1")
+                .map_err(|e| e.to_string())?;
+            let mut rows = stmt.query([server_id]).map_err(|e| e.to_string())?;
 
-        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            let other_name_str: String = row.get(1).map_err(|e| e.to_string())?;
-            let other_gp: u16 = row.get(2).map_err(|e| e.to_string())?;
-            let other_qp: u16 = row.get(3).map_err(|e| e.to_string())?;
-            let other_rp: u16 = row.get(4).map_err(|e| e.to_string())?;
-            let other_status_opt: Option<String> = row.get(5).ok();
-            let other_status = other_status_opt.unwrap_or_default().to_lowercase();
-            let other_rcon_en: bool = row.get::<_, i32>(6).unwrap_or(1) != 0;
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                let other_name_str: String = row.get(1).map_err(|e| e.to_string())?;
+                let other_gp: u16 = row.get(2).map_err(|e| e.to_string())?;
+                let other_qp: u16 = row.get(3).map_err(|e| e.to_string())?;
+                let other_rp: u16 = row.get(4).map_err(|e| e.to_string())?;
+                let other_status_opt: Option<String> = row.get(5).ok();
+                let other_status = other_status_opt.unwrap_or_default().to_lowercase();
+                let other_rcon_en: bool = row.get::<_, i32>(6).unwrap_or(1) != 0;
 
-            let matches = (*is_udp && (other_gp == *port || other_qp == *port))
-                || (!*is_udp && other_rcon_en && other_rp == *port);
+                let matches = (*is_udp && (other_gp == *port || other_gp.saturating_add(1) == *port || other_qp == *port))
+                    || (!*is_udp && other_rcon_en && other_rp == *port);
 
-            if matches {
-                owner_name = Some(other_name_str);
-                owner_is_running = matches!(other_status.as_str(), "running" | "online" | "starting" | "restarting");
-                break;
+                if matches {
+                    owner_name = Some(other_name_str);
+                    owner_is_running = matches!(other_status.as_str(), "running" | "online" | "starting" | "restarting");
+                    break;
+                }
+            }
+        }
+
+        // Also check ASE servers so cross-game port collisions on the same host are caught
+        if owner_name.is_none() {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT id, name, port, query_port, rcon_port, status FROM ase_servers",
+            ) {
+                if let Ok(mut rows) = stmt.query([]) {
+                    while let Ok(Some(row)) = rows.next() {
+                        let other_name_str: String = row.get(1).unwrap_or_default();
+                        let other_gp: u16 = row.get(2).unwrap_or(0);
+                        let other_qp: u16 = row.get(3).unwrap_or(0);
+                        let other_rp: u16 = row.get(4).unwrap_or(0);
+                        let other_status = row.get::<_, String>(5).unwrap_or_default().to_lowercase();
+
+                        let matches = (*is_udp && (other_gp == *port || other_gp.saturating_add(1) == *port || other_qp == *port))
+                            || (!*is_udp && other_rp > 0 && other_rp == *port);
+
+                        if matches {
+                            owner_name = Some(format!("[ASE] {}", other_name_str));
+                            owner_is_running = matches!(other_status.as_str(), "running" | "online" | "starting" | "restarting");
+                            break;
+                        }
+                    }
+                }
             }
         }
 
@@ -5984,11 +6019,12 @@ pub async fn diagnose_mod_loading(
 
     // Check crossplay setting
     let is_crossplay = {
+        let sub_dir = crate::platform::Platform::server_config_subdir(&install_path_buf, &server_type);
         let gus_path = install_path_buf
             .join("ShooterGame")
             .join("Saved")
             .join("Config")
-            .join("WindowsServer")
+            .join(sub_dir)
             .join("GameUserSettings.ini");
         if gus_path.exists() {
             std::fs::read_to_string(&gus_path)
@@ -6690,7 +6726,8 @@ pub async fn repair_and_recover_server(
     }
 
     // Step 5: Sanitize GameUserSettings.ini / Game.ini legacy keys
-    let gus_path = install_path_buf.join("ShooterGame").join("Saved").join("Config").join("WindowsServer").join("GameUserSettings.ini");
+    let sub_dir = crate::platform::Platform::server_config_subdir(&install_path_buf, &server_type);
+    let gus_path = install_path_buf.join("ShooterGame").join("Saved").join("Config").join(sub_dir).join("GameUserSettings.ini");
     if gus_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&gus_path) {
             let mut cleaned = content.clone();

@@ -13,13 +13,15 @@ export type RoutineStep =
     | { type: 'backup' }
     | { type: 'updateServer' }
     | { type: 'setConfig'; file: 'GameUserSettings' | 'Game'; section: string; key: string; value: string }
-    | { type: 'destroyWildDinos' };
+    | { type: 'destroyWildDinos' }
+    | { type: 'wipeWorld'; archiveFirst: boolean; wipeCluster?: boolean };
 
 export type RoutineStepType = RoutineStep['type'];
 
 export interface Routine {
     id: number;
     serverId: number;
+    serverType?: 'ASA' | 'ASE';
     name: string;
     enabled: boolean;
     /** 5-field cron ("min hour day month weekday") or "@manual" */
@@ -34,6 +36,7 @@ export interface Routine {
 export interface RunningRoutine {
     routineId: number;
     serverId: number;
+    serverType?: 'ASA' | 'ASE';
     name: string;
     stepIndex: number;
     stepCount: number;
@@ -46,12 +49,14 @@ export interface RoutineProgressEvent extends Omit<RunningRoutine, 'startedAt'> 
     message?: string | null;
 }
 
-export const getRoutines = (serverId?: number) => invoke<Routine[]>('get_routines', { serverId: serverId ?? null });
+export const getRoutines = (serverId?: number, serverType?: 'ASA' | 'ASE') =>
+    invoke<Routine[]>('get_routines', { serverId: serverId ?? null, serverType: serverType ?? null });
 export const saveRoutine = (routine: Routine) => invoke<number>('save_routine', { routine });
 export const deleteRoutine = (id: number) => invoke<void>('delete_routine', { id });
 export const setRoutineEnabled = (id: number, enabled: boolean) => invoke<void>('set_routine_enabled', { id, enabled });
 export const runRoutineNow = (id: number) => invoke<void>('run_routine_now', { id });
-export const cancelRoutine = (serverId: number) => invoke<boolean>('cancel_routine', { serverId });
+export const cancelRoutine = (serverId: number, serverType?: 'ASA' | 'ASE') =>
+    invoke<boolean>('cancel_routine', { serverId, serverType: serverType ?? null });
 export const getRunningRoutines = () => invoke<RunningRoutine[]>('get_running_routines');
 
 // ── Schedule helpers ────────────────────────────────────────────────────────────

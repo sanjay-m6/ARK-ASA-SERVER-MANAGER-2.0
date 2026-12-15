@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, X, ChevronDown, Filter as FilterIcon } from 'lucide-react';
+import { Search, X, ChevronDown, Filter as FilterIcon, ArrowUp, ArrowDown } from 'lucide-react';
 import type { Server } from '../../types';
 import type { ServerFilter, ServerSortOptions } from '../../types/server-organization';
 import { cn } from '../../utils/helpers';
@@ -186,21 +186,21 @@ export const ServerSearchFilter: React.FC<ServerSearchFilterProps> = ({
   }, [filter, searchQuery]);
 
   return (
-    <div className="space-y-3 rounded-lg bg-slate-800/40 p-4 border border-slate-700/50">
+    <div className="space-y-3 rounded-xl bg-[var(--surface)] p-4 border border-[var(--border)]">
       {/* Search Bar */}
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]" />
         <input
           type="text"
           placeholder="Search servers by name, map, or session..."
           value={searchQuery}
           onChange={(e) => handleSearchChange(e.target.value)}
-          className="w-full pl-10 pr-10 py-2.5 rounded-lg bg-slate-700/50 border border-slate-600 text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/30 transition-all"
+          className="w-full pl-10 pr-10 py-2 rounded-lg bg-[var(--input-background)] border border-[var(--input-border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-sky-500 transition-colors"
         />
         {searchQuery && (
           <button
             onClick={() => handleSearchChange('')}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -208,36 +208,34 @@ export const ServerSearchFilter: React.FC<ServerSearchFilterProps> = ({
       </div>
 
       {/* Filter and Sort Controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Sort Dropdown */}
         <div className="relative">
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             onClick={() => setShowSortMenu(!showSortMenu)}
-            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-700/50 border border-slate-600 text-sm text-slate-300 hover:bg-slate-700 hover:border-slate-500 transition-all"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <span>Sort: {SORT_OPTIONS.find((o) => o.value === sort.sortBy)?.label}</span>
-            <ChevronDown className="h-4 w-4" />
-          </motion.button>
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
 
           <AnimatePresence>
             {showSortMenu && (
               <motion.div
-                initial={{ opacity: 0, y: -8 }}
+                initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="absolute top-full left-0 z-50 mt-2 w-48 rounded-lg border border-slate-600 bg-slate-800 shadow-lg"
+                exit={{ opacity: 0, y: -6 }}
+                className="absolute top-full left-0 z-50 mt-1.5 w-48 rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden"
               >
                 {SORT_OPTIONS.map((option) => (
                   <button
                     key={option.value}
                     onClick={() => handleSortChange(option.value)}
                     className={cn(
-                      'flex w-full items-center gap-2 px-3 py-2 text-sm transition-colors',
+                      'flex w-full items-center gap-2 px-3 py-2 text-xs font-medium transition-colors cursor-pointer',
                       sort.sortBy === option.value
-                        ? 'bg-purple-600/20 text-purple-300'
-                        : 'text-slate-300 hover:bg-slate-700/50'
+                        ? 'bg-sky-500/15 text-sky-400'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                     )}
                   >
                     {option.label}
@@ -249,51 +247,44 @@ export const ServerSearchFilter: React.FC<ServerSearchFilterProps> = ({
         </div>
 
         {/* Sort Order Toggle */}
-        <motion.button
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
+        <button
           onClick={handleSortOrderChange}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-700/50 border border-slate-600 text-sm text-slate-300 hover:bg-slate-700 hover:border-slate-500 transition-all"
+          aria-label="Toggle sort direction"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
-          <span>{sort.sortOrder === 'asc' ? '↑' : '↓'}</span>
-        </motion.button>
+          {sort.sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+        </button>
 
         {/* Advanced Filters Toggle */}
         {showAdvanced && (
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             onClick={() => setShowFilterPanel(!showFilterPanel)}
             className={cn(
-              'flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium transition-all',
-              showFilterPanel
-                ? 'bg-blue-600/20 border-blue-500/30 text-blue-300'
-                : activeFilterCount > 0
-                ? 'bg-purple-600/20 border-purple-500/30 text-purple-300'
-                : 'bg-slate-700/50 border-slate-600 text-slate-300 hover:bg-slate-700 hover:border-slate-500'
+              'flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer',
+              showFilterPanel || activeFilterCount > 0
+                ? 'bg-sky-500/15 border-sky-500/35 text-sky-400'
+                : 'bg-[var(--bg-primary)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
             )}
           >
-            <FilterIcon className="h-4 w-4" />
+            <FilterIcon className="h-3.5 w-3.5" />
             <span>Filters</span>
             {activeFilterCount > 0 && (
-              <span className="ml-1 inline-flex items-center justify-center w-5 h-5 text-xs font-bold bg-current/30 rounded-full">
+              <span className="ml-0.5 inline-flex items-center justify-center w-4 h-4 text-[11px] font-mono tabular-nums font-semibold bg-sky-500/20 text-sky-300 rounded-full">
                 {activeFilterCount}
               </span>
             )}
-          </motion.button>
+          </button>
         )}
 
         {/* Clear Button */}
         {activeFilterCount > 0 && (
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
+          <button
             onClick={clearFilters}
-            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-700/50 border border-slate-600 text-sm text-slate-300 hover:bg-slate-700 hover:border-slate-500 transition-all"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
             Clear
-          </motion.button>
+          </button>
         )}
       </div>
 
@@ -304,48 +295,46 @@ export const ServerSearchFilter: React.FC<ServerSearchFilterProps> = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="space-y-3 border-t border-slate-700/50 pt-3"
+            className="space-y-3 border-t border-[var(--border)] pt-3"
           >
             {/* Status Filter */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 mb-2 block">Status</label>
+              <label className="text-xs font-medium text-[var(--text-secondary)] mb-2 block">Status</label>
               <div className="flex flex-wrap gap-2">
                 {uniqueStatuses.map((status) => (
-                  <motion.label
+                  <label
                     key={status}
-                    whileHover={{ scale: 1.05 }}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-700/50 border border-slate-600 text-sm text-slate-300 cursor-pointer hover:bg-slate-700/70 transition-all"
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] cursor-pointer hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] transition-colors"
                   >
                     <input
                       type="checkbox"
                       checked={filter.status?.includes(status) ?? false}
                       onChange={(e) => handleStatusFilterChange(status, e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-600 bg-slate-800 accent-purple-500 cursor-pointer"
+                      className="w-3.5 h-3.5 rounded accent-sky-500 cursor-pointer"
                     />
                     <span className="capitalize">{status}</span>
-                  </motion.label>
+                  </label>
                 ))}
               </div>
             </div>
 
             {/* Map Filter */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 mb-2 block">Map</label>
+              <label className="text-xs font-medium text-[var(--text-secondary)] mb-2 block">Map</label>
               <div className="flex flex-wrap gap-2">
                 {uniqueMaps.map((map) => (
-                  <motion.label
+                  <label
                     key={map}
-                    whileHover={{ scale: 1.05 }}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-700/50 border border-slate-600 text-sm text-slate-300 cursor-pointer hover:bg-slate-700/70 transition-all"
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] cursor-pointer hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] transition-colors"
                   >
                     <input
                       type="checkbox"
                       checked={filter.mapName?.includes(map) ?? false}
                       onChange={(e) => handleMapFilterChange(map, e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-600 bg-slate-800 accent-purple-500 cursor-pointer"
+                      className="w-3.5 h-3.5 rounded accent-sky-500 cursor-pointer"
                     />
                     <span>{map.replace(/_/g, ' ')}</span>
-                  </motion.label>
+                  </label>
                 ))}
               </div>
             </div>
@@ -354,10 +343,10 @@ export const ServerSearchFilter: React.FC<ServerSearchFilterProps> = ({
       </AnimatePresence>
 
       {/* Results Summary */}
-      <div className="text-xs text-slate-400 flex items-center justify-between">
+      <div className="text-xs text-[var(--text-muted)] flex items-center justify-between tabular-nums">
         <span>
-          Showing <span className="font-semibold text-slate-300">{filteredServers.length}</span> of{' '}
-          <span className="font-semibold text-slate-300">{servers.length}</span> servers
+          Showing <span className="font-semibold text-[var(--text-primary)]">{filteredServers.length}</span> of{' '}
+          <span className="font-semibold text-[var(--text-primary)]">{servers.length}</span> servers
         </span>
       </div>
     </div>

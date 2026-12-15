@@ -84,7 +84,6 @@ impl GuardianService {
         {
             let mut stopping = self.stopping_servers.lock().await;
             stopping.remove(&server_id);
-            stopping.remove(&-server_id);
         }
         let mut pids = self.server_pids.lock().await;
         pids.insert(server_id, pid);
@@ -98,7 +97,6 @@ impl GuardianService {
 
         let mut settings = self.auto_restart_enabled.lock().await;
         settings.insert(server_id, auto_restart);
-        settings.insert(-server_id, auto_restart);
         println!(
             "🛡️ Guardian: Synced auto-restart setting for server {} as {}",
             server_id, auto_restart
@@ -107,10 +105,9 @@ impl GuardianService {
 
     /// Register an ASE server PID for monitoring and sync watchdog_enabled from database
     pub async fn register_ase_server(&self, app_handle: AppHandle, server_id: i64, pid: u32) {
-        let watchdog_key = -server_id;
+        let watchdog_key = -server_id.abs();
         {
             let mut stopping = self.stopping_servers.lock().await;
-            stopping.remove(&server_id);
             stopping.remove(&watchdog_key);
         }
         let mut pids = self.server_pids.lock().await;
@@ -125,7 +122,6 @@ impl GuardianService {
 
         let mut settings = self.auto_restart_enabled.lock().await;
         settings.insert(watchdog_key, auto_restart);
-        settings.insert(server_id, auto_restart);
         println!(
             "🛡️ Guardian: Synced watchdog_enabled setting for ASE server {} as {}",
             server_id, auto_restart
@@ -134,18 +130,11 @@ impl GuardianService {
 
     /// Authoritative check whether auto-restart / watchdog is enabled for a server
     pub async fn is_auto_restart_enabled_authoritative(&self, app_handle: &AppHandle, server_id: i64) -> bool {
-        // 1. Check in-memory state
+        // 1. Check in-memory state for this exact ASA (+id) or ASE (-id) key
         {
             let settings = self.auto_restart_enabled.lock().await;
             if let Some(&enabled) = settings.get(&server_id) {
-                if enabled {
-                    return true;
-                }
-            }
-            if let Some(&enabled) = settings.get(&(-server_id)) {
-                if enabled {
-                    return true;
-                }
+                return enabled;
             }
         }
 
@@ -181,7 +170,6 @@ impl GuardianService {
     pub async fn unregister_server(&self, server_id: i64) {
         let mut pids = self.server_pids.lock().await;
         pids.remove(&server_id);
-        pids.remove(&(-server_id));
         println!("🛡️ Guardian: Unregistered server {}", server_id);
     }
 
@@ -189,21 +177,19 @@ impl GuardianService {
     pub async fn mark_as_stopping(&self, server_id: i64) {
         let mut stopping = self.stopping_servers.lock().await;
         stopping.insert(server_id);
-        stopping.insert(-server_id);
         println!("🛡️ Guardian: Marked server {} as intentionally stopping", server_id);
     }
 
     /// Check if a server is intentionally stopping
     pub async fn is_stopping(&self, server_id: i64) -> bool {
         let stopping = self.stopping_servers.lock().await;
-        stopping.contains(&server_id) || stopping.contains(&(-server_id))
+        stopping.contains(&server_id)
     }
 
     /// Clear stopping mark for a server
     pub async fn clear_stopping(&self, server_id: i64) {
         let mut stopping = self.stopping_servers.lock().await;
         stopping.remove(&server_id);
-        stopping.remove(&(-server_id));
     }
 
     /// Enable/disable auto-restart for a server
@@ -211,7 +197,6 @@ impl GuardianService {
         {
             let mut settings = self.auto_restart_enabled.lock().await;
             settings.insert(server_id, enabled);
-            settings.insert(-server_id, enabled);
         }
         println!(
             "🛡️ Guardian: Auto-restart for server {} set to {}",
@@ -222,7 +207,7 @@ impl GuardianService {
     /// Check if auto-restart is enabled for a server
     pub async fn is_auto_restart_enabled(&self, server_id: i64) -> bool {
         let settings = self.auto_restart_enabled.lock().await;
-        *settings.get(&server_id).or_else(|| settings.get(&(-server_id))).unwrap_or(&false)
+        *settings.get(&server_id).unwrap_or(&false)
     }
 
     /// Get health status for a server
@@ -398,9 +383,7 @@ impl GuardianService {
                     } else {
                         let is_intentionally_stopping: bool = {
                             let mut stopping = stopping_servers.lock().await;
-                            let removed_pos = stopping.remove(&server_id);
-                            let removed_neg = stopping.remove(&(-server_id));
-                            removed_pos || removed_neg
+                            stopping.remove(&server_id)
                         };
 
                         if is_intentionally_stopping {
@@ -490,9 +473,7 @@ impl GuardianService {
 
                         let is_intentionally_stopping: bool = {
                             let mut stopping = stopping_servers.lock().await;
-                            let removed_pos = stopping.remove(&server_id);
-                            let removed_neg = stopping.remove(&(-server_id));
-                            removed_pos || removed_neg
+                            stopping.remove(&server_id)
                         };
 
                         let server_name: String = {
@@ -575,7 +556,9 @@ impl GuardianService {
                                 
                                 let _ = app_handle.emit("server-status-change", serde_json::json!({
                                     "server_id": if server_id < 0 { -server_id } else { server_id },
-                                    "status": "stopped"
+                                    "status": "stopped",
+                                    "is_ase": server_id < 0,
+                                    "server_type": if server_id < 0 { "ASE" } else { "ASA" }
                                 }));
                             } else {
                                 println!("🛡️ Guardian Watchdog: Server '{}' ({}) is already starting/online with new process. Preserving state.", server_name, server_id);
@@ -608,7 +591,7 @@ impl GuardianService {
         // 1. Check if intentionally stopping
         let is_intentionally_stopping = {
             let mut stopping = self.stopping_servers.lock().await;
-            stopping.remove(&server_id) || stopping.remove(&(-server_id))
+            stopping.remove(&server_id)
         };
         if is_intentionally_stopping {
             println!("🛡️ Guardian Watchdog: Server {} was intentionally stopped. Skipping auto-restart.", server_id);
@@ -626,7 +609,6 @@ impl GuardianService {
         {
             let mut pids = self.server_pids.lock().await;
             pids.remove(&server_id);
-            pids.remove(&(-server_id));
         }
 
         let state = match app_handle.try_state::<crate::AppState>() {
@@ -683,7 +665,9 @@ impl GuardianService {
 
             let _ = app_handle.emit("server-status-change", serde_json::json!({
                 "server_id": if server_id < 0 { -server_id } else { server_id },
-                "status": "crashed"
+                "status": "crashed",
+                "is_ase": server_id < 0,
+                "server_type": if server_id < 0 { "ASE" } else { "ASA" }
             }));
 
             self.log_crash(server_id, &server_name, reason, false).await;
@@ -779,10 +763,13 @@ impl GuardianService {
                 self.log_crash(server_id, &server_name, "crashed (auto-restart aborted: crash loop prevention)", false).await;
                 let _ = app_handle.emit("server-status-change", serde_json::json!({
                     "server_id": if server_id < 0 { -server_id } else { server_id },
-                    "status": "crashed"
+                    "status": "crashed",
+                    "is_ase": server_id < 0,
+                    "server_type": if server_id < 0 { "ASE" } else { "ASA" }
                 }));
                 let _ = app_handle.emit("server-health-alert", serde_json::json!({
                     "server_id": if server_id < 0 { -server_id } else { server_id },
+                    "is_ase": server_id < 0,
                     "serverName": server_name,
                     "type": "crash_loop_prevented",
                     "message": format!("Crash loop detected! Auto-restart disabled for '{}' to prevent system degradation.", server_name)
@@ -814,7 +801,9 @@ impl GuardianService {
 
         let _ = app_handle.emit("server-status-change", serde_json::json!({
             "server_id": if server_id < 0 { -server_id } else { server_id },
-            "status": "restarting"
+            "status": "restarting",
+            "is_ase": server_id < 0,
+            "server_type": if server_id < 0 { "ASE" } else { "ASA" }
         }));
 
         let h = app_handle.clone();
@@ -866,7 +855,9 @@ impl GuardianService {
                     }
                     let _ = h.emit("server-status-change", serde_json::json!({
                         "server_id": real_id,
-                        "status": "crashed"
+                        "status": "crashed",
+                        "is_ase": true,
+                        "server_type": "ASE"
                     }));
                     println!(
                         "🛡️ Guardian Watchdog: ASE auto-restart failed for server {} after {} attempts: {}",
@@ -916,7 +907,9 @@ impl GuardianService {
                     }
                     let _ = h.emit("server-status-change", serde_json::json!({
                         "server_id": server_id,
-                        "status": "crashed"
+                        "status": "crashed",
+                        "is_ase": false,
+                        "server_type": "ASA"
                     }));
                     println!(
                         "🛡️ Guardian Watchdog: ASA auto-restart failed for server {} after {} attempts: {}",
@@ -1011,5 +1004,21 @@ mod tests {
     #[test]
     fn non_retryable_error_is_not_detected() {
         assert!(!is_retryable_restart_error("Invalid map name"));
+    }
+
+    #[test]
+    fn asa_and_ase_guardian_keys_are_isolated() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let g = super::GuardianService::new();
+            g.set_auto_restart(1, true).await;
+            g.set_auto_restart(-1, false).await;
+            assert!(g.is_auto_restart_enabled(1).await);
+            assert!(!g.is_auto_restart_enabled(-1).await);
+
+            g.mark_as_stopping(1).await;
+            assert!(g.is_stopping(1).await);
+            assert!(!g.is_stopping(-1).await);
+        });
     }
 }

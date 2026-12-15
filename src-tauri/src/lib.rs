@@ -45,6 +45,290 @@ pub struct AppState {
     pub mod_watchdog: Arc<ModWatchdogService>,
 }
 
+fn setup_system_tray(app: &mut tauri::App) -> bool {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let app_handle = app.handle().clone();
+    let show_i = match MenuItem::with_id(&app_handle, "show", "Show Manager", true, None::<&str>) {
+        Ok(item) => item,
+        Err(e) => {
+            eprintln!("⚠️ Failed to create tray Show item: {}", e);
+            return false;
+        }
+    };
+    let quit_i = match MenuItem::with_id(&app_handle, "quit", "Quit", true, None::<&str>) {
+        Ok(item) => item,
+        Err(e) => {
+            eprintln!("⚠️ Failed to create tray Quit item: {}", e);
+            return false;
+        }
+    };
+    let menu = match Menu::with_items(&app_handle, &[&show_i, &quit_i]) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("⚠️ Failed to build tray menu: {}", e);
+            return false;
+        }
+    };
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .on_menu_event(|app: &tauri::AppHandle, event| match event.id.as_ref() {
+            "quit" => app.exit(0),
+            "show" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray: &tauri::tray::TrayIcon, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    } else {
+        eprintln!("⚠️ Default window icon unavailable for tray; attempting tray creation without icon.");
+    }
+
+    match builder.build(app) {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("⚠️ Failed to register system tray icon (continuing without tray): {}", e);
+            false
+        }
+    }
+}
+
+fn is_another_manager_running() -> bool {
+    let my_pid = std::process::id();
+    let my_name = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+        .unwrap_or_else(|| "asa-server-manager".to_string());
+
+    let sys = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new().with_processes(sysinfo::ProcessRefreshKind::new()),
+    );
+    sys.processes().iter().any(|(&pid, proc_info)| {
+        if pid.as_u32() == my_pid {
+            return false;
+        }
+        let pname = proc_info.name().to_string_lossy().to_lowercase();
+        pname == my_name || pname.contains("asa-server-manager")
+    })
+}
+
+fn clean_stale_webview_locks(dir: &std::path::Path) {
+    if is_another_manager_running() {
+        return;
+    }
+    let candidates = [
+        dir.to_path_buf(),
+        dir.join("EBWebView"),
+        dir.join("EBWebView").join("Default"),
+    ];
+    for base in candidates {
+        if !base.exists() {
+            continue;
+        }
+        for lock_name in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
+            let p = base.join(lock_name);
+            if p.exists() {
+                if let Err(e) = std::fs::remove_file(&p) {
+                    eprintln!("⚠️ Could not clear stale WebView lock {:?}: {}", p, e);
+                }
+            }
+        }
+    }
+}
+
+fn ensure_writable_dir(dir: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".sm_write_probe_{}", std::process::id()));
+    match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn build_main_window_attempt(
+    app: &mut tauri::App,
+    base_cfg: &tauri::utils::config::WindowConfig,
+    start_minimized: bool,
+    data_dir_override: Option<std::path::PathBuf>,
+    browser_args_override: Option<&str>,
+) -> tauri::Result<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window(&base_cfg.label) {
+        let _ = existing.destroy();
+    }
+
+    let mut cfg = base_cfg.clone();
+    cfg.visible = !start_minimized;
+
+    let mut builder = tauri::webview::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+    if let Some(dir) = data_dir_override {
+        builder = builder.data_directory(dir);
+    }
+    if let Some(args) = browser_args_override {
+        builder = builder.additional_browser_args(args);
+    }
+
+    let window = builder.build()?;
+    if !start_minimized {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(window)
+}
+
+fn create_main_window_resilient(
+    app: &mut tauri::App,
+    start_minimized: bool,
+    disable_gpu: bool,
+    is_admin: bool,
+) -> tauri::Result<()> {
+    let base_cfg = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .or_else(|| app.config().app.windows.first())
+        .cloned()
+        .ok_or_else(|| tauri::Error::AssetNotFound("main window config missing".into()))?;
+
+    let local_data_root = app
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("com.ark.asaservermanager"));
+    let _ = ensure_writable_dir(&local_data_root);
+    clean_stale_webview_locks(&local_data_root);
+
+    let default_args = base_cfg
+        .additional_browser_args
+        .as_deref()
+        .unwrap_or("--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api");
+
+    let primary_args = if disable_gpu {
+        Some(format!("{} --disable-gpu", default_args))
+    } else {
+        None
+    };
+
+    // Attempt 1: Standard primary WebView2 data directory (preserves user localStorage).
+    match build_main_window_attempt(
+        app,
+        &base_cfg,
+        start_minimized,
+        None,
+        primary_args.as_deref(),
+    ) {
+        Ok(_) => {
+            log::info!("Main window initialized with primary WebView profile.");
+            return Ok(());
+        }
+        Err(first_err) => {
+            eprintln!(
+                "⚠️ Primary WebView initialization failed (admin={}): {}. Retrying with isolated recovery profile...",
+                is_admin, first_err
+            );
+            log::warn!(
+                "Primary WebView initialization failed (admin={}): {}",
+                is_admin, first_err
+            );
+
+            // Attempt 2: Isolated WebView2 user data folder (handles Medium-vs-High IL EBWebView ACL/lock conflicts
+            // and restricted Administrator token sandbox/GPU initialization failures on Windows).
+            let safe_args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --disable-gpu --no-sandbox";
+            let isolated_sub = if is_admin { "webview2-elevated" } else { "webview2-recovery" };
+            let isolated_dir = local_data_root.join(isolated_sub);
+            if ensure_writable_dir(&isolated_dir) {
+                clean_stale_webview_locks(&isolated_dir);
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                if build_main_window_attempt(
+                    app,
+                    &base_cfg,
+                    start_minimized,
+                    Some(isolated_dir.clone()),
+                    Some(safe_args),
+                )
+                .is_ok()
+                {
+                    log::info!("Main window recovered using isolated profile {:?}.", isolated_dir);
+                    return Ok(());
+                }
+            }
+
+            // Attempt 3: Emergency writable temp profile if %LOCALAPPDATA% is blocked/read-only under UAC.
+            let temp_dir = std::env::temp_dir().join(format!("ark-server-manager-webview-{}", std::process::id()));
+            if ensure_writable_dir(&temp_dir) {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                if build_main_window_attempt(
+                    app,
+                    &base_cfg,
+                    start_minimized,
+                    Some(temp_dir.clone()),
+                    Some(safe_args),
+                )
+                .is_ok()
+                {
+                    log::info!("Main window recovered using emergency temp profile {:?}.", temp_dir);
+                    return Ok(());
+                }
+            }
+
+            let detail = format!(
+                "Failed to open application window (admin={}). WebView2 could not initialize at '{}'. Error: {}\n\nTry:\n1. Installing/repairing Microsoft Edge WebView2 Runtime\n2. Checking Task Manager for stuck msedgewebview2.exe processes\n3. Launching with --disable-gpu",
+                is_admin,
+                local_data_root.display(),
+                first_err
+            );
+            log::error!("{}", detail);
+            #[cfg(windows)]
+            show_startup_error_dialog("ASA Server Manager - Startup Error", &detail);
+            Err(first_err)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn show_startup_error_dialog(title: &str, body: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    let wide_title: Vec<u16> = OsStr::new(title).encode_wide().chain(std::iter::once(0)).collect();
+    let wide_body: Vec<u16> = OsStr::new(body).encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide_body.as_ptr(),
+            wide_title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(safe_mode: bool) -> tauri::Result<()> {
     tauri::Builder::default()
@@ -84,89 +368,64 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         })
         .setup(move |app| {
             // Check for Admin Privileges (Windows)
+            let is_admin = crate::utils::admin_check::is_app_elevated();
             #[cfg(windows)]
             {
-                use windows_sys::Win32::UI::Shell::IsUserAnAdmin;
-                let is_admin = unsafe { IsUserAnAdmin() != 0 };
-                
-                if !is_admin {
-                    println!("❌ Application requires Administrator privileges! Handing off to Frontend UI.");
-                    // Native dialog removed. Frontend will block execution.
+                if is_admin {
+                    println!("✅ Application running with Administrator privileges.");
+                } else {
+                    println!("⚠️ Application running without Administrator privileges. Some features may prompt or be limited.");
                 }
             }
 
-            // Initialize database
+            // Initialize database cleanly with retry loop for brief restart/antivirus locks
             let app_dir = app.path().app_data_dir().map_err(|e| format!("failed to get app data dir: {}", e))?;
             std::fs::create_dir_all(&app_dir).map_err(|e| format!("failed to create app data dir: {}", e))?;
             let db_path = app_dir.join("asa_manager.db");
-            let db = match Database::new(db_path.clone()) {
+
+            let mut db_result = Database::new(db_path.clone());
+            for attempt in 1..=5 {
+                if db_result.is_ok() {
+                    break;
+                }
+                if let Err(ref e) = db_result {
+                    eprintln!("⚠️ Database init attempt {} failed ({}), retrying...", attempt, e);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                db_result = Database::new(db_path.clone());
+            }
+
+            let db = match db_result {
                 Ok(db) => db,
                 Err(e) => {
                     println!("❌ Database connection failed: {}", e);
                     println!("⚠️ Attempting to repair by backing up and resetting...");
-                    
+
                     let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
                     let backup_path = app_dir.join(format!("asa_manager_corrupted_{}.db", timestamp));
-                    
+
                     if let Err(rename_err) = std::fs::rename(&db_path, &backup_path) {
-                        eprintln!("Failed to rename corrupted DB: {}", rename_err);
+                        eprintln!("Failed to rename corrupted DB: {} (trying copy + remove)", rename_err);
+                        let _ = std::fs::copy(&db_path, &backup_path);
+                        let _ = std::fs::remove_file(&db_path);
                     } else {
                         println!("✅ Corrupted DB backed up to: {:?}", backup_path);
                     }
+                    // Also remove stale WAL/SHM sidecars if present before fresh open
+                    let _ = std::fs::remove_file(app_dir.join("asa_manager.db-wal"));
+                    let _ = std::fs::remove_file(app_dir.join("asa_manager.db-shm"));
 
-                    // Retry initialization with fresh DB
                     Database::new(db_path).map_err(|e| format!("failed to initialize database after reset: {}", e))?
                 }
             };
 
-            // Build the Native System Tray icon
-            use tauri::tray::{TrayIconBuilder, MouseButton, MouseButtonState, TrayIconEvent};
-            use tauri::menu::{Menu, MenuItem};
+            // Build the Native System Tray icon (non-fatal if shell tray is temporarily unavailable)
+            let tray_ready = setup_system_tray(app);
 
-            let app_handle = app.handle().clone();
-            
-            let show_i = MenuItem::with_id(&app_handle, "show", "Show Manager", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(&app_handle, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(&app_handle, &[&show_i, &quit_i])?;
-
-            let icon = app.default_window_icon().cloned().expect("Default window icon is required for tray");
-
-            let _tray = TrayIconBuilder::new()
-                .icon(icon)
-                .menu(&menu)
-                .on_menu_event(|app: &tauri::AppHandle, event| {
-                    match event.id.as_ref() {
-                        "quit" => {
-                            app.exit(0);
-                        }
-                        "show" => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                            }
-                        }
-                        _ => {}
-                    }
-                })
-                .on_tray_icon_event(|tray: &tauri::tray::TrayIcon, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
-                })
-                .build(app)?;
-
-            // Check if we should start minimized
+            // Check if we should start minimized (only minimize if a tray icon is actually available)
             let args: Vec<String> = std::env::args().collect();
-            let start_minimized = args.iter().any(|arg| arg == "--minimized" || arg == "-m") 
+            let disable_gpu = args.iter().any(|arg| arg == "--disable-gpu");
+            let requested_minimized = args.iter().any(|arg| arg == "--minimized" || arg == "-m")
                 || {
                     if let Ok(conn) = db.get_connection() {
                         conn.query_row(
@@ -177,87 +436,34 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                     } else { false }
                 };
 
+            let start_minimized = requested_minimized && tray_ready;
+            if requested_minimized && !tray_ready {
+                eprintln!("⚠️ Tray icon could not be created; keeping main window visible on startup.");
+            }
             if start_minimized {
                 println!("🚀 Launching minimized to tray as requested.");
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
-                }
             }
 
-            // Recover orphaned servers or reset status
-            // Instead of blindly setting all to 'stopped', check if server processes are still alive
-            if let Ok(conn) = db.get_connection() {
-                // Get all servers that were in active states
-                let active_server_ids: Vec<i64> = {
-                    let stmt_result = conn.prepare(
-                        "SELECT id FROM servers WHERE status IN ('running', 'starting', 'online', 'restarting', 'updating', 'stopping')"
-                    );
-                    if let Ok(mut stmt) = stmt_result {
-                        stmt.query_map([], |row| row.get(0))
-                            .map(|iter| iter.filter_map(|r| r.ok()).collect())
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
+            // Build the main WebView window programmatically with elevated/lock recovery fallback
+            create_main_window_resilient(app, start_minimized, disable_gpu, is_admin)?;
+
+            // Wire secondary-instance IPC wake-up to unminimize, show, and focus main window
+            let focus_handle = app.handle().clone();
+            crate::utils::single_instance::set_focus_handler(move || {
+                let h = focus_handle.clone();
+                let _ = focus_handle.run_on_main_thread(move || {
+                    if let Some(window) = h.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
                     }
-                };
+                });
+            });
 
-                let active_ase_server_ids: Vec<i64> = {
-                    let stmt_result = conn.prepare(
-                        "SELECT id FROM ase_servers WHERE status IN ('running', 'starting', 'online', 'restarting', 'updating', 'stopping')"
-                    );
-                    if let Ok(mut stmt) = stmt_result {
-                        stmt.query_map([], |row| row.get(0))
-                            .map(|iter| iter.filter_map(|r| r.ok()).collect())
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    }
-                };
-
-                if !active_server_ids.is_empty() || !active_ase_server_ids.is_empty() {
-                    let mut check_sys = sysinfo::System::new();
-                    check_sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-                    if !active_server_ids.is_empty() {
-                        let ark_alive: bool = check_sys.processes().values().any(|p| {
-                            let name = p.name().to_string_lossy().to_lowercase();
-                            name.contains("arkascendedserver")
-                        });
-
-                        if ark_alive {
-                            println!("[LIFECYCLE] Found running ArkAscendedServer processes on startup. Keeping active server status.");
-                        } else {
-                            println!("[LIFECYCLE] No ArkAscendedServer processes found. Resetting {} servers to stopped.", active_server_ids.len());
-                            let _ = conn.execute(
-                                "UPDATE servers SET status = 'stopped' WHERE status IN ('running', 'starting', 'online', 'restarting', 'updating', 'stopping')",
-                                [],
-                            );
-                        }
-                    }
-
-                    if !active_ase_server_ids.is_empty() {
-                        let ase_alive: bool = check_sys.processes().values().any(|p| {
-                            let name = p.name().to_string_lossy().to_lowercase();
-                            name.contains("shootergameserver")
-                        });
-
-                        if ase_alive {
-                            println!("[LIFECYCLE] Found running ShooterGameServer processes on startup. Keeping active ASE server status.");
-                        } else {
-                            println!("[LIFECYCLE] No ShooterGameServer processes found. Resetting {} ASE servers to stopped.", active_ase_server_ids.len());
-                            let _ = conn.execute(
-                                "UPDATE ase_servers SET status = 'stopped' WHERE status IN ('running', 'starting', 'online', 'restarting', 'updating', 'stopping')",
-                                [],
-                            );
-                        }
-                    }
-                } else {
-                    println!("[LIFECYCLE] No active servers found on startup, skipping recovery.");
-                }
-            }
-
-            let mut sys = System::new_all();
-            sys.refresh_all();
+            // Use lightweight CPU/memory initialization instead of synchronous System::new_all()
+            let mut sys = System::new();
+            sys.refresh_cpu_all();
+            sys.refresh_memory();
 
             let app_handle = app.handle().clone();
 
@@ -295,7 +501,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 plugin_manager: plugin_manager.clone(),
                 anti_cheat: anti_cheat.clone(),
                 scheduler: scheduler.clone(),
-                cross_chat,
+                cross_chat: cross_chat.clone(),
                 advanced_config,
                 mod_watchdog: mod_watchdog.clone(),
             });
@@ -309,11 +515,21 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             // 3. Start background tasks ONLY AFTER state is managed
             if !safe_mode {
                 scheduler.start();
+                anti_cheat.load_configs_from_db();
                 anti_cheat.start();
                 discord_bridge.start();
                 ase_discord_bridge.start();
                 rcon_service.spawn_heartbeat(app_handle.clone());
                 mod_watchdog.start_worker();
+                let cross_chat_restore = cross_chat.clone();
+                let web_panel_app = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::services::web_panel::start_from_db(&web_panel_app).await {
+                        log::warn!("🌐 [WebPanel] Startup check skipped: {}", e);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    cross_chat_restore.restore_enabled_clusters().await;
+                });
 
                 // Start Guardian Watchdog!
                 let app_handle_for_guardian = app_handle.clone();
@@ -327,8 +543,8 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             // 4. Spawn Auto-Start and Watcher Logic (after state is managed and services are started)
             let app_handle_clone = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                // Wait a moment for State to be ready and services to settle
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // Brief settle wait before recovering live server PIDs without stalling UI startup
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 
                 let state = match app_handle_clone.try_state::<AppState>() {
                     Some(s) => s,
@@ -500,7 +716,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                                             "UPDATE servers SET status = 'online', process_id = ?1 WHERE id = ?2",
                                             rusqlite::params![pid, id],
                                         );
-                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online" }));
+                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online", "is_ase": false, "server_type": "ASA" }));
                                     }
                                 }
                             } else {
@@ -512,7 +728,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                                         "UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
                                         [id],
                                     );
-                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped" }));
+                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped", "is_ase": false, "server_type": "ASA" }));
                                 }
                             }
                         }
@@ -605,7 +821,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                                             "UPDATE ase_servers SET status = 'online', process_id = ?1 WHERE id = ?2",
                                             rusqlite::params![pid, id],
                                         );
-                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online" }));
+                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online", "is_ase": true, "server_type": "ASE" }));
                                     }
                                 }
                             } else {
@@ -617,7 +833,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                                         "UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
                                         [id],
                                     );
-                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped" }));
+                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped", "is_ase": true, "server_type": "ASE" }));
                                 }
                             }
                         }
@@ -1096,6 +1312,8 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
              commands::discord::get_discord_diagnostics,
              commands::discord::trigger_discord_setup,
              commands::discord::refresh_discord_dashboard,
+             commands::discord::measure_discord_gateway_ping,
+             commands::discord::send_discord_hub_message,
 
              // AI Agent Commands
              commands::ai::ai_chat,
@@ -1129,6 +1347,21 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
               commands::backup::update_backup_label,
               commands::backup::update_backup_notes,
               commands::backup::toggle_backup_protection,
+              // Cloud Backup Sync Commands
+              commands::cloud_backup::get_cloud_backup_config,
+              commands::cloud_backup::save_cloud_backup_config,
+              commands::cloud_backup::test_cloud_backup_connection,
+              commands::cloud_backup::upload_backup_to_cloud,
+              commands::cloud_backup::list_cloud_backups,
+              commands::cloud_backup::download_cloud_backup,
+              // Binary Save Inspector & Granular Restore Commands
+              commands::save_inspector::inspect_server_saves,
+              commands::save_inspector::list_backup_save_entries,
+              commands::save_inspector::restore_backup_save_entry,
+              // LAN Web Remote Panel Commands
+              commands::web_panel::get_web_panel_status,
+              commands::web_panel::save_web_panel_config,
+              commands::web_panel::regenerate_web_panel_token,
 
               // Mod Watchdog Commands
              commands::watchdog::get_watchdog_config,
@@ -1227,6 +1460,8 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
              // ASE RCON commands
              ase::commands::rcon::connect_ase_rcon,
              ase::commands::rcon::send_ase_rcon,
+             ase::commands::rcon::ase_rcon_command,
+             ase::commands::rcon::ase_rcon_broadcast,
               // ASE Scheduler commands
               ase::commands::scheduler::get_ase_scheduled_tasks,
               ase::commands::scheduler::create_ase_scheduled_task,
@@ -1264,6 +1499,19 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
               ase::commands::tools::remove_ase_server_port_forwards,
               ase::commands::tools::get_local_ip,
               ase::commands::tools::generate_diagnostics_report,
+              // Boost Profile commands (ASA & ASE)
+              commands::boost::get_boost_profiles,
+              commands::boost::save_boost_profile,
+              commands::boost::delete_boost_profile,
+              commands::boost::get_active_boost_profile,
+              commands::boost::activate_boost_profile,
+              commands::boost::deactivate_boost_profile,
+              commands::boost::get_ase_boost_profiles,
+              commands::boost::save_ase_boost_profile,
+              commands::boost::delete_ase_boost_profile,
+              commands::boost::get_active_ase_boost_profile,
+              commands::boost::activate_ase_boost_profile,
+              commands::boost::deactivate_ase_boost_profile,
         ])
         .run(tauri::generate_context!())
 }

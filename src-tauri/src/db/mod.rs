@@ -421,18 +421,48 @@ impl Database {
     fn run_hardware_allocation_migration(conn: &Connection) -> Result<()> {
         let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='hardware_allocation'")?;
         let table_exists = stmt.exists([])?;
-        
+
         if !table_exists {
-            println!("📦 Migration: Creating hardware_allocation table");
-            conn.execute(
+            println!("📦 Migration: Creating hardware_allocation table (ASA + ASE scoped)");
+            conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS hardware_allocation (
-                    server_id INTEGER PRIMARY KEY,
+                    server_id INTEGER NOT NULL,
+                    server_type TEXT NOT NULL DEFAULT 'ASA',
                     use_all_cores INTEGER DEFAULT 1,
                     cpu_affinity TEXT,
                     process_priority TEXT DEFAULT 'Normal',
-                    FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
-                )",
-                [],
+                    PRIMARY KEY(server_id, server_type)
+                );",
+            )?;
+            return Ok(());
+        }
+
+        // Upgrade legacy table that used `server_id INTEGER PRIMARY KEY REFERENCES servers(id)`
+        let mut col_stmt = conn.prepare("PRAGMA table_info(hardware_allocation)")?;
+        let has_server_type = col_stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(|r| r.ok())
+            .any(|name| name == "server_type");
+
+        if !has_server_type {
+            println!("📦 Migration: Upgrading hardware_allocation to composite (server_id, server_type) PK...");
+            conn.execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                BEGIN TRANSACTION;
+                CREATE TABLE hardware_allocation_v2 (
+                    server_id INTEGER NOT NULL,
+                    server_type TEXT NOT NULL DEFAULT 'ASA',
+                    use_all_cores INTEGER DEFAULT 1,
+                    cpu_affinity TEXT,
+                    process_priority TEXT DEFAULT 'Normal',
+                    PRIMARY KEY(server_id, server_type)
+                );
+                INSERT OR IGNORE INTO hardware_allocation_v2 (server_id, server_type, use_all_cores, cpu_affinity, process_priority)
+                    SELECT server_id, 'ASA', use_all_cores, cpu_affinity, process_priority FROM hardware_allocation;
+                DROP TABLE hardware_allocation;
+                ALTER TABLE hardware_allocation_v2 RENAME TO hardware_allocation;
+                COMMIT;
+                PRAGMA foreign_keys = ON;",
             )?;
         }
         Ok(())
@@ -665,6 +695,29 @@ impl Database {
             println!("📦 Migration: Adding 'battleye' column to servers table");
             conn.execute(
                 "ALTER TABLE servers ADD COLUMN battleye INTEGER DEFAULT 1",
+                [],
+            )?;
+        }
+
+        // Add crossplay, pve_mode, and use_store columns if missing
+        if !columns.contains(&"crossplay".to_string()) {
+            println!("📦 Migration: Adding 'crossplay' column to servers table");
+            conn.execute(
+                "ALTER TABLE servers ADD COLUMN crossplay INTEGER DEFAULT 1",
+                [],
+            )?;
+        }
+        if !columns.contains(&"pve_mode".to_string()) {
+            println!("📦 Migration: Adding 'pve_mode' column to servers table");
+            conn.execute(
+                "ALTER TABLE servers ADD COLUMN pve_mode INTEGER DEFAULT 1",
+                [],
+            )?;
+        }
+        if !columns.contains(&"use_store".to_string()) {
+            println!("📦 Migration: Adding 'use_store' column to servers table");
+            conn.execute(
+                "ALTER TABLE servers ADD COLUMN use_store INTEGER DEFAULT 0",
                 [],
             )?;
         }
@@ -1309,11 +1362,12 @@ impl Database {
                         UNIQUE(server_id, folder_name)
                     )",
                     "hardware_allocation" => "CREATE TABLE hardware_allocation (
-                        server_id INTEGER PRIMARY KEY,
+                        server_id INTEGER NOT NULL,
+                        server_type TEXT NOT NULL DEFAULT 'ASA',
                         use_all_cores INTEGER DEFAULT 1,
                         cpu_affinity TEXT,
                         process_priority TEXT DEFAULT 'Normal',
-                        FOREIGN KEY(server_id) REFERENCES servers(id) ON DELETE CASCADE
+                        PRIMARY KEY(server_id, server_type)
                     )",
                     "server_folder_members" => "CREATE TABLE server_folder_members (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -18,10 +18,10 @@ export function SettingsTextInput({
     onChange
 }: SettingsTextInputProps) {
     return (
-        <div className="bg-slate-800/50 rounded-lg p-4 border border-slate-700/50 hover:border-cyan-500/30 transition-colors">
-            <label className="text-white font-medium block mb-1">{label}</label>
+        <div className="bg-[var(--surface)] rounded-xl p-4 border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors">
+            <label className="text-[var(--text-primary)] text-sm font-medium block mb-1">{label}</label>
             {description && (
-                <p className="text-slate-400 text-sm mb-3">{description}</p>
+                <p className="text-[var(--text-secondary)] text-xs mb-3">{description}</p>
             )}
 
             <input
@@ -29,7 +29,7 @@ export function SettingsTextInput({
                 value={value}
                 placeholder={placeholder}
                 onChange={(e) => onChange(e.target.value)}
-                className="w-full bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-sky-500 transition-colors"
             />
         </div>
     );

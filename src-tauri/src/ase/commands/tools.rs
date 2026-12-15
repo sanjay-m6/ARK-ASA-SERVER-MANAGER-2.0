@@ -22,6 +22,7 @@ pub struct AsePluginInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AseTribeLogEntry {
     pub timestamp: String,
     pub day: i32,
@@ -31,6 +32,7 @@ pub struct AseTribeLogEntry {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AseTribeLogResult {
     pub server_name: String,
     pub entries: Vec<AseTribeLogEntry>,
@@ -39,6 +41,7 @@ pub struct AseTribeLogResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AseUPnPGatewayInfo {
     pub gateway_address: String,
     pub external_ip: String,
@@ -46,6 +49,7 @@ pub struct AseUPnPGatewayInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AsePortMappingResult {
     pub port: u16,
     pub protocol: String,
@@ -54,6 +58,7 @@ pub struct AsePortMappingResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AseUPnPForwardResult {
     pub gateway: AseUPnPGatewayInfo,
     pub mappings: Vec<AsePortMappingResult>,
@@ -894,4 +899,57 @@ pub async fn generate_diagnostics_report(
             disk_free_space_gb,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ase_tool_structs_serialize_with_camel_case_keys() {
+        let entry = AseTribeLogEntry {
+            timestamp: "Day 1".to_string(),
+            day: 1,
+            event_type: "tame".to_string(),
+            message: "Tamed Rex".to_string(),
+            raw_line: "Day 1, 12:00: Tamed Rex".to_string(),
+        };
+        let entry_json = serde_json::to_string(&entry).unwrap();
+        assert!(entry_json.contains("\"eventType\":\"tame\""));
+        assert!(entry_json.contains("\"rawLine\":"));
+
+        let logs = AseTribeLogResult {
+            server_name: "Alpha".to_string(),
+            entries: vec![entry],
+            total_parsed: 1,
+            total_lines: 1,
+        };
+        let logs_json = serde_json::to_string(&logs).unwrap();
+        assert!(logs_json.contains("\"serverName\":\"Alpha\""));
+        assert!(logs_json.contains("\"totalParsed\":1"));
+        assert!(logs_json.contains("\"totalLines\":1"));
+
+        let gw = AseUPnPGatewayInfo {
+            gateway_address: "192.168.1.1".to_string(),
+            external_ip: "1.2.3.4".to_string(),
+            available: true,
+        };
+        let gw_json = serde_json::to_string(&gw).unwrap();
+        assert!(gw_json.contains("\"gatewayAddress\":\"192.168.1.1\""));
+        assert!(gw_json.contains("\"externalIp\":\"1.2.3.4\""));
+
+        let mapping = AsePortMappingResult {
+            port: 7777,
+            protocol: "UDP".to_string(),
+            success: true,
+            error: None,
+        };
+        let fwd = AseUPnPForwardResult {
+            gateway: gw,
+            mappings: vec![mapping],
+            all_success: true,
+        };
+        let fwd_json = serde_json::to_string(&fwd).unwrap();
+        assert!(fwd_json.contains("\"allSuccess\":true"));
+    }
 }

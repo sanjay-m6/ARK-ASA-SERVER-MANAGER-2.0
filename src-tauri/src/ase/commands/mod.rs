@@ -55,6 +55,8 @@ pub fn get_all_handlers() -> Vec<&'static str> {
         // RCON
         "connect_ase_rcon",
         "send_ase_rcon",
+        "ase_rcon_command",
+        "ase_rcon_broadcast",
         // Scheduler
         "get_ase_scheduled_tasks",
         "create_ase_scheduled_task",

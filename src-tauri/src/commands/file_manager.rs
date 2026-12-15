@@ -105,34 +105,98 @@ pub fn get_disks() -> Result<Vec<DiskEntry>, String> {
     Ok(result)
 }
 
+const MAX_TEXT_PREVIEW_BYTES: u64 = 5 * 1024 * 1024; // 5 MiB safety cap
+
+/// Reject dangerous OS system paths and drive/filesystem roots before destructive or write operations.
+pub fn validate_managed_path(path: &Path, is_destructive_or_write: bool) -> Result<(), String> {
+    if !is_destructive_or_write {
+        return Ok(());
+    }
+
+    let raw = path.to_string_lossy();
+    let normalized = raw.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    if normalized.is_empty() {
+        return Err("Refusing operation on empty path".to_string());
+    }
+
+    // Block filesystem root ("/") or bare drive roots ("c:", "d:")
+    if normalized == "/"
+        || (normalized.len() == 2 && normalized.ends_with(':') && normalized.as_bytes()[0].is_ascii_alphabetic())
+    {
+        return Err(format!("Refusing filesystem operation on root directory: {}", raw));
+    }
+
+    let protected_prefixes = [
+        "/bin",
+        "/sbin",
+        "/usr",
+        "/etc",
+        "/lib",
+        "/lib64",
+        "/boot",
+        "/sys",
+        "/proc",
+        "/dev",
+        "c:/windows",
+        "c:/program files/windowsapps",
+        "c:/system volume information",
+    ];
+
+    for prefix in protected_prefixes {
+        if normalized == prefix || normalized.starts_with(&format!("{}/", prefix)) {
+            return Err(format!("Refusing protected OS system path operation: {}", raw));
+        }
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub fn read_file_content(path: String) -> Result<String, String> {
     let resolved = resolve_path(&path);
+    let meta = fs::metadata(&resolved)
+        .map_err(|e| format!("Failed to inspect file {}: {}", resolved.display(), e))?;
+    if meta.len() > MAX_TEXT_PREVIEW_BYTES {
+        return Err(format!(
+            "File {} ({:.2} MB) exceeds the 5 MB text preview limit",
+            resolved.display(),
+            meta.len() as f64 / (1024.0 * 1024.0)
+        ));
+    }
     fs::read_to_string(&resolved).map_err(|e| format!("Failed to read file {}: {}", resolved.display(), e))
 }
 
 #[tauri::command]
 pub fn write_file_content(path: String, content: String) -> Result<(), String> {
-    fs::write(&path, content).map_err(|e| e.to_string())
+    let resolved = resolve_path(&path);
+    validate_managed_path(&resolved, true)?;
+    fs::write(&resolved, content).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn create_directory(path: String) -> Result<(), String> {
-    fs::create_dir_all(&path).map_err(|e| e.to_string())
+    let resolved = resolve_path(&path);
+    validate_managed_path(&resolved, true)?;
+    fs::create_dir_all(&resolved).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn rename_item(old_path: String, new_path: String) -> Result<(), String> {
-    fs::rename(&old_path, &new_path).map_err(|e| e.to_string())
+    let old_resolved = resolve_path(&old_path);
+    let new_resolved = resolve_path(&new_path);
+    validate_managed_path(&old_resolved, true)?;
+    validate_managed_path(&new_resolved, true)?;
+    fs::rename(&old_resolved, &new_resolved).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn delete_item(path: String) -> Result<(), String> {
-    let path = Path::new(&path);
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| e.to_string())
+    let resolved = resolve_path(&path);
+    validate_managed_path(&resolved, true)?;
+    if resolved.is_dir() {
+        fs::remove_dir_all(&resolved).map_err(|e| e.to_string())
     } else {
-        fs::remove_file(path).map_err(|e| e.to_string())
+        fs::remove_file(&resolved).map_err(|e| e.to_string())
     }
 }
 
@@ -183,5 +247,31 @@ pub fn get_parent_directory(path: String) -> Result<String, String> {
     match path_buf.parent() {
         Some(parent) => Ok(parent.to_string_lossy().to_string()),
         None => Ok(path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_root_and_system_paths_for_destructive_ops() {
+        assert!(validate_managed_path(Path::new("C:\\"), true).is_err());
+        assert!(validate_managed_path(Path::new("/"), true).is_err());
+        assert!(validate_managed_path(Path::new("C:\\Windows\\System32\\cmd.exe"), true).is_err());
+        assert!(validate_managed_path(Path::new("/etc/passwd"), true).is_err());
+        assert!(validate_managed_path(Path::new("D:\\Servers\\ASA\\ShooterGame\\Saved\\Config\\WindowsServer\\Game.ini"), true).is_ok());
+    }
+
+    #[test]
+    fn enforces_5mb_text_preview_cap() {
+        let dir = std::env::temp_dir().join("asm_file_mgr_cap_test");
+        let _ = fs::create_dir_all(&dir);
+        let big = dir.join("oversize.log");
+        let f = fs::File::create(&big).expect("create big");
+        f.set_len(MAX_TEXT_PREVIEW_BYTES + 1024).expect("set len");
+        let err = read_file_content(big.to_string_lossy().to_string()).unwrap_err();
+        assert!(err.contains("exceeds the 5 MB text preview limit"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

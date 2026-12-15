@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { Sparkles, Download, CheckCircle, RefreshCw, X, AlertCircle, ExternalLink, Loader2, FileText, Copy } from 'lucide-react';
+import { ArrowUpCircle, Download, CheckCircle, RefreshCw, X, AlertCircle, ExternalLink, Loader2, FileText, Copy } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -28,7 +28,7 @@ function formatInlineMarkdown(str: string) {
         if (part.startsWith('**') && part.endsWith('**')) {
             const boldText = part.slice(2, -2);
             return (
-                <span key={index} className="font-semibold text-white bg-slate-800/80 px-1.5 py-0.5 rounded border border-white/10">
+                <span key={index} className="font-semibold text-[var(--text-primary)] bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)]">
                     {boldText}
                 </span>
             );
@@ -36,7 +36,7 @@ function formatInlineMarkdown(str: string) {
         if (part.startsWith('`') && part.endsWith('`')) {
             const codeText = part.slice(1, -1);
             return (
-                <code key={index} className="font-mono text-[11px] font-semibold bg-sky-500/10 text-sky-300 border border-sky-500/20 px-1.5 py-0.5 rounded-md">
+                <code key={index} className="font-mono text-[11px] font-medium bg-sky-500/10 text-sky-300 border border-sky-500/20 px-1.5 py-0.5 rounded">
                     {codeText}
                 </code>
             );
@@ -51,7 +51,7 @@ function renderFormattedMarkdown(text: string) {
     const lines = text.split('\n');
 
     return (
-        <div className="space-y-2.5 text-xs leading-relaxed text-slate-300 select-text">
+        <div className="space-y-2.5 text-xs leading-relaxed text-[var(--text-secondary)] select-text">
             {lines.map((line, idx) => {
                 const trimmed = line.trim();
                 if (!trimmed) return <div key={idx} className="h-1" />;
@@ -60,7 +60,7 @@ function renderFormattedMarkdown(text: string) {
                 if (trimmed.startsWith('## ')) {
                     const title = trimmed.replace(/^##\s+/, '');
                     return (
-                        <h4 key={idx} className="text-sm font-bold text-sky-400 flex items-center gap-2 pt-2 pb-1 border-b border-sky-500/20">
+                        <h4 key={idx} className="text-sm font-semibold text-sky-400 flex items-center gap-2 pt-2 pb-1 border-b border-[var(--border)]">
                             {formatInlineMarkdown(title)}
                         </h4>
                     );
@@ -70,8 +70,8 @@ function renderFormattedMarkdown(text: string) {
                 if (trimmed.startsWith('### ')) {
                     const title = trimmed.replace(/^###\s+/, '');
                     return (
-                        <h5 key={idx} className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 mt-3 mb-1 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 inline-block" />
+                        <h5 key={idx} className="text-xs font-semibold text-[var(--text-primary)] mt-3 mb-1 flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block" />
                             {formatInlineMarkdown(title)}
                         </h5>
                     );
@@ -81,9 +81,9 @@ function renderFormattedMarkdown(text: string) {
                 if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
                     const itemText = trimmed.replace(/^[-*]\s+/, '');
                     return (
-                        <div key={idx} className="flex items-start gap-2.5 pl-1 group">
-                            <div className="w-1.5 h-1.5 rounded-full bg-sky-400 mt-1.5 shrink-0 group-hover:scale-125 transition-transform" />
-                            <div className="flex-1 text-slate-200">
+                        <div key={idx} className="flex items-start gap-2.5 pl-1">
+                            <div className="w-1.5 h-1.5 rounded-full bg-sky-400 mt-1.5 shrink-0" />
+                            <div className="flex-1 text-[var(--text-primary)]">
                                 {formatInlineMarkdown(itemText)}
                             </div>
                         </div>
@@ -92,7 +92,7 @@ function renderFormattedMarkdown(text: string) {
 
                 // Normal paragraph
                 return (
-                    <p key={idx} className="text-slate-300 leading-relaxed">
+                    <p key={idx} className="text-[var(--text-secondary)] leading-relaxed">
                         {formatInlineMarkdown(trimmed)}
                     </p>
                 );
@@ -136,13 +136,19 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
 
     const handleInstallUpdate = async () => {
         setIsInstalling(true);
+        const toastId = toast.loading(t('appUpdate.installing', 'Downloading and installing application update...'));
         try {
-            toast.loading(t('appUpdate.installing', 'Downloading and installing application update...'));
             await invoke('install_app_update');
-            toast.success(t('appUpdate.installed', 'Update installed! Restarting application...'));
+            toast.success(t('appUpdate.installed', 'Update installed! Restarting application...'), { id: toastId });
         } catch (err) {
             console.error("Failed to install update:", err);
-            toast.error(t('appUpdate.installFallback', 'Automated update installation requires binary release. Opening download page...'));
+            toast.error(
+                t('appUpdate.installFallback', {
+                    defaultValue: 'Automated install unavailable ({{err}}). Opening release download page...',
+                    err: String(err),
+                }),
+                { id: toastId }
+            );
             if (updateInfo?.download_url) {
                 window.open(updateInfo.download_url, '_blank');
             }
@@ -155,60 +161,61 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
 
     return (
         <AnimatePresence>
-            <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+            <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/75 p-4">
                 <motion.div
-                    initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                    className="relative w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden p-6"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 8 }}
+                    className="relative w-full max-w-lg bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden p-6"
                 >
                     {/* Close Button */}
                     <button
                         onClick={onClose}
-                        className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                        aria-label={t('common.close', 'Close')}
+                        className="absolute top-4 right-4 p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                     >
                         <X className="w-5 h-5" />
                     </button>
 
                     {/* Modal Header */}
                     <div className="flex items-center gap-3 mb-6">
-                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/20 shrink-0">
-                            <Sparkles className="w-6 h-6" />
+                        <div className="w-11 h-11 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center text-sky-400 shrink-0">
+                            <ArrowUpCircle className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                            <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
                                 {t('appUpdate.title', 'Application Updates')}
-                                {isChecking && <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />}
+                                {isChecking && <Loader2 className="w-4 h-4 text-sky-400 animate-spin" />}
                             </h3>
-                            <p className="text-xs text-slate-400">{t('appUpdate.subtitle', 'Keep ARK Server Manager running at peak performance')}</p>
+                            <p className="text-xs text-[var(--text-secondary)]">{t('appUpdate.subtitle', 'Keep ARK Server Manager running at peak performance')}</p>
                         </div>
                     </div>
 
                     {/* Content Area */}
                     {isChecking ? (
                         <div className="py-12 text-center space-y-3">
-                            <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mx-auto" />
-                            <p className="text-sm font-medium text-slate-300">{t('appUpdate.checking', 'Checking GitHub for latest release...')}</p>
+                            <Loader2 className="w-8 h-8 text-sky-400 animate-spin mx-auto" />
+                            <p className="text-sm font-medium text-[var(--text-secondary)]">{t('appUpdate.checking', 'Checking GitHub for latest release...')}</p>
                         </div>
                     ) : updateInfo ? (
                         <div className="space-y-4">
                             {/* Version Comparison Card */}
-                            <div className="p-4 rounded-xl border bg-slate-950/60 border-slate-800 flex items-center justify-between">
+                            <div className="p-4 rounded-xl border bg-[var(--bg-primary)] border-[var(--border)] flex items-center justify-between">
                                 <div>
-                                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">{t('appUpdate.currentVersion', 'Installed Version')}</span>
-                                    <span className="text-lg font-bold font-mono text-slate-200">v{updateInfo.current_version}</span>
+                                    <span className="text-xs font-medium text-[var(--text-secondary)] block">{t('appUpdate.currentVersion', 'Installed Version')}</span>
+                                    <span className="text-lg font-semibold font-mono tabular-nums text-[var(--text-primary)]">v{updateInfo.current_version}</span>
                                 </div>
 
                                 <div className="text-center px-4">
-                                    <div className="w-8 h-px bg-slate-700 mx-auto mb-1" />
-                                    <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider">
-                                        {updateInfo.update_available ? t('appUpdate.updateReady', 'UPDATE READY') : t('appUpdate.latest', 'LATEST')}
+                                    <div className="w-8 h-px bg-[var(--border)] mx-auto mb-1" />
+                                    <span className="text-[11px] font-medium text-sky-400">
+                                        {updateInfo.update_available ? t('appUpdate.updateReady', 'Update Ready') : t('appUpdate.latest', 'Latest')}
                                     </span>
                                 </div>
 
                                 <div className="text-right">
-                                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">{t('appUpdate.latestVersion', 'Latest Version')}</span>
-                                    <span className={`text-lg font-bold font-mono ${updateInfo.update_available ? 'text-emerald-400' : 'text-slate-200'}`}>
+                                    <span className="text-xs font-medium text-[var(--text-secondary)] block">{t('appUpdate.latestVersion', 'Latest Version')}</span>
+                                    <span className={`text-lg font-semibold font-mono tabular-nums ${updateInfo.update_available ? 'text-emerald-400' : 'text-[var(--text-primary)]'}`}>
                                         v{updateInfo.latest_version}
                                     </span>
                                 </div>
@@ -216,19 +223,19 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
 
                             {/* Status Banner */}
                             {updateInfo.update_available ? (
-                                <div className="p-3.5 bg-emerald-500/15 border border-emerald-500/30 rounded-xl flex items-center gap-3">
-                                    <Sparkles className="w-5 h-5 text-emerald-400 shrink-0" />
+                                <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center gap-3">
+                                    <ArrowUpCircle className="w-5 h-5 text-emerald-400 shrink-0" strokeWidth={1.5} />
                                     <div>
-                                        <p className="text-xs font-bold text-emerald-300">{t('appUpdate.newVersionAvailable', 'New Version Available!')}</p>
-                                        <p className="text-[11px] text-emerald-200/80">{t('appUpdate.newVersionDesc', { version: updateInfo.latest_version })}</p>
+                                        <p className="text-xs font-semibold text-emerald-300">{t('appUpdate.newVersionAvailable', 'New Version Available!')}</p>
+                                        <p className="text-xs text-emerald-200/80 tabular-nums">{t('appUpdate.newVersionDesc', { version: updateInfo.latest_version })}</p>
                                     </div>
                                 </div>
                             ) : (
-                                <div className="p-3.5 bg-slate-800/60 border border-slate-700/60 rounded-xl flex items-center gap-3">
-                                    <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0" />
+                                <div className="p-3.5 bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl flex items-center gap-3">
+                                    <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0" strokeWidth={1.5} />
                                     <div>
-                                        <p className="text-xs font-bold text-white">{t('appUpdate.upToDate', 'Up to Date')}</p>
-                                        <p className="text-[11px] text-slate-400">{t('appUpdate.upToDateDesc', 'You are currently running the latest version of ARK Server Manager 2.0.')}</p>
+                                        <p className="text-xs font-semibold text-[var(--text-primary)]">{t('appUpdate.upToDate', 'Up to Date')}</p>
+                                        <p className="text-xs text-[var(--text-secondary)]">{t('appUpdate.upToDateDesc', 'You are currently running the latest version of ARK Server Manager 2.0.')}</p>
                                     </div>
                                 </div>
                             )}
@@ -238,41 +245,41 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-1.5">
-                                            <FileText className="w-3.5 h-3.5 text-sky-400" />
-                                            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">{t('appUpdate.releaseNotes', 'Release Notes')}</span>
+                                            <FileText className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                                            <span className="text-xs font-semibold text-[var(--text-secondary)]">{t('appUpdate.releaseNotes', 'Release Notes')}</span>
                                         </div>
                                         <button
                                             onClick={() => {
                                                 navigator.clipboard.writeText(String(updateInfo.release_notes));
-                                                toast.success(t('appUpdate.notesCopied', 'Release notes copied to clipboard!'), { icon: "📋" });
+                                                toast.success(t('appUpdate.notesCopied', 'Release notes copied to clipboard'));
                                             }}
-                                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-[11px] font-medium transition-all flex items-center gap-1 border border-slate-700 shadow-sm"
+                                            className="px-2.5 py-1 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1 border border-[var(--border)] cursor-pointer"
                                             title={t('appUpdate.copyNotesTooltip', 'Copy release notes to clipboard')}
                                         >
-                                            <Copy className="w-3 h-3 text-sky-400" />
+                                            <Copy className="w-3 h-3 text-sky-400" strokeWidth={1.5} />
                                             <span>{t('appUpdate.copyNotes', 'Copy Notes')}</span>
                                         </button>
                                     </div>
 
-                                    <div className="p-4 bg-slate-950/90 border border-slate-800/90 rounded-2xl max-h-60 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700 hover:scrollbar-thumb-slate-600 shadow-inner">
+                                    <div className="p-4 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl max-h-60 overflow-y-auto scrollbar-thin">
                                         {renderFormattedMarkdown(String(updateInfo.release_notes))}
                                     </div>
                                 </div>
                             )}
                         </div>
                     ) : errorMsg ? (
-                        <div className="p-4 bg-rose-500/15 border border-rose-500/30 rounded-xl flex items-center gap-3 text-xs text-rose-300">
-                            <AlertCircle className="w-5 h-5 shrink-0" />
+                        <div className="p-4 bg-rose-500/10 border border-rose-500/25 rounded-xl flex items-center gap-3 text-xs text-rose-300">
+                            <AlertCircle className="w-5 h-5 shrink-0" strokeWidth={1.5} />
                             <p>{errorMsg}</p>
                         </div>
                     ) : null}
 
                     {/* Footer Actions */}
-                    <div className="flex items-center justify-between gap-3 mt-6 pt-4 border-t border-slate-800">
+                    <div className="flex items-center justify-between gap-3 mt-6 pt-4 border-t border-[var(--border)]">
                         <button
                             onClick={checkUpdates}
                             disabled={isChecking}
-                            className="flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium transition-colors"
+                            className="flex items-center gap-2 px-3.5 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                         >
                             <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
                             <span>{t('appUpdate.reCheck', 'Re-Check')}</span>
@@ -284,10 +291,10 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
                                     href={updateInfo.download_url}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition-colors"
+                                    className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg border border-[var(--border)] transition-colors"
                                     title="Open GitHub Release Page"
                                 >
-                                    <ExternalLink className="w-4 h-4" />
+                                    <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
                                 </a>
                             )}
 
@@ -295,15 +302,15 @@ export default function AppUpdateModal({ isOpen, onClose }: AppUpdateModalProps)
                                 <button
                                     onClick={handleInstallUpdate}
                                     disabled={isInstalling}
-                                    className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold rounded-xl text-xs shadow-lg shadow-emerald-500/20 transition-all"
+                                    className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
                                 >
-                                    {isInstalling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                                    {isInstalling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" strokeWidth={1.5} />}
                                     <span>{t('appUpdate.installUpdate', 'Install Update Now')}</span>
                                 </button>
                             ) : (
                                 <button
                                     onClick={onClose}
-                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs shadow-md transition-all"
+                                    className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
                                 >
                                     {t('appUpdate.close', 'Close')}
                                 </button>

@@ -21,13 +21,17 @@ import {
     getSetting, setSetting,
     getDiscordBridgeConfig, saveDiscordBridgeConfig,
     startDiscordBridge, stopDiscordBridge, testDiscordConnection,
+    getAseDiscordBridgeConfig, saveAseDiscordBridgeConfig,
+    startAseDiscordBridge, stopAseDiscordBridge, testAseDiscordBridgeConnection,
     generateBotInviteUrl,
     getClusters, createCluster,
     getAseClusters, createAseCluster,
     triggerDiscordSetup, refreshDiscordDashboard,
+    measureDiscordGatewayPing, sendDiscordHubMessage,
     getDiscordPlayerLinks, unlinkDiscordPlayer,
     getDiscordAuditLogs, clearDiscordAuditLogs,
     getDiscordRateLimitConfig, setDiscordRateLimitConfig,
+    getAseDiscordRateLimitConfig, setAseDiscordRateLimitConfig,
     type DiscordBridgeConfig, type DiscordPlayerLink,
     type DiscordAuditLogEntry
 } from '../utils/tauri';
@@ -162,7 +166,7 @@ export default function DiscordHub() {
         last_command: null,
         last_command_user: null
     });
-    const [gatewayPing, setGatewayPing] = useState<number>(28);
+    const [gatewayPing, setGatewayPing] = useState<number | null>(null);
     const [connectionState, setConnectionState] = useState<'connected' | 'disconnected' | 'checking'>('checking');
     const [showToken, setShowToken] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
@@ -240,7 +244,9 @@ export default function DiscordHub() {
             }
 
             if (clusterId) {
-                const fetchedConfig = await getDiscordBridgeConfig(clusterId);
+                const fetchedConfig = isAse
+                    ? await getAseDiscordBridgeConfig(clusterId)
+                    : await getDiscordBridgeConfig(clusterId);
                 if (fetchedConfig) {
                     setConfig(fetchedConfig);
                     if (fetchedConfig.enabled && fetchedConfig.bot_token) {
@@ -264,15 +270,26 @@ export default function DiscordHub() {
         }
     }, [isAse]);
 
+    const refreshRealPing = useCallback(async () => {
+        try {
+            const ms = await measureDiscordGatewayPing();
+            setGatewayPing(ms);
+            return ms;
+        } catch {
+            setGatewayPing(null);
+            return null;
+        }
+    }, []);
+
     const fetchHealthAndBridge = async (clusterId: number) => {
         try {
             const [health, playersList, status, links, logs, rl] = await Promise.allSettled([
-                invoke<ServerHealthInfo[]>('get_cluster_servers_health', { clusterId }),
-                invoke<PlayerInfo[]>('get_active_players', { serverId: null, clusterId }),
-                invoke<DiscordBridgeStatus>('get_discord_bridge_status', { clusterId }),
+                invoke<ServerHealthInfo[]>('get_cluster_servers_health', { clusterId, isAse }),
+                invoke<PlayerInfo[]>('get_active_players', { serverId: null, clusterId, isAse }),
+                invoke<DiscordBridgeStatus>('get_discord_bridge_status', { clusterId, isAse }),
                 getDiscordPlayerLinks(clusterId),
                 getDiscordAuditLogs(25),
-                getDiscordRateLimitConfig(clusterId)
+                isAse ? getAseDiscordRateLimitConfig(clusterId) : getDiscordRateLimitConfig(clusterId)
             ]);
 
             if (health.status === 'fulfilled' && health.value) {
@@ -285,6 +302,9 @@ export default function DiscordHub() {
                 setBridgeStatus(status.value);
                 if (status.value.is_running) {
                     setConnectionState(status.value.gateway_connected ? 'connected' : 'checking');
+                    refreshRealPing();
+                } else {
+                    setConnectionState('disconnected');
                 }
             }
             if (links.status === 'fulfilled' && links.value) {
@@ -293,7 +313,7 @@ export default function DiscordHub() {
             if (logs.status === 'fulfilled' && logs.value) {
                 setAuditLogs(logs.value);
             }
-            if (rl.status === 'fulfilled' && rl.value) {
+            if (rl.status === 'fulfilled' && Array.isArray(rl.value)) {
                 setMaxMsgsPerWindow(rl.value[0]);
                 setWindowSeconds(rl.value[1]);
             }
@@ -311,15 +331,14 @@ export default function DiscordHub() {
         }
     }, [loadData, isAse, refreshAseServers, refreshAsaServers]);
 
-    // Live polling loop (every 8s)
+    // Live polling loop (every 8s) using real gateway latency probe
     useEffect(() => {
         if (!selectedClusterId) return;
         const interval = setInterval(() => {
             fetchHealthAndBridge(selectedClusterId);
-            setGatewayPing(Math.floor(22 + Math.random() * 14));
         }, 8000);
         return () => clearInterval(interval);
-    }, [selectedClusterId]);
+    }, [selectedClusterId, isAse]);
 
     // Auto-scroll chat window
     useEffect(() => {
@@ -330,7 +349,9 @@ export default function DiscordHub() {
     const handleClusterChange = async (clusterId: number) => {
         setSelectedClusterId(clusterId);
         try {
-            const fetched = await getDiscordBridgeConfig(clusterId);
+            const fetched = isAse
+                ? await getAseDiscordBridgeConfig(clusterId)
+                : await getDiscordBridgeConfig(clusterId);
             if (fetched) {
                 setConfig(fetched);
             } else {
@@ -347,12 +368,17 @@ export default function DiscordHub() {
         if (!selectedClusterId) return;
         setIsSaving(true);
         try {
-            await saveDiscordBridgeConfig({
+            const payload = {
                 ...config,
                 cluster_id: selectedClusterId
-            });
-
-            await setDiscordRateLimitConfig(selectedClusterId, maxMsgsPerWindow, windowSeconds);
+            };
+            if (isAse) {
+                await saveAseDiscordBridgeConfig(payload);
+                await setAseDiscordRateLimitConfig(selectedClusterId, maxMsgsPerWindow, windowSeconds);
+            } else {
+                await saveDiscordBridgeConfig(payload);
+                await setDiscordRateLimitConfig(selectedClusterId, maxMsgsPerWindow, windowSeconds);
+            }
 
             if (webhookUrl.trim() && webhookUrl !== savedWebhookUrl) {
                 await setSetting('discord_webhook_url', webhookUrl.trim());
@@ -378,20 +404,35 @@ export default function DiscordHub() {
 
         try {
             if (config.enabled || bridgeStatus.is_running) {
-                await stopDiscordBridge();
+                if (isAse) {
+                    await stopAseDiscordBridge();
+                } else {
+                    await stopDiscordBridge();
+                }
                 const updated = { ...config, enabled: false };
                 setConfig(updated);
-                if (selectedClusterId) await saveDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
+                if (selectedClusterId) {
+                    if (isAse) await saveAseDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
+                    else await saveDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
+                }
                 setConnectionState('disconnected');
                 setBridgeStatus(prev => ({ ...prev, is_running: false, gateway_connected: false }));
                 toast.success(t('discordHub.serviceStopped', 'Discord Bridge service stopped'));
             } else {
                 const updated = { ...config, enabled: true };
                 setConfig(updated);
-                if (selectedClusterId) await saveDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
-                await startDiscordBridge();
+                if (selectedClusterId) {
+                    if (isAse) await saveAseDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
+                    else await saveDiscordBridgeConfig({ ...updated, cluster_id: selectedClusterId });
+                }
+                if (isAse) {
+                    await startAseDiscordBridge();
+                } else {
+                    await startDiscordBridge();
+                }
                 setConnectionState('connected');
                 setBridgeStatus(prev => ({ ...prev, is_running: true, gateway_connected: true }));
+                refreshRealPing();
                 toast.success(t('discordHub.serviceStarted', 'Discord Bridge service started successfully!'));
             }
         } catch (e: any) {
@@ -416,11 +457,13 @@ export default function DiscordHub() {
         const toastId = toast.loading(t('discordHub.creatingChannels', 'Creating category & 5 Discord channels...'));
         try {
             const clusterId = selectedClusterId || 1;
-            await triggerDiscordSetup(clusterId, config.guild_id);
+            await triggerDiscordSetup(clusterId, config.guild_id, isAse);
             toast.success('🎉 ' + t('discordHub.channelsProvisioned', 'Discord Category & Channels provisioned successfully!'), { id: toastId });
             
             // Reload configuration to get created channel IDs
-            const refreshed = await getDiscordBridgeConfig(clusterId);
+            const refreshed = isAse
+                ? await getAseDiscordBridgeConfig(clusterId)
+                : await getDiscordBridgeConfig(clusterId);
             if (refreshed) {
                 setConfig(refreshed);
             }
@@ -433,7 +476,7 @@ export default function DiscordHub() {
         }
     };
 
-    // Test Bot Connection
+    // Test Bot Connection + Real Latency Probe
     const handleTestConnection = async () => {
         if (!config.bot_token || !config.channel_id) {
             toast.error(t('discordHub.tokenChannelRequired', 'Bot Token and Primary Channel ID are required to test'));
@@ -443,8 +486,13 @@ export default function DiscordHub() {
 
         setIsTesting(true);
         try {
-            const result = await testDiscordConnection(config.bot_token, config.channel_id);
-            toast.success(result);
+            const [result, ms] = await Promise.all([
+                isAse
+                    ? testAseDiscordBridgeConnection(config.bot_token, config.channel_id)
+                    : testDiscordConnection(config.bot_token, config.channel_id),
+                refreshRealPing()
+            ]);
+            toast.success(ms !== null ? `${result} (${ms}ms)` : result);
         } catch (error: any) {
             const msg = typeof error === 'string' ? error : error?.message || t('discordHub.connectionTestFailed', 'Connection test failed');
             toast.error(msg);
@@ -462,7 +510,9 @@ export default function DiscordHub() {
         }
         setIsCopyingInvite(true);
         try {
-            const url = await generateBotInviteUrl(config.bot_token);
+            const url = isAse
+                ? await invoke<string>('generate_ase_bot_invite_url', { botToken: config.bot_token })
+                : await generateBotInviteUrl(config.bot_token);
             await openUrl(url);
             toast.success(t('discordHub.inviteOpened', 'Opened Discord Bot authorization window in browser'));
         } catch (e: any) {
@@ -475,7 +525,7 @@ export default function DiscordHub() {
     // Send Status Update Embed to Discord
     const handleForceStatusUpdate = async () => {
         try {
-            await refreshDiscordDashboard(selectedClusterId || undefined);
+            await refreshDiscordDashboard(selectedClusterId || undefined, isAse);
             toast.success(t('discordHub.statusEmbedRefreshed', 'Live Server Status embed refreshed in Discord!'));
         } catch (e: any) {
             toast.error(t('discordHub.statusEmbedFailed', { defaultValue: 'Failed to push status embed: {{error}}', error: String(e) }));
@@ -505,22 +555,28 @@ export default function DiscordHub() {
         }
     };
 
-    // Send Live Chat Message
-    const handleSendMessage = (e: React.FormEvent) => {
+    // Send Live Chat Message to Discord Channel & Game Servers via RCON
+    const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!chatInput.trim()) return;
+        const text = chatInput.trim();
+        if (!text || !selectedClusterId) return;
 
-        const newMsg: LiveChatMessage = {
-            id: `msg-${Date.now()}`,
-            source: 'admin',
-            author: 'Admin',
-            content: chatInput.trim(),
-            timestamp: new Date()
-        };
+        try {
+            const delivery = await sendDiscordHubMessage(selectedClusterId, isAse, text);
+            const newMsg: LiveChatMessage = {
+                id: `msg-${Date.now()}`,
+                source: 'admin',
+                author: 'Admin',
+                content: text,
+                timestamp: new Date()
+            };
 
-        setMessages(prev => [...prev, newMsg]);
-        setChatInput('');
-        toast.success(t('discordHub.broadcastSent', 'Broadcast sent to Discord & Game Servers'));
+            setMessages(prev => [...prev, newMsg]);
+            setChatInput('');
+            toast.success(t('discordHub.broadcastSent', { defaultValue: `Broadcast sent (${delivery})` }));
+        } catch (err: any) {
+            toast.error(typeof err === 'string' ? err : err?.message || t('discordHub.broadcastFailed', 'Failed to send broadcast'));
+        }
     };
 
     // Add role tag
@@ -651,7 +707,13 @@ export default function DiscordHub() {
                                 {connectionState === 'disconnected' && <WifiOff className="w-4 h-4" />}
                             </div>
                             <div className="text-xs font-bold uppercase tracking-wider">
-                                {connectionState === 'connected' ? t('discordHub.onlinePing', { defaultValue: 'Online ({{ping}}ms)', ping: gatewayPing }) : connectionState === 'checking' ? t('discordHub.connectingShort', 'Connecting...') : t('common.offline', 'Offline')}
+                                {connectionState === 'connected'
+                                    ? (gatewayPing !== null
+                                        ? t('discordHub.onlinePing', { defaultValue: 'Online ({{ping}}ms)', ping: gatewayPing })
+                                        : t('common.online', 'Online'))
+                                    : connectionState === 'checking'
+                                        ? t('discordHub.connectingShort', 'Connecting...')
+                                        : t('common.offline', 'Offline')}
                             </div>
                         </div>
 

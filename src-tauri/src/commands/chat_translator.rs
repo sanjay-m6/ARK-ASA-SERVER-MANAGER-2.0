@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use tauri::State;
 use rusqlite::OptionalExtension;
-use crate::commands::plugin::{get_server_install_path, get_api_plugins_dir};
+use crate::commands::plugin::{get_api_plugins_dir, get_server_install_path_for_type};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +40,7 @@ pub struct TranslatorStats {
 }
 
 async fn sync_config_file_to_disk(state: &State<'_, AppState>, config: &TranslatorConfig) -> Result<(), String> {
-    let (install_path, server_type) = get_server_install_path(state, config.server_id)?;
+    let (install_path, server_type) = get_server_install_path_for_type(state, config.server_id, Some(&config.server_type))?;
     let plugins_dir = get_api_plugins_dir(state, &install_path, &server_type)?;
     let plugin_dir = plugins_dir.join("ChatTranslator");
     
@@ -277,7 +277,7 @@ pub async fn install_translator_plugin(
     server_id: i64,
     server_type: String,
 ) -> Result<(), String> {
-    let (install_path, s_type) = get_server_install_path(&state, server_id)?;
+    let (install_path, s_type) = get_server_install_path_for_type(&state, server_id, Some(&server_type))?;
     let plugins_dir = get_api_plugins_dir(&state, &install_path, &s_type)?;
 
     let plugin_dir = plugins_dir.join("ChatTranslator");
@@ -316,10 +316,11 @@ pub async fn install_translator_plugin(
     fs::write(&config_path, config_content)
         .map_err(|e| format!("Failed to write default config: {}", e))?;
 
+    // Clean up any legacy 64-byte all-zero placeholder DLL written by older builds;
+    // runtime chat translation operates through the built-in RCON translation relay or a user-compiled DLL.
     let dll_path = plugin_dir.join("ChatTranslator.dll");
-    if !dll_path.exists() {
-        fs::write(&dll_path, vec![0; 64])
-            .map_err(|e| format!("Failed to create placeholder DLL: {}", e))?;
+    if dll_path.exists() && !crate::services::plugin_manager::PluginManagerService::is_valid_pe_dll(&dll_path) {
+        let _ = fs::remove_file(&dll_path);
     }
 
     {
@@ -347,7 +348,7 @@ pub async fn uninstall_translator_plugin(
     server_id: i64,
     server_type: String,
 ) -> Result<(), String> {
-    let (install_path, s_type) = get_server_install_path(&state, server_id)?;
+    let (install_path, s_type) = get_server_install_path_for_type(&state, server_id, Some(&server_type))?;
     let plugins_dir = get_api_plugins_dir(&state, &install_path, &s_type)?;
     let plugin_path = plugins_dir.join("ChatTranslator");
 

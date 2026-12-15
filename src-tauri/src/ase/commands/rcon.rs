@@ -131,21 +131,74 @@ fn rcon_exec(host: &str, port: u16, password: &str, command: &str) -> Result<Str
     Ok(full_response)
 }
 
-#[tauri::command]
-pub async fn connect_ase_rcon(server_id: i64, state: State<'_, AppState>) -> Result<String, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-    let (rcon_port, admin_password): (u16, String) = conn
+fn resolve_ase_rcon_target(
+    conn: &rusqlite::Connection,
+    server_id: i64,
+) -> Result<(Vec<String>, u16, String), String> {
+    let (ip_address, rcon_port, password): (String, u16, String) = conn
         .query_row(
-            "SELECT rcon_port, admin_password FROM ase_servers WHERE id = ?1",
+            "SELECT COALESCE(ip_address, ''), rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password) FROM ase_servers WHERE id = ?1",
             [server_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|e| format!("Server not found: {}", e))?;
 
-    // Test connection with a simple command
-    let result = rcon_exec("127.0.0.1", rcon_port, &admin_password, "GetChat")?;
+    if password.trim().is_empty() {
+        return Err("No RCON or Admin password is configured for this server".to_string());
+    }
+
+    let mut hosts = Vec::new();
+    let trimmed_ip = ip_address.trim();
+    if !trimmed_ip.is_empty() && trimmed_ip != "0.0.0.0" && trimmed_ip != "::" {
+        hosts.push(trimmed_ip.to_string());
+    }
+    if !hosts.iter().any(|h| h == "127.0.0.1") {
+        hosts.push("127.0.0.1".to_string());
+    }
+
+    Ok((hosts, rcon_port, password))
+}
+
+async fn rcon_exec_async(
+    hosts: Vec<String>,
+    port: u16,
+    password: String,
+    command: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut last_err = String::new();
+        for host in hosts {
+            match rcon_exec(&host, port, &password, &command) {
+                Ok(out) => return Ok(out),
+                Err(err) => {
+                    // Fail fast on authentication rejection without retrying alternate hosts
+                    if err.contains("authentication failed") {
+                        return Err(err);
+                    }
+                    last_err = err;
+                }
+            }
+        }
+        Err(if last_err.is_empty() {
+            "RCON connection failed: no candidate hosts".to_string()
+        } else {
+            last_err
+        })
+    })
+    .await
+    .map_err(|e| format!("RCON worker task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn connect_ase_rcon(server_id: i64, state: State<'_, AppState>) -> Result<String, String> {
+    let (hosts, rcon_port, password) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        resolve_ase_rcon_target(&conn, server_id)?
+    };
+
+    // Test connection with a simple command without blocking Tokio worker threads
+    let result = rcon_exec_async(hosts, rcon_port, password, "GetChat".to_string()).await?;
     Ok(format!("Connected to RCON on port {}. Response: {}", rcon_port, result))
 }
 
@@ -220,21 +273,66 @@ pub async fn send_ase_rcon_internal(server_id: i64, command: &str, state: &AppSt
         state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::UserAction);
     }
 
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let (hosts, rcon_port, password) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        resolve_ase_rcon_target(&conn, server_id)?
+    };
 
-    let (rcon_port, admin_password): (u16, String) = conn
-        .query_row(
-            "SELECT rcon_port, admin_password FROM ase_servers WHERE id = ?1",
-            [server_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(|e| format!("Server not found: {}", e))?;
-
-    rcon_exec("127.0.0.1", rcon_port, &admin_password, &command_owned)
+    rcon_exec_async(hosts, rcon_port, password, command_owned).await
 }
 
 #[tauri::command]
 pub async fn send_ase_rcon(server_id: i64, command: String, state: State<'_, AppState>) -> Result<String, String> {
     send_ase_rcon_internal(server_id, &command, &state).await
+}
+
+#[tauri::command]
+pub async fn ase_rcon_command(server_id: i64, command: String, state: State<'_, AppState>) -> Result<String, String> {
+    send_ase_rcon_internal(server_id, &command, &state).await
+}
+
+#[tauri::command]
+pub async fn ase_rcon_broadcast(server_id: i64, message: String, state: State<'_, AppState>) -> Result<String, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Broadcast message cannot be empty".to_string());
+    }
+    let escaped = trimmed.replace('"', "'");
+    let cmd = format!("Broadcast \"{}\"", escaped);
+    send_ase_rcon_internal(server_id, &cmd, &state).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_ase_rcon_target;
+
+    #[test]
+    fn resolves_rcon_password_before_admin_password_and_normalizes_hosts() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE ase_servers (
+                id INTEGER PRIMARY KEY,
+                ip_address TEXT,
+                rcon_port INTEGER NOT NULL,
+                rcon_password TEXT NOT NULL DEFAULT '',
+                admin_password TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO ase_servers (id, ip_address, rcon_port, rcon_password, admin_password)
+            VALUES (1, '192.168.1.50', 27020, 'rcon_secret', 'admin_secret');
+            INSERT INTO ase_servers (id, ip_address, rcon_port, rcon_password, admin_password)
+            VALUES (2, '0.0.0.0', 27021, '', 'admin_fallback');",
+        )
+        .expect("seed");
+
+        let (hosts1, port1, pwd1) = resolve_ase_rcon_target(&conn, 1).expect("server 1");
+        assert_eq!(hosts1, vec!["192.168.1.50".to_string(), "127.0.0.1".to_string()]);
+        assert_eq!(port1, 27020);
+        assert_eq!(pwd1, "rcon_secret");
+
+        let (hosts2, port2, pwd2) = resolve_ase_rcon_target(&conn, 2).expect("server 2");
+        assert_eq!(hosts2, vec!["127.0.0.1".to_string()]);
+        assert_eq!(port2, 27021);
+        assert_eq!(pwd2, "admin_fallback");
+    }
 }

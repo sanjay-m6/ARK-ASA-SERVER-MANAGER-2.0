@@ -185,6 +185,7 @@ pub async fn remove_server_port_forwards(
 
     let ports_to_remove = vec![
         (game_port as u16, "UDP"),
+        (game_port.saturating_add(1) as u16, "UDP"),
         (query_port as u16, "UDP"),
         (rcon_port as u16, "TCP"),
     ];

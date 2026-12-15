@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useBlocker } from 'react-router-dom';
-import { Save, Key, Lock, CheckCircle, AlertCircle, ExternalLink, RefreshCw, Download, Clock, History, Undo2, Globe, Trash2, Bot, FolderOpen, FileText, Search, Copy, Check, Terminal, X, Cpu, Loader2, Eye, EyeOff, Shield, Zap, Palette } from 'lucide-react';
+import { useBlocker, useSearchParams } from 'react-router-dom';
+import { Save, Key, Lock, CheckCircle, AlertCircle, ExternalLink, RefreshCw, Download, Clock, History, Undo2, Globe, Trash2, Bot, FolderOpen, FileText, Search, Copy, Check, Terminal, X, Cpu, Loader2, Eye, EyeOff, Shield, Zap, Palette, Settings as SettingsIcon } from 'lucide-react';
+import PageHeader from '../components/ui/PageHeader';
+import FilterTabs from '../components/ui/FilterTabs';
 import { getSetting, setSetting, getAllServers } from '../utils/tauri';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +13,7 @@ import FirewallSettings from '../components/settings/FirewallSettings';
 import StartupSettings from '../components/settings/StartupSettings';
 import AppearanceSettings from '../components/settings/AppearanceSettings';
 import LanguageSettings from '../components/settings/LanguageSettings';
+import WebPanelSettings from '../components/settings/WebPanelSettings';
 import { manualCheckForUpdates } from '../components/UpdateChecker';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
@@ -82,7 +85,21 @@ export default function Settings() {
             .catch(() => {});
     }, [customSteamcmdPath]);
 
-    const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup'>('api');
+    const [searchParams] = useSearchParams();
+    const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup' | 'web_panel'>(() => {
+        const tabParam = searchParams.get('tab');
+        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'web_panel') {
+            return tabParam;
+        }
+        return 'api';
+    });
+
+    useEffect(() => {
+        const tabParam = searchParams.get('tab');
+        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'web_panel') {
+            setActiveTab(tabParam);
+        }
+    }, [searchParams]);
     const { setServers, activeServer } = useServerStore();
     const [selectedServerId, setSelectedServerId] = useState<number | null>(() => activeServer?.id || null);
 
@@ -549,180 +566,99 @@ export default function Settings() {
 
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-blue-500">
-                        {t('settings.title')}
-                    </h1>
-                    <p className="text-slate-400 mt-2 text-lg">{t('settings.subtitle', 'Configure application and view guides')}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                    {/* Auto-Save Toggle & Status Badge */}
-                    <div className="flex items-center gap-2.5 px-4 py-2.5 bg-[var(--surface-active)] border border-[var(--border)] rounded-2xl backdrop-blur-md shadow-sm">
-                        <div className="flex items-center gap-2 cursor-pointer select-none" onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}>
-                            <div className={cn(
-                                "w-9 h-5 rounded-full transition-colors relative p-0.5",
-                                autoSaveEnabled ? "bg-emerald-500" : "bg-slate-500/40"
-                            )}>
+        <div className="space-y-6 pb-20">
+            <PageHeader
+                title={t('settings.title', 'Settings')}
+                subtitle={t('settings.subtitle', 'Manage API integrations, appearance, ports, startup behavior, and web remote access')}
+                icon={SettingsIcon}
+                engine="ASA"
+                actions={
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex items-center gap-2.5 px-3 h-9 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px]">
+                            <button
+                                type="button"
+                                className="flex items-center gap-2 cursor-pointer select-none"
+                                onClick={() => setAutoSaveEnabled(!autoSaveEnabled)}
+                                role="switch"
+                                aria-checked={autoSaveEnabled}
+                            >
                                 <div className={cn(
-                                    "w-4 h-4 rounded-full bg-white transition-transform shadow-md",
-                                    autoSaveEnabled ? "translate-x-4" : "translate-x-0"
-                                )} />
-                            </div>
-                            <span className="text-xs font-bold text-[var(--text-primary)]">
-                                {t('settings.autoSave', 'Auto Save')}
-                            </span>
+                                    'w-9 h-5 rounded-full transition-colors relative p-0.5 border',
+                                    autoSaveEnabled ? 'bg-emerald-500 border-emerald-400/50' : 'bg-[var(--surface-active)] border-[var(--border-hover)]'
+                                )}>
+                                    <div className={cn(
+                                        'w-3.5 h-3.5 rounded-full bg-white transition-transform',
+                                        autoSaveEnabled ? 'translate-x-4' : 'translate-x-0'
+                                    )} />
+                                </div>
+                                <span className="text-xs font-medium text-[var(--text-primary)]">
+                                    {t('settings.autoSave', 'Auto-save')}
+                                </span>
+                            </button>
+
+                            {autoSaveEnabled && (
+                                <div className="flex items-center gap-1.5 pl-2.5 border-l border-[var(--border)] text-xs">
+                                    {autoSaveStatus === 'saving' ? (
+                                        <span className="flex items-center gap-1 text-amber-500">
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            <span>{t('settings.autoSaving', 'Saving')}</span>
+                                        </span>
+                                    ) : autoSaveStatus === 'saved' ? (
+                                        <span className="flex items-center gap-1 text-emerald-600 dark:text-[#4cc38a]">
+                                            <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('settings.autoSaved', 'Saved')}</span>
+                                        </span>
+                                    ) : (
+                                        <span className="text-[var(--text-muted)]">{t('settings.integrations.ready', 'Ready')}</span>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
-                        {autoSaveEnabled && (
-                            <div className="flex items-center gap-1.5 pl-2.5 border-l border-[var(--border)] text-xs font-medium">
-                                {autoSaveStatus === 'saving' ? (
-                                    <span className="flex items-center gap-1.5 text-amber-400">
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                        <span>{t('settings.autoSaving', 'Auto-saving…')}</span>
-                                    </span>
-                                ) : autoSaveStatus === 'saved' ? (
-                                    <span className="flex items-center gap-1.5 text-emerald-400">
-                                        <Check className="w-3.5 h-3.5" />
-                                        <span>{t('settings.autoSaved', 'Saved')}</span>
-                                    </span>
-                                ) : (
-                                    <span className="text-[var(--text-secondary)]">{t('settings.integrations.ready', 'Ready')}</span>
-                                )}
-                            </div>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => handleSave()}
+                            disabled={isSaving}
+                            className={cn(
+                                'flex items-center gap-2 px-4 h-9 rounded-[8px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-xs cursor-pointer',
+                                isDirty && !autoSaveEnabled
+                                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-400/40'
+                                    : 'bg-sky-500 hover:bg-sky-400 text-slate-950 border border-sky-400/40'
+                            )}
+                        >
+                            <Save className={cn('w-4 h-4', isSaving && 'animate-spin')} strokeWidth={1.5} />
+                            <span>
+                                {isSaving
+                                    ? t('common.saving', 'Saving')
+                                    : isDirty && !autoSaveEnabled
+                                    ? t('settings.saveUnsaved', 'Save changes')
+                                    : t('common.saveSettings', 'Save settings')}
+                            </span>
+                        </button>
                     </div>
+                }
+            />
 
-                    {/* Manual Save Settings Button */}
-                    <button
-                        onClick={() => handleSave()}
-                        disabled={isSaving}
-                        className={cn(
-                            "flex items-center space-x-2.5 px-6 py-3 rounded-2xl font-bold transition-all shadow-xl active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-sm",
-                            isDirty && !autoSaveEnabled
-                                ? "bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 hover:from-amber-400 hover:to-pink-500 text-white shadow-amber-500/40 ring-4 ring-amber-500/40 animate-pulse"
-                                : "bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-sky-500/25"
-                        )}
-                    >
-                        <Save className={cn("w-4.5 h-4.5", isSaving && "animate-spin")} />
-                        <span>
-                            {isSaving
-                                ? t('common.saving', 'Saving…')
-                                : isDirty && !autoSaveEnabled
-                                ? t('settings.saveUnsaved', '⚡ SAVE SETTINGS')
-                                : t('common.saveSettings', 'Save Settings')}
-                        </span>
-                    </button>
-                </div>
-            </div>
-
-            {/* Modern Segmented Navigation Bar */}
-            <div className="flex p-2 rounded-3xl glass-panel w-full shadow-lg gap-2 mb-8 overflow-x-auto scrollbar-none">
-                <button
-                    onClick={() => setActiveTab('api')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'api'
-                            ? "text-sky-300 bg-gradient-to-r from-sky-500/20 via-blue-500/15 to-indigo-500/20 border border-sky-500/40 shadow-lg shadow-sky-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'api' ? "bg-sky-500/30 text-sky-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <Key className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.apiKeys', 'API Keys & Integrations')}</span>
-                    {activeTab === 'api' && <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse ml-auto" />}
-                </button>
-
-                <button
-                    onClick={() => setActiveTab('appearance')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'appearance'
-                            ? "text-purple-300 bg-gradient-to-r from-purple-500/20 via-pink-500/15 to-sky-500/20 border border-purple-500/40 shadow-lg shadow-purple-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'appearance' ? "bg-purple-500/30 text-purple-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <Palette className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.appearance', 'Appearance & Theme')}</span>
-                    {activeTab === 'appearance' && <div className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse ml-auto" />}
-                </button>
-
-                <button
-                    onClick={() => setActiveTab('firewall')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'firewall'
-                            ? "text-red-300 bg-gradient-to-r from-red-500/20 via-rose-500/15 to-orange-500/20 border border-red-500/40 shadow-lg shadow-red-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'firewall' ? "bg-red-500/30 text-red-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <Shield className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.firewall', 'Firewall & Ports')}</span>
-                    {activeTab === 'firewall' && <div className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse ml-auto" />}
-                </button>
-
-                <button
-                    onClick={() => setActiveTab('updates')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'updates'
-                            ? "text-emerald-300 bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-cyan-500/20 border border-emerald-500/40 shadow-lg shadow-emerald-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'updates' ? "bg-emerald-500/30 text-emerald-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <RefreshCw className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.updates', 'Updates & Releases')}</span>
-                    {activeTab === 'updates' && <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse ml-auto" />}
-                </button>
-
-                <button
-                    onClick={() => setActiveTab('startup')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'startup'
-                            ? "text-amber-300 bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-orange-500/20 border border-amber-500/40 shadow-lg shadow-amber-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'startup' ? "bg-amber-500/30 text-amber-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <Zap className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.startup', 'Startup & Recovery')}</span>
-                    {activeTab === 'startup' && <div className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse ml-auto" />}
-                </button>
-
-                <button
-                    onClick={() => setActiveTab('language')}
-                    className={cn(
-                        "flex items-center gap-3 px-6 py-3 rounded-2xl text-sm font-bold transition-all duration-300 relative overflow-hidden whitespace-nowrap group",
-                        activeTab === 'language'
-                            ? "text-cyan-300 bg-gradient-to-r from-cyan-500/20 via-blue-500/15 to-sky-500/20 border border-cyan-500/40 shadow-lg shadow-cyan-500/10"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40 border border-transparent"
-                    )}
-                >
-                    <div className={cn("p-1.5 rounded-xl transition-all", activeTab === 'language' ? "bg-cyan-500/30 text-cyan-300" : "bg-slate-800 text-slate-400 group-hover:text-white")}>
-                        <Globe className="w-4 h-4" />
-                    </div>
-                    <span>{t('settings.tabs.language', 'Language & Region')}</span>
-                    {activeTab === 'language' && <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse ml-auto" />}
-                </button>
-            </div>
+            <FilterTabs
+                items={[
+                    { id: 'api', label: t('settings.tabs.apiKeys', 'API & paths'), icon: Key },
+                    { id: 'appearance', label: t('settings.tabs.appearance', 'Appearance'), icon: Palette },
+                    { id: 'firewall', label: t('settings.tabs.firewall', 'Firewall'), icon: Shield },
+                    { id: 'updates', label: t('settings.tabs.updates', 'Updates'), icon: RefreshCw },
+                    { id: 'startup', label: t('settings.tabs.startup', 'Startup'), icon: Zap },
+                    { id: 'language', label: t('settings.tabs.language', 'Language'), icon: Globe },
+                    { id: 'web_panel', label: t('settings.tabs.webPanel', 'Web remote'), icon: Terminal },
+                ]}
+                value={activeTab}
+                onChange={(val) => setActiveTab(val as typeof activeTab)}
+                engine="ASA"
+                className="w-full"
+            />
 
             {isLoading ? (
-                <div className="flex flex-col items-center justify-center py-24 space-y-4">
-                    <div className="relative">
-                        <div className="w-12 h-12 rounded-full border-4 border-sky-500/20 border-t-sky-400 animate-spin" />
-                        <div className="absolute inset-0 bg-sky-500/10 rounded-full blur-xl" />
-                    </div>
-                    <span className="text-sm font-medium text-slate-400">{t('common.loadingSettings', 'Loading preferences…')}</span>
+                <div className="flex flex-col items-center justify-center py-20 gap-3">
+                    <Loader2 className="w-7 h-7 text-sky-500 animate-spin" />
+                    <span className="text-xs text-[var(--text-secondary)]">{t('common.loadingSettings', 'Loading preferences')}</span>
                 </div>
             ) : activeTab === 'appearance' ? (
                 <AppearanceSettings />
@@ -839,14 +775,14 @@ export default function Settings() {
                         </div>
 
                         {/* Custom SteamCMD Path */}
-                        <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl hover:border-sky-500/30 transition-all duration-300">
-                            <div className="flex items-start gap-4 mb-6">
-                                <div className="p-3 bg-gradient-to-br from-sky-500/20 to-blue-600/10 border border-sky-500/30 rounded-2xl shadow-inner">
-                                    <Terminal className="w-6 h-6 text-sky-400" />
+                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 transition-colors">
+                            <div className="flex items-start gap-3.5 mb-5">
+                                <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400 shrink-0">
+                                    <Terminal className="w-5 h-5" strokeWidth={1.5} />
                                 </div>
                                 <div className="flex-1">
-                                    <h2 className="text-xl font-bold text-white mb-1">{t('settings.customSteamcmdPath.title', 'Custom SteamCMD Path')}</h2>
-                                    <p className="text-sm text-slate-400 leading-relaxed">
+                                    <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-0.5">{t('settings.customSteamcmdPath.title', 'Custom SteamCMD path')}</h2>
+                                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
                                         {t('settings.customSteamcmdPath.desc', 'Redirect SteamCMD and server workshop downloads to a custom folder. Useful if your Windows username contains non-ASCII characters.')}
                                     </p>
                                 </div>
@@ -856,10 +792,10 @@ export default function Settings() {
                                     type="text"
                                     value={customSteamcmdPath}
                                     onChange={(e) => setCustomSteamcmdPath(e.target.value)}
-                                    placeholder={t('settings.customSteamcmdPath.placeholder', 'Not set — using default Roaming AppData')}
+                                    placeholder={t('settings.customSteamcmdPath.placeholder', 'Not set - using default Roaming AppData')}
                                     className={cn(
-                                        "flex-1 px-4 py-3 bg-slate-950/70 border rounded-xl text-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/20 placeholder-slate-500 transition-all",
-                                        /[^\x00-\x7F]/.test(customSteamcmdPath) ? "border-red-500/50 text-red-200" : "border-slate-700/80 focus:border-sky-500/50"
+                                        "flex-1 px-3.5 h-10 bg-[var(--bg-deep)] border rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none placeholder-[var(--text-muted)] transition-colors",
+                                        /[^\x00-\x7F]/.test(customSteamcmdPath) ? "border-red-500/50 text-red-300" : "border-[var(--border)] focus:border-[var(--accent)]"
                                     )}
                                 />
                                 <button
@@ -873,41 +809,41 @@ export default function Settings() {
                                             toast.error(t('settings.customSteamcmdPath.browseFailed', 'Failed to open folder picker'));
                                         }
                                     }}
-                                    className="px-4 py-3 bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 rounded-xl text-slate-300 hover:text-white transition-all flex items-center gap-2 text-xs font-semibold"
+                                    className="px-3.5 h-10 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center gap-2 text-xs font-medium cursor-pointer"
                                     title={t('common.browse', 'Browse')}
                                 >
-                                    <FolderOpen className="w-4 h-4 text-sky-400" />
+                                    <FolderOpen className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                                     <span>{t('common.browse', 'Browse')}</span>
                                 </button>
                                 {customSteamcmdPath && (
                                     <button
                                         type="button"
                                         onClick={() => setCustomSteamcmdPath('')}
-                                        className="px-3 py-3 bg-slate-800/80 hover:bg-red-500/20 border border-white/10 hover:border-red-500/30 rounded-xl text-slate-400 hover:text-red-400 transition-all"
+                                        className="px-3 h-10 bg-[var(--bg-deep)] hover:bg-red-500/15 border border-[var(--border)] hover:border-red-500/30 rounded-lg text-[var(--text-muted)] hover:text-red-400 transition-colors cursor-pointer"
                                         title={t('settings.customSteamcmdPath.clear', 'Clear and use default')}
                                     >
-                                        <Trash2 className="w-4 h-4" />
+                                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                     </button>
                                 )}
                             </div>
                             {/[^\x00-\x7F]/.test(customSteamcmdPath) && (
-                                <p className="mt-3 text-xs text-red-400 flex items-center gap-1.5 font-medium">
-                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <p className="mt-2.5 text-xs text-red-400 flex items-center gap-1.5 font-medium">
+                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
                                     {t('settings.customSteamcmdPath.invalidWarning', 'Warning: Path contains non-ASCII characters. SteamCMD will fail to run here.')}
                                 </p>
                             )}
                             {resolvedSteamcmdPath && (
-                                <div className="mt-4 p-3.5 bg-slate-950/80 rounded-2xl border border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                    <div className="flex items-center gap-2 text-slate-300">
-                                        <CheckCircle className="w-4 h-4 text-sky-400 shrink-0" />
-                                        <span className="font-medium text-slate-400">{t('settings.integrations.activeSteamcmd', 'Active SteamCMD Location:')}</span>
-                                        <code className="px-2.5 py-1 bg-slate-900 rounded-lg text-sky-300 font-mono text-[11px] select-all border border-white/10">
+                                <div className="mt-3 p-3 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                                        <CheckCircle className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.5} />
+                                        <span className="font-medium text-[var(--text-muted)]">{t('settings.integrations.activeSteamcmd', 'Active SteamCMD location:')}</span>
+                                        <code className="px-2 py-0.5 bg-[var(--surface)] rounded text-sky-300 font-mono text-[11px] select-all border border-[var(--border)]">
                                             {resolvedSteamcmdPath}
                                         </code>
                                     </div>
                                     {resolvedSteamcmdPath.includes('ARKServerManager') && !customSteamcmdPath && (
-                                        <span className="text-[11px] text-amber-300 font-medium bg-amber-500/15 px-3 py-1 rounded-full border border-amber-500/30 flex items-center gap-1.5">
-                                            🛡️ {t('settings.integrations.autoFallback', 'Auto-Fallback Active')}
+                                        <span className="text-[11px] text-[#e5933a] font-medium bg-[#e5933a]/15 px-2.5 py-0.5 rounded-full border border-[#e5933a]/30 flex items-center gap-1.5">
+                                            {t('settings.integrations.autoFallback', 'Auto-fallback active')}
                                         </span>
                                     )}
                                 </div>
@@ -915,78 +851,79 @@ export default function Settings() {
                         </div>
                     </div>
 
-                    {/* ── Section 2: Steam & Modding Integration Keys ── */}
-                    <div className="space-y-6 pt-4">
-                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-                            <Key className="w-4 h-4 text-sky-400" />
-                            <span>{t('settings.integrations.keysSection', 'Steam & Modding Integration Keys')}</span>
+                    {/* Section 2: Steam & Modding Integration Keys */}
+                    <div className="space-y-5 pt-2">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-muted)] px-1">
+                            <Key className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                            <span>{t('settings.integrations.keysSection', 'Steam & modding integration keys')}</span>
                         </div>
 
                         {/* Steam Web API Key */}
-                        <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl hover:border-sky-500/30 transition-all duration-300">
-                            <div className="flex items-start justify-between gap-4 mb-6">
-                                <div className="flex items-start gap-4">
-                                    <div className="p-3 bg-gradient-to-br from-sky-500/20 to-blue-600/10 border border-sky-500/30 rounded-2xl shadow-inner">
-                                        <Key className="w-6 h-6 text-sky-400" />
+                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 transition-colors">
+                            <div className="flex items-start justify-between gap-4 mb-5">
+                                <div className="flex items-start gap-3.5">
+                                    <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400 shrink-0">
+                                        <Key className="w-5 h-5" strokeWidth={1.5} />
                                     </div>
                                     <div>
-                                        <div className="flex items-center gap-2">
-                                            <h2 className="text-xl font-bold text-white">Steam Web API Key</h2>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h2 className="text-lg font-semibold text-[var(--text-primary)]">Steam Web API Key</h2>
                                             {steamApiKey ? (
-                                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold flex items-center gap-1">
-                                                    <CheckCircle className="w-3 h-3" /> {t('settings.integrations.configured', 'Configured')}
+                                                <span className="px-2 py-0.5 rounded-full bg-[#30a46c]/15 border border-[#30a46c]/30 text-[#4cc38a] text-[11px] font-medium flex items-center gap-1">
+                                                    <CheckCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.configured', 'Configured')}
                                                 </span>
                                             ) : (
-                                                <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400 text-[11px] font-bold">
+                                                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-muted)] text-[11px] font-medium">
                                                     {t('common.optional', 'Optional')}
                                                 </span>
                                             )}
                                         </div>
-                                        <p className="text-sm text-slate-400 mt-1">
+                                        <p className="text-sm text-[var(--text-secondary)] mt-0.5">
                                             {t('settings.integrations.steamKeyDesc', 'Used for checking software updates and querying Steam Workshop metadata.')}
                                         </p>
                                     </div>
                                 </div>
                                 <button
+                                    type="button"
                                     onClick={() => openUrl('https://steamcommunity.com/dev/apikey')}
-                                    className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-sky-500/20 shrink-0"
+                                    className="flex items-center gap-1.5 px-3.5 h-9 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                                 >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>{t('settings.integrations.getSteamKey', 'Get Steam Key')}</span>
+                                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('settings.integrations.getSteamKey', 'Get Steam key')}</span>
                                 </button>
                             </div>
 
-                            <div className="space-y-4">
+                            <div className="space-y-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                         Steam Web API Key
                                     </label>
                                     <div className="relative flex items-center">
-                                        <Lock className="absolute left-4 w-4 h-4 text-slate-500" />
+                                        <Lock className="absolute left-3.5 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                         <input
                                             type={showSteamKey ? 'text' : 'password'}
                                             value={steamApiKey}
                                             onChange={(e) => setSteamApiKey(e.target.value)}
                                             placeholder={t('settings.integrations.steamKeyPlaceholder', 'Enter your 32-character Steam Web API key')}
-                                            className="w-full pl-11 pr-24 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-sky-500/50 focus:ring-2 focus:ring-sky-500/20 placeholder-slate-500 transition-all"
+                                            className="w-full pl-10 pr-24 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] placeholder-[var(--text-muted)] transition-colors"
                                         />
                                         <div className="absolute right-2 flex items-center gap-1">
                                             {steamApiKey && (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleCopyText(steamApiKey, 'steam')}
-                                                    className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+                                                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                                     title={t('settings.integrations.copyKey', 'Copy key')}
                                                 >
-                                                    {copiedField === 'steam' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                                    {copiedField === 'steam' ? <Check className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                                 </button>
                                             )}
                                             <button
                                                 type="button"
                                                 onClick={() => setShowSteamKey(!showSteamKey)}
-                                                className="px-2.5 py-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors text-xs font-medium"
+                                                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                             >
-                                                {showSteamKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                {showSteamKey ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                                             </button>
                                         </div>
                                     </div>
@@ -995,50 +932,51 @@ export default function Settings() {
                         </div>
 
                         {/* CurseForge API Key */}
-                        <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl hover:border-sky-500/30 transition-all duration-300">
-                            <div className="flex items-start justify-between gap-4 mb-6">
-                                <div className="flex items-start gap-4">
-                                    <div className="p-3 bg-gradient-to-br from-amber-500/20 to-orange-600/10 border border-amber-500/30 rounded-2xl shadow-inner">
-                                        <Key className="w-6 h-6 text-amber-400" />
+                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 transition-colors">
+                            <div className="flex items-start justify-between gap-4 mb-5">
+                                <div className="flex items-start gap-3.5">
+                                    <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-amber-400 shrink-0">
+                                        <Key className="w-5 h-5" strokeWidth={1.5} />
                                     </div>
                                     <div>
-                                        <div className="flex items-center gap-2">
-                                            <h2 className="text-xl font-bold text-white">CurseForge API Key</h2>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h2 className="text-lg font-semibold text-[var(--text-primary)]">CurseForge API Key</h2>
                                             {keyStatus === 'valid' ? (
-                                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold flex items-center gap-1">
-                                                    <CheckCircle className="w-3 h-3" /> {t('settings.integrations.verified', 'Verified')}
+                                                <span className="px-2 py-0.5 rounded-full bg-[#30a46c]/15 border border-[#30a46c]/30 text-[#4cc38a] text-[11px] font-medium flex items-center gap-1">
+                                                    <CheckCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.verified', 'Verified')}
                                                 </span>
                                             ) : curseforgeApiKey ? (
-                                                <span className="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-400 text-[11px] font-bold flex items-center gap-1">
-                                                    <CheckCircle className="w-3 h-3" /> {t('settings.integrations.configured', 'Configured')}
+                                                <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-400 text-[11px] font-medium flex items-center gap-1">
+                                                    <CheckCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.configured', 'Configured')}
                                                 </span>
                                             ) : (
-                                                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[11px] font-bold flex items-center gap-1">
-                                                    <AlertCircle className="w-3 h-3" /> {t('settings.integrations.requiredForModSearch', 'Required for Mod Search')}
+                                                <span className="px-2 py-0.5 rounded-full bg-[#e5933a]/15 border border-[#e5933a]/30 text-[#e5933a] text-[11px] font-medium flex items-center gap-1">
+                                                    <AlertCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.requiredForModSearch', 'Required for mod search')}
                                                 </span>
                                             )}
                                         </div>
-                                        <p className="text-sm text-slate-400 mt-1">
+                                        <p className="text-sm text-[var(--text-secondary)] mt-0.5">
                                             {t('settings.integrations.curseforgeKeyDesc', 'Required for searching and installing ARK: Survival Ascended mods via CurseForge API.')}
                                         </p>
                                     </div>
                                 </div>
                                 <button
+                                    type="button"
                                     onClick={() => openUrl('https://console.curseforge.com')}
-                                    className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-amber-500/20 shrink-0"
+                                    className="flex items-center gap-1.5 px-3.5 h-9 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                                 >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>{t('settings.integrations.getCurseforgeKey', 'Get CurseForge Key')}</span>
+                                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('settings.integrations.getCurseforgeKey', 'Get CurseForge key')}</span>
                                 </button>
                             </div>
 
-                            <div className="space-y-4">
+                            <div className="space-y-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                         CurseForge API Key ($2a$10...)
                                     </label>
                                     <div className="relative flex items-center">
-                                        <Lock className="absolute left-4 w-4 h-4 text-slate-500" />
+                                        <Lock className="absolute left-3.5 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                         <input
                                             type={showCurseforgeKey ? 'text' : 'password'}
                                             value={curseforgeApiKey}
@@ -1047,25 +985,25 @@ export default function Settings() {
                                                 setKeyStatus('idle');
                                             }}
                                             placeholder={t('settings.integrations.curseforgeKeyPlaceholder', 'Enter your CurseForge API key ($2a$10...)')}
-                                            className="w-full pl-11 pr-24 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/50 focus:ring-2 focus:ring-amber-500/20 placeholder-slate-500 transition-all"
+                                            className="w-full pl-10 pr-24 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-amber-500/60 placeholder-[var(--text-muted)] transition-colors"
                                         />
                                         <div className="absolute right-2 flex items-center gap-1">
                                             {curseforgeApiKey && (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleCopyText(curseforgeApiKey, 'curseforge')}
-                                                    className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+                                                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                                     title={t('settings.integrations.copyKey', 'Copy key')}
                                                 >
-                                                    {copiedField === 'curseforge' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                                    {copiedField === 'curseforge' ? <Check className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                                 </button>
                                             )}
                                             <button
                                                 type="button"
                                                 onClick={() => setShowCurseforgeKey(!showCurseforgeKey)}
-                                                className="px-2.5 py-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors text-xs font-medium"
+                                                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                             >
-                                                {showCurseforgeKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                {showCurseforgeKey ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                                             </button>
                                         </div>
                                     </div>
@@ -1073,36 +1011,37 @@ export default function Settings() {
 
                                 {curseforgeApiKey && (
                                     <button
+                                        type="button"
                                         onClick={verifyKey}
                                         disabled={isVerifying}
                                         className={cn(
-                                            "w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold transition-all text-xs",
+                                            "w-full flex items-center justify-center gap-2 px-4 h-9 rounded-lg font-medium transition-colors text-xs cursor-pointer",
                                             keyStatus === 'valid'
-                                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                                ? "bg-[#30a46c]/15 text-[#4cc38a] border border-[#30a46c]/30"
                                                 : keyStatus === 'invalid'
-                                                    ? "bg-red-500/20 text-red-300 border border-red-500/40"
-                                                    : "bg-slate-800 hover:bg-slate-700 text-white border border-slate-700"
+                                                    ? "bg-red-500/15 text-red-400 border border-red-500/30"
+                                                    : "bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]"
                                         )}
                                     >
                                         {isVerifying ? (
                                             <>
-                                                <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
-                                                <span>{t('settings.integrations.verifyingKey', 'Verifying API Key with CurseForge servers...')}</span>
+                                                <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" strokeWidth={1.5} />
+                                                <span>{t('settings.integrations.verifyingKey', 'Verifying API key with CurseForge servers...')}</span>
                                             </>
                                         ) : keyStatus === 'valid' ? (
                                             <>
-                                                <CheckCircle className="w-4 h-4 text-emerald-400" />
-                                                <span>{t('settings.integrations.keyVerified', 'Key Verified & Active!')}</span>
+                                                <CheckCircle className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
+                                                <span>{t('settings.integrations.keyVerified', 'Key verified and active')}</span>
                                             </>
                                         ) : keyStatus === 'invalid' ? (
                                             <>
-                                                <AlertCircle className="w-4 h-4 text-red-400" />
-                                                <span>{t('settings.integrations.keyInvalid', 'Invalid API Key — Check & Retry')}</span>
+                                                <AlertCircle className="w-3.5 h-3.5 text-red-400" strokeWidth={1.5} />
+                                                <span>{t('settings.integrations.keyInvalid', 'Invalid API key - check and retry')}</span>
                                             </>
                                         ) : (
                                             <>
-                                                <RefreshCw className="w-4 h-4 text-amber-400" />
-                                                <span>{t('settings.integrations.testKey', 'Test & Verify CurseForge Key')}</span>
+                                                <RefreshCw className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />
+                                                <span>{t('settings.integrations.testKey', 'Test & verify CurseForge key')}</span>
                                             </>
                                         )}
                                     </button>
@@ -1111,79 +1050,81 @@ export default function Settings() {
                         </div>
                     </div>
 
-                    {/* ── Section 3: Infinity AI Assistant Engine ── */}
-                    <div className="space-y-6 pt-4">
-                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-                            <Bot className="w-4 h-4 text-emerald-400" />
-                            <span>{t('settings.integrations.aiSection', 'Infinity AI Assistant Engine')}</span>
+                    {/* Section 3: Infinity AI Assistant Engine */}
+                    <div className="space-y-5 pt-2">
+                        <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-muted)] px-1">
+                            <Bot className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+                            <span>{t('settings.integrations.aiSection', 'Infinity AI assistant engine')}</span>
                         </div>
 
                         {/* AI Provider Selection Cards */}
-                        <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl">
-                            <div className="flex items-start gap-4 mb-6">
-                                <div className="p-3 bg-gradient-to-br from-emerald-500/20 to-cyan-600/10 border border-emerald-500/30 rounded-2xl shadow-inner">
-                                    <Bot className="w-6 h-6 text-emerald-400" />
+                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                            <div className="flex items-start gap-3.5 mb-5">
+                                <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[#4cc38a] shrink-0">
+                                    <Bot className="w-5 h-5" strokeWidth={1.5} />
                                 </div>
                                 <div className="flex-1">
-                                    <h2 className="text-xl font-bold text-white mb-1">{t('settings.integrations.aiProvider', 'AI Engine Provider')}</h2>
-                                    <p className="text-sm text-slate-400">
-                                        {t('settings.integrations.aiProviderDesc', 'Choose between NVIDIA cloud models or a local LM Studio server for autonomous server management.')}
+                                    <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-0.5">{t('settings.integrations.aiProvider', 'AI engine provider')}</h2>
+                                    <p className="text-sm text-[var(--text-secondary)]">
+                                        {t('settings.integrations.aiProviderDesc', 'Choose between NVIDIA cloud models or a local LM Studio server for server management assistance.')}
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <button
+                                    type="button"
                                     onClick={() => handleSelectProvider('nvidia')}
                                     className={cn(
-                                        "text-left p-5 rounded-2xl border transition-all duration-300 relative overflow-hidden group",
+                                        "text-left p-4 rounded-lg border transition-colors cursor-pointer",
                                         aiProvider === 'nvidia'
-                                            ? "bg-gradient-to-br from-emerald-500/15 via-teal-500/10 to-transparent border-emerald-500/50 shadow-lg shadow-emerald-500/10"
-                                            : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                                            ? "bg-[#30a46c]/10 border-[#30a46c]/40"
+                                            : "bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]"
                                     )}
                                 >
-                                    <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center justify-between mb-1.5">
                                         <div className="flex items-center gap-2">
-                                            <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                                <Bot className="w-4 h-4" />
+                                            <div className="p-1.5 rounded-md bg-[var(--surface)] text-[#4cc38a] border border-[var(--border)]">
+                                                <Bot className="w-4 h-4" strokeWidth={1.5} />
                                             </div>
-                                            <span className="font-bold text-white">NVIDIA Cloud API</span>
+                                            <span className="font-semibold text-sm text-[var(--text-primary)]">NVIDIA Cloud API</span>
                                         </div>
                                         {aiProvider === 'nvidia' && (
-                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold border border-emerald-500/30">
+                                            <span className="px-2 py-0.5 rounded-full bg-[#30a46c]/15 text-[#4cc38a] text-[10px] font-medium border border-[#30a46c]/30">
                                                 {t('common.active', 'Active')}
                                             </span>
                                         )}
                                     </div>
-                                    <p className="text-xs text-slate-400 leading-relaxed">
-                                        {t('settings.integrations.nvidiaDesc', 'High-performance Llama 3.1 & Nemotron models powered by NVIDIA NIM cloud architecture.')}
+                                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                        {t('settings.integrations.nvidiaDesc', 'Llama 3.1 and Nemotron models powered by NVIDIA NIM cloud architecture.')}
                                     </p>
                                 </button>
 
                                 <button
+                                    type="button"
                                     onClick={() => handleSelectProvider('lmstudio')}
                                     className={cn(
-                                        "text-left p-5 rounded-2xl border transition-all duration-300 relative overflow-hidden group",
+                                        "text-left p-4 rounded-lg border transition-colors cursor-pointer",
                                         aiProvider === 'lmstudio'
-                                            ? "bg-gradient-to-br from-cyan-500/15 via-blue-500/10 to-transparent border-cyan-500/50 shadow-lg shadow-cyan-500/10"
-                                            : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                                            ? "bg-sky-500/10 border-sky-500/40"
+                                            : "bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]"
                                     )}
                                 >
-                                    <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center justify-between mb-1.5">
                                         <div className="flex items-center gap-2">
-                                            <div className="p-2 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
-                                                <Cpu className="w-4 h-4" />
+                                            <div className="p-1.5 rounded-md bg-[var(--surface)] text-sky-400 border border-[var(--border)]">
+                                                <Cpu className="w-4 h-4" strokeWidth={1.5} />
                                             </div>
-                                            <span className="font-bold text-white">{t('settings.integrations.localLmStudio', 'Local LM Studio')}</span>
+                                            <span className="font-semibold text-sm text-[var(--text-primary)]">{t('settings.integrations.localLmStudio', 'Local LM Studio')}</span>
                                         </div>
                                         {aiProvider === 'lmstudio' && (
-                                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 text-[10px] font-bold border border-cyan-500/30">
+                                            <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 text-[10px] font-medium border border-sky-500/30">
                                                 {t('common.active', 'Active')}
                                             </span>
                                         )}
                                     </div>
-                                    <p className="text-xs text-slate-400 leading-relaxed">
-                                        {t('settings.integrations.lmStudioDesc', '100% offline, private, self-hosted LLM running directly on your own GPU/CPU hardware.')}
+                                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                        {t('settings.integrations.lmStudioDesc', 'Offline private LLM running directly on your local GPU/CPU hardware.')}
                                     </p>
                                 </button>
                             </div>
@@ -1191,70 +1132,71 @@ export default function Settings() {
 
                         {/* NVIDIA AI API Key Details */}
                         {aiProvider === 'nvidia' && (
-                            <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl animate-in fade-in duration-300">
-                                <div className="flex items-start justify-between gap-4 mb-6">
-                                    <div className="flex items-start gap-4">
-                                        <div className="p-3 bg-gradient-to-br from-emerald-500/20 to-cyan-600/10 border border-emerald-500/30 rounded-2xl shadow-inner">
-                                            <Bot className="w-6 h-6 text-emerald-400" />
+                            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                                <div className="flex items-start justify-between gap-4 mb-5">
+                                    <div className="flex items-start gap-3.5">
+                                        <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[#4cc38a] shrink-0">
+                                            <Bot className="w-5 h-5" strokeWidth={1.5} />
                                         </div>
                                         <div>
-                                            <div className="flex items-center gap-2">
-                                                <h2 className="text-xl font-bold text-white">NVIDIA NIM API Key</h2>
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <h2 className="text-lg font-semibold text-[var(--text-primary)]">NVIDIA NIM API Key</h2>
                                                 {nvidiaApiKey ? (
-                                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold flex items-center gap-1">
-                                                        <CheckCircle className="w-3 h-3" /> {t('settings.integrations.configured', 'Configured')}
+                                                    <span className="px-2 py-0.5 rounded-full bg-[#30a46c]/15 border border-[#30a46c]/30 text-[#4cc38a] text-[11px] font-medium flex items-center gap-1">
+                                                        <CheckCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.configured', 'Configured')}
                                                     </span>
                                                 ) : (
-                                                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[11px] font-bold flex items-center gap-1">
-                                                        <AlertCircle className="w-3 h-3" /> {t('settings.integrations.keyNeeded', 'Key Needed')}
+                                                    <span className="px-2 py-0.5 rounded-full bg-[#e5933a]/15 border border-[#e5933a]/30 text-[#e5933a] text-[11px] font-medium flex items-center gap-1">
+                                                        <AlertCircle className="w-3 h-3" strokeWidth={1.5} /> {t('settings.integrations.keyNeeded', 'Key needed')}
                                                     </span>
                                                 )}
                                             </div>
-                                            <p className="text-sm text-slate-400 mt-1">
+                                            <p className="text-sm text-[var(--text-secondary)] mt-0.5">
                                                 {t('settings.integrations.nvidiaKeyDesc', 'Required for Infinity AI to assist with server optimizations and logs.')}
                                             </p>
                                         </div>
                                     </div>
                                     <button
+                                        type="button"
                                         onClick={() => openUrl('https://build.nvidia.com/')}
-                                        className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 shrink-0"
+                                        className="flex items-center gap-1.5 px-3.5 h-9 bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                                     >
-                                        <ExternalLink className="w-3.5 h-3.5" />
-                                        <span>{t('settings.integrations.getNvidiaKey', 'Get Free NVIDIA Key')}</span>
+                                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        <span>{t('settings.integrations.getNvidiaKey', 'Get NVIDIA key')}</span>
                                     </button>
                                 </div>
 
-                                <div className="space-y-4">
+                                <div className="space-y-3">
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                             NVIDIA API Key (nvapi-...)
                                         </label>
                                         <div className="relative flex items-center">
-                                            <Lock className="absolute left-4 w-4 h-4 text-slate-500" />
+                                            <Lock className="absolute left-3.5 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                             <input
                                                 type={showNvidiaKey ? 'text' : 'password'}
                                                 value={nvidiaApiKey}
                                                 onChange={(e) => setNvidiaApiKey(e.target.value)}
                                                 placeholder="nvapi-..."
-                                                className="w-full pl-11 pr-24 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-500 transition-all"
+                                                className="w-full pl-10 pr-24 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[#30a46c] placeholder-[var(--text-muted)] transition-colors"
                                             />
                                             <div className="absolute right-2 flex items-center gap-1">
                                                 {nvidiaApiKey && (
                                                     <button
                                                         type="button"
                                                         onClick={() => handleCopyText(nvidiaApiKey, 'nvidia')}
-                                                        className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+                                                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                                         title={t('settings.integrations.copyKey', 'Copy key')}
                                                     >
-                                                        {copiedField === 'nvidia' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                                        {copiedField === 'nvidia' ? <Check className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                                     </button>
                                                 )}
                                                 <button
                                                     type="button"
                                                     onClick={() => setShowNvidiaKey(!showNvidiaKey)}
-                                                    className="px-2.5 py-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors text-xs font-medium"
+                                                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                                 >
-                                                    {showNvidiaKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                    {showNvidiaKey ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                                                 </button>
                                             </div>
                                         </div>
@@ -1265,65 +1207,65 @@ export default function Settings() {
 
                         {/* Local LM Studio Configuration */}
                         {aiProvider === 'lmstudio' && (
-                            <div className="backdrop-blur-xl bg-slate-900/50 border border-white/10 rounded-3xl p-7 shadow-2xl animate-in fade-in duration-300 space-y-6">
-                                <div className="flex items-start gap-4">
-                                    <div className="p-3 bg-gradient-to-br from-cyan-500/20 to-blue-600/10 border border-cyan-500/30 rounded-2xl shadow-inner">
-                                        <Terminal className="w-6 h-6 text-cyan-400" />
+                            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 space-y-5">
+                                <div className="flex items-start gap-3.5">
+                                    <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400 shrink-0">
+                                        <Terminal className="w-5 h-5" strokeWidth={1.5} />
                                     </div>
                                     <div>
-                                        <h2 className="text-xl font-bold text-white">{t('settings.integrations.lmEndpoint', 'LM Studio Local Server Endpoint')}</h2>
-                                        <p className="text-sm text-slate-400 mt-1">
-                                            {t('settings.integrations.lmEndpointDesc', 'Connect to your locally running LM Studio HTTP server (`http://localhost:1234/v1`).')}
+                                        <h2 className="text-lg font-semibold text-[var(--text-primary)]">{t('settings.integrations.lmEndpoint', 'LM Studio local server endpoint')}</h2>
+                                        <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+                                            {t('settings.integrations.lmEndpointDesc', 'Connect to your locally running LM Studio HTTP server (http://localhost:1234/v1).')}
                                         </p>
                                     </div>
                                 </div>
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                            {t('settings.integrations.baseUrl', 'Server Base URL')}
+                                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            {t('settings.integrations.baseUrl', 'Server base URL')}
                                         </label>
                                         <div className="relative flex items-center">
-                                            <Globe className="absolute left-4 w-4 h-4 text-slate-500" />
+                                            <Globe className="absolute left-3.5 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                             <input
                                                 type="text"
                                                 value={lmStudioBaseUrl}
                                                 onChange={(e) => setLmStudioBaseUrl(e.target.value)}
                                                 onBlur={() => setSetting('lmstudio_base_url', lmStudioBaseUrl).catch(() => {})}
                                                 placeholder="http://localhost:1234/v1"
-                                                className="w-full pl-11 pr-4 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+                                                className="w-full pl-10 pr-4 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
                                             />
                                         </div>
                                     </div>
 
                                     <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                            {t('settings.integrations.apiToken', 'API Token (Optional)')}
+                                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                            {t('settings.integrations.apiToken', 'API token (optional)')}
                                         </label>
                                         <div className="relative flex items-center">
-                                            <Lock className="absolute left-4 w-4 h-4 text-slate-500" />
+                                            <Lock className="absolute left-3.5 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                             <input
                                                 type={showLmStudioKey ? 'text' : 'password'}
                                                 value={lmStudioApiKey}
                                                 onChange={(e) => setLmStudioApiKey(e.target.value)}
                                                 onBlur={() => setSetting('lmstudio_api_key', lmStudioApiKey).catch(() => {})}
                                                 placeholder={t('settings.integrations.apiTokenPlaceholder', 'Leave blank for local server')}
-                                                className="w-full pl-11 pr-12 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+                                                className="w-full pl-10 pr-11 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => setShowLmStudioKey(!showLmStudioKey)}
-                                                className="absolute right-3 text-slate-400 hover:text-white"
+                                                className="absolute right-3 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                                             >
-                                                {showLmStudioKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                {showLmStudioKey ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                                             </button>
                                         </div>
                                     </div>
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                        {t('settings.integrations.modelName', 'Loaded Model Name')}
+                                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                                        {t('settings.integrations.modelName', 'Loaded model name')}
                                     </label>
                                     <div className="flex gap-2">
                                         <input
@@ -1331,28 +1273,29 @@ export default function Settings() {
                                             value={lmStudioModel}
                                             onChange={(e) => setLmStudioModel(e.target.value)}
                                             onBlur={() => setSetting('lmstudio_model', lmStudioModel).catch(() => {})}
-                                            placeholder={t('settings.integrations.modelPlaceholder', 'Auto-detect or type model id')}
+                                            placeholder={t('settings.integrations.modelPlaceholder', 'Auto-detect or enter model id')}
                                             list="lmstudio-models"
-                                            className="flex-1 px-4 py-3 bg-slate-950/70 border border-slate-700/80 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+                                            className="flex-1 px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
                                         />
                                         <datalist id="lmstudio-models">
                                             {lmStudioModels.map((m) => <option key={m} value={m} />)}
                                         </datalist>
                                         <button
+                                            type="button"
                                             onClick={handleProbeLmStudio}
                                             disabled={lmStudioProbing}
-                                            className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-cyan-500/20 disabled:opacity-50"
+                                            className="flex items-center gap-2 px-4 h-10 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                                         >
-                                            <RefreshCw className={cn("w-4 h-4", lmStudioProbing && "animate-spin")} />
-                                            <span>{t('settings.integrations.detectModels', 'Detect Models')}</span>
+                                            <RefreshCw className={cn("w-3.5 h-3.5", lmStudioProbing && "animate-spin")} strokeWidth={1.5} />
+                                            <span>{t('settings.integrations.detectModels', 'Detect models')}</span>
                                         </button>
                                     </div>
                                 </div>
 
                                 {lmStudioModels.length > 0 && (
-                                    <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-2xl p-4 flex items-center gap-3 text-xs text-cyan-300 font-medium">
-                                        <CheckCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                                        <span>{t('settings.integrations.lmConnected', { count: lmStudioModels.length, defaultValue: `Connected to LM Studio — ${lmStudioModels.length} active model(s) detected.` })}</span>
+                                    <div className="bg-sky-500/10 border border-sky-500/30 rounded-lg p-3.5 flex items-center gap-2.5 text-xs text-sky-400 font-medium">
+                                        <CheckCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                                        <span className="tabular-nums">{t('settings.integrations.lmConnected', { count: lmStudioModels.length, defaultValue: `Connected to LM Studio - ${lmStudioModels.length} active model(s) detected.` })}</span>
                                     </div>
                                 )}
                             </div>
@@ -1361,85 +1304,82 @@ export default function Settings() {
 
                 </div>
             ) : activeTab === 'firewall' ? (
-                <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
+                <div className="space-y-6">
                     <FirewallSettings />
                 </div>
             ) : activeTab === 'updates' ? (
-                <div className="space-y-6 animate-in slide-in-from-left-4 duration-300">
+                <div className="space-y-6">
                     {/* Check for Updates */}
-                    <div className="glass-panel rounded-2xl p-8 relative overflow-hidden">
-                        {/* Background glow */}
-                        <div className="absolute top-0 right-0 p-32 bg-emerald-500/5 rounded-full blur-3xl -z-10 animate-pulse"></div>
-
-                        <div className="flex items-start space-x-5 mb-8">
-                            <div className="relative">
-                                <div className="absolute inset-0 bg-emerald-500/20 rounded-2xl blur-md"></div>
-                                <div className="relative p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl">
-                                    <RefreshCw className={cn("w-8 h-8 text-emerald-400", isCheckingUpdates && "animate-spin")} />
-                                </div>
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                        <div className="flex items-start gap-4 mb-6">
+                            <div className="p-3 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[#4cc38a] shrink-0">
+                                <RefreshCw className={cn("w-6 h-6", isCheckingUpdates && "animate-spin")} strokeWidth={1.5} />
                             </div>
-                            <div className="flex-1 mt-1">
-                                <h2 className="text-2xl font-bold text-white tracking-tight">{t('settings.updatesTab.checkForUpdates', 'Software Updates')}</h2>
-                                <div className="flex items-center gap-3 mt-2">
-                                    <span className="text-slate-400">{t('settings.updatesTab.currentVersion', 'Current Version:')}</span>
-                                    <span className="px-2.5 py-1 rounded-md bg-slate-800/80 border border-slate-700/50 text-emerald-400 font-mono text-sm tracking-wide shadow-sm">v{currentVersion}</span>
+                            <div className="flex-1">
+                                <h2 className="text-lg font-semibold text-[var(--text-primary)]">{t('settings.updatesTab.checkForUpdates', 'Software updates')}</h2>
+                                <div className="flex items-center gap-2.5 mt-1.5">
+                                    <span className="text-xs text-[var(--text-secondary)]">{t('settings.updatesTab.currentVersion', 'Current version:')}</span>
+                                    <span className="px-2 py-0.5 rounded bg-[var(--bg-deep)] border border-[var(--border)] text-[#4cc38a] font-mono tabular-nums text-xs">v{currentVersion}</span>
                                 </div>
                             </div>
                         </div>
 
-                        <div className="flex flex-col sm:flex-row items-center gap-4 mb-8">
+                        <div className="flex flex-col sm:flex-row items-center gap-3 mb-6">
                             <button
+                                type="button"
                                 onClick={handleCheckForUpdates}
                                 disabled={isCheckingUpdates}
-                                className="w-full sm:w-auto flex items-center justify-center gap-2 px-8 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl transition-all shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/40 border border-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed font-medium tracking-wide"
+                                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 h-10 bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold cursor-pointer"
                             >
-                                <Download className={`w-5 h-5 ${isCheckingUpdates ? 'animate-bounce' : ''}`} />
-                                {isCheckingUpdates ? t('settings.updatesTab.checking', 'Checking Servers...') : t('settings.updatesTab.checkNow', 'Check Now')}
+                                <Download className="w-4 h-4" strokeWidth={1.5} />
+                                {isCheckingUpdates ? t('settings.updatesTab.checking', 'Checking servers...') : t('settings.updatesTab.checkNow', 'Check now')}
                             </button>
 
                             {updateCheckResult && (
                                 <div className={cn(
-                                    "flex items-center gap-3 px-5 py-3.5 rounded-xl border w-full sm:w-auto animate-in slide-in-from-left-4",
+                                    "flex items-center gap-2.5 px-4 h-10 rounded-lg border w-full sm:w-auto text-xs font-medium",
                                     updateCheckKind === 'available'
                                         ? "bg-sky-500/10 border-sky-500/30 text-sky-400"
                                         : updateCheckKind === 'latest'
-                                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                                            ? "bg-[#30a46c]/15 border-[#30a46c]/30 text-[#4cc38a]"
                                             : "bg-red-500/10 border-red-500/30 text-red-400"
                                 )}>
                                     {updateCheckKind === 'available' ? (
-                                        <div className="p-1 bg-sky-500/20 rounded-lg"><Download className="w-4 h-4" /></div>
+                                        <Download className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                     ) : updateCheckKind === 'latest' ? (
-                                        <div className="p-1 bg-emerald-500/20 rounded-lg"><CheckCircle className="w-4 h-4" /></div>
+                                        <CheckCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                     ) : (
-                                        <div className="p-1 bg-red-500/20 rounded-lg"><AlertCircle className="w-4 h-4" /></div>
+                                        <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                     )}
-                                    <span className="font-medium">{updateCheckResult}</span>
+                                    <span>{updateCheckResult}</span>
                                 </div>
                             )}
                         </div>
 
                         {/* Persistent Last Error Banner */}
                         {updateSettings?.lastError && (
-                            <div className="flex items-start gap-3 bg-red-500/10 border border-red-500/20 rounded-xl p-4 text-red-400 text-sm mt-4 animate-in slide-in-from-top-2">
-                                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                            <div className="flex items-start gap-3 bg-red-500/10 border border-red-500/25 rounded-lg p-4 text-red-400 text-xs mt-4">
+                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
                                 <div className="flex-1">
-                                    <p className="font-semibold text-red-300 mb-1">{t('settings.updatesTab.lastError', 'Last Update Error')}</p>
+                                    <p className="font-semibold text-red-300 mb-0.5">{t('settings.updatesTab.lastError', 'Last update error')}</p>
                                     <p className="leading-relaxed">{updateSettings.lastError}</p>
                                     {updateSettings.lastError.includes('signature') && (
                                         <button
+                                            type="button"
                                             onClick={() => openUrl(getReleasesUrl())}
-                                            className="flex items-center gap-1.5 mt-3 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 rounded-lg text-red-300 hover:text-white transition-all text-xs font-semibold"
+                                            className="flex items-center gap-1.5 mt-2.5 px-3 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 rounded-md text-red-300 hover:text-white transition-colors text-xs font-medium cursor-pointer"
                                         >
-                                            <ExternalLink className="w-3.5 h-3.5" />
+                                            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
                                             {t('settings.updatesTab.downloadManually', 'Download from GitHub Releases')}
                                         </button>
                                     )}
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             setUpdateSettings({ lastError: null });
                                             setUpdateSettingsState(prev => prev ? { ...prev, lastError: null } : getUpdateSettings());
                                         }}
-                                        className="text-xs text-red-500/60 hover:text-red-400 mt-2 underline transition-colors"
+                                        className="text-xs text-red-400/75 hover:text-red-300 mt-2 underline transition-colors cursor-pointer"
                                     >
                                         {t('settings.updatesTab.dismissError', 'Dismiss')}
                                     </button>
@@ -1447,33 +1387,34 @@ export default function Settings() {
                             </div>
                         )}
                         {/* Update Settings */}
-                        <div className="border-t border-slate-700/50 pt-6">
-                            <div className="flex items-center justify-between">
+                        <div className="border-t border-[var(--border)] pt-5 mt-5">
+                            <div className="flex items-center justify-between gap-4">
                                 <div className="flex items-center gap-3">
-                                    <div className="p-2.5 bg-indigo-500/10 border border-indigo-500/20 rounded-xl">
-                                        <Clock className="w-5 h-5 text-indigo-400" />
+                                    <div className="p-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)]">
+                                        <Clock className="w-4 h-4" strokeWidth={1.5} />
                                     </div>
                                     <div>
-                                        <h3 className="text-base font-semibold text-white">
-                                            {t('settings.updatesTab.autoUpdate', 'Automatic Background Updates')}
+                                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                                            {t('settings.updatesTab.autoUpdate', 'Automatic background updates')}
                                         </h3>
-                                        <p className="text-sm text-slate-400">
-                                            {t('settings.updatesTab.autoUpdateDesc', 'Download and prepare updates silently in the background.')}
+                                        <p className="text-xs text-[var(--text-secondary)]">
+                                            {t('settings.updatesTab.autoUpdateDesc', 'Download and prepare updates in the background.')}
                                         </p>
                                     </div>
                                 </div>
                                 
                                 <button
+                                    type="button"
                                     onClick={handleAutoUpdateToggle}
                                     className={cn(
-                                        "relative inline-flex h-7 w-14 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-slate-900",
-                                        updateSettings?.autoUpdate ? "bg-indigo-500" : "bg-slate-700"
+                                        "relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0",
+                                        updateSettings?.autoUpdate ? "bg-sky-500" : "bg-[var(--surface-hover)]"
                                     )}
                                 >
                                     <span
                                         className={cn(
-                                            "inline-block h-5 w-5 transform rounded-full bg-white transition-transform shadow-sm",
-                                            updateSettings?.autoUpdate ? "translate-x-8" : "translate-x-1"
+                                            "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                                            updateSettings?.autoUpdate ? "translate-x-6" : "translate-x-1"
                                         )}
                                     />
                                 </button>
@@ -1481,45 +1422,46 @@ export default function Settings() {
                         </div>
 
                         {/* Update Channel Selector */}
-                        <div className="border-t border-slate-700/50 pt-6 mt-6">
-                            <h3 className="text-base font-semibold text-white mb-2">
-                                {t('settings.updatesTab.updateChannel', 'Update Channel')}
+                        <div className="border-t border-[var(--border)] pt-5 mt-5">
+                            <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
+                                {t('settings.updatesTab.updateChannel', 'Update channel')}
                             </h3>
-                            <p className="text-sm text-slate-400 mb-4 font-medium">
-                                {t('settings.updatesTab.channelDesc', 'Select which update stream you want to receive. Beta and Nightly streams get features earlier but may be less stable.')}
+                            <p className="text-xs text-[var(--text-secondary)] mb-4">
+                                {t('settings.updatesTab.channelDesc', 'Select which update stream you receive. Beta and Nightly builds get changes earlier.')}
                             </p>
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                 {[
-                                    { id: 'release', name: t('settings.updatesTab.releaseChannel', 'Stable Release'), desc: t('settings.updatesTab.releaseDesc', 'Recommended for production servers. Fully tested and verified stable.'), color: 'sky' },
-                                    { id: 'beta', name: t('settings.updatesTab.betaChannel', 'Beta Build'), desc: t('settings.updatesTab.betaDesc', 'Pre-release builds for early testing of upcoming major updates.'), color: 'amber' },
-                                    { id: 'nightly', name: t('settings.updatesTab.nightlyChannel', 'Nightly Build'), desc: t('settings.updatesTab.nightlyDesc', 'Bleeding-edge automated builds updated daily. Highly experimental.'), color: 'rose' },
+                                    { id: 'release', name: t('settings.updatesTab.releaseChannel', 'Stable release'), desc: t('settings.updatesTab.releaseDesc', 'Recommended for production servers. Tested and verified.'), color: 'sky' },
+                                    { id: 'beta', name: t('settings.updatesTab.betaChannel', 'Beta build'), desc: t('settings.updatesTab.betaDesc', 'Pre-release builds for early testing of upcoming updates.'), color: 'amber' },
+                                    { id: 'nightly', name: t('settings.updatesTab.nightlyChannel', 'Nightly build'), desc: t('settings.updatesTab.nightlyDesc', 'Automated daily builds for testing experimental changes.'), color: 'rose' },
                                 ].map((channel) => {
                                     const isSelected = (updateSettings?.updateChannel || 'release') === channel.id;
                                     return (
                                         <button
                                             key={channel.id}
+                                            type="button"
                                             onClick={() => handleUpdateChannelChange(channel.id as any)}
                                             className={cn(
-                                                "p-4 rounded-xl border text-left transition-all duration-200 flex flex-col justify-between h-full group relative overflow-hidden active:scale-[0.99]",
+                                                "p-4 rounded-lg border text-left transition-colors flex flex-col justify-between h-full cursor-pointer",
                                                 isSelected
-                                                    ? channel.id === 'release' ? 'bg-sky-500/10 border-sky-500/40 text-white shadow-lg shadow-sky-500/5'
-                                                        : channel.id === 'beta' ? 'bg-amber-500/10 border-amber-500/40 text-white shadow-lg shadow-amber-500/5'
-                                                        : 'bg-rose-500/10 border-rose-500/40 text-white shadow-lg shadow-rose-500/5'
-                                                    : 'bg-slate-800/40 border-slate-700/50 text-slate-300 hover:bg-slate-700/40 hover:border-slate-600'
+                                                    ? channel.id === 'release' ? 'bg-sky-500/10 border-sky-500/40 text-[var(--text-primary)]'
+                                                        : channel.id === 'beta' ? 'bg-amber-500/10 border-amber-500/40 text-[var(--text-primary)]'
+                                                        : 'bg-red-500/10 border-red-500/40 text-[var(--text-primary)]'
+                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                             )}
                                         >
                                             <div>
-                                                <div className="flex items-center justify-between mb-2">
-                                                    <span className="font-bold text-sm tracking-wide uppercase">{channel.name}</span>
+                                                <div className="flex items-center justify-between mb-1.5">
+                                                    <span className="font-semibold text-xs text-[var(--text-primary)]">{channel.name}</span>
                                                     {isSelected && (
                                                         <span className={cn(
-                                                            "w-2 h-2 rounded-full animate-pulse",
+                                                            "w-2 h-2 rounded-full",
                                                             channel.id === 'release' ? "bg-sky-400" :
-                                                                channel.id === 'beta' ? "bg-amber-400" : "bg-rose-400"
-                                                        )}></span>
+                                                                channel.id === 'beta' ? "bg-amber-400" : "bg-red-400"
+                                                        )} />
                                                     )}
                                                 </div>
-                                                <p className="text-xs text-slate-400 leading-relaxed font-medium mt-1">{channel.desc}</p>
+                                                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{channel.desc}</p>
                                             </div>
                                         </button>
                                     );
@@ -1529,108 +1471,110 @@ export default function Settings() {
                     </div>
 
                     {/* Update History */}
-                    <div className="glass-panel rounded-2xl p-8">
-                        <div className="flex items-center justify-between mb-8">
-                            <h2 className="text-2xl font-bold text-white flex items-center gap-3 tracking-tight">
-                                <div className="p-2.5 bg-blue-500/10 border border-blue-500/20 rounded-xl">
-                                    <History className="w-6 h-6 text-blue-400" />
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                        <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
+                            <h2 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2.5">
+                                <div className="p-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400">
+                                    <History className="w-4 h-4" strokeWidth={1.5} />
                                 </div>
-                                {t('settings.integrations.updateHistory', 'Update History')}
+                                {t('settings.integrations.updateHistory', 'Update history')}
                             </h2>
                             {updateHistory.length > 0 && (
                                 <div className="flex items-center gap-2">
                                     <button
+                                        type="button"
                                         onClick={handleClearSkipped}
-                                        className="text-sm px-4 py-2 rounded-lg bg-slate-800/50 text-slate-400 hover:text-white hover:bg-slate-700 border border-slate-700/50 transition-all font-medium"
+                                        className="text-xs px-3 h-8 rounded-lg bg-[var(--bg-deep)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] transition-colors font-medium cursor-pointer"
                                     >
-                                        {t('settings.updatesTab.clearSkipped', 'Clear Skipped Versions')}
+                                        {t('settings.updatesTab.clearSkipped', 'Clear skipped versions')}
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={handleResetUpdateCache}
-                                        className="text-sm px-4 py-2 rounded-lg bg-red-500/10 text-red-400 hover:text-red-300 hover:bg-red-500/20 border border-red-500/20 hover:border-red-500/30 transition-all font-medium flex items-center gap-1.5"
+                                        className="text-xs px-3 h-8 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/25 transition-colors font-medium flex items-center gap-1.5 cursor-pointer"
                                     >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        {t('settings.updatesTab.resetCache', 'Reset Update Cache')}
+                                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        {t('settings.updatesTab.resetCache', 'Reset update cache')}
                                     </button>
                                 </div>
                             )}
                         </div>
 
                         {updateHistory.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12 text-slate-500 border-2 border-dashed border-slate-700/50 rounded-2xl bg-slate-800/20">
-                                <div className="p-4 bg-slate-800 rounded-full mb-4">
-                                    <History className="w-8 h-8 opacity-50 text-slate-400" />
-                                </div>
-                                <p className="font-medium text-slate-400">{t('settings.updatesTab.noHistory', 'No update history yet')}</p>
-                                <p className="text-sm mt-1">{t('settings.integrations.updateHistoryEmpty', 'Updates will appear here once installed or skipped.')}</p>
+                            <div className="flex flex-col items-center justify-center py-10 text-[var(--text-muted)] border border-dashed border-[var(--border)] rounded-lg bg-[var(--bg-deep)]">
+                                <History className="w-6 h-6 opacity-60 mb-2" strokeWidth={1.5} />
+                                <p className="text-sm font-medium text-[var(--text-secondary)]">{t('settings.updatesTab.noHistory', 'No update history yet')}</p>
+                                <p className="text-xs mt-1">{t('settings.integrations.updateHistoryEmpty', 'Updates appear here once installed or skipped.')}</p>
                             </div>
                         ) : (
-                            <div className="space-y-4 max-h-[28rem] overflow-y-auto custom-scrollbar pr-2">
+                            <div className="space-y-2.5 max-h-[28rem] overflow-y-auto custom-scrollbar pr-1">
                                 {updateHistory.slice(0, 10).map((entry, i) => (
                                     <div
                                         key={entry.id}
-                                        className="relative flex items-center justify-between bg-slate-800/40 hover:bg-slate-800/80 rounded-xl p-4 border border-slate-700/50 transition-all group"
+                                        className="flex items-center justify-between bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] rounded-lg p-3.5 border border-[var(--border)] transition-colors group"
                                     >
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-3">
                                             <div className={cn(
-                                                "p-2.5 rounded-xl border shadow-sm",
+                                                "p-2 rounded-lg border",
                                                 entry.action === 'installed'
-                                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                                    ? 'bg-[#30a46c]/10 text-[#4cc38a] border-[#30a46c]/25'
                                                     : entry.action === 'skipped'
-                                                        ? 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20'
-                                                        : 'bg-red-500/10 text-red-500 border-red-500/20'
+                                                        ? 'bg-[#e5933a]/10 text-[#e5933a] border-[#e5933a]/25'
+                                                        : 'bg-red-500/10 text-red-400 border-red-500/25'
                                             )}>
                                                 {entry.action === 'installed' ? (
-                                                    <CheckCircle className="w-5 h-5" />
+                                                    <CheckCircle className="w-4 h-4" strokeWidth={1.5} />
                                                 ) : entry.action === 'skipped' ? (
-                                                    <Clock className="w-5 h-5" />
+                                                    <Clock className="w-4 h-4" strokeWidth={1.5} />
                                                 ) : (
-                                                    <AlertCircle className="w-5 h-5" />
+                                                    <AlertCircle className="w-4 h-4" strokeWidth={1.5} />
                                                 )}
                                             </div>
                                             <div>
                                                 <div className="flex items-center gap-2">
-                                                    <span className="font-bold text-white text-lg tracking-wide">v{entry.version}</span>
+                                                    <span className="font-semibold text-[var(--text-primary)] font-mono tabular-nums text-sm">v{entry.version}</span>
                                                     {i === 0 && entry.action === 'installed' && (
-                                                        <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/20">{t('settings.integrations.current', 'Current')}</span>
+                                                        <span className="px-2 py-0.5 text-[10px] font-medium bg-[#30a46c]/15 text-[#4cc38a] rounded-full border border-[#30a46c]/30">{t('settings.integrations.current', 'Current')}</span>
                                                     )}
                                                 </div>
-                                                <div className="text-sm text-slate-400 font-medium capitalize mt-0.5 flex items-center gap-1.5">
+                                                <div className="text-xs text-[var(--text-secondary)] capitalize mt-0.5 flex items-center gap-1.5">
                                                     <span className={cn(
                                                         "w-1.5 h-1.5 rounded-full",
-                                                        entry.action === 'installed' ? "bg-emerald-500" :
-                                                            entry.action === 'skipped' ? "bg-yellow-500" : "bg-red-500"
-                                                    )}></span>
+                                                        entry.action === 'installed' ? "bg-[#4cc38a]" :
+                                                            entry.action === 'skipped' ? "bg-[#e5933a]" : "bg-red-400"
+                                                    )} />
                                                     {t(`settings.integrations.historyAction.${entry.action}`, entry.action)}
                                                 </div>
                                             </div>
                                         </div>
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-3">
                                             <div className="text-right">
-                                                <div className="text-sm font-medium text-slate-300">
+                                                <div className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
                                                     {formatRelativeTime(entry.date)}
                                                 </div>
-                                                <div className="text-xs text-slate-500 mt-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                <div className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                                                     {new Date(entry.date).toLocaleDateString()}
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex items-center gap-1.5">
                                                 {entry.action === 'installed' && entry.version !== currentVersion && (
                                                     <button
+                                                        type="button"
                                                         onClick={() => handleRollback(entry.version)}
-                                                        className="px-2.5 py-1.5 bg-orange-500/10 text-orange-400 hover:bg-orange-500 hover:text-white border border-orange-500/20 rounded-lg transition-all text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
+                                                        className="px-2.5 h-8 bg-[#e5933a]/10 text-[#e5933a] hover:bg-[#e5933a] hover:text-slate-950 border border-[#e5933a]/25 rounded-md transition-colors text-xs font-medium flex items-center gap-1.5 cursor-pointer"
                                                         title={t('settings.integrations.rollbackTo', { version: entry.version, defaultValue: `Rollback to v${entry.version}` })}
                                                     >
-                                                        <Undo2 className="w-3.5 h-3.5" />
+                                                        <Undo2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                         {t('settings.integrations.rollback', 'Rollback')}
                                                     </button>
                                                 )}
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleRemoveHistoryEntry(entry.id)}
-                                                    className="p-1.5 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 rounded-lg transition-all"
+                                                    className="p-1.5 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 rounded-md transition-colors cursor-pointer"
                                                     title={t('settings.integrations.removeFromHistory', 'Remove from history')}
                                                 >
-                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 </button>
                                             </div>
                                         </div>
@@ -1641,62 +1585,66 @@ export default function Settings() {
                     </div>
 
                     {/* Rollback / Previous Versions */}
-                    <div className="glass-panel rounded-2xl p-8">
-                        <h2 className="text-2xl font-bold text-white mb-4 flex items-center gap-3">
-                            <span className="bg-orange-500/10 p-2 rounded-lg">
-                                <Undo2 className="w-6 h-6 text-orange-400" />
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                        <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-2 flex items-center gap-2.5">
+                            <span className="bg-[var(--bg-deep)] border border-[var(--border)] p-1.5 rounded-lg text-[#e5933a]">
+                                <Undo2 className="w-4 h-4" strokeWidth={1.5} />
                             </span>
-                            {t('settings.updatesTab.previousVersions', 'Previous Versions')}
+                            {t('settings.updatesTab.previousVersions', 'Previous versions')}
                         </h2>
-                        <p className="text-slate-400 mb-4">
-                            {t('settings.updatesTab.previousDesc', 'Need to roll back? View all previous releases and download older versions from our GitHub repository.')}
+                        <p className="text-sm text-[var(--text-secondary)] mb-4">
+                            {t('settings.updatesTab.previousDesc', 'View previous releases and download older versions from the GitHub repository.')}
                         </p>
-                        <div className="flex items-center gap-4">
+                        <div className="flex flex-wrap items-center gap-3">
                             <button
+                                type="button"
                                 onClick={() => openUrl(getReleasesUrl())}
-                                className="flex items-center gap-2 px-6 py-3 bg-orange-600 hover:bg-orange-500 text-white rounded-xl transition-colors shadow-lg shadow-orange-500/20"
+                                className="flex items-center gap-2 px-4 h-9 bg-[#e5933a] hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                             >
-                                <ExternalLink className="w-5 h-5" />
-                                {t('settings.updatesTab.viewReleases', 'View Releases on GitHub')}
+                                <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                                {t('settings.updatesTab.viewReleases', 'View releases on GitHub')}
                             </button>
                             <button
+                                type="button"
                                 onClick={handleUninstall}
-                                className="flex items-center gap-2 px-6 py-3 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 hover:border-red-500 rounded-xl transition-all shadow-lg font-semibold"
+                                className="flex items-center gap-2 px-4 h-9 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/25 rounded-lg transition-colors text-xs font-medium cursor-pointer"
                             >
-                                <Trash2 className="w-5 h-5" />
-                                {t('settings.integrations.uninstallManager', 'Uninstall Server Manager')}
+                                <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                {t('settings.integrations.uninstallManager', 'Uninstall server manager')}
                             </button>
                         </div>
                     </div>
 
                     {/* Troubleshooting & Log Diagnostics */}
-                    <div className="glass-panel rounded-2xl p-8">
-                        <h2 className="text-2xl font-bold text-white mb-4 flex items-center gap-3">
-                            <span className="bg-red-500/10 p-2 rounded-lg">
-                                <Terminal className="w-6 h-6 text-red-400" />
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6">
+                        <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-2 flex items-center gap-2.5">
+                            <span className="bg-[var(--bg-deep)] border border-[var(--border)] p-1.5 rounded-lg text-red-400">
+                                <Terminal className="w-4 h-4" strokeWidth={1.5} />
                             </span>
-                            {t('settings.diagnosticsTab.title', 'Troubleshooting & Diagnostics')}
+                            {t('settings.diagnosticsTab.title', 'Troubleshooting & diagnostics')}
                         </h2>
-                        <p className="text-slate-400 mb-6">
-                            {t('settings.diagnosticsTab.desc', 'Examine application logs and open the log directory to diagnose startup issues or update failures.')}
+                        <p className="text-sm text-[var(--text-secondary)] mb-4">
+                            {t('settings.diagnosticsTab.desc', 'Examine application logs and open the log directory to diagnose startup or update issues.')}
                         </p>
-                        <div className="flex flex-col sm:flex-row gap-4">
+                        <div className="flex flex-col sm:flex-row gap-3">
                             <button
+                                type="button"
                                 onClick={handleOpenLogsFolder}
-                                className="flex items-center justify-center gap-2 px-6 py-3 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-slate-650 rounded-xl transition-colors shadow-lg"
+                                className="flex items-center justify-center gap-2 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                             >
-                                <FolderOpen className="w-5 h-5 text-sky-400" />
-                                {t('settings.diagnosticsTab.openFolder', 'Open Logs Folder')}
+                                <FolderOpen className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                                {t('settings.diagnosticsTab.openFolder', 'Open logs folder')}
                             </button>
                             <button
+                                type="button"
                                 onClick={() => {
                                     setIsViewLogOpen(true);
                                     loadLogContent();
                                 }}
-                                className="flex items-center justify-center gap-2 px-6 py-3 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 hover:border-slate-650 rounded-xl transition-colors shadow-lg"
+                                className="flex items-center justify-center gap-2 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                             >
-                                <FileText className="w-5 h-5 text-indigo-400" />
-                                {t('settings.diagnosticsTab.viewLog', 'View Startup Log')}
+                                <FileText className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                                {t('settings.diagnosticsTab.viewLog', 'View startup log')}
                             </button>
                         </div>
                     </div>
@@ -1721,69 +1669,73 @@ export default function Settings() {
 
             ) : activeTab === 'language' ? (
                 <LanguageSettings />
+            ) : activeTab === 'web_panel' ? (
+                <WebPanelSettings />
             ) : null}
 
             {/* Floating Pop-Up Save Bar */}
             {(isDirty || isScrolled) && createPortal(
-                <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[90] animate-in slide-in-from-bottom-6 fade-in duration-300">
+                <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[90]">
                     <div className={cn(
-                        "flex items-center gap-4 px-6 py-3.5 rounded-2xl border shadow-2xl backdrop-blur-xl transition-all duration-300",
-                        isDirty
-                            ? "bg-slate-900/95 border-amber-500/50 shadow-amber-500/20 ring-1 ring-amber-500/30"
-                            : "bg-slate-900/90 border-slate-700/60 shadow-slate-950/80"
+                        'flex items-center gap-4 px-5 py-3 rounded-xl border shadow-xl transition-colors duration-150 bg-[var(--surface)]',
+                        isDirty ? 'border-amber-500/40' : 'border-[var(--border-hover)]'
                     )}>
-                        <div className="flex items-center gap-3">
-                            <div className={cn(
-                                "w-3 h-3 rounded-full",
-                                autoSaveEnabled && autoSaveStatus === 'saving'
-                                    ? "bg-amber-400 animate-ping"
-                                    : isDirty && !autoSaveEnabled
-                                    ? "bg-amber-400 animate-ping"
-                                    : "bg-emerald-400"
+                        <div className="flex items-center gap-2.5">
+                            <span className={cn(
+                                'w-2 h-2 rounded-full shrink-0',
+                                isDirty && !autoSaveEnabled ? 'bg-amber-500' : 'bg-[#4cc38a]'
                             )} />
                             <div>
-                                <span className="text-sm font-bold text-white block leading-tight">
+                                <span className="text-xs font-medium text-[var(--text-primary)] block leading-tight">
                                     {autoSaveEnabled
-                                        ? (autoSaveStatus === 'saving' ? t('settings.autoSaving', 'Auto-saving…') : t('settings.autoSaveActive', 'Auto Save Active'))
+                                        ? (autoSaveStatus === 'saving' ? t('settings.autoSaving', 'Saving changes') : t('settings.autoSaveActive', 'Auto-save enabled'))
                                         : isDirty
-                                        ? t('settings.unsavedChanges', 'Unsaved Settings Edits')
-                                        : t('settings.allSaved', 'Settings Up to Date')}
+                                        ? t('settings.unsavedChanges', 'Unsaved changes')
+                                        : t('settings.allSaved', 'Preferences saved')}
                                 </span>
-                                <span className="text-[11px] text-slate-400 block">
+                                <span className="text-xs text-[var(--text-muted)] block">
                                     {autoSaveEnabled
-                                        ? t('settings.autoSaveNotice', 'Edits save automatically in background')
+                                        ? t('settings.autoSaveNotice', 'Changes save automatically')
                                         : isDirty
-                                        ? t('settings.unsavedChangesDesc', 'Click Save Settings to apply modifications')
-                                        : t('settings.savedNotice', 'All modifications have been saved')}
+                                        ? t('settings.unsavedChangesDesc', 'Save to apply changes')
+                                        : t('settings.savedNotice', 'Up to date')}
                                 </span>
                             </div>
                         </div>
 
-                        <div className="h-8 w-px bg-slate-700/60" />
+                        <div className="h-7 w-px bg-[var(--border)]" />
 
                         <div className="flex items-center gap-2">
                             {isDirty && !autoSaveEnabled && (
                                 <button
+                                    type="button"
                                     onClick={() => loadSettings()}
                                     disabled={isSaving}
-                                    className="px-3.5 py-2 text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors disabled:opacity-50"
+                                    className="px-3 h-8 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[6px] transition-colors disabled:opacity-50 cursor-pointer"
                                 >
                                     {t('common.cancel', 'Cancel')}
                                 </button>
                             )}
 
                             <button
+                                type="button"
                                 onClick={() => handleSave()}
                                 disabled={isSaving || (!isDirty && !isVerifying)}
                                 className={cn(
-                                    "flex items-center space-x-2 px-6 py-2.5 rounded-xl font-bold text-sm transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed",
+                                    'flex items-center gap-1.5 px-4 h-8 rounded-[6px] font-medium text-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer',
                                     isDirty && !autoSaveEnabled
-                                        ? "bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 hover:from-amber-400 hover:to-pink-500 text-white shadow-amber-500/30 ring-2 ring-amber-400/50 animate-pulse"
-                                        : "bg-slate-800 text-slate-300 border border-slate-700"
+                                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                        : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border border-[var(--border)]'
                                 )}
                             >
-                                <Save className={cn("w-4 h-4", isSaving && "animate-spin")} />
-                                <span>{isSaving ? t('common.saving', 'Saving…') : (isDirty && !autoSaveEnabled) ? t('settings.saveUnsavedShort', '⚡ Save Settings') : t('common.saveSettings', 'Save Settings')}</span>
+                                <Save className={cn('w-3.5 h-3.5', isSaving && 'animate-spin')} strokeWidth={1.5} />
+                                <span>
+                                    {isSaving
+                                        ? t('common.saving', 'Saving')
+                                        : (isDirty && !autoSaveEnabled)
+                                        ? t('settings.saveUnsavedShort', 'Save changes')
+                                        : t('common.saveSettings', 'Saved')}
+                                </span>
                             </button>
                         </div>
                     </div>
@@ -1793,36 +1745,39 @@ export default function Settings() {
 
             {/* Log Viewer Modal */}
             {blocker.state === 'blocked' && createPortal(
-                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="relative w-full max-w-md flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md animate-in zoom-in-95 duration-200">
-                        <div className="p-6 border-b border-slate-800">
-                            <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                                <AlertCircle className="w-5 h-5 text-amber-400" />
+                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+                    <div className="relative w-full max-w-md flex flex-col bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl overflow-hidden shadow-2xl">
+                        <div className="p-5 border-b border-[var(--border)]">
+                            <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <AlertCircle className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
                                 {t('settings.unsaved.title', 'Unsaved changes')}
                             </h3>
-                            <p className="text-sm text-slate-400 mt-2">
+                            <p className="text-xs text-[var(--text-secondary)] mt-1.5">
                                 {t('settings.unsaved.body', 'You have unsaved settings. Leaving this page will discard them.')}
                             </p>
                         </div>
-                        <div className="flex flex-col sm:flex-row gap-2 p-4 bg-slate-900/40">
+                        <div className="flex flex-col sm:flex-row gap-2 p-4 bg-[var(--bg-deep)]">
                             <button
+                                type="button"
                                 onClick={() => blocker.reset?.()}
-                                className="flex-1 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-medium transition-colors"
+                                className="flex-1 px-3 h-9 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] text-xs font-medium transition-colors cursor-pointer"
                             >
                                 {t('settings.unsaved.stay', 'Stay')}
                             </button>
                             <button
+                                type="button"
                                 onClick={() => blocker.proceed?.()}
-                                className="flex-1 px-4 py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white font-medium transition-colors"
+                                className="flex-1 px-3 h-9 rounded-lg bg-red-600/90 hover:bg-red-500 text-white text-xs font-medium transition-colors cursor-pointer"
                             >
                                 {t('settings.unsaved.discard', 'Leave without saving')}
                             </button>
                             <button
+                                type="button"
                                 onClick={handleSaveAndLeave}
                                 disabled={isSaving}
-                                className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-medium transition-colors"
+                                className="flex-1 px-3 h-9 rounded-lg bg-[#30a46c] hover:bg-[#38b87b] disabled:opacity-50 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
                             >
-                                {isSaving ? t('common.saving', 'Saving…') : t('settings.unsaved.saveLeave', 'Save & leave')}
+                                {isSaving ? t('common.saving', 'Saving...') : t('settings.unsaved.saveLeave', 'Save & leave')}
                             </button>
                         </div>
                     </div>
@@ -1831,105 +1786,105 @@ export default function Settings() {
             )}
 
             {isViewLogOpen && createPortal(
-                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="relative w-full max-w-5xl h-[85vh] flex flex-col bg-slate-900/90 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md animate-in zoom-in-95 duration-200">
+                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/65" role="dialog" aria-modal="true">
+                    <div className="relative w-full max-w-5xl h-[85vh] flex flex-col bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl shadow-xl overflow-hidden">
                         {/* Header */}
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-6 border-b border-slate-800 bg-slate-900/40">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
                             <div>
-                                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                                    <Terminal className="w-5 h-5 text-red-400" />
-                                    {t('settings.diagnosticsTab.modalTitle', 'Startup & Diagnostics Logs')}
+                                <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                    <Terminal className="w-4 h-4 text-rose-500" strokeWidth={1.5} />
+                                    <span>{t('settings.diagnosticsTab.modalTitle', 'Startup & Diagnostics Logs')}</span>
                                 </h3>
-                                <p className="text-sm text-slate-400 mt-1">
+                                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                                     {t('settings.diagnosticsTab.modalSubtitle', 'Review active application state messages and errors.')}
                                 </p>
                             </div>
                             <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
                                 {/* Search box */}
                                 <div className="relative max-w-xs flex-1 sm:flex-initial">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                     <input
                                         type="text"
                                         value={logSearch}
                                         onChange={(e) => setLogSearch(e.target.value)}
                                         placeholder={t('common.search', 'Search logs...')}
-                                        className="w-full pl-9 pr-4 py-2 bg-slate-950/40 border border-slate-800 focus:border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 focus:ring-slate-700 transition-all"
+                                        className="w-full h-9 pl-9 pr-8 bg-[var(--input-background)] border border-[var(--input-border)] focus:border-[var(--border-hover)] rounded-lg text-[var(--text-primary)] placeholder-[var(--text-muted)] text-xs focus:outline-none transition-colors"
                                     />
                                     {logSearch && (
-                                        <button 
+                                        <button
                                             onClick={() => setLogSearch('')}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                                         >
-                                            <X className="w-3.5 h-3.5" />
+                                            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                                         </button>
                                     )}
                                 </div>
-                                
+
                                 <button
                                     onClick={loadLogContent}
                                     disabled={logLoading}
                                     title={t('common.refresh', 'Refresh')}
-                                    className="p-2 bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white rounded-xl border border-slate-700/50 transition-colors disabled:opacity-50"
+                                    className="h-9 w-9 flex items-center justify-center bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg border border-[var(--border)] transition-colors disabled:opacity-50 cursor-pointer"
                                 >
-                                    <RefreshCw className={cn("w-4 h-4", logLoading && "animate-spin")} />
+                                    <RefreshCw className={cn('w-4 h-4', logLoading && 'animate-spin')} strokeWidth={1.5} />
                                 </button>
-                                
+
                                 <button
                                     onClick={handleCopyLog}
                                     title={t('common.copy', 'Copy')}
-                                    className="p-2 bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white rounded-xl border border-slate-700/50 transition-colors"
+                                    className="h-9 w-9 flex items-center justify-center bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
                                 >
-                                    {isCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                                    {isCopied ? <Check className="w-4 h-4 text-emerald-500" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
                                 </button>
-                                
+
                                 <button
                                     onClick={() => {
                                         setIsViewLogOpen(false);
                                         setLogSearch('');
                                     }}
-                                    className="p-2 bg-slate-800 hover:bg-red-500/20 text-slate-300 hover:text-red-400 rounded-xl border border-slate-700/50 hover:border-red-500/30 transition-all ml-2"
+                                    className="h-9 w-9 flex items-center justify-center bg-[var(--surface)] hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-500 rounded-lg border border-[var(--border)] hover:border-rose-500/30 transition-colors ml-1 cursor-pointer"
                                 >
-                                    <X className="w-4 h-4" />
+                                    <X className="w-4 h-4" strokeWidth={1.5} />
                                 </button>
                             </div>
                         </div>
 
                         {/* Log Output Body */}
-                        <div className="flex-1 overflow-auto p-6 bg-slate-950/60 font-mono text-sm leading-relaxed custom-scrollbar selection:bg-indigo-500/30">
+                        <div className="flex-1 overflow-auto p-5 bg-[var(--bg-deep)] font-mono text-xs leading-relaxed theme-scrollbar">
                             {logLoading ? (
-                                <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3">
-                                    <RefreshCw className="w-8 h-8 animate-spin text-indigo-400" />
+                                <div className="flex flex-col items-center justify-center h-full text-[var(--text-secondary)] gap-3">
+                                    <RefreshCw className="w-6 h-6 animate-spin text-sky-500" strokeWidth={1.5} />
                                     <p>{t('settings.diagnosticsTab.loadingLogs', 'Reading log file...')}</p>
                                 </div>
                             ) : (
                                 <div className="space-y-0.5">
                                     {(() => {
                                         const lines = logContent.split('\n');
-                                        const filtered = lines.filter(line => 
+                                        const filtered = lines.filter(line =>
                                             !logSearch || line.toLowerCase().includes(logSearch.toLowerCase())
                                         );
-                                        
+
                                         if (filtered.length === 0) {
                                             return (
-                                                <div className="text-slate-500 text-center py-12">
+                                                <div className="text-[var(--text-muted)] text-center py-12">
                                                     {t('settings.diagnosticsTab.noMatches', 'No lines matching search query')}
                                                 </div>
                                             );
                                         }
 
                                         return filtered.map((line, index) => {
-                                            let lineClass = "text-slate-300";
-                                            if (line.toLowerCase().includes("error") || line.toLowerCase().includes("panic") || line.toLowerCase().includes("crashed")) {
-                                                lineClass = "text-red-400 bg-red-950/20 px-1 rounded";
-                                            } else if (line.toLowerCase().includes("warn")) {
-                                                lineClass = "text-amber-400 bg-amber-950/20 px-1 rounded";
-                                            } else if (line.toLowerCase().includes("info") || line.includes("----")) {
-                                                lineClass = "text-slate-500";
+                                            let lineClass = 'text-[var(--text-primary)]';
+                                            if (line.toLowerCase().includes('error') || line.toLowerCase().includes('panic') || line.toLowerCase().includes('crashed')) {
+                                                lineClass = 'text-rose-600 dark:text-[#e5484d] bg-rose-500/10 px-1 rounded';
+                                            } else if (line.toLowerCase().includes('warn')) {
+                                                lineClass = 'text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1 rounded';
+                                            } else if (line.toLowerCase().includes('info') || line.includes('----')) {
+                                                lineClass = 'text-[var(--text-muted)]';
                                             }
 
                                             return (
-                                                <div key={index} className={cn("hover:bg-slate-800/40 py-0.5 transition-colors whitespace-pre-wrap break-all", lineClass)}>
-                                                    <span className="text-slate-600 select-none mr-4 text-right inline-block w-8 text-xs">{index + 1}</span>
+                                                <div key={index} className={cn('hover:bg-[var(--surface-hover)] py-0.5 transition-colors whitespace-pre-wrap break-all', lineClass)}>
+                                                    <span className="text-[var(--text-muted)] select-none mr-4 text-right inline-block w-8 tabular-nums">{index + 1}</span>
                                                     {line}
                                                 </div>
                                             );
@@ -1938,13 +1893,13 @@ export default function Settings() {
                                 </div>
                             )}
                         </div>
-                        
+
                         {/* Footer / Status bar */}
-                        <div className="px-6 py-4 bg-slate-900/60 border-t border-slate-800 text-xs text-slate-500 flex justify-between items-center">
+                        <div className="px-5 py-3.5 bg-[var(--surface)] border-t border-[var(--border)] text-xs text-[var(--text-muted)] flex justify-between items-center">
                             <span>
-                                {t('settings.diagnosticsTab.logLocation', 'Log path:')} <span className="font-mono text-slate-400 select-all">%APPDATA%\asa-manager\startup.log</span>
+                                {t('settings.diagnosticsTab.logLocation', 'Log path:')} <span className="font-mono text-[var(--text-secondary)] select-all">%APPDATA%\asa-manager\startup.log</span>
                             </span>
-                            <span>
+                            <span className="font-mono tabular-nums">
                                 {t('settings.integrations.linesTotal', { count: logContent ? logContent.split('\n').length : 0, defaultValue: `${logContent ? logContent.split('\n').length : 0} lines total` })}
                             </span>
                         </div>

@@ -1,7 +1,6 @@
-use crate::db::Database;
+use crate::AppState;
 use crate::models::{DiscordUser, SupportTicket};
 use serde::Serialize;
-use std::sync::Arc;
 use tauri::State;
 
 #[derive(Serialize)]
@@ -11,22 +10,11 @@ pub struct PointsUpdateResult {
     pub error: Option<String>,
 }
 
-#[tauri::command]
-pub async fn get_support_tickets(
-    db: State<'_, Arc<Database>>,
-    status_filter: Option<String>,
+fn query_support_tickets(
+    conn: &rusqlite::Connection,
+    status_filter: Option<&str>,
 ) -> Result<Vec<SupportTicket>, String> {
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
-    
-    let mut query = "SELECT id, discord_user_id, steam_id, issue_text, status, admin_notes, created_at, resolved_at FROM support_tickets".to_string();
-    if let Some(ref status) = status_filter {
-        query.push_str(&format!(" WHERE status = '{}'", status));
-    }
-    query.push_str(" ORDER BY created_at DESC");
-    
-    let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
-    
-    let tickets = stmt.query_map([], |row| {
+    let mapper = |row: &rusqlite::Row<'_>| {
         Ok(SupportTicket {
             id: row.get(0)?,
             discord_user_id: row.get(1)?,
@@ -37,20 +25,55 @@ pub async fn get_support_tickets(
             created_at: row.get(6)?,
             resolved_at: row.get(7)?,
         })
-    }).map_err(|e| e.to_string())?
-    .filter_map(|t| t.ok())
-    .collect();
-    
-    Ok(tickets)
+    };
+
+    if let Some(status) = status_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, discord_user_id, steam_id, issue_text, status, admin_notes, created_at, resolved_at \
+                 FROM support_tickets WHERE status = ?1 ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let tickets = stmt
+            .query_map(rusqlite::params![status], mapper)
+            .map_err(|e| e.to_string())?
+            .filter_map(|t| t.ok())
+            .collect();
+        Ok(tickets)
+    } else {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, discord_user_id, steam_id, issue_text, status, admin_notes, created_at, resolved_at \
+                 FROM support_tickets ORDER BY created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let tickets = stmt
+            .query_map([], mapper)
+            .map_err(|e| e.to_string())?
+            .filter_map(|t| t.ok())
+            .collect();
+        Ok(tickets)
+    }
+}
+
+#[tauri::command]
+pub async fn get_support_tickets(
+    state: State<'_, AppState>,
+    status_filter: Option<String>,
+) -> Result<Vec<SupportTicket>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    query_support_tickets(&conn, status_filter.as_deref())
 }
 
 #[tauri::command]
 pub async fn update_ticket_status(
-    db: State<'_, Arc<Database>>,
+    state: State<'_, AppState>,
     ticket_id: i64,
     status: String,
     admin_notes: Option<String>,
 ) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     
     let resolved_at = if status == "resolved" || status == "closed" {
@@ -69,8 +92,9 @@ pub async fn update_ticket_status(
 
 #[tauri::command]
 pub async fn get_discord_users(
-    db: State<'_, Arc<Database>>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<DiscordUser>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     let mut stmt = conn.prepare("SELECT discord_id, steam_id, discord_username, linked_at FROM discord_users").map_err(|e| e.to_string())?;
     
@@ -90,10 +114,11 @@ pub async fn get_discord_users(
 
 #[tauri::command]
 pub async fn add_player_points(
-    db: State<'_, Arc<Database>>,
+    state: State<'_, AppState>,
     steam_id: String,
     points: i32,
 ) -> Result<PointsUpdateResult, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     
     conn.execute(
@@ -112,4 +137,41 @@ pub async fn add_player_points(
         new_balance: current_points,
         error: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::query_support_tickets;
+
+    #[test]
+    fn support_ticket_status_filter_is_parameterized() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE support_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                discord_user_id TEXT NOT NULL,
+                steam_id TEXT,
+                issue_text TEXT NOT NULL,
+                status TEXT NOT NULL,
+                admin_notes TEXT,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT
+            );
+            INSERT INTO support_tickets (discord_user_id, steam_id, issue_text, status, admin_notes, created_at)
+            VALUES ('u1', 's1', 'stuck', 'open', NULL, '2026-01-01T00:00:00Z');
+            INSERT INTO support_tickets (discord_user_id, steam_id, issue_text, status, admin_notes, created_at)
+            VALUES ('u2', 's2', 'fixed', 'resolved', NULL, '2026-01-02T00:00:00Z');",
+        )
+        .expect("seed");
+
+        let all = query_support_tickets(&conn, None).expect("all");
+        assert_eq!(all.len(), 2);
+
+        let open = query_support_tickets(&conn, Some("open")).expect("open");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].discord_user_id.as_deref(), Some("u1"));
+
+        let sqli = query_support_tickets(&conn, Some("' OR '1'='1")).expect("sqli safe");
+        assert!(sqli.is_empty(), "SQL injection payload must match 0 rows");
+    }
 }

@@ -12,24 +12,25 @@ export default function RconHelpModal({ isOpen, onClose }: RconHelpModalProps) {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-md flex items-center justify-center z-50 animate-in fade-in duration-200">
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl w-full max-w-2xl mx-4 overflow-hidden max-h-[90vh] flex flex-col backdrop-blur-md">
+        <div className="fixed inset-0 bg-black/65 flex items-center justify-center z-50 p-4">
+            <div className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
                 {/* Header */}
-                <div className="flex items-center justify-between p-5 border-b border-[var(--border)] shrink-0">
+                <div className="flex items-center justify-between p-5 border-b border-[var(--border)] bg-[var(--bg-deep)] shrink-0">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-cyan-500/10 rounded-lg border border-cyan-500/20">
-                            <Terminal className="w-5 h-5 text-cyan-400" />
+                        <div className="w-9 h-9 bg-sky-500/10 rounded-[8px] border border-sky-500/25 flex items-center justify-center text-sky-600 dark:text-sky-400">
+                            <Terminal className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('rconHelp.title', 'RCON Console Guide')}</h2>
-                            <p className="text-sm text-[var(--text-muted)]">{t('rconHelp.subtitle', 'Setup, Connection, and Troubleshooting')}</p>
+                            <h2 className="text-lg font-medium text-[var(--text-primary)]">{t('rconHelp.title', 'RCON Console Guide')}</h2>
+                            <p className="text-xs text-[var(--text-secondary)]">{t('rconHelp.subtitle', 'Setup, connection, and troubleshooting')}</p>
                         </div>
                     </div>
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="p-2 hover:bg-[var(--surface-hover)] rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        className="p-2 hover:bg-[var(--surface-hover)] rounded-[8px] transition-colors duration-150 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                        <X className="w-5 h-5" />
+                        <X className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 </div>
 
@@ -97,36 +98,37 @@ export default function RconHelpModal({ isOpen, onClose }: RconHelpModalProps) {
 
                     {/* Section 4: Basic Commands */}
                     <section>
-                        <h3 className="text-lg font-semibold text-[var(--text-primary)] mb-3 flex items-center gap-2">
-                            <PlayCircle className="w-5 h-5 text-violet-400" />
+                        <h3 className="text-base font-medium text-[var(--text-primary)] mb-3 flex items-center gap-2">
+                            <PlayCircle className="w-4 h-4 text-sky-500" strokeWidth={1.5} />
                             {t('rconHelp.usefulCommands', 'Useful Commands')}
                         </h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                            <div className="bg-[var(--surface-hover)] p-3 rounded-lg border border-[var(--border)]">
-                                <code className="text-cyan-400 block mb-1">SaveWorld</code>
-                                <span className="text-[var(--text-muted)]">{t('rconHelp.cmdSaveWorld', 'Forces a world save.')}</span>
+                            <div className="bg-[var(--bg-deep)] p-3 rounded-[10px] border border-[var(--border)]">
+                                <code className="text-sky-600 dark:text-sky-400 font-mono text-xs block mb-1">SaveWorld</code>
+                                <span className="text-xs text-[var(--text-secondary)]">{t('rconHelp.cmdSaveWorld', 'Forces a world save')}</span>
                             </div>
-                            <div className="bg-[var(--surface-hover)] p-3 rounded-lg border border-[var(--border)]">
-                                <code className="text-cyan-400 block mb-1">DestroyWildDinos</code>
-                                <span className="text-[var(--text-muted)]">{t('rconHelp.cmdDestroyWildDinos', 'Wipes all wild dinos.')}</span>
+                            <div className="bg-[var(--bg-deep)] p-3 rounded-[10px] border border-[var(--border)]">
+                                <code className="text-sky-600 dark:text-sky-400 font-mono text-xs block mb-1">DestroyWildDinos</code>
+                                <span className="text-xs text-[var(--text-secondary)]">{t('rconHelp.cmdDestroyWildDinos', 'Wipes all wild dinos')}</span>
                             </div>
-                            <div className="bg-[var(--surface-hover)] p-3 rounded-lg border border-[var(--border)]">
-                                <code className="text-cyan-400 block mb-1">ListPlayers</code>
-                                <span className="text-[var(--text-muted)]">{t('rconHelp.cmdListPlayers', 'Shows connected players.')}</span>
+                            <div className="bg-[var(--bg-deep)] p-3 rounded-[10px] border border-[var(--border)]">
+                                <code className="text-sky-600 dark:text-sky-400 font-mono text-xs block mb-1">ListPlayers</code>
+                                <span className="text-xs text-[var(--text-secondary)]">{t('rconHelp.cmdListPlayers', 'Shows connected players')}</span>
                             </div>
-                            <div className="bg-[var(--surface-hover)] p-3 rounded-lg border border-[var(--border)]">
-                                <code className="text-cyan-400 block mb-1">SetTimeOfDay 08:00</code>
-                                <span className="text-[var(--text-muted)]">{t('rconHelp.cmdSetTimeOfDay', 'Changes in-game time.')}</span>
+                            <div className="bg-[var(--bg-deep)] p-3 rounded-[10px] border border-[var(--border)]">
+                                <code className="text-sky-600 dark:text-sky-400 font-mono text-xs block mb-1">SetTimeOfDay 08:00</code>
+                                <span className="text-xs text-[var(--text-secondary)]">{t('rconHelp.cmdSetTimeOfDay', 'Changes in-game time')}</span>
                             </div>
                         </div>
                     </section>
                 </div>
 
                 {/* Footer */}
-                <div className="p-5 border-t border-[var(--border)] bg-[var(--surface-active)]/40 shrink-0 flex justify-end">
+                <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] shrink-0 flex justify-end">
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="px-6 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg font-medium transition-colors"
+                        className="px-4 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] text-xs font-medium transition-colors duration-150 cursor-pointer"
                     >
                         {t('rconHelp.close', 'Close Guide')}
                     </button>

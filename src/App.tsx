@@ -172,13 +172,11 @@ function App() {
             .then(isAdmin => {
                 if (!isAdmin) {
                     console.warn('[App] Running without Administrator privileges. Some features may not work.');
-                    // Show a toast warning instead of blocking
                     setTimeout(() => {
-                        toast('Running without Admin privileges. Some features may be limited.', {
-                            icon: '⚠️',
-                            duration: 6000,
+                        toast('Running as standard user; elevated actions may prompt for permissions', {
+                            duration: 5000,
                         });
-                    }, 4000); // Delay to show after welcome screen
+                    }, 4000);
                 }
             })
             .catch(err => {

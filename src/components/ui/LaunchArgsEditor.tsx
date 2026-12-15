@@ -6,7 +6,7 @@ import { cn } from '../../utils/helpers';
 interface LaunchArgsEditorProps {
     value: string;
     onChange: (value: string) => void;
-    accentColor?: 'red' | 'amber' | 'orange' | 'cyan';
+    accentColor?: 'red' | 'amber' | 'orange' | 'cyan' | 'sky';
     placeholder?: string;
 }
 
@@ -67,6 +67,15 @@ export default function LaunchArgsEditor({
             addBtn: 'text-cyan-400 hover:bg-cyan-500/10',
             glow: 'shadow-cyan-500/5',
         },
+        sky: {
+            ring: 'ring-sky-500/40',
+            border: 'border-sky-500/30',
+            chip: 'bg-sky-500/10 border-sky-500/25 text-sky-600 dark:text-sky-300',
+            chipHover: 'hover:bg-sky-500/20 hover:border-sky-500/35',
+            close: 'hover:bg-sky-500/25 text-sky-600 dark:text-sky-400',
+            addBtn: 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10',
+            glow: '',
+        },
     };
 
     const colors = colorMap[accentColor] || colorMap.red;
@@ -112,9 +121,9 @@ export default function LaunchArgsEditor({
 
             <div
                 className={cn(
-                    'relative flex items-center bg-[var(--surface)] border rounded-lg transition-all duration-200 overflow-hidden',
+                    'relative flex items-center bg-[var(--surface)] border rounded-[8px] transition-colors duration-150 overflow-hidden',
                     isFocused
-                        ? `${colors.border} ring-1 ${colors.ring} ${colors.glow} shadow-lg`
+                        ? `${colors.border} ring-1 ${colors.ring}`
                         : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                 )}
             >
@@ -136,22 +145,22 @@ export default function LaunchArgsEditor({
                         type="button"
                         onClick={handleClear}
                         className={cn(
-                            'absolute right-2 p-1.5 rounded-md transition-colors opacity-70 hover:opacity-100',
+                            'absolute right-2 p-1.5 rounded-[6px] transition-colors duration-150 opacity-70 hover:opacity-100',
                             colors.close
                         )}
                         title={t('launchArgsEditor.clearAll', 'Clear all arguments')}
                     >
-                        <X className="w-4 h-4" />
+                        <X className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 )}
             </div>
 
             <div className="flex items-center justify-between">
-                <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+                <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
                     {t('launchArgsEditor.hint', 'Steam-style command line parameters (space separated)')}
                 </p>
                 {args.length > 0 && (
-                    <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
+                    <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-muted)]">
                         {t('launchArgsEditor.argCount', { defaultValue: '{{count}} args', count: args.length })}
                     </span>
                 )}

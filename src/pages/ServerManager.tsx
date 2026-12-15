@@ -578,9 +578,10 @@ export default function ServerManager() {
         }, [])
     );
 
-    useTauriEvent<{ server_id: number, status: any }>(
+    useTauriEvent<{ server_id: number; status: any; is_ase?: boolean; server_type?: string }>(
         'server-status-change',
         useCallback((payload) => {
+            if (payload.is_ase === true || payload.server_type === 'ASE') return;
             const { server_id, status } = payload;
 
             // If timed out, show error toast
@@ -854,7 +855,7 @@ export default function ServerManager() {
             await deleteServer(serverId, true);
 
             // Purge mod cache if available
-            try { await clearModCache(serverId); } catch (_) {}
+            try { await clearModCache(serverId); } catch (cacheErr) { console.warn('Mod cache clear skipped:', cacheErr); }
 
             removeServer(serverId);
             toast.success(t('serverManager.toast.serverDeletedSafety', { name: serverName, defaultValue: `Server instance "${serverName}" deleted. Safety backup preserved if saves existed.` }), { id: 'delete-server', icon: '🗑️' });

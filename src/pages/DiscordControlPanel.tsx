@@ -1,9 +1,29 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
+import {
+  ArrowLeft,
+  RefreshCw,
+  Play,
+  Square,
+  RotateCw,
+  Download,
+  Users,
+  UserMinus,
+  Ban,
+  AlertTriangle,
+  Clock,
+  Loader2,
+  Radio,
+} from 'lucide-react';
 import { useTauriEvent } from '../hooks/useTauriEvent';
 import { getClusters, getAseClusters } from '../utils/tauri';
 import { useGameStore } from '../stores/gameStore';
+import { cn } from '../utils/helpers';
+import { getEngineTheme } from '../utils/gameTheme';
+import PageHeader from '../components/ui/PageHeader';
+import StatTile from '../components/ui/StatTile';
+import StatusBadge from '../components/ui/StatusBadge';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
@@ -90,6 +110,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
     try {
       const result = await invoke<ServerHealth[]>('get_cluster_servers_health', {
         clusterId: activeClusterId,
+        isAse,
       });
       setServers(result);
     } catch (err) {
@@ -104,6 +125,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
       const result = await invoke<PlayerInfo[]>('get_active_players', {
         serverId: serverId ?? null,
         clusterId: activeClusterId,
+        isAse,
       });
       setPlayers(result);
     } catch (err) {
@@ -117,7 +139,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
     try {
       const result = await invoke<DiscordBridgeStatus>(
         'get_discord_bridge_status',
-        { clusterId: activeClusterId }
+        { clusterId: activeClusterId, isAse }
       );
       setBridgeStatus(result);
     } catch (err) {
@@ -211,7 +233,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   const handleKickPlayer = async (serverId: number, steamId: string) => {
     try {
       await invoke('rcon_kick_player', {
-        serverId,
+        serverId: isAse ? -Math.abs(serverId) : serverId,
         steamId,
         reason: 'Kicked from Discord Control Panel',
       });
@@ -225,7 +247,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   const handleBanPlayer = async (serverId: number, steamId: string) => {
     try {
       await invoke('rcon_ban_player', {
-        serverId,
+        serverId: isAse ? -Math.abs(serverId) : serverId,
         steamId,
       });
       toast.success(t('discordControlPanel.banned', { defaultValue: 'Successfully banned player {{id}}.', id: steamId }));
@@ -249,348 +271,386 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   //   }
   // };
 
-  const getStatusColor = (status: string): string => {
-    switch (status.toLowerCase()) {
-      case 'online':
-      case 'running':
-        return 'from-green-500 to-green-600';
-      case 'starting':
-        return 'from-yellow-500 to-yellow-600';
-      case 'stopped':
-        return 'from-red-500 to-red-600';
-      case 'crashed':
-        return 'from-red-700 to-red-800';
-      case 'updating':
-        return 'from-blue-500 to-blue-600';
-      default:
-        return 'from-gray-500 to-gray-600';
-    }
-  };
-
-  const getStatusIcon = (status: string): string => {
-    switch (status.toLowerCase()) {
-      case 'online':
-      case 'running':
-        return '🟢';
-      case 'starting':
-        return '🟡';
-      case 'stopped':
-        return '🔴';
-      case 'crashed':
-        return '💥';
-      case 'updating':
-        return '🔄';
-      default:
-        return '⚪';
-    }
-  };
+  const engine = isAse ? 'ASE' : 'ASA';
+  const theme = getEngineTheme(engine);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900">
-        <div className="text-center">
-          <div className="animate-spin text-4xl mb-4">🦖</div>
-          <p className="text-gray-300">{t('discordControlPanel.loading', 'Loading Discord Control Panel...')}</p>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-3">
+          <Loader2 className={cn('w-7 h-7 animate-spin mx-auto', theme.accentText)} strokeWidth={1.5} />
+          <p className="text-sm text-[var(--text-secondary)]">
+            {t('discordControlPanel.loading', 'Loading Discord Control Panel...')}
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-8">
-      {/* Back Button */}
-      <div className="mb-6">
+    <div className="space-y-6 pb-10">
+      <div className="flex items-center justify-between gap-3">
         <button
-          onClick={() => navigate('/tools/discord')}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800/40 border border-slate-700/50 text-slate-300 hover:text-white hover:bg-slate-700/40 transition-all font-medium text-sm group"
+          onClick={() => navigate(isAse ? '/ase/discord' : '/tools/discord')}
+          className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors text-xs font-medium cursor-pointer"
         >
-          <span className="transform group-hover:-translate-x-0.5 transition-transform font-mono">←</span>
+          <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
           <span>{t('discordControlPanel.backToBot', 'Back to Discord Bot')}</span>
         </button>
-      </div>
 
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-        <div>
-          <h1 className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400 mb-2">
-            🦖 {t('discordControlPanel.title', 'Discord Control Panel')}
-          </h1>
-          <p className="text-gray-400">{t('discordControlPanel.subtitle', 'Real-time ASA server and cluster management')}</p>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-secondary)] select-none">
+            <input
+              type="checkbox"
+              checked={autoRefresh}
+              onChange={(e) => setAutoRefresh(e.target.checked)}
+              className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
+            />
+            <span>{t('discordControlPanel.autoRefresh', 'Auto-refresh (5s)')}</span>
+          </label>
+          <button
+            onClick={() => Promise.all([fetchServerHealth(), fetchPlayers(), fetchBridgeStatus()])}
+            className={cn(
+              'inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer',
+              theme.primaryButton
+            )}
+          >
+            <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
+            <span>{t('discordControlPanel.refreshNow', 'Refresh Now')}</span>
+          </button>
         </div>
-        {clusters.length > 1 && (
-          <div className="flex items-center gap-2">
-            <span className="text-slate-400 text-sm font-medium">{t('discordControlPanel.activeCluster', 'Active Cluster:')}</span>
-            <select
-              value={activeClusterId ?? ''}
-              onChange={(e) => setActiveClusterId(Number(e.target.value))}
-              className="bg-slate-800 border border-slate-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-sm"
-            >
-              {clusters.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
 
-      {/* Bridge Status Card */}
-      {bridgeStatus && (
-        <div className="mb-8 p-6 bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700 rounded-lg shadow-xl">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold text-white">{t('discordControlPanel.bridgeStatus', 'Bridge Status')}</h2>
+      <PageHeader
+        title={t('discordControlPanel.title', 'Discord Control Panel')}
+        subtitle={t('discordControlPanel.subtitle', 'Real-time ASA server and cluster management')}
+        icon={Radio}
+        engine={engine}
+        actions={
+          clusters.length > 1 ? (
             <div className="flex items-center gap-2">
-              <span
-                className={`inline-block w-3 h-3 rounded-full ${
-                  bridgeStatus.gateway_connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'
-                }`}
-              ></span>
-              <span className="text-sm text-gray-300">
-                {bridgeStatus.gateway_connected ? t('discordControlPanel.connected', 'Connected') : t('discordControlPanel.disconnected', 'Disconnected')}
+              <span className="text-xs font-medium text-[var(--text-muted)]">
+                {t('discordControlPanel.activeCluster', 'Active Cluster:')}
+              </span>
+              <select
+                value={activeClusterId ?? ''}
+                onChange={(e) => setActiveClusterId(Number(e.target.value))}
+                className="h-9 bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg px-3 text-xs font-medium focus:outline-none focus:border-[var(--border-hover)]"
+              >
+                {clusters.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : undefined
+        }
+      />
+
+      {bridgeStatus && (
+        <section className="p-5 bg-[var(--surface)] border border-[var(--border)] rounded-xl space-y-4">
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-[var(--border)]">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {t('discordControlPanel.bridgeStatus', 'Bridge Status')}
+            </h2>
+            <StatusBadge
+              status={bridgeStatus.gateway_connected ? 'online' : 'offline'}
+              label={
+                bridgeStatus.gateway_connected
+                  ? t('discordControlPanel.connected', 'Connected')
+                  : t('discordControlPanel.disconnected', 'Disconnected')
+              }
+            />
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <StatTile
+              label={t('discordControlPanel.uptime', 'Uptime')}
+              value={`${Math.floor(bridgeStatus.uptime_seconds / 3600)}h`}
+              tone={isAse ? 'ase' : 'asa'}
+              className="bg-[var(--bg-deep)]"
+            />
+            <StatTile
+              label={t('discordControlPanel.commands', 'Commands')}
+              value={bridgeStatus.commands_processed}
+              className="bg-[var(--bg-deep)]"
+            />
+            <div className="p-4 rounded-xl bg-[var(--bg-deep)] border border-[var(--border)] flex flex-col justify-between gap-2 min-w-0">
+              <span className="text-xs font-medium text-[var(--text-muted)] truncate">
+                {t('discordControlPanel.lastCommand', 'Last Command')}
+              </span>
+              <span className="text-sm font-mono text-[var(--text-primary)] truncate">
+                {bridgeStatus.last_command || t('common.none', 'None')}
+              </span>
+            </div>
+            <div className="p-4 rounded-xl bg-[var(--bg-deep)] border border-[var(--border)] flex flex-col justify-between gap-2 min-w-0">
+              <span className="text-xs font-medium text-[var(--text-muted)] truncate">
+                {t('discordControlPanel.byUser', 'By User')}
+              </span>
+              <span className="text-sm text-[var(--text-primary)] truncate">
+                {bridgeStatus.last_command_user || t('discordControlPanel.notAvailable', 'N/A')}
               </span>
             </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <p className="text-gray-400 text-sm">{t('discordControlPanel.uptime', 'Uptime')}</p>
-              <p className="text-xl font-bold text-white">
-                {Math.floor(bridgeStatus.uptime_seconds / 3600)}h
-              </p>
-            </div>
-            <div>
-              <p className="text-gray-400 text-sm">{t('discordControlPanel.commands', 'Commands')}</p>
-              <p className="text-xl font-bold text-white">{bridgeStatus.commands_processed}</p>
-            </div>
-            <div>
-              <p className="text-gray-400 text-sm">{t('discordControlPanel.lastCommand', 'Last Command')}</p>
-              <p className="text-sm text-gray-300 truncate">
-                {bridgeStatus.last_command || t('common.none', 'None')}
-              </p>
-            </div>
-            <div>
-              <p className="text-gray-400 text-sm">{t('discordControlPanel.byUser', 'By User')}</p>
-              <p className="text-sm text-gray-300 truncate">
-                {bridgeStatus.last_command_user || t('discordControlPanel.notAvailable', 'N/A')}
-              </p>
-            </div>
-          </div>
-        </div>
+        </section>
       )}
 
-      {/* Auto-Refresh Toggle */}
-      <div className="mb-8 flex items-center gap-4">
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoRefresh}
-            onChange={(e) => setAutoRefresh(e.target.checked)}
-            className="w-5 h-5 rounded"
-          />
-          <span className="text-gray-300">{t('discordControlPanel.autoRefresh', 'Auto-refresh (5s)')}</span>
-        </label>
-        <button
-          onClick={() => Promise.all([fetchServerHealth(), fetchPlayers(), fetchBridgeStatus()])}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
-        >
-          🔄 {t('discordControlPanel.refreshNow', 'Refresh Now')}
-        </button>
-      </div>
-
       {/* Server Cards Grid */}
-      <div className="mb-8">
-        <h2 className="text-2xl font-bold text-white mb-4">{t('discordControlPanel.serverStatus', 'Server Status')}</h2>
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-          {servers.map((server) => (
-            <div
-              key={server.id}
-              className={`p-6 bg-gradient-to-br ${getStatusColor(
-                server.status
-              )} rounded-lg shadow-xl cursor-pointer transition-transform hover:scale-105`}
-              onClick={() => {
-                setSelectedServer(server.id);
-                fetchPlayers(server.id);
-              }}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div>
-                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                    {getStatusIcon(server.status)} {server.name}
-                  </h3>
-                  <p className="text-sm text-gray-200">{t(`discordControlPanel.status.${server.status.toLowerCase()}`, server.status).toUpperCase()}</p>
-                </div>
-                {server.crashed && (
-                  <span className="text-2xl animate-bounce" title={t('discordControlPanel.serverCrashed', 'Server crashed')}>
-                    ⚠️
-                  </span>
-                )}
-              </div>
-
-              {/* Stats Grid */}
-              <div className="grid grid-cols-2 gap-3 mb-4 bg-black bg-opacity-30 p-3 rounded">
-                <div>
-                  <p className="text-xs text-gray-200">{t('common.players', 'Players')}</p>
-                  <p className="text-lg font-bold text-white">
-                    {server.playerCount}/{server.maxPlayers}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-200">CPU</p>
-                  <p className="text-lg font-bold text-white">{(server.cpuUsage ?? 0).toFixed(1)}%</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-200">RAM</p>
-                  <p className="text-lg font-bold text-white">{(server.ramUsage ?? 0).toFixed(1)}%</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-200">FPS</p>
-                  <p className="text-lg font-bold text-white">{(server.fps ?? 0).toFixed(1)}</p>
-                </div>
-              </div>
-
-              {/* Uptime */}
-              <div className="mb-4 text-sm text-gray-100">
-                <p>⏱️ {t('discordControlPanel.uptimeValue', { defaultValue: 'Uptime: {{value}}', value: server.uptime })}</p>
-              </div>
-
-              {/* Control Buttons */}
-              <div className="flex gap-2 mt-4">
-                {['stopped', 'crashed'].includes(server.status.toLowerCase()) && (
-                  <>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleStartServer(server.id);
-                      }}
-                      className="flex-1 px-3 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white text-xs rounded-xl font-bold shadow-md shadow-emerald-950/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
-                    >
-                      <span>▶️</span> {t('common.start', 'Start')}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleUpdateServer(server.id);
-                      }}
-                      className="flex-1 px-3 py-2.5 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 text-white text-xs rounded-xl font-bold shadow-md shadow-blue-950/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
-                    >
-                      <span>🔄</span> {t('common.update', 'Update')}
-                    </button>
-                  </>
-                )}
-                {['online', 'running'].includes(server.status.toLowerCase()) && (
-                  <>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRestartServer(server.id);
-                      }}
-                      className="flex-1 px-3 py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white text-xs rounded-xl font-bold shadow-md shadow-amber-950/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
-                    >
-                      <span>🔄</span> {t('common.restart', 'Restart')}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleStopServer(server.id);
-                      }}
-                      className="flex-1 px-3 py-2.5 bg-gradient-to-r from-rose-600 to-rose-500 hover:from-rose-500 hover:to-rose-400 text-white text-xs rounded-xl font-bold shadow-md shadow-rose-950/20 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
-                    >
-                      <span>⏹️</span> {t('common.stop', 'Stop')}
-                    </button>
-                  </>
-                )}
-                {['starting', 'updating', 'stopping'].includes(server.status.toLowerCase()) && (
-                  <div className="w-full py-2.5 bg-slate-800/40 border border-slate-700/50 rounded-xl text-slate-400 text-xs font-semibold text-center flex items-center justify-center gap-2 select-none">
-                    <span className="animate-spin text-sm">⏳</span>
-                    <span>{t('discordControlPanel.serverIs', { defaultValue: 'Server is {{status}}...', status: t(`discordControlPanel.status.${server.status.toLowerCase()}`, server.status).toLowerCase() })}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            {t('discordControlPanel.serverStatus', 'Server Status')}
+          </h2>
+          <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+            {servers.length}
+          </span>
         </div>
-      </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
+          {servers.map((server) => {
+            const statusLower = server.status.toLowerCase();
+            const isSelected = selectedServer === server.id;
+            return (
+              <div
+                key={server.id}
+                onClick={() => {
+                  setSelectedServer(server.id);
+                  fetchPlayers(server.id);
+                }}
+                className={cn(
+                  'p-5 rounded-xl border bg-[var(--surface)] cursor-pointer transition-colors duration-150 flex flex-col justify-between gap-4',
+                  isSelected
+                    ? theme.activeRow
+                    : 'border-[var(--border)] hover:border-[var(--border-hover)]'
+                )}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] truncate">
+                      {server.name}
+                    </h3>
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <StatusBadge
+                        status={statusLower}
+                        label={t(`discordControlPanel.status.${statusLower}`, server.status)}
+                      />
+                      <span className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] font-mono tabular-nums">
+                        <Clock className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        {t('discordControlPanel.uptimeValue', {
+                          defaultValue: 'Uptime: {{value}}',
+                          value: server.uptime,
+                        })}
+                      </span>
+                    </div>
+                  </div>
+                  {server.crashed && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border border-rose-500/25 bg-rose-500/10 text-rose-500 dark:text-[#e5484d] text-xs font-medium shrink-0"
+                      title={t('discordControlPanel.serverCrashed', 'Server crashed')}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </span>
+                  )}
+                </div>
+
+                {/* Stats Grid */}
+                <div className="grid grid-cols-2 gap-2.5 p-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)]">
+                  <div>
+                    <span className="text-xs text-[var(--text-muted)]">{t('common.players', 'Players')}</span>
+                    <p className="text-base font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                      {server.playerCount}/{server.maxPlayers}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-[var(--text-muted)]">CPU</span>
+                    <p className="text-base font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                      {(server.cpuUsage ?? 0).toFixed(1)}%
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-[var(--text-muted)]">RAM</span>
+                    <p className="text-base font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                      {(server.ramUsage ?? 0).toFixed(1)}%
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-[var(--text-muted)]">FPS</span>
+                    <p className="text-base font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                      {(server.fps ?? 0).toFixed(1)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Control Buttons */}
+                <div className="flex gap-2">
+                  {['stopped', 'crashed'].includes(statusLower) && (
+                    <>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartServer(server.id);
+                        }}
+                        className="flex-1 h-9 px-3 bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border border-emerald-500/25 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('common.start', 'Start')}</span>
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleUpdateServer(server.id);
+                        }}
+                        className="flex-1 h-9 px-3 bg-sky-500/12 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/25 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('common.update', 'Update')}</span>
+                      </button>
+                    </>
+                  )}
+                  {['online', 'running'].includes(statusLower) && (
+                    <>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRestartServer(server.id);
+                        }}
+                        className="flex-1 h-9 px-3 bg-amber-500/12 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/25 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('common.restart', 'Restart')}</span>
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStopServer(server.id);
+                        }}
+                        className="flex-1 h-9 px-3 bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border border-rose-500/25 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Square className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('common.stop', 'Stop')}</span>
+                      </button>
+                    </>
+                  )}
+                  {['starting', 'updating', 'stopping'].includes(statusLower) && (
+                    <div className="w-full h-9 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)] text-xs font-medium flex items-center justify-center gap-2 select-none">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                      <span>
+                        {t('discordControlPanel.serverIs', {
+                          defaultValue: 'Server is {{status}}...',
+                          status: t(`discordControlPanel.status.${statusLower}`, server.status).toLowerCase(),
+                        })}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Players List */}
       {(selectedServer || players.length > 0) && (
-        <div className="mb-8">
-          <h2 className="text-2xl font-bold text-white mb-4">
-            👥 {t('discordControlPanel.activePlayers', 'Active Players')} {selectedServer ? t('discordControlPanel.filtered', '(Filtered)') : t('discordControlPanel.allServers', '(All Servers)')}
-          </h2>
-          {selectedServer && (
-            <button
-              onClick={() => {
-                setSelectedServer(null);
-                fetchPlayers();
-              }}
-              className="mb-4 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors"
-            >
-              {t('discordControlPanel.clearFilter', 'Clear Filter')}
-            </button>
-          )}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+              <Users className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+              <span>
+                {t('discordControlPanel.activePlayers', 'Active Players')}{' '}
+                {selectedServer
+                  ? t('discordControlPanel.filtered', '(Filtered)')
+                  : t('discordControlPanel.allServers', '(All Servers)')}
+              </span>
+            </h2>
+            {selectedServer && (
+              <button
+                onClick={() => {
+                  setSelectedServer(null);
+                  fetchPlayers();
+                }}
+                className="h-8 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium rounded-lg transition-colors cursor-pointer"
+              >
+                {t('discordControlPanel.clearFilter', 'Clear Filter')}
+              </button>
+            )}
+          </div>
+
           {players.length === 0 ? (
-            <p className="text-gray-400">{t('discordControlPanel.noPlayers', 'No players online')}</p>
+            <div className="p-8 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-center text-sm text-[var(--text-secondary)]">
+              {t('discordControlPanel.noPlayers', 'No players online')}
+            </div>
           ) : (
             <div className="space-y-2">
               {players.map((player) => (
                 <div
                   key={`${player.server_id}-${player.steam_id}`}
-                  className="p-4 bg-gradient-to-r from-slate-800 to-slate-700 border border-slate-600 rounded-lg"
+                  className="p-4 bg-[var(--surface)] border border-[var(--border)] rounded-xl flex items-start justify-between gap-4"
                 >
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <h3 className="text-lg font-bold text-white">{player.name}</h3>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-2 text-sm text-gray-300">
-                        <div>
-                          <span className="text-gray-500">SteamID</span>
-                          <p className="font-mono text-xs">{player.steam_id}</p>
-                        </div>
-                        <div>
-                          <span className="text-gray-500">{t('discordControlPanel.level', 'Level')}</span>
-                          <p className="text-white">{player.level}</p>
-                        </div>
-                        <div>
-                          <span className="text-gray-500">{t('discordControlPanel.tribe', 'Tribe')}</span>
-                          <p className="text-white">{player.tribe || t('discordControlPanel.noTribe', 'No Tribe')}</p>
-                        </div>
-                        <div>
-                          <span className="text-gray-500">{t('discordControlPanel.playtime', 'Playtime')}</span>
-                          <p className="text-white">{player.playtime_minutes}m</p>
-                        </div>
-                        <div>
-                          <span className="text-gray-500">{t('discordControlPanel.location', 'Location')}</span>
-                          <p className="text-white">{player.location}</p>
-                        </div>
-                        <div>
-                          <span className="text-gray-500">Ping</span>
-                          <p className={`${player.ping < 100 ? 'text-green-400' : player.ping < 200 ? 'text-yellow-400' : 'text-red-400'}`}>
-                            {player.ping}ms
-                          </p>
-                        </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">{player.name}</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-2.5 text-xs">
+                      <div className="min-w-0">
+                        <span className="text-[var(--text-muted)] block">SteamID</span>
+                        <p className="font-mono text-[var(--text-primary)] truncate">{player.steam_id}</p>
+                      </div>
+                      <div>
+                        <span className="text-[var(--text-muted)] block">{t('discordControlPanel.level', 'Level')}</span>
+                        <p className="font-mono tabular-nums text-[var(--text-primary)]">{player.level}</p>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[var(--text-muted)] block">{t('discordControlPanel.tribe', 'Tribe')}</span>
+                        <p className="text-[var(--text-primary)] truncate">
+                          {player.tribe || t('discordControlPanel.noTribe', 'No Tribe')}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[var(--text-muted)] block">{t('discordControlPanel.playtime', 'Playtime')}</span>
+                        <p className="font-mono tabular-nums text-[var(--text-primary)]">{player.playtime_minutes}m</p>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[var(--text-muted)] block">{t('discordControlPanel.location', 'Location')}</span>
+                        <p className="text-[var(--text-primary)] truncate">{player.location}</p>
+                      </div>
+                      <div>
+                        <span className="text-[var(--text-muted)] block">Ping</span>
+                        <p
+                          className={cn(
+                            'font-mono tabular-nums font-medium',
+                            player.ping < 100
+                              ? 'text-emerald-600 dark:text-[#4cc38a]'
+                              : player.ping < 200
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-rose-600 dark:text-[#e5484d]'
+                          )}
+                        >
+                          {player.ping}ms
+                        </p>
                       </div>
                     </div>
-                    <div className="flex gap-2 ml-4">
-                      <button
-                        onClick={() => handleKickPlayer(player.server_id, player.steam_id)}
-                        title={t('discordControlPanel.kickPlayer', 'Kick player')}
-                        className="px-3 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded transition-colors"
-                      >
-                        👢
-                      </button>
-                      <button
-                        onClick={() => handleBanPlayer(player.server_id, player.steam_id)}
-                        title={t('discordControlPanel.banPlayer', 'Ban player')}
-                        className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded transition-colors"
-                      >
-                        🚫
-                      </button>
-                    </div>
+                  </div>
+                  <div className="flex gap-1.5 shrink-0">
+                    <button
+                      onClick={() => handleKickPlayer(player.server_id, player.steam_id)}
+                      title={t('discordControlPanel.kickPlayer', 'Kick player')}
+                      aria-label={t('discordControlPanel.kickPlayer', 'Kick player')}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg bg-amber-500/12 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/25 transition-colors cursor-pointer"
+                    >
+                      <UserMinus className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                    <button
+                      onClick={() => handleBanPlayer(player.server_id, player.steam_id)}
+                      title={t('discordControlPanel.banPlayer', 'Ban player')}
+                      aria-label={t('discordControlPanel.banPlayer', 'Ban player')}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border border-rose-500/25 transition-colors cursor-pointer"
+                    >
+                      <Ban className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

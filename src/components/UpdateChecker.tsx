@@ -2,11 +2,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { emit, listen } from '@tauri-apps/api/event';
+import { emit } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../hooks/useTauriEvent';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { Download, X, RefreshCw, AlertCircle, Clock, Rocket, ExternalLink, Archive } from 'lucide-react';
-import { cn } from '../utils/helpers';
 import toast from 'react-hot-toast';
 import { useServerStore } from '../stores/serverStore';
 import { useAseServerStore } from '../ase/stores/aseServerStore';
@@ -420,9 +420,9 @@ export default function UpdateChecker() {
                 if (sigError || elevError) {
                     toast.error(
                         sigError
-                            ? t('updateChecker.signatureToast', 'Update failed: signature mismatch. Check Settings → Updates for details.')
-                            : t('updateChecker.elevationToast', 'Update failed: administrator privileges required. Right-click the app → Run as Administrator.'),
-                        { duration: 8000, icon: '⚠️' }
+                            ? t('updateChecker.signatureToast', 'Update failed: signature mismatch. Check Settings -> Updates for details.')
+                            : t('updateChecker.elevationToast', 'Update failed: administrator privileges required. Right-click the app -> Run as Administrator.'),
+                        { duration: 8000 }
                     );
                 }
             }
@@ -433,14 +433,13 @@ export default function UpdateChecker() {
     useEffect(() => {
         getVersion().then(v => {
             setCurrentAppVersion(v);
-            
+
             // Remember system: Check if the version has changed since the last run
             const lastRunVersion = localStorage.getItem('last_run_version');
             if (lastRunVersion && lastRunVersion !== v) {
-                // Relaunched after successful update!
-                toast.success(`Successfully updated to version v${v}!`, {
+                // Relaunched after successful update
+                toast.success(`Updated to version v${v}`, {
                     duration: 6000,
-                    icon: '🚀'
                 });
             }
             localStorage.setItem('last_run_version', v);
@@ -603,29 +602,24 @@ export default function UpdateChecker() {
         return () => clearTimeout(timer);
     }, [checkForUpdates]);
 
-    // Listen for manual check events and TopBar banner trigger
+    // Listen for manual check events safely
+    useTauriEvent<UpdateInfo>(
+        'update-found',
+        useCallback((payload) => {
+            setUpdateAvailable(payload);
+            setUiState('prompt');
+        }, [])
+    );
+
+    // Listen for TopBar's "Review & Update" click
     useEffect(() => {
-        let unlistenUpdate: (() => void) | null = null;
-
-        const setupListeners = async () => {
-            unlistenUpdate = await listen<UpdateInfo>('update-found', (event) => {
-                setUpdateAvailable(event.payload);
-                setUiState('prompt');
-            });
-        };
-
-        // Listen for TopBar's "Review & Update" click
         const handleShowBanner = () => {
             if (updateAvailableRef.current) {
                 setUiState('prompt');
             }
         };
         window.addEventListener('show-update-banner', handleShowBanner);
-
-        setupListeners();
-
         return () => {
-            if (unlistenUpdate) unlistenUpdate();
             window.removeEventListener('show-update-banner', handleShowBanner);
         };
     }, []);
@@ -635,68 +629,53 @@ export default function UpdateChecker() {
     const showManualFallback = isSignatureMismatch || isElevationIssue;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-            <div className={cn(
-                "w-full max-w-lg bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl shadow-sky-500/10 overflow-hidden backdrop-blur-md",
-                "animate-in zoom-in-95 duration-500 relative"
-            )}>
-                {/* Header Graphic Background */}
-                <div className="absolute top-0 left-0 right-0 h-32 bg-gradient-to-b from-sky-500/10 to-transparent opacity-50 pointer-events-none"></div>
-                <style dangerouslySetInnerHTML={{ __html: `
-                    @keyframes shimmer {
-                        0% { background-position: -200% 0; }
-                        100% { background-position: 200% 0; }
-                    }
-                `}} />
-
-                <div className="p-8 relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65" role="dialog" aria-modal="true">
+            <div className="w-full max-w-lg bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl shadow-xl overflow-hidden">
+                <div className="p-6">
                     {/* Header */}
-                    <div className="flex items-start justify-between mb-6">
-                        <div className="flex items-center gap-5">
-                            <div className="relative">
-                                <div className="absolute inset-0 bg-sky-500/20 rounded-2xl blur-lg animate-pulse"></div>
-                                <div className="relative p-3.5 rounded-2xl bg-[var(--surface-active)] border border-sky-500/30 shadow-inner">
-                                    {uiState === 'ready' ? (
-                                        <Rocket className="w-8 h-8 text-sky-400" />
-                                    ) : (
-                                        <Download className="w-8 h-8 text-sky-400" />
-                                    )}
-                                </div>
+                    <div className="flex items-start justify-between gap-4 mb-5">
+                        <div className="flex items-center gap-3.5">
+                            <div className="w-11 h-11 rounded-xl bg-sky-500/12 border border-sky-500/25 flex items-center justify-center shrink-0">
+                                {uiState === 'ready' ? (
+                                    <Rocket className="w-5 h-5 text-sky-600 dark:text-sky-400" strokeWidth={1.5} />
+                                ) : (
+                                    <Download className="w-5 h-5 text-sky-600 dark:text-sky-400" strokeWidth={1.5} />
+                                )}
                             </div>
                             <div>
-                                <h3 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">
-                                    {uiState === 'ready' 
+                                <h3 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
+                                    {uiState === 'ready'
                                         ? t('updateChecker.readyTitle', 'Update Ready')
                                         : t('updateChecker.title', 'Update Available')}
                                 </h3>
-                                <div className="flex items-center gap-2 mt-2">
-                                    <span className="px-2.5 py-0.5 rounded-md bg-[var(--bg-primary)] border border-[var(--border)] text-[10px] font-mono text-[var(--text-muted)]">v{currentAppVersion}</span>
+                                <div className="flex items-center gap-2 mt-1.5">
+                                    <span className="px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-muted)]">v{currentAppVersion}</span>
                                     <span className="text-[var(--text-muted)] text-xs">→</span>
-                                    <span className="px-2.5 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20 text-[10px] font-mono text-sky-400 font-medium">v{updateAvailable?.version}</span>
+                                    <span className="px-2 py-0.5 rounded-[4px] bg-sky-500/10 border border-sky-500/25 text-xs font-mono tabular-nums text-sky-600 dark:text-sky-400 font-medium">v{updateAvailable?.version}</span>
                                 </div>
                             </div>
                         </div>
-                        
+
                         {uiState !== 'downloading' && (
                             <button
                                 onClick={() => setUiState('hidden')}
-                                className="p-2 hover:bg-[var(--surface-hover)] rounded-xl transition-all text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                className="h-8 w-8 flex items-center justify-center hover:bg-[var(--surface-hover)] rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
-                                <X className="w-5 h-5" />
+                                <X className="w-4 h-4" strokeWidth={1.5} />
                             </button>
                         )}
                     </div>
 
                     {/* Content */}
                     {uiState === 'ready' ? (
-                        <div className="bg-[var(--bg-primary)]/50 rounded-xl p-5 mb-8 border border-[var(--border)] shadow-inner text-center">
+                        <div className="bg-[var(--bg-deep)] rounded-xl p-4 mb-5 border border-[var(--border)] text-center">
                             <p className="text-[var(--text-secondary)] text-sm leading-relaxed">
                                 {t('updateChecker.readyDesc', 'The update has been downloaded and is ready to install. Restart the application to apply the changes.')}
                             </p>
                         </div>
                     ) : (
-                        <div className="bg-[var(--bg-primary)]/50 rounded-xl p-5 mb-6 border border-[var(--border)] max-h-48 overflow-y-auto custom-scrollbar shadow-inner text-[var(--text-secondary)]">
-                            <div className="text-xs leading-relaxed whitespace-pre-wrap font-mono prose prose-invert max-w-none">
+                        <div className="bg-[var(--bg-deep)] rounded-xl p-4 mb-5 border border-[var(--border)] max-h-48 overflow-y-auto theme-scrollbar text-[var(--text-secondary)]">
+                            <div className="text-xs leading-relaxed whitespace-pre-wrap font-mono">
                                 {updateAvailable?.body}
                             </div>
                         </div>
@@ -704,25 +683,25 @@ export default function UpdateChecker() {
 
                     {/* Error State */}
                     {error && (
-                        <div className="flex items-start gap-3 bg-red-500/10 border border-red-500/20 rounded-xl p-4 text-red-400 text-sm mb-6">
-                            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                        <div className="flex items-start gap-3 bg-rose-500/10 border border-rose-500/25 rounded-xl p-4 text-rose-600 dark:text-[#e5484d] text-xs mb-5">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
                             <div className="flex-1">
                                 <span className="leading-relaxed">{error}</span>
                                 {showManualFallback && (
                                     <div className="flex flex-wrap gap-2 mt-3">
                                         <button
                                             onClick={handleManualDownload}
-                                            className="flex items-center gap-1.5 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 rounded-lg text-red-300 hover:text-white transition-all text-xs font-semibold cursor-pointer"
+                                            className="flex items-center gap-1.5 h-8 px-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 rounded-lg text-rose-600 dark:text-rose-300 transition-colors text-xs font-medium cursor-pointer"
                                         >
-                                            <ExternalLink className="w-3.5 h-3.5" />
-                                            {t('updateChecker.downloadInstaller', 'Download Installer')}
+                                            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('updateChecker.downloadInstaller', 'Download Installer')}</span>
                                         </button>
                                         <button
                                             onClick={handlePortableDownload}
-                                            className="flex items-center gap-1.5 px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all text-xs font-semibold cursor-pointer"
+                                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors text-xs font-medium cursor-pointer"
                                         >
-                                            <Archive className="w-3.5 h-3.5" />
-                                            {t('updateChecker.downloadPortable', 'Portable ZIP')}
+                                            <Archive className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('updateChecker.downloadPortable', 'Portable ZIP')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -730,76 +709,58 @@ export default function UpdateChecker() {
                         </div>
                     )}
 
-                    {/* Progress Bar with Realtime Animation */}
+                    {/* Progress Bar */}
                     {uiState === 'downloading' && (
-                        <div className="mb-8 space-y-3 bg-[var(--bg-primary)]/30 p-5 rounded-xl border border-[var(--border)]">
-                            <div className="flex justify-between text-xs font-medium text-sky-200/85">
+                        <div className="mb-5 space-y-2.5 bg-[var(--bg-deep)] p-4 rounded-xl border border-[var(--border)]">
+                            <div className="flex justify-between items-center text-xs font-medium text-[var(--text-secondary)]">
                                 <span className="flex items-center gap-2">
-                                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                                    {t('updateChecker.downloading', 'Downloading update files...')}
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-500" strokeWidth={1.5} />
+                                    <span>{t('updateChecker.downloading', 'Downloading update files...')}</span>
                                 </span>
-                                <span className="text-sky-400 font-mono text-base font-bold">{Math.round(downloadProgress)}%</span>
+                                <span className="text-sky-600 dark:text-sky-400 font-mono text-sm font-semibold tabular-nums">{Math.round(downloadProgress)}%</span>
                             </div>
-                            <div className="relative h-2.5 w-full bg-[var(--bg-primary)] rounded-full overflow-hidden border border-[var(--border)] shadow-inner">
+                            <div className="relative h-2 w-full bg-[var(--surface)] rounded-full overflow-hidden border border-[var(--border)]">
                                 <div
-                                    className="absolute top-0 left-0 h-full bg-gradient-to-r from-sky-500 to-indigo-500 transition-all duration-300 ease-out shadow-[0_0_12px_rgba(56,189,248,0.5)]"
-                                    style={{ width: `${downloadProgress}%` }}
-                                >
-                                    <div className="absolute inset-0 bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.15)_50%,transparent_100%)] animate-[shimmer_1.5s_infinite] bg-[length:200%_100%]"></div>
-                                </div>
+                                    className="h-full w-full origin-left bg-sky-500 transition-transform duration-200"
+                                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, downloadProgress / 100))})` }}
+                                />
                             </div>
                         </div>
                     )}
 
                     {/* Actions */}
-                    <div className="flex gap-3">
+                    <div className="flex gap-2.5">
                         {uiState === 'ready' ? (
                             <button
                                 onClick={handleRelaunch}
-                                className={cn(
-                                    "flex-1 flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl",
-                                    "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500",
-                                    "text-white font-bold tracking-wider uppercase text-xs",
-                                    "transition-all duration-300 shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/40 border border-emerald-400/20 cursor-pointer"
-                                )}
+                                className="flex-1 flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 font-medium text-xs transition-colors cursor-pointer"
                             >
-                                <RefreshCw className="w-4 h-4" />
-                                {t('updateChecker.relaunch', 'RESTART NOW')}
+                                <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('updateChecker.relaunch', 'Restart now')}</span>
                             </button>
                         ) : showManualFallback ? (
                             <button
                                 onClick={handleManualDownload}
-                                className={cn(
-                                    "flex-1 flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl",
-                                    "bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500",
-                                    "text-white font-bold tracking-wider uppercase text-xs",
-                                    "transition-all duration-300 shadow-lg shadow-amber-500/20 hover:shadow-amber-500/40 border border-amber-400/20 cursor-pointer"
-                                )}
+                                className="flex-1 flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-medium text-xs transition-colors cursor-pointer"
                             >
-                                <ExternalLink className="w-4 h-4" />
-                                {t('updateChecker.openGitHub', 'DOWNLOAD FROM GITHUB')}
+                                <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('updateChecker.openGitHub', 'Download from GitHub')}</span>
                             </button>
                         ) : (
                             <button
                                 onClick={() => downloadAndInstall()}
                                 disabled={uiState === 'downloading'}
-                                className={cn(
-                                    "flex-1 flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl",
-                                    "bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500",
-                                    "text-white font-bold tracking-wider uppercase text-xs",
-                                    "disabled:opacity-50 disabled:cursor-not-allowed",
-                                    "transition-all duration-300 shadow-lg shadow-sky-500/20 hover:shadow-sky-500/40 border border-sky-400/20 cursor-pointer"
-                                )}
+                                className="flex-1 flex items-center justify-center gap-2 h-10 px-4 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-medium text-xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                             >
                                 {uiState === 'downloading' ? (
                                     <>
-                                        <RefreshCw className="w-4 h-4 animate-spin" />
-                                        {t('updateChecker.installing', 'INSTALLING...')}
+                                        <RefreshCw className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+                                        <span>{t('updateChecker.installing', 'Installing...')}</span>
                                     </>
                                 ) : (
                                     <>
-                                        <Download className="w-4 h-4" />
-                                        {t('updateChecker.updateNow', 'UPDATE NOW')}
+                                        <Download className="w-4 h-4" strokeWidth={1.5} />
+                                        <span>{t('updateChecker.updateNow', 'Update now')}</span>
                                     </>
                                 )}
                             </button>
@@ -808,19 +769,19 @@ export default function UpdateChecker() {
                         {uiState !== 'downloading' && (
                             <button
                                 onClick={() => setUiState('hidden')}
-                                className="px-6 py-3.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all border border-[var(--border)] font-bold uppercase tracking-wider text-xs cursor-pointer"
+                                className="h-10 px-4 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors border border-[var(--border)] font-medium text-xs cursor-pointer"
                             >
-                                {uiState === 'ready' ? t('updateChecker.later', 'LATER') : t('updateChecker.later', 'LATER')}
+                                {t('updateChecker.later', 'Later')}
                             </button>
                         )}
-                        
+
                         {uiState === 'prompt' && !showManualFallback && (
                             <button
                                 onClick={handleSkipVersion}
                                 title={t('updateChecker.skip', 'Skip this version')}
-                                className="px-4 py-3.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-all border border-[var(--border)] cursor-pointer"
+                                className="h-10 px-3 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors border border-[var(--border)] cursor-pointer"
                             >
-                                <Clock className="w-4 h-4" />
+                                <Clock className="w-4 h-4" strokeWidth={1.5} />
                             </button>
                         )}
                     </div>

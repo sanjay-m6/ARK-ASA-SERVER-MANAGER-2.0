@@ -498,10 +498,16 @@ impl AseModManager {
                 }
             };
 
-            let stdout = child.stdout.take().unwrap();
+            let Some(stdout) = child.stdout.take() else {
+                let _ = child.kill();
+                return Err("Failed to capture SteamCMD stdout pipe".to_string());
+            };
             let mut reader = TokioBufReader::new(stdout).lines();
 
-            let stderr = child.stderr.take().unwrap();
+            let Some(stderr) = child.stderr.take() else {
+                let _ = child.kill();
+                return Err("Failed to capture SteamCMD stderr pipe".to_string());
+            };
             let mut err_reader = TokioBufReader::new(stderr).lines();
 
             let app_handle_clone = _app_handle.clone();
@@ -860,11 +866,13 @@ impl AseModManager {
     }
 
     pub fn update_active_mods(install_path: &str, workshop_id: &str, enable: bool) -> Result<(), String> {
-        let config_dir = PathBuf::from(install_path)
+        let install_buf = PathBuf::from(install_path);
+        let sub_dir = crate::platform::Platform::server_config_subdir(&install_buf, "ASE");
+        let config_dir = install_buf
             .join("ShooterGame")
             .join("Saved")
             .join("Config")
-            .join("WindowsServer");
+            .join(sub_dir);
         let gus_path = config_dir.join("GameUserSettings.ini");
         if !gus_path.exists() {
             return Ok(());
@@ -900,11 +908,13 @@ impl AseModManager {
     }
 
     pub fn sync_ase_mods_to_ini(install_path: &str, enabled_workshop_ids: &[String]) -> Result<(), String> {
-        let config_dir = PathBuf::from(install_path)
+        let install_buf = PathBuf::from(install_path);
+        let sub_dir = crate::platform::Platform::server_config_subdir(&install_buf, "ASE");
+        let config_dir = install_buf
             .join("ShooterGame")
             .join("Saved")
             .join("Config")
-            .join("WindowsServer");
+            .join(sub_dir);
         if !config_dir.exists() {
             std::fs::create_dir_all(&config_dir)
                 .map_err(|e| format!("Failed to create config directory: {}", e))?;

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Plus, Trash2, RotateCcw, Copy, Check, Eye, List, Sparkles, Layers, ArrowRight } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, Copy, Check, Eye, List, Zap, Layers, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { NumberInput } from '../ui/NumberInput';
@@ -147,22 +147,22 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
     };
 
     return (
-        <div className="w-full bg-[#121225] border-2 border-[#2d2d44] rounded-2xl p-5 space-y-6 shadow-xl text-left">
+        <div className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 space-y-5 text-left">
             {/* Header & Quick Tools Bar */}
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-4 border-b border-white/10">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
                 <div>
                     <div className="flex items-center gap-2.5">
-                        <div className="p-2 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-400">
-                            <Layers className="w-5 h-5" />
+                        <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400">
+                            <Layers className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <h4 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                            <h4 className="text-base font-semibold text-[var(--text-primary)] tracking-tight flex items-center gap-2">
                                 {t('engramPointsEditor.title', 'Engram Points Per Level Editor')}
-                                <span className="text-xs px-2.5 py-0.5 rounded-full bg-orange-500/20 text-orange-300 font-mono border border-orange-500/30">
+                                <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-mono tabular-nums border border-amber-500/25">
                                     {t('engramPointsEditor.levelsConfigured', { defaultValue: '{{count}} Levels Configured', count: levels.length })}
                                 </span>
                             </h4>
-                            <p className="text-xs text-slate-400 mt-0.5">
+                            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                                 {t('engramPointsEditor.subtitle', 'Set custom Engram Points awarded to players upon each level up in ARK: Survival Ascended.')}
                             </p>
                         </div>
@@ -174,27 +174,27 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                     <button
                         type="button"
                         onClick={() => setViewMode(viewMode === 'grid' ? 'raw' : 'grid')}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1a1a32] hover:bg-[#252545] border border-[#3d3d60] text-xs font-semibold text-slate-300 transition-all"
+                        className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
-                        {viewMode === 'grid' ? <Eye className="w-4 h-4 text-cyan-400" /> : <List className="w-4 h-4 text-orange-400" />}
+                        {viewMode === 'grid' ? <Eye className="w-4 h-4 text-sky-400" strokeWidth={1.5} /> : <List className="w-4 h-4 text-amber-400" strokeWidth={1.5} />}
                         {viewMode === 'grid' ? t('engramPointsEditor.showRaw', 'Show Raw INI Preview') : t('engramPointsEditor.showGrid', 'Show Level Grid')}
                     </button>
                     <button
                         type="button"
                         onClick={handleReset}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-semibold text-red-400 transition-all"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-400 transition-colors cursor-pointer"
                     >
-                        <RotateCcw className="w-3.5 h-3.5" />
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
                         {t('common.reset', 'Reset')}
                     </button>
                 </div>
             </div>
 
             {/* Quick Generator Panel */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#181830] p-4 rounded-xl border border-white/5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[var(--bg-primary)] p-4 rounded-xl border border-[var(--border)]">
                 {/* Default Points Input */}
                 <div>
-                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                         {t('engramPointsEditor.pointsPerLevel', 'Points Per Level')}
                     </label>
                     <NumberInput
@@ -203,13 +203,13 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                         max={100000}
                         value={defaultPoints}
                         onValueChange={setDefaultPoints}
-                        className="w-full bg-[#111122] border border-[#2d2d48] rounded-lg px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-orange-500"
+                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-[var(--text-primary)] font-mono tabular-nums text-sm focus:outline-none focus:border-amber-500"
                     />
                 </div>
 
                 {/* Max Level Target Input */}
                 <div>
-                    <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                         {t('engramPointsEditor.targetLevelCount', 'Target Level Count')}
                     </label>
                     <NumberInput
@@ -218,7 +218,7 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                         max={500}
                         value={targetLevelCount}
                         onValueChange={setTargetLevelCount}
-                        className="w-full bg-[#111122] border border-[#2d2d48] rounded-lg px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-orange-500"
+                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 py-2 text-[var(--text-primary)] font-mono tabular-nums text-sm focus:outline-none focus:border-amber-500"
                     />
                 </div>
 
@@ -227,9 +227,9 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                     <button
                         type="button"
                         onClick={() => handleGenerateLevels(targetLevelCount)}
-                        className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white rounded-lg text-xs font-bold shadow-md transition-all"
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                     >
-                        <Sparkles className="w-4 h-4" />
+                        <Zap className="w-4 h-4" strokeWidth={1.5} />
                         {t('engramPointsEditor.generateLevels', { defaultValue: 'Generate {{count}} Levels', count: targetLevelCount })}
                     </button>
                 </div>
@@ -239,9 +239,9 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                     <button
                         type="button"
                         onClick={handleApplyToAll}
-                        className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-[#252545] hover:bg-[#32325c] border border-orange-500/30 text-orange-300 rounded-lg text-xs font-bold transition-all"
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                     >
-                        <ArrowRight className="w-4 h-4" />
+                        <ArrowRight className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
                         {t('engramPointsEditor.applyToAll', { defaultValue: 'Apply {{points}} to All', points: defaultPoints })}
                     </button>
                 </div>
@@ -251,24 +251,24 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
             {viewMode === 'grid' ? (
                 <div className="space-y-4">
                     {levels.length === 0 ? (
-                        <div className="text-center py-10 bg-[#16162a] rounded-xl border border-dashed border-slate-700 p-6 space-y-3">
-                            <Layers className="w-10 h-10 text-slate-500 mx-auto opacity-50" />
-                            <p className="text-sm font-semibold text-slate-300">{t('engramPointsEditor.emptyTitle', 'No Custom Engram Points Configured')}</p>
-                            <p className="text-xs text-slate-500 max-w-md mx-auto">
+                        <div className="text-center py-10 bg-[var(--bg-primary)] rounded-xl border border-dashed border-[var(--border)] p-6 space-y-3">
+                            <Layers className="w-9 h-9 text-[var(--text-muted)] mx-auto opacity-60" strokeWidth={1.5} />
+                            <p className="text-sm font-semibold text-[var(--text-primary)]">{t('engramPointsEditor.emptyTitle', 'No Custom Engram Points Configured')}</p>
+                            <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
                                 {t('engramPointsEditor.emptyDescription', 'Click below to generate standard level progression or add levels manually.')}
                             </p>
                             <div className="flex justify-center gap-3 pt-2">
                                 <button
                                     type="button"
                                     onClick={() => handleGenerateLevels(105)}
-                                    className="px-4 py-2 bg-orange-500 text-white rounded-lg text-xs font-bold hover:bg-orange-600 transition-all shadow-lg"
+                                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                                 >
                                     {t('engramPointsEditor.generateDefault', 'Generate 105 Levels (2400 pts)')}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={handleAddLevel}
-                                    className="px-4 py-2 bg-[#252545] text-slate-200 border border-slate-600 rounded-lg text-xs font-semibold hover:bg-[#303058] transition-all"
+                                    className="px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                                 >
                                     {t('engramPointsEditor.addFirstLevel', '+ Add Level 1')}
                                 </button>
@@ -277,19 +277,19 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                     ) : (
                         <>
                             {/* Scrollable Level Table Grid */}
-                            <div className="max-h-[380px] overflow-y-auto border border-[#2d2d48] rounded-xl bg-[#141428] scrollbar-thin scrollbar-thumb-orange-500/30 scrollbar-track-transparent">
+                            <div className="max-h-[380px] overflow-y-auto border border-[var(--border)] rounded-xl bg-[var(--bg-primary)] custom-scrollbar">
                                 <table className="w-full text-left border-collapse">
-                                    <thead className="bg-[#1b1b36] sticky top-0 z-10 text-[11px] font-bold text-slate-400 uppercase border-b border-[#2d2d48]">
+                                    <thead className="bg-[var(--bg-deep)] sticky top-0 z-10 text-xs font-medium text-[var(--text-secondary)] border-b border-[var(--border)]">
                                         <tr>
                                             <th className="py-2.5 px-4 w-28">{t('engramPointsEditor.playerLevel', 'Player Level')}</th>
                                             <th className="py-2.5 px-4">{t('engramPointsEditor.pointsGranted', 'Engram Points Granted')}</th>
                                             <th className="py-2.5 px-4 w-24 text-right">{t('common.actions', 'Actions')}</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-white/5 font-mono text-xs text-slate-200">
+                                    <tbody className="divide-y divide-[var(--border)] font-mono text-xs text-[var(--text-primary)] tabular-nums">
                                         {levels.map((pts, idx) => (
-                                            <tr key={idx} className="hover:bg-white/[0.02] transition-colors">
-                                                <td className="py-2 px-4 font-bold text-orange-400">
+                                            <tr key={idx} className="hover:bg-[var(--surface-hover)]/50 transition-colors">
+                                                <td className="py-2 px-4 font-semibold text-amber-400">
                                                     {t('engramPointsEditor.level', { defaultValue: 'Level {{level}}', level: idx + 1 })}
                                                 </td>
                                                 <td className="py-2 px-4">
@@ -300,9 +300,9 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                                                             max={100000}
                                                             value={pts}
                                                             onValueChange={(n) => handleLevelChange(idx, String(n))}
-                                                            className="w-36 bg-[#0c0c1a] border border-[#2d2d48] rounded-md px-3 py-1 text-white font-mono text-xs focus:outline-none focus:border-orange-500"
+                                                            className="w-36 bg-[var(--input-background)] border border-[var(--input-border)] rounded-md px-3 py-1 text-[var(--text-primary)] font-mono tabular-nums text-xs focus:outline-none focus:border-amber-500"
                                                         />
-                                                        <span className="text-[11px] text-slate-500 font-sans">
+                                                        <span className="text-xs text-[var(--text-muted)] font-sans tabular-nums">
                                                             {pts === 0 ? t('engramPointsEditor.starter', '(0 points - starter)') : t('engramPointsEditor.plusPoints', { defaultValue: '+{{points}} pts', points: pts.toLocaleString() })}
                                                         </span>
                                                     </div>
@@ -311,7 +311,7 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDeleteLevel(idx)}
-                                                        className="p-1.5 rounded-md text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                                                        className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                                                         title={t('engramPointsEditor.deleteLevel', 'Delete Level')}
                                                     >
                                                         <Trash2 className="w-4 h-4" />
@@ -328,13 +328,13 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                                 <button
                                     type="button"
                                     onClick={handleAddLevel}
-                                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-400 text-xs font-bold transition-all"
+                                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-400 text-xs font-semibold transition-colors cursor-pointer"
                                 >
                                     <Plus className="w-4 h-4" />
                                     {t('engramPointsEditor.addLevel', { defaultValue: 'Add Level {{level}} ({{points}} pts)', level: levels.length + 1, points: defaultPoints })}
                                 </button>
-                                <span className="text-xs text-slate-500 font-mono">
-                                    {t('engramPointsEditor.total', 'Total Engram Points across all levels:')} <strong className="text-orange-400">{levels.reduce((a, b) => a + b, 0).toLocaleString()}</strong>
+                                <span className="text-xs text-[var(--text-secondary)] font-mono tabular-nums">
+                                    {t('engramPointsEditor.total', 'Total Engram Points across all levels:')} <strong className="text-amber-400">{levels.reduce((a, b) => a + b, 0).toLocaleString()}</strong>
                                 </span>
                             </div>
                         </>
@@ -342,22 +342,22 @@ export function EngramPointsPerLevelEditor({ value, onChange }: EngramPointsPerL
                 </div>
             ) : (
                 /* Raw INI Preview Panel */
-                <div className="space-y-3">
-                    <div className="flex items-center justify-between bg-[#181830] px-4 py-2 rounded-t-xl border border-white/5">
-                        <span className="text-xs font-bold text-slate-300 font-mono flex items-center gap-2">
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between bg-[var(--bg-deep)] px-4 py-2.5 rounded-t-xl border border-[var(--border)] border-b-0">
+                        <span className="text-xs font-semibold text-[var(--text-primary)] font-mono flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                             {t('engramPointsEditor.rawPreviewTitle', 'Generated Game.ini Output Preview')} (ShooterGame/Saved/Config/WindowsServer/Game.ini)
                         </span>
                         <button
                             type="button"
                             onClick={copyRawPreview}
-                            className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white bg-[#252545] px-2.5 py-1 rounded-md border border-white/10 transition-all"
+                            className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface-hover)] px-2.5 py-1 rounded-md border border-[var(--border)] transition-colors cursor-pointer"
                         >
                             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                             {copied ? t('engramPointsEditor.copied', 'Copied!') : t('engramPointsEditor.copySnippet', 'Copy INI Snippet')}
                         </button>
                     </div>
-                    <pre className="w-full bg-[#0a0a14] border border-[#2d2d48] rounded-b-xl p-4 text-xs font-mono text-emerald-400 overflow-x-auto max-h-[300px] leading-relaxed scrollbar-thin scrollbar-thumb-emerald-500/30">
+                    <pre className="w-full bg-[#0f0f10] border border-[var(--border)] rounded-b-xl p-4 text-xs font-mono text-emerald-400 overflow-x-auto max-h-[300px] leading-relaxed">
                         {rawIniPreview}
                     </pre>
                 </div>

@@ -228,6 +228,25 @@ pub async fn get_tribe_logs(
         }
     }
 
+    // Parse binary `.arktribe` save files in Saved/SavedArks when present
+    if let Ok(summary) = crate::services::save_inspector::inspect_saved_dir(&PathBuf::from(&install_path)) {
+        for ext in summary.extracted_logs {
+            total_lines += 1;
+            let prefix = ext
+                .tribe_name
+                .as_ref()
+                .map(|n| format!("[{}] ", n))
+                .unwrap_or_default();
+            all_entries.push(TribeLogEntry {
+                timestamp: ext.timestamp,
+                day: ext.day,
+                event_type: ext.event_type,
+                message: format!("{}{}", prefix, ext.message),
+                raw_line: ext.raw_line,
+            });
+        }
+    }
+
     // Sort by day descending (newest first)
     all_entries.sort_by(|a, b| b.day.cmp(&a.day));
 

@@ -17,35 +17,48 @@ fn validate(routine: &Routine) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_routines(state: State<'_, AppState>, server_id: Option<i64>) -> Result<Vec<Routine>, String> {
+pub async fn get_routines(
+    state: State<'_, AppState>,
+    server_id: Option<i64>,
+    server_type: Option<String>,
+) -> Result<Vec<Routine>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     routines::ensure_table(&conn)?;
+    let norm_type = server_type
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty());
     let sql = format!(
-        "SELECT {} FROM scheduled_routines WHERE (?1 IS NULL OR server_id = ?1) ORDER BY server_id, name",
+        "SELECT {} FROM scheduled_routines WHERE (?1 IS NULL OR server_id = ?1) AND (?2 IS NULL OR UPPER(server_type) = ?2) ORDER BY server_id, name",
         SELECT_COLUMNS
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([server_id], routines::row_to_routine)
+        .query_map(rusqlite::params![server_id, norm_type], routines::row_to_routine)
         .map_err(|e| e.to_string())?;
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
 /// Insert (id == 0) or update a routine; returns its id
 #[tauri::command]
-pub async fn save_routine(state: State<'_, AppState>, routine: Routine) -> Result<i64, String> {
+pub async fn save_routine(state: State<'_, AppState>, mut routine: Routine) -> Result<i64, String> {
     validate(&routine)?;
+    routine.server_type = if routine.server_type.trim().eq_ignore_ascii_case("ASE") {
+        "ASE".to_string()
+    } else {
+        "ASA".to_string()
+    };
     let steps_json = serde_json::to_string(&routine.steps).map_err(|e| e.to_string())?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     routines::ensure_table(&conn)?;
     if routine.id > 0 {
         conn.execute(
-            "UPDATE scheduled_routines SET server_id = ?1, name = ?2, enabled = ?3, cron_expression = ?4,
-                 run_once = ?5, steps_json = ?6 WHERE id = ?7",
+            "UPDATE scheduled_routines SET server_id = ?1, server_type = ?2, name = ?3, enabled = ?4, cron_expression = ?5,
+                 run_once = ?6, steps_json = ?7 WHERE id = ?8",
             rusqlite::params![
-                routine.server_id, routine.name.trim(), routine.enabled, routine.cron_expression.trim(),
+                routine.server_id, routine.server_type, routine.name.trim(), routine.enabled, routine.cron_expression.trim(),
                 routine.run_once, steps_json, routine.id
             ],
         )
@@ -53,10 +66,10 @@ pub async fn save_routine(state: State<'_, AppState>, routine: Routine) -> Resul
         Ok(routine.id)
     } else {
         conn.execute(
-            "INSERT INTO scheduled_routines (server_id, name, enabled, cron_expression, run_once, steps_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO scheduled_routines (server_id, server_type, name, enabled, cron_expression, run_once, steps_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
-                routine.server_id, routine.name.trim(), routine.enabled, routine.cron_expression.trim(),
+                routine.server_id, routine.server_type, routine.name.trim(), routine.enabled, routine.cron_expression.trim(),
                 routine.run_once, steps_json
             ],
         )
@@ -102,8 +115,8 @@ pub async fn run_routine_now(app_handle: tauri::AppHandle, state: State<'_, AppS
 }
 
 #[tauri::command]
-pub async fn cancel_routine(server_id: i64) -> Result<bool, String> {
-    Ok(routines::cancel(server_id))
+pub async fn cancel_routine(server_id: i64, server_type: Option<String>) -> Result<bool, String> {
+    Ok(routines::cancel_for_server(server_id, server_type.as_deref()))
 }
 
 #[tauri::command]

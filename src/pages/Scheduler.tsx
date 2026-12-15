@@ -21,9 +21,14 @@ import {
     Check,
     Clock,
     Calendar,
-    X
+    X,
+    Info
 } from 'lucide-react';
 import { cn } from '../utils/helpers';
+import { getEngineTheme } from '../utils/gameTheme';
+import PageHeader from '../components/ui/PageHeader';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import ServerSelect from '../components/ui/ServerSelect';
 import { toast } from 'react-hot-toast';
 import { useServerStore } from '../stores/serverStore';
 
@@ -88,23 +93,23 @@ function CustomDropdown({
     }, [isOpen]);
 
     return (
-        <div className={cn("relative custom-dropdown-container", isOpen && "z-50", className)}>
+        <div className={cn('relative custom-dropdown-container', isOpen && 'z-50', className)}>
             <button
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className="w-full bg-slate-900/90 border border-slate-700/70 hover:border-purple-500/50 rounded-xl px-4 py-2.5 text-white flex items-center justify-between transition-all text-sm font-medium focus:outline-none focus:ring-2 focus:ring-purple-500/50 shadow-sm"
+                className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-lg px-3.5 text-[var(--text-primary)] flex items-center justify-between transition-colors text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 cursor-pointer"
             >
-                <div className="flex items-center gap-2.5 truncate">
+                <div className="flex items-center gap-2 truncate">
                     {selectedOption?.icon && (
-                        <selectedOption.icon className="w-4 h-4 text-purple-400 shrink-0" />
+                        <selectedOption.icon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" strokeWidth={1.5} />
                     )}
                     <span className="truncate">{selectedOption?.label || placeholder || t('scheduler.selectOption', 'Select option...')}</span>
                 </div>
-                <ChevronDown className={cn("w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ml-2", isOpen && "rotate-180")} />
+                <ChevronDown className={cn('w-4 h-4 text-[var(--text-muted)] transition-transform duration-150 shrink-0 ml-2', isOpen && 'rotate-180')} strokeWidth={1.5} />
             </button>
 
             {isOpen && (
-                <div className="absolute z-[110] left-0 right-0 mt-2 bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl shadow-purple-950/40 overflow-hidden backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 p-1.5 space-y-1 max-h-60 overflow-y-auto">
+                <div className="absolute z-[110] left-0 right-0 mt-1.5 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl overflow-hidden p-1.5 space-y-1 max-h-60 overflow-y-auto theme-scrollbar">
                     {options.map((opt) => {
                         const isSelected = String(opt.value) === String(value);
                         const Icon = opt.icon;
@@ -117,20 +122,20 @@ function CustomDropdown({
                                     setIsOpen(false);
                                 }}
                                 className={cn(
-                                    "w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-all text-left text-xs font-semibold group",
+                                    'w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors text-left text-xs font-medium border cursor-pointer',
                                     isSelected
-                                        ? "bg-purple-600/20 border border-purple-500/40 text-white shadow-sm"
-                                        : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                                        ? 'bg-sky-500/12 border-sky-500/35 text-[var(--text-primary)]'
+                                        : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                                 )}
                             >
                                 <div className="flex items-center gap-2.5 truncate">
-                                    {Icon && <Icon className={cn("w-4 h-4 shrink-0", isSelected ? "text-purple-400" : "text-slate-400 group-hover:text-purple-400")} />}
-                                    <div>
+                                    {Icon && <Icon className={cn('w-4 h-4 shrink-0', isSelected ? 'text-sky-600 dark:text-sky-400' : 'text-[var(--text-muted)]')} strokeWidth={1.5} />}
+                                    <div className="min-w-0">
                                         <div className="truncate font-medium">{opt.label}</div>
-                                        {opt.desc && <div className="text-[10px] text-slate-500 group-hover:text-slate-400 font-normal">{opt.desc}</div>}
+                                        {opt.desc && <div className="text-[11px] text-[var(--text-muted)] font-normal truncate">{opt.desc}</div>}
                                     </div>
                                 </div>
-                                {isSelected && <Check className="w-4 h-4 text-purple-400 shrink-0 ml-2" />}
+                                {isSelected && <Check className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 ml-2" strokeWidth={1.5} />}
                             </button>
                         );
                     })}
@@ -427,23 +432,22 @@ export default function Scheduler() {
         setIsTaskModalOpen(true);
     };
 
+    const theme = getEngineTheme('ASA');
+
     if (servers.length === 0) {
         return (
-            <div className="space-y-6 pb-20 animate-in fade-in duration-500 relative">
-                {/* Header */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-6">
-                    <div>
-                        <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-500">
-                            {t('scheduler.title')}
-                        </h1>
-                        <p className="text-slate-400 mt-1">{t('scheduler.subtitle')}</p>
-                    </div>
-                </div>
+            <div className="space-y-6 pb-16">
+                <PageHeader
+                    title={t('scheduler.title')}
+                    subtitle={t('scheduler.subtitle')}
+                    icon={Calendar}
+                    engine="ASA"
+                />
 
-                <div className="border border-slate-800 rounded-xl p-10 text-center bg-slate-900/20">
-                    <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-4 animate-bounce" />
-                    <h3 className="text-lg font-bold text-white mb-2">{t('scheduler.noServers', 'No Servers Found')}</h3>
-                    <p className="text-slate-400 text-sm max-w-md mx-auto">
+                <div className="border border-dashed border-[var(--border)] rounded-xl p-12 text-center bg-[var(--surface)]">
+                    <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" strokeWidth={1.5} />
+                    <h3 className="text-base font-semibold text-[var(--text-primary)] mb-1.5">{t('scheduler.noServers', 'No Servers Found')}</h3>
+                    <p className="text-[var(--text-secondary)] text-sm max-w-md mx-auto">
                         {t('scheduler.noServersDesc', 'Please create a server in Server Manager first to configure scheduled tasks.')}
                     </p>
                 </div>
@@ -451,7 +455,7 @@ export default function Scheduler() {
         );
     }
 
-    if (!settings) return <div className="p-10 text-center text-slate-500">{t('common.loading', 'Loading...')}</div>;
+    if (!settings) return <div className="p-10 text-center text-sm text-[var(--text-muted)]">{t('common.loading', 'Loading...')}</div>;
 
     // Days of week moved after t is available if needed, but labels are hardcoded 3-letter. 
     // Usually these are fine, or we can use dayjs/date-fns/Intl. But for now keeping as is or translating short days.
@@ -597,162 +601,174 @@ export default function Scheduler() {
         }
     };
 
+    const selectedSrv = servers.find(s => s.id === selectedServerId) || activeServer;
+
     return (
-        <div className="space-y-6 pb-20 animate-in fade-in duration-500 relative">
-            {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border)] pb-6">
-                <div>
-                    <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-500 flex items-center gap-3">
-                        <Activity className="w-8 h-8 text-purple-400" />
-                        {t('scheduler.title')}
-                    </h1>
-                    <p className="text-[var(--text-muted)] mt-1">{t('scheduler.subtitle')}</p>
-                </div>
-                {activeServer && (
-                    <div className="flex items-center gap-3 bg-[var(--surface-hover)] border border-[var(--border)] px-4 py-2 rounded-xl">
-                        <ServerIcon className="w-4 h-4 text-purple-400" />
-                        <div>
-                            <div className="text-xs font-bold text-[var(--text-primary)]">{activeServer.name}</div>
-                            <div className="text-[10px] text-[var(--text-muted)] font-mono">ID #{activeServer.id} • {t('common.port', 'Port')} {activeServer.ports?.gamePort || 7777}</div>
-                        </div>
-                    </div>
-                )}
-            </div>
+        <div className="space-y-6 pb-16 relative">
+            <PageHeader
+                title={t('scheduler.title')}
+                subtitle={t('scheduler.subtitle')}
+                icon={Calendar}
+                engine="ASA"
+                meta={
+                    selectedSrv ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+                            #{selectedSrv.id} • {t('common.port', 'Port')} {selectedSrv.ports?.gamePort || 7777}
+                        </span>
+                    ) : undefined
+                }
+                actions={
+                    servers.length > 0 ? (
+                        <ServerSelect
+                            value={selectedServerId}
+                            onChange={setSelectedServerId}
+                            accentColor="sky"
+                            className="w-56"
+                        />
+                    ) : undefined
+                }
+            />
 
             {/* Routines: chained steps for opening hours, maintenance and events */}
             <RoutinesPanel serverId={selectedServerId} />
 
             {/* Quick Preset One-Click Automation Recipes */}
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                        <Zap className="w-4 h-4 text-amber-400" /> {t('scheduler.ui.recipesTitle', '1-Click Automation Preset Recipes')}
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-3.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Zap className="w-4 h-4 text-amber-500" strokeWidth={1.5} />
+                        <span>{t('scheduler.ui.recipesTitle', '1-Click Automation Preset Recipes')}</span>
                     </h2>
-                    <span className="text-[10px] text-[var(--text-muted)] font-mono">{t('scheduler.ui.recipesDesc', 'Select a pre-configured template to activate instantly')}</span>
+                    <span className="text-xs text-[var(--text-muted)]">{t('scheduler.ui.recipesDesc', 'Select a pre-configured template to activate instantly')}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     <button
                         onClick={applyStandard6hPreset}
-                        className="flex flex-col text-left p-3.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-green-500/50 rounded-xl transition-all group"
+                        className="flex flex-col text-left p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-emerald-500/40 rounded-xl transition-colors cursor-pointer"
                     >
-                        <div className="flex items-center gap-2 text-xs font-bold text-green-400 mb-1">
-                            <RefreshCw className="w-4 h-4 text-green-400 group-hover:rotate-180 transition-transform duration-500" />
-                            {t('scheduler.ui.recipe6h', '6-Hour Maintenance Loop')}
+                        <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-[#4cc38a] mb-1">
+                            <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{t('scheduler.ui.recipe6h', '6-Hour Maintenance Loop')}</span>
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] leading-tight">{t('scheduler.ui.recipe6hDesc', 'Restarts server every 6 hrs with 15m, 10m, 5m, 1m warnings & RCON SaveWorld.')}</p>
+                        <p className="text-xs text-[var(--text-secondary)] leading-snug">{t('scheduler.ui.recipe6hDesc', 'Restarts server every 6 hrs with 15m, 10m, 5m, 1m warnings & RCON SaveWorld.')}</p>
                     </button>
 
                     <button
                         onClick={applyDailyMaintenancePreset}
-                        className="flex flex-col text-left p-3.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-purple-500/50 rounded-xl transition-all group"
+                        className="flex flex-col text-left p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-sky-500/40 rounded-xl transition-colors cursor-pointer"
                     >
-                        <div className="flex items-center gap-2 text-xs font-bold text-purple-400 mb-1">
-                            <Shield className="w-4 h-4 text-purple-400 group-hover:scale-110 transition-transform" />
-                            {t('scheduler.ui.recipeDaily', 'Daily 3 AM Full Pipeline')}
+                        <div className={cn('flex items-center gap-2 text-xs font-semibold mb-1', theme.accentText)}>
+                            <Shield className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{t('scheduler.ui.recipeDaily', 'Daily 3 AM Full Pipeline')}</span>
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] leading-tight">{t('scheduler.ui.recipeDailyDesc', 'SaveWorld → Graceful Stop → Pre-Backup → SteamCMD Mod Update → Dino Wipe.')}</p>
+                        <p className="text-xs text-[var(--text-secondary)] leading-snug">{t('scheduler.ui.recipeDailyDesc', 'SaveWorld -> Graceful Stop -> Pre-Backup -> SteamCMD Mod Update -> Dino Wipe.')}</p>
                     </button>
 
                     <button
                         onClick={applyHourlyDinoWipeTask}
-                        className="flex flex-col text-left p-3.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-red-500/50 rounded-xl transition-all group"
+                        className="flex flex-col text-left p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-rose-500/40 rounded-xl transition-colors cursor-pointer"
                     >
-                        <div className="flex items-center gap-2 text-xs font-bold text-red-400 mb-1">
-                            <Zap className="w-4 h-4 text-red-400 group-hover:scale-110 transition-transform" />
-                            {t('scheduler.ui.hourlyDinoWipe', 'Hourly Wild Dino Wipe')}
+                        <div className="flex items-center gap-2 text-xs font-semibold text-rose-600 dark:text-[#e5484d] mb-1">
+                            <Zap className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{t('scheduler.ui.hourlyDinoWipe', 'Hourly Wild Dino Wipe')}</span>
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] leading-tight">{t('scheduler.ui.recipeDinoDesc', 'Runs DestroyWildDinos RCON command every hour on minute 0.')}</p>
+                        <p className="text-xs text-[var(--text-secondary)] leading-snug">{t('scheduler.ui.recipeDinoDesc', 'Runs DestroyWildDinos RCON command every hour on minute 0.')}</p>
                     </button>
 
                     <button
                         onClick={apply3hSaveWorldTask}
-                        className="flex flex-col text-left p-3.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-blue-500/50 rounded-xl transition-all group"
+                        className="flex flex-col text-left p-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-amber-500/40 rounded-xl transition-colors cursor-pointer"
                     >
-                        <div className="flex items-center gap-2 text-xs font-bold text-blue-400 mb-1">
-                            <Save className="w-4 h-4 text-blue-400 group-hover:scale-110 transition-transform" />
-                            {t('scheduler.ui.recipeSave', '3-Hour Save Snapshot')}
+                        <div className="flex items-center gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400 mb-1">
+                            <Save className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{t('scheduler.ui.recipeSave', '3-Hour Save Snapshot')}</span>
                         </div>
-                        <p className="text-[11px] text-[var(--text-muted)] leading-tight">{t('scheduler.ui.recipeSaveDesc', 'Issues RCON SaveWorld every 3 hours to prevent data loss.')}</p>
+                        <p className="text-xs text-[var(--text-secondary)] leading-snug">{t('scheduler.ui.recipeSaveDesc', 'Issues RCON SaveWorld every 3 hours to prevent data loss.')}</p>
                     </button>
                 </div>
             </div>
 
             {/* Master Scheduler Engine Mode Bar */}
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                        <Activity className="w-4 h-4 text-purple-400" /> {t('scheduler.ui.engineStatus', 'Scheduler Engine Status')}
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Activity className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                        <span>{t('scheduler.ui.engineStatus', 'Scheduler Engine Status')}</span>
                     </h2>
-                    <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.ui.engineStatusDesc', 'Switch between Disabled, Basic Loop Restart, or Advanced Maintenance Chain mode.')}</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('scheduler.ui.engineStatusDesc', 'Switch between Disabled, Basic Loop Restart, or Advanced Maintenance Chain mode.')}</p>
                 </div>
-                <div className="flex items-center gap-3 bg-[var(--bg-primary)] p-1.5 rounded-2xl border border-[var(--border)] shadow-inner">
+                <div className="inline-flex flex-wrap items-center gap-1 bg-[var(--bg-deep)] p-1 rounded-[10px] border border-[var(--border)]">
                     <button
                         onClick={() => handleSave({ ...settings, mode: 'disabled' })}
                         className={cn(
-                            "px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2",
+                            'h-8 px-3 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1.5 border cursor-pointer',
                             settings.mode === 'disabled'
-                                ? "bg-red-500/20 text-red-400 border border-red-500/50 shadow-sm"
-                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-[#e5484d] border-rose-500/30'
+                                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                         )}
                     >
-                        <X className="w-3.5 h-3.5" /> {t('scheduler.ui.modeDisabled', 'Disabled (Off)')}
+                        <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('scheduler.ui.modeDisabled', 'Disabled (Off)')}</span>
                     </button>
 
                     <button
                         onClick={() => handleSave({ ...settings, mode: 'basic' })}
                         className={cn(
-                            "px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2",
+                            'h-8 px-3 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1.5 border cursor-pointer',
                             settings.mode === 'basic'
-                                ? "bg-green-500/20 text-green-400 border border-green-500/50 shadow-sm"
-                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-[#4cc38a] border-emerald-500/30'
+                                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                         )}
                     >
-                        <RefreshCw className="w-3.5 h-3.5" /> {t('scheduler.ui.modeBasic', 'Basic Loop Mode')}
+                        <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('scheduler.ui.modeBasic', 'Basic Loop Mode')}</span>
                     </button>
 
                     <button
                         onClick={() => handleSave({ ...settings, mode: 'advanced' })}
                         className={cn(
-                            "px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2",
+                            'h-8 px-3 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1.5 border cursor-pointer',
                             settings.mode === 'advanced'
-                                ? "bg-purple-500/20 text-purple-400 border border-purple-500/50 shadow-sm"
-                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                ? theme.activeRow
+                                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                         )}
                     >
-                        <Zap className="w-3.5 h-3.5" /> {t('scheduler.ui.modeAdvanced', 'Advanced Pipeline')}
+                        <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('scheduler.ui.modeAdvanced', 'Advanced Pipeline')}</span>
                     </button>
                 </div>
             </div>
 
             {/* Basic Schedule Section */}
             <div className={cn(
-                "border rounded-xl p-6 transition-all relative z-10",
+                'border rounded-xl p-5 transition-colors relative z-10 bg-[var(--surface)]',
                 settings.mode === 'basic'
-                    ? "border-green-500/50 bg-green-500/5 shadow-[0_0_20px_rgba(34,197,94,0.1)]"
-                    : "border-[var(--border)] bg-[var(--surface)] opacity-70 hover:opacity-100 hover:border-[var(--border-hover)]"
+                    ? 'border-emerald-500/40'
+                    : 'border-[var(--border)] opacity-75 hover:opacity-100'
             )}>
                 <div className="flex items-center justify-between mb-2">
-                    <h2 className={cn("text-lg font-bold", settings.mode === 'basic' ? "text-green-400" : "text-[var(--text-secondary)]")}>
+                    <h2 className={cn('text-base font-semibold', settings.mode === 'basic' ? 'text-emerald-600 dark:text-[#4cc38a]' : 'text-[var(--text-primary)]')}>
                         {t('scheduler.basicTitle')}
                     </h2>
                     {settings.mode === 'basic' ? (
-                        <span className="flex items-center gap-1 text-xs font-bold text-green-400 bg-green-900/40 px-3 py-1 rounded-full uppercase tracking-wider border border-green-500/30">
-                            <CheckCircle className="w-3 h-3" /> {t('scheduler.ui.activeUpper', 'ACTIVE')}
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-[#4cc38a] bg-emerald-500/12 px-2.5 py-0.5 rounded-[6px] border border-emerald-500/25">
+                            <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>{t('scheduler.ui.activeUpper', 'Active')}</span>
                         </span>
                     ) : (
-                        <span className="text-xs font-bold text-[var(--text-muted)] bg-[var(--surface-active)] px-3 py-1 rounded-full uppercase tracking-wider border border-[var(--border)]">
-                            {t('scheduler.ui.inactiveUpper', 'INACTIVE')}
+                        <span className="text-xs font-medium text-[var(--text-muted)] bg-[var(--bg-deep)] px-2.5 py-0.5 rounded-[6px] border border-[var(--border)]">
+                            {t('scheduler.ui.inactiveUpper', 'Inactive')}
                         </span>
                     )}
                 </div>
-                <p className="text-[var(--text-muted)] text-sm mb-4">{t('scheduler.basicDesc')}</p>
+                <p className="text-[var(--text-secondary)] text-sm mb-4">{t('scheduler.basicDesc')}</p>
                 <div className="space-y-4">
-                    <div className="text-sm text-[var(--text-secondary)]">
+                    <div className="text-xs text-[var(--text-secondary)]">
                         <span className="text-[var(--text-muted)]">{t('scheduler.warningSequence')}</span> {t('scheduler.warningMessage')}
-                        <span className="text-amber-400 font-mono mx-1">{settings.basicWarningMinutes}</span>
+                        <span className="text-amber-600 dark:text-amber-400 font-mono mx-1">{settings.basicWarningMinutes}</span>
                         {t('scheduler.warningSuffix')}
                     </div>
-                    <div className="flex items-center gap-4 flex-wrap">
+                    <div className="flex items-center gap-3 flex-wrap">
                         <CustomDropdown
                             options={[1, 2, 3, 4, 6, 8, 12, 24].map(h => ({
                                 value: h,
@@ -767,22 +783,25 @@ export default function Scheduler() {
                         <button
                             onClick={() => handleSave({ ...settings, mode: 'basic' })}
                             className={cn(
-                                "px-5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:outline-none shadow-sm",
-                                settings.mode === 'basic' ? "bg-green-600 hover:bg-green-500 text-white shadow-green-900/20" : "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)]"
+                                'h-10 px-4 rounded-lg text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer',
+                                settings.mode === 'basic'
+                                    ? 'bg-[#30a46c] hover:bg-[#38b87b] text-slate-950'
+                                    : 'bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]'
                             )}
                         >
-                            <Save className="w-4 h-4" />
-                            {settings.mode === 'basic' ? t('common.saveChanges', 'Save Settings') : t('scheduler.enableBasic', 'Enable Basic Mode')}
+                            <Save className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{settings.mode === 'basic' ? t('common.saveChanges', 'Save Settings') : t('scheduler.enableBasic', 'Enable Basic Mode')}</span>
                         </button>
                         {settings.mode === 'basic' && (
                             <button
                                 onClick={() => handleSave({ ...settings, mode: 'disabled' })}
-                                className="px-5 py-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-xl text-sm font-medium transition-all flex items-center gap-2 shadow-sm"
+                                className="h-10 px-4 bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border border-rose-500/25 rounded-lg text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer"
                             >
-                                <X className="w-4 h-4" /> {t('scheduler.ui.disableBasic', 'Disable Basic Schedule')}
+                                <X className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('scheduler.ui.disableBasic', 'Disable Basic Schedule')}</span>
                             </button>
                         )}
-                        <div className={cn("ml-auto text-sm font-mono", settings.mode === 'basic' ? "text-green-400" : "text-[var(--text-muted)]")}>
+                        <div className={cn('ml-auto text-xs font-mono tabular-nums', settings.mode === 'basic' ? 'text-emerald-600 dark:text-[#4cc38a]' : 'text-[var(--text-muted)]')}>
                             {settings.mode === 'basic' && settings.nextRunBasic ? t('scheduler.nextShutdown', { time: nextRunCountdown }) : t('scheduler.nextShutdownNone')}
                         </div>
                     </div>
@@ -791,56 +810,55 @@ export default function Scheduler() {
 
             {/* Advanced Schedule Section */}
             <div className={cn(
-                "border rounded-xl p-6 transition-all relative overflow-hidden",
+                'border rounded-xl p-5 transition-colors relative bg-[var(--surface)]',
                 settings.mode === 'advanced'
-                    ? "border-purple-500/50 bg-purple-500/5 shadow-[0_0_20px_rgba(168,85,247,0.1)]"
-                    : "border-[var(--border)] bg-[var(--surface)] opacity-70 hover:opacity-100 hover:border-[var(--border-hover)]"
+                    ? theme.accentBorder
+                    : 'border-[var(--border)] opacity-75 hover:opacity-100'
             )}>
-                {settings.mode === 'advanced' && (
-                    <div className="absolute top-0 right-0 p-2 z-10">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-purple-400 bg-purple-500/10 border border-purple-500/20 px-3 py-1 rounded-full uppercase tracking-wider shadow-[0_0_10px_rgba(168,85,247,0.2)]">
-                            <Activity className="w-3 h-3 animate-pulse" /> {t('common.active')}
+                <div className="flex items-center justify-between gap-3 mb-5">
+                    <div className="flex items-center gap-3">
+                        <div className={cn('w-9 h-9 rounded-lg border flex items-center justify-center shrink-0', settings.mode === 'advanced' ? cn(theme.accentSoftBg, theme.accentBorder, theme.accentText) : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-muted)]')}>
+                            <Zap className="w-4 h-4" strokeWidth={1.5} />
+                        </div>
+                        <div>
+                            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                                {t('scheduler.advancedTitle')}
+                            </h2>
+                            <p className="text-[var(--text-secondary)] text-xs mt-0.5">{t('scheduler.advancedDesc')}</p>
+                        </div>
+                    </div>
+                    {settings.mode === 'advanced' && (
+                        <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium border px-2.5 py-0.5 rounded-[6px]', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                            <Activity className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>{t('common.active')}</span>
                         </span>
-                    </div>
-                )}
-
-                <div className="flex items-center gap-3 mb-6">
-                    <div className={cn("p-2 rounded-lg transition-colors", settings.mode === 'advanced' ? "bg-purple-500/10 text-purple-400" : "bg-[var(--surface-hover)] text-[var(--text-muted)]")}>
-                        <Zap className="w-5 h-5" />
-                    </div>
-                    <div>
-                        <h2 className={cn("text-lg font-bold transition-colors", settings.mode === 'advanced' ? "text-purple-400" : "text-[var(--text-primary)]")}>
-                            {t('scheduler.advancedTitle')}
-                        </h2>
-                        <p className="text-[var(--text-muted)] text-sm">{t('scheduler.advancedDesc')}</p>
-                    </div>
+                    )}
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                     {/* Left Column: Trigger Configuration */}
-                    <div className="lg:col-span-5 space-y-6">
-                        <div className="bg-[var(--surface-hover)]/50 border border-[var(--border)] rounded-xl p-4">
-                            <h3 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider mb-4 flex items-center gap-2">
-                                <Terminal className="w-4 h-4 text-sky-400" /> {t('scheduler.triggerEvents')}
+                    <div className="lg:col-span-5 space-y-5">
+                        <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-4">
+                            <h3 className="text-xs font-semibold text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                <Terminal className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                                <span>{t('scheduler.triggerEvents')}</span>
                             </h3>
 
                             <div className="space-y-4">
                                 <div>
-                                    <label htmlFor="advanced-shutdown-time" className="block text-xs font-semibold text-[var(--text-muted)] mb-2 uppercase">{t('scheduler.shutdownTime')}</label>
-                                    <div className="flex items-center gap-3">
-                                        <input
-                                            id="advanced-shutdown-time"
-                                            type="time"
-                                            value={settings.advancedTime || '06:00'}
-                                            onChange={(e) => setSettings({ ...settings, advancedTime: e.target.value })}
-                                            className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg px-4 py-2 text-[var(--text-primary)] text-lg font-mono focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 focus:outline-none w-full transition-all"
-                                        />
-                                    </div>
+                                    <label htmlFor="advanced-shutdown-time" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{t('scheduler.shutdownTime')}</label>
+                                    <input
+                                        id="advanced-shutdown-time"
+                                        type="time"
+                                        value={settings.advancedTime || '06:00'}
+                                        onChange={(e) => setSettings({ ...settings, advancedTime: e.target.value })}
+                                        className="bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 h-10 text-[var(--text-primary)] text-base font-mono tabular-nums focus:border-[var(--border-hover)] focus:outline-none w-full"
+                                    />
                                 </div>
 
                                 <div>
-                                    <span className="block text-xs font-semibold text-[var(--text-muted)] mb-2 uppercase">{t('scheduler.activeDays')}</span>
-                                    <div className="flex flex-wrap gap-2" role="group" aria-label={t('scheduler.activeDays', 'Active Days')}>
+                                    <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">{t('scheduler.activeDays')}</span>
+                                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('scheduler.activeDays', 'Active Days')}>
                                         {daysOfWeek.map((day) => {
                                             const isChecked = settings.advancedDays?.split(',').map(Number).includes(day.value);
                                             return (
@@ -851,13 +869,12 @@ export default function Scheduler() {
                                                     aria-pressed={isChecked}
                                                     aria-label={day.label}
                                                     className={cn(
-                                                        "min-w-11 h-9 px-2 rounded-lg text-xs font-bold transition-all border focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none",
+                                                        'min-w-11 h-8 px-2 rounded-lg text-xs font-medium transition-colors border cursor-pointer',
                                                         isChecked
-                                                            ? "bg-sky-500 text-white border-sky-400 shadow-[0_0_10px_rgba(14,165,233,0.3)]"
-                                                            : "bg-[var(--surface-hover)] text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                                                            ? theme.primaryButton
+                                                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                                     )}
                                                 >
-                                                    {/* 3 letters: one letter is ambiguous in many languages (pt-BR: S, S, S, Q, Q) */}
                                                     {day.label.slice(0, 3)}
                                                 </button>
                                             );
@@ -865,210 +882,208 @@ export default function Scheduler() {
                                     </div>
                                 </div>
 
-                                <div className="pt-2 border-t border-[var(--border)]">
-                                    <label htmlFor="advanced-warning-sequence" className="block text-xs font-semibold text-[var(--text-muted)] mb-2 uppercase">{t('scheduler.warningSequence')}</label>
+                                <div className="pt-3 border-t border-[var(--border)]">
+                                    <label htmlFor="advanced-warning-sequence" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{t('scheduler.warningSequence')}</label>
                                     <div className="relative">
-                                        <MessageSquare className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-400" />
+                                        <MessageSquare className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500" strokeWidth={1.5} />
                                         <input
                                             id="advanced-warning-sequence"
                                             type="text"
                                             value={settings.advancedWarningMinutes || ''}
                                             onChange={(e) => setSettings({ ...settings, advancedWarningMinutes: e.target.value })}
                                             placeholder="10,5,3,1"
-                                            className="w-full bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg pl-10 pr-4 py-2 text-[var(--text-primary)] text-sm focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 focus:outline-none font-mono placeholder:text-[var(--text-muted)] transition-all"
+                                            className="w-full h-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg pl-9 pr-3 text-[var(--text-primary)] text-xs focus:border-[var(--border-hover)] focus:outline-none font-mono placeholder:text-[var(--text-muted)]"
                                         />
                                     </div>
-                                    <p className="text-[10px] text-[var(--text-muted)] mt-1.5 ml-1">{t('scheduler.ui.warningHint', 'Comma-separated minutes before shutdown to warn players.')}</p>
+                                    <p className="text-xs text-[var(--text-muted)] mt-1.5">{t('scheduler.ui.warningHint', 'Comma-separated minutes before shutdown to warn players.')}</p>
                                 </div>
                             </div>
                         </div>
                     </div>
 
                     {/* Right Column: Workflow Steps */}
-                    <div className="lg:col-span-7 space-y-4">
-                        <div className="flex items-center justify-between mb-2">
-                            <h3 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                <Activity className="w-4 h-4 text-purple-400" /> {t('scheduler.executionChain')}
+                    <div className="lg:col-span-7 space-y-3">
+                        <div className="flex items-center justify-between mb-1">
+                            <h3 className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <Activity className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                                <span>{t('scheduler.executionChain')}</span>
                             </h3>
-                            <div className="text-[10px] bg-[var(--surface-active)] text-[var(--text-muted)] px-2 py-1 rounded border border-[var(--border)]">
+                            <div className="text-xs bg-[var(--bg-deep)] text-[var(--text-secondary)] px-2.5 py-0.5 rounded-[6px] border border-[var(--border)]">
                                 {t('scheduler.sequentialExecution')}
                             </div>
                         </div>
 
-                        <div className="space-y-3">
+                        <div className="space-y-2.5">
                             {/* Step 1: Shutdown */}
                             <label className={cn(
-                                "flex items-center gap-4 p-4 rounded-xl border transition-all cursor-pointer group relative overflow-hidden focus-within:ring-2 focus-within:ring-red-500/50 focus-within:border-red-500/50",
+                                'flex items-center gap-3.5 p-3.5 rounded-xl border transition-colors cursor-pointer',
                                 settings.advancedShutdown
-                                    ? "bg-red-500/10 border-red-500/40 hover:border-red-500/60 shadow-sm"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                    ? 'bg-rose-500/8 border-rose-500/35'
+                                    : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                             )}>
                                 <div className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors z-10",
-                                    settings.advancedShutdown ? "bg-red-500 border-red-500 text-white" : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                    'w-6 h-6 rounded-full flex items-center justify-center border text-xs font-mono shrink-0',
+                                    settings.advancedShutdown ? 'bg-rose-500 border-rose-500 text-white' : 'border-[var(--border-hover)] bg-[var(--surface)] text-[var(--text-muted)]'
                                 )}>
-                                    <span className="text-xs font-bold">1</span>
+                                    1
                                 </div>
-                                <div className="flex-1 z-10">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
-                                        <span className={cn("font-bold text-sm", settings.advancedShutdown ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{t('scheduler.stopServer')}</span>
+                                        <span className={cn('font-medium text-sm', settings.advancedShutdown ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t('scheduler.stopServer')}</span>
                                         <input id="step-shutdown-checkbox" type="checkbox" checked={settings.advancedShutdown || false} onChange={(e) => setSettings({ ...settings, advancedShutdown: e.target.checked })} className="sr-only" />
-                                        {settings.advancedShutdown && <CheckCircle className="w-4 h-4 text-red-500" />}
+                                        {settings.advancedShutdown && <CheckCircle className="w-4 h-4 text-rose-500" strokeWidth={1.5} />}
                                     </div>
                                     <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.stopServerDesc')}</p>
                                 </div>
-                                {settings.advancedShutdown && <div className="absolute inset-0 bg-gradient-to-r from-red-500/5 to-transparent pointer-events-none" />}
                             </label>
 
                             {/* Step 2: Backup */}
-                            <div className="flex justify-center -my-2 relative z-0">
-                                <div className={cn("w-0.5 h-6", settings.advancedShutdown && settings.advancedBackup ? "bg-blue-500/50" : "bg-[var(--border)]")}></div>
+                            <div className="flex justify-center -my-1.5">
+                                <div className={cn('w-px h-4', settings.advancedShutdown && settings.advancedBackup ? 'bg-sky-500/50' : 'bg-[var(--border)]')} />
                             </div>
 
                             <label className={cn(
-                                "flex items-center gap-4 p-4 rounded-xl border transition-all cursor-pointer group relative overflow-hidden focus-within:ring-2 focus-within:ring-blue-500/50 focus-within:border-blue-500/50",
+                                'flex items-center gap-3.5 p-3.5 rounded-xl border transition-colors cursor-pointer',
                                 settings.advancedBackup
-                                    ? "bg-blue-500/10 border-blue-500/40 hover:border-blue-500/60 shadow-sm"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                    ? theme.activeRow
+                                    : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                             )}>
                                 <div className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors z-10",
-                                    settings.advancedBackup ? "bg-blue-500 border-blue-500 text-white" : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                    'w-6 h-6 rounded-full flex items-center justify-center border text-xs font-mono shrink-0',
+                                    settings.advancedBackup ? cn(theme.accentBg, 'border-transparent text-slate-950') : 'border-[var(--border-hover)] bg-[var(--surface)] text-[var(--text-muted)]'
                                 )}>
-                                    <span className="text-xs font-bold">2</span>
+                                    2
                                 </div>
-                                <div className="flex-1 z-10">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
-                                        <span className={cn("font-bold text-sm", settings.advancedBackup ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{t('scheduler.backupServer', 'Backup Server')}</span>
+                                        <span className={cn('font-medium text-sm', settings.advancedBackup ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t('scheduler.backupServer', 'Backup Server')}</span>
                                         <input id="step-backup-checkbox" type="checkbox" checked={settings.advancedBackup || false} onChange={(e) => setSettings({ ...settings, advancedBackup: e.target.checked })} className="sr-only" />
-                                        {settings.advancedBackup && <CheckCircle className="w-4 h-4 text-blue-500" />}
+                                        {settings.advancedBackup && <CheckCircle className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />}
                                     </div>
                                     <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.backupServerDesc', 'Create an automated backup of server files.')}</p>
                                 </div>
-                                {settings.advancedBackup && <div className="absolute inset-0 bg-gradient-to-r from-blue-500/5 to-transparent pointer-events-none" />}
                             </label>
 
                             {/* Step 3: Update */}
-                            <div className="flex justify-center -my-2 relative z-0">
-                                <div className={cn("w-0.5 h-6", settings.advancedBackup && settings.advancedUpdate ? "bg-cyan-500/50" : "bg-[var(--border)]")}></div>
+                            <div className="flex justify-center -my-1.5">
+                                <div className={cn('w-px h-4', settings.advancedBackup && settings.advancedUpdate ? 'bg-sky-500/50' : 'bg-[var(--border)]')} />
                             </div>
 
                             <label className={cn(
-                                "flex items-center gap-4 p-4 rounded-xl border transition-all cursor-pointer group relative overflow-hidden focus-within:ring-2 focus-within:ring-cyan-500/50 focus-within:border-cyan-500/50",
+                                'flex items-center gap-3.5 p-3.5 rounded-xl border transition-colors cursor-pointer',
                                 settings.advancedUpdate
-                                    ? "bg-cyan-500/10 border-cyan-500/40 hover:border-cyan-500/60 shadow-sm"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                    ? theme.activeRow
+                                    : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                             )}>
                                 <div className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors z-10",
-                                    settings.advancedUpdate ? "bg-cyan-500 border-cyan-500 text-white" : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                    'w-6 h-6 rounded-full flex items-center justify-center border text-xs font-mono shrink-0',
+                                    settings.advancedUpdate ? cn(theme.accentBg, 'border-transparent text-slate-950') : 'border-[var(--border-hover)] bg-[var(--surface)] text-[var(--text-muted)]'
                                 )}>
-                                    <span className="text-xs font-bold">3</span>
+                                    3
                                 </div>
-                                <div className="flex-1 z-10">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
-                                        <span className={cn("font-bold text-sm", settings.advancedUpdate ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{t('scheduler.updateServer')}</span>
+                                        <span className={cn('font-medium text-sm', settings.advancedUpdate ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t('scheduler.updateServer')}</span>
                                         <input id="step-update-checkbox" type="checkbox" checked={settings.advancedUpdate || false} onChange={(e) => setSettings({ ...settings, advancedUpdate: e.target.checked })} className="sr-only" />
-                                        {settings.advancedUpdate && <CheckCircle className="w-4 h-4 text-cyan-500" />}
+                                        {settings.advancedUpdate && <CheckCircle className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />}
                                     </div>
                                     <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.updateServerDesc')}</p>
                                 </div>
-                                {settings.advancedUpdate && <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/5 to-transparent pointer-events-none" />}
                             </label>
 
                             {/* Step 4: Restart */}
-                            <div className="flex justify-center -my-2 relative z-0">
-                                <div className={cn("w-0.5 h-6", settings.advancedUpdate && settings.advancedRestart ? "bg-green-500/50" : "bg-[var(--border)]")}></div>
+                            <div className="flex justify-center -my-1.5">
+                                <div className={cn('w-px h-4', settings.advancedUpdate && settings.advancedRestart ? 'bg-emerald-500/50' : 'bg-[var(--border)]')} />
                             </div>
 
                             <label className={cn(
-                                "flex items-center gap-4 p-4 rounded-xl border transition-all cursor-pointer group relative overflow-hidden focus-within:ring-2 focus-within:ring-green-500/50 focus-within:border-green-500/50",
+                                'flex items-center gap-3.5 p-3.5 rounded-xl border transition-colors cursor-pointer',
                                 settings.advancedRestart
-                                    ? "bg-green-500/10 border-green-500/40 hover:border-green-500/60 shadow-sm"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                    ? 'bg-emerald-500/8 border-emerald-500/35'
+                                    : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                             )}>
                                 <div className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors z-10",
-                                    settings.advancedRestart ? "bg-green-500 border-green-500 text-white" : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                    'w-6 h-6 rounded-full flex items-center justify-center border text-xs font-mono shrink-0',
+                                    settings.advancedRestart ? 'bg-[#30a46c] border-[#30a46c] text-slate-950' : 'border-[var(--border-hover)] bg-[var(--surface)] text-[var(--text-muted)]'
                                 )}>
-                                    <span className="text-xs font-bold">4</span>
+                                    4
                                 </div>
-                                <div className="flex-1 z-10">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
-                                        <span className={cn("font-bold text-sm", settings.advancedRestart ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{t('scheduler.startServer')}</span>
+                                        <span className={cn('font-medium text-sm', settings.advancedRestart ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t('scheduler.startServer')}</span>
                                         <input id="step-restart-checkbox" type="checkbox" checked={settings.advancedRestart || false} onChange={(e) => setSettings({ ...settings, advancedRestart: e.target.checked })} className="sr-only" />
-                                        {settings.advancedRestart && <CheckCircle className="w-4 h-4 text-green-500" />}
+                                        {settings.advancedRestart && <CheckCircle className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />}
                                     </div>
                                     <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.startServerDesc')}</p>
                                 </div>
-                                {settings.advancedRestart && <div className="absolute inset-0 bg-gradient-to-r from-green-500/5 to-transparent pointer-events-none" />}
                             </label>
 
                             {/* Step 5: Maintenance */}
-                            <div className="flex justify-center -my-2 relative z-0">
-                                <div className={cn("w-0.5 h-6", settings.advancedRestart && settings.advancedDinoWipe ? "bg-purple-500/50" : "bg-[var(--border)]")}></div>
+                            <div className="flex justify-center -my-1.5">
+                                <div className={cn('w-px h-4', settings.advancedRestart && settings.advancedDinoWipe ? 'bg-amber-500/50' : 'bg-[var(--border)]')} />
                             </div>
 
                             <label className={cn(
-                                "flex items-center gap-4 p-4 rounded-xl border transition-all cursor-pointer group relative overflow-hidden focus-within:ring-2 focus-within:ring-purple-500/50 focus-within:border-purple-500/50",
+                                'flex items-center gap-3.5 p-3.5 rounded-xl border transition-colors cursor-pointer',
                                 settings.advancedDinoWipe
-                                    ? "bg-purple-500/10 border-purple-500/40 hover:border-purple-500/60 shadow-sm"
-                                    : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                    ? 'bg-amber-500/8 border-amber-500/35'
+                                    : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                             )}>
                                 <div className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors z-10",
-                                    settings.advancedDinoWipe ? "bg-purple-500 border-purple-500 text-white" : "border-[var(--border)] bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                    'w-6 h-6 rounded-full flex items-center justify-center border text-xs font-mono shrink-0',
+                                    settings.advancedDinoWipe ? 'bg-amber-500 border-amber-500 text-slate-950' : 'border-[var(--border-hover)] bg-[var(--surface)] text-[var(--text-muted)]'
                                 )}>
-                                    <span className="text-xs font-bold">5</span>
+                                    5
                                 </div>
-                                <div className="flex-1 z-10">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
-                                        <span className={cn("font-bold text-sm", settings.advancedDinoWipe ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{t('scheduler.destroyDinos')}</span>
+                                        <span className={cn('font-medium text-sm', settings.advancedDinoWipe ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>{t('scheduler.destroyDinos')}</span>
                                         <input id="step-dinowipe-checkbox" type="checkbox" checked={settings.advancedDinoWipe || false} onChange={(e) => setSettings({ ...settings, advancedDinoWipe: e.target.checked })} className="sr-only" />
-                                        {settings.advancedDinoWipe && <CheckCircle className="w-4 h-4 text-purple-500" />}
+                                        {settings.advancedDinoWipe && <CheckCircle className="w-4 h-4 text-amber-500" strokeWidth={1.5} />}
                                     </div>
                                     <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('scheduler.destroyDinosDesc')}</p>
                                 </div>
-                                {settings.advancedDinoWipe && <div className="absolute inset-0 bg-gradient-to-r from-purple-500/5 to-transparent pointer-events-none" />}
                             </label>
                         </div>
                     </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-between pt-6 mt-8 pb-2 border-t border-[var(--border)] gap-4">
-                    <div className="flex items-center gap-2.5 text-sm">
+                <div className="flex flex-col sm:flex-row items-center justify-between pt-5 mt-6 border-t border-[var(--border)] gap-4">
+                    <div className="flex items-center gap-2 text-xs">
                         <span className="text-[var(--text-muted)] font-medium">{t('scheduler.status')}:</span>
-                        <span className={cn("font-mono font-bold px-3 py-1 rounded-lg border text-xs", settings.mode === 'advanced' ? "text-purple-300 bg-purple-500/10 border-purple-500/30" : "text-[var(--text-muted)] bg-[var(--surface-active)] border-[var(--border)]")}>
+                        <span className={cn('font-mono tabular-nums font-medium px-2.5 py-1 rounded-[6px] border', settings.mode === 'advanced' ? cn(theme.accentSoftBg, theme.accentBorder, theme.accentText) : 'text-[var(--text-muted)] bg-[var(--bg-deep)] border-[var(--border)]')}>
                             {settings.mode === 'advanced' ? (
-                                <span className="flex items-center gap-2">
-                                    <Activity className="w-3.5 h-3.5 text-purple-400 animate-pulse" />
-                                    {t('scheduler.nextRun')}: {nextRunCountdown}
+                                <span className="inline-flex items-center gap-1.5">
+                                    <Activity className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('scheduler.nextRun')}: {nextRunCountdown}</span>
                                 </span>
                             ) : t('common.inactive', 'Inactive')}
                         </span>
                     </div>
-                    <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                    <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
                         <button
                             onClick={() => handleSave(settings)}
                             disabled={isSaving}
-                            className="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 shadow-lg shadow-purple-950/30 focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none text-sm"
+                            className="h-9 px-4 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-xs cursor-pointer"
                         >
-                            {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                            {isSaving ? t('common.saving', 'Saving...') : t('common.saveChanges', 'Save Changes')}
+                            {isSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Save className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                            <span>{isSaving ? t('common.saving', 'Saving...') : t('common.saveChanges', 'Save Changes')}</span>
                         </button>
                         {settings.mode === 'advanced' ? (
                             <button
                                 onClick={() => handleSave({ ...settings, mode: 'disabled' })}
-                                className="px-6 py-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 hover:border-red-500/50 rounded-xl font-semibold transition-all flex items-center gap-2 text-sm"
+                                className="h-9 px-4 bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border border-rose-500/25 rounded-lg font-medium transition-colors flex items-center gap-2 text-xs cursor-pointer"
                             >
-                                <X className="w-4 h-4" /> {t('scheduler.ui.disableAdvanced', 'Disable Advanced Mode')}
+                                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{t('scheduler.ui.disableAdvanced', 'Disable Advanced Mode')}</span>
                             </button>
                         ) : (
                             <button
                                 onClick={() => handleSave({ ...settings, mode: 'advanced' })}
-                                className="px-6 py-2.5 rounded-xl font-bold transition-all flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-lg shadow-purple-900/30 text-sm"
+                                className={cn('h-9 px-4 rounded-lg font-medium transition-colors flex items-center gap-2 text-xs cursor-pointer', theme.primaryButton)}
                             >
-                                <Zap className="w-4 h-4 fill-current" /> {t('scheduler.ui.enableAdvanced', 'Enable Advanced Mode')}
+                                <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{t('scheduler.ui.enableAdvanced', 'Enable Advanced Mode')}</span>
                             </button>
                         )}
                     </div>
@@ -1076,19 +1091,17 @@ export default function Scheduler() {
             </div>
 
             {/* Guardian Watchdog Section */}
-            <div className="border border-amber-500/20 rounded-2xl p-6 md:p-8 bg-[var(--surface)] relative overflow-hidden group shadow-2xl my-6">
-                <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_60%_at_80%_80%,rgba(245,158,11,0.06),transparent)] pointer-events-none" />
-
-                <div className="flex flex-col md:flex-row gap-8 items-center">
+            <div className="border border-[var(--border)] rounded-xl p-5 bg-[var(--surface)]">
+                <div className="flex flex-col md:flex-row gap-6 items-center">
                     <div className="flex-1 space-y-4">
                         <div className="flex items-center justify-between">
                             <div className="flex items-center gap-3">
-                                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-400">
-                                    <Shield className="w-6 h-6 shrink-0" />
+                                <div className="w-10 h-10 bg-amber-500/12 border border-amber-500/25 rounded-lg text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                                    <Shield className="w-5 h-5" strokeWidth={1.5} />
                                 </div>
                                 <div>
-                                    <h2 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">{t('scheduler.ui.watchdogTitle', 'Guardian Watchdog')}</h2>
-                                    <p className="text-xs text-amber-400/80 font-medium">{t('scheduler.ui.watchdogSubtitle', 'Automatic Process Crash Guard')}</p>
+                                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('scheduler.ui.watchdogTitle', 'Guardian Watchdog')}</h2>
+                                    <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">{t('scheduler.ui.watchdogSubtitle', 'Automatic Process Crash Guard')}</p>
                                 </div>
                             </div>
                             <button
@@ -1097,63 +1110,57 @@ export default function Scheduler() {
                                 aria-label={t('scheduler.ui.watchdogTitle', 'Guardian Watchdog')}
                                 onClick={() => handleSave({ ...settings, watchdogEnabled: !settings.watchdogEnabled })}
                                 className={cn(
-                                    "relative w-14 h-7 rounded-full transition-all duration-300 flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900 hover:scale-105",
+                                    'relative w-12 h-6 rounded-full transition-colors flex-shrink-0 cursor-pointer border',
                                     settings.watchdogEnabled
-                                        ? "bg-gradient-to-r from-amber-500 to-orange-600 shadow-[0_0_15px_rgba(245,158,11,0.4)]"
-                                        : "bg-[var(--surface-active)] border border-[var(--border)]"
+                                        ? 'bg-amber-500 border-amber-400/50'
+                                        : 'bg-[var(--bg-deep)] border-[var(--border-hover)]'
                                 )}
                             >
                                 <span
                                     className={cn(
-                                        "block w-5 h-5 rounded-full bg-white shadow transform transition-all duration-300",
-                                        settings.watchdogEnabled ? "translate-x-7" : "translate-x-1"
+                                        'block w-4 h-4 rounded-full bg-white transition-transform',
+                                        settings.watchdogEnabled ? 'translate-x-7' : 'translate-x-1'
                                     )}
                                 />
                             </button>
                         </div>
-                        <p className="text-sm text-[var(--text-secondary)] leading-relaxed font-normal">
-                            {t('scheduler.ui.watchdogDescA', 'The')} <span className="font-bold text-[var(--text-primary)]">{t('scheduler.ui.watchdogHeartbeat', 'Watchdog Heartbeat')}</span> {t('scheduler.ui.watchdogDescB', 'continuously monitors server connectivity and process status. If the server process crashes or terminates unexpectedly, it automatically initiates a secure recovery restart sequence.')}
+                        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                            {t('scheduler.ui.watchdogDescA', 'The')} <span className="font-semibold text-[var(--text-primary)]">{t('scheduler.ui.watchdogHeartbeat', 'Watchdog Heartbeat')}</span> {t('scheduler.ui.watchdogDescB', 'continuously monitors server connectivity and process status. If the server process crashes or terminates unexpectedly, it automatically initiates a secure recovery restart sequence.')}
                         </p>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[var(--bg-primary)] p-4 border border-[var(--border)] rounded-2xl text-[11px] font-mono shadow-inner">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[var(--bg-deep)] p-4 border border-[var(--border)] rounded-xl text-xs">
                             <div className="space-y-0.5">
-                                <span className="text-[var(--text-muted)] uppercase tracking-wider text-[10px] block font-sans font-bold">{t('scheduler.ui.checkSpeed', 'Check Speed')}</span>
-                                <span className="text-amber-400 font-bold">{t('scheduler.ui.fifteenSeconds', '15 SECONDS')}</span>
+                                <span className="text-[var(--text-muted)] block">{t('scheduler.ui.checkSpeed', 'Check Speed')}</span>
+                                <span className="text-amber-600 dark:text-amber-400 font-mono font-medium">{t('scheduler.ui.fifteenSeconds', '15s')}</span>
                             </div>
                             <div className="space-y-0.5">
-                                <span className="text-[var(--text-muted)] uppercase tracking-wider text-[10px] block font-sans font-bold">{t('scheduler.ui.safeGuards', 'Safe-Guards')}</span>
-                                <span className="text-emerald-400 font-bold">{t('scheduler.ui.enabledUpper', 'ENABLED')}</span>
+                                <span className="text-[var(--text-muted)] block">{t('scheduler.ui.safeGuards', 'Safe-Guards')}</span>
+                                <span className="text-emerald-600 dark:text-[#4cc38a] font-medium">{t('scheduler.ui.enabledUpper', 'Enabled')}</span>
                             </div>
                             <div className="space-y-0.5">
-                                <span className="text-[var(--text-muted)] uppercase tracking-wider text-[10px] block font-sans font-bold">{t('scheduler.ui.autoRestart', 'Auto-Restart')}</span>
-                                <span className={cn("font-bold", settings.watchdogEnabled ? "text-amber-400" : "text-[var(--text-muted)]")}>{settings.watchdogEnabled ? t('scheduler.ui.on', 'ON') : t('scheduler.ui.off', 'OFF')}</span>
+                                <span className="text-[var(--text-muted)] block">{t('scheduler.ui.autoRestart', 'Auto-Restart')}</span>
+                                <span className={cn('font-medium', settings.watchdogEnabled ? 'text-amber-600 dark:text-amber-400' : 'text-[var(--text-muted)]')}>{settings.watchdogEnabled ? t('scheduler.ui.on', 'On') : t('scheduler.ui.off', 'Off')}</span>
                             </div>
                             <div className="space-y-0.5">
-                                <span className="text-[var(--text-muted)] uppercase tracking-wider text-[10px] block font-sans font-bold">{t('scheduler.ui.lastBeat', 'Last Beat')}</span>
-                                <span className="text-cyan-400 font-bold">{t('scheduler.ui.justNow', 'JUST NOW')}</span>
+                                <span className="text-[var(--text-muted)] block">{t('scheduler.ui.lastBeat', 'Last Beat')}</span>
+                                <span className={cn('font-medium', theme.accentText)}>{t('scheduler.ui.justNow', 'Just now')}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div className="relative w-full md:w-64 h-44 bg-[var(--bg-primary)] border border-[var(--border)] rounded-2xl flex flex-col items-center justify-center gap-3 overflow-hidden shrink-0 shadow-inner">
-                        {settings.watchdogEnabled && (
-                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                                <div className="absolute w-24 h-24 border border-amber-500/20 rounded-full animate-radar-ring" style={{ animationDelay: '0s' }} />
-                                <div className="absolute w-24 h-24 border border-amber-500/20 rounded-full animate-radar-ring" style={{ animationDelay: '1.2s' }} />
-                                <div className="absolute w-36 h-36 border border-amber-500/10 rounded-full" />
-                                <div className="absolute w-16 h-16 border border-amber-500/30 rounded-full" />
-                            </div>
-                        )}
-                        <div className="p-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-2xl relative z-10 shadow-lg flex items-center justify-center">
-                            <Shield className={cn(
-                                "w-7 h-7 transition-transform duration-500",
-                                settings.watchdogEnabled ? "text-amber-400 scale-105 animate-pulse-subtle" : "text-[var(--text-muted)]"
-                            )} />
+                    <div className="w-full md:w-56 h-36 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl flex flex-col items-center justify-center gap-2.5 shrink-0">
+                        <div className={cn(
+                            'w-10 h-10 rounded-lg border flex items-center justify-center',
+                            settings.watchdogEnabled
+                                ? 'bg-amber-500/12 border-amber-500/30 text-amber-600 dark:text-amber-400'
+                                : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]'
+                        )}>
+                            <Shield className="w-5 h-5" strokeWidth={1.5} />
                         </div>
-                        <div className="text-center relative z-10">
-                            <p className="text-xs font-bold text-[var(--text-primary)]">{t('scheduler.ui.monitoringService', 'Monitoring Service')}</p>
-                            <p className="text-[10px] text-[var(--text-muted)] mt-1 tracking-wider uppercase font-extrabold flex items-center gap-1.5 justify-center">
-                                <span className={cn("w-2 h-2 rounded-full inline-block shrink-0", settings.watchdogEnabled ? "bg-emerald-400 animate-ping" : "bg-[var(--surface-active)]")} />
-                                {settings.watchdogEnabled ? t('scheduler.ui.activeHeartbeat', 'ACTIVE Heartbeat') : t('scheduler.ui.inactiveStandby', 'INACTIVE Standby')}
+                        <div className="text-center">
+                            <p className="text-xs font-medium text-[var(--text-primary)]">{t('scheduler.ui.monitoringService', 'Monitoring Service')}</p>
+                            <p className="text-xs text-[var(--text-muted)] mt-0.5 flex items-center gap-1.5 justify-center">
+                                <span className={cn('w-1.5 h-1.5 rounded-full inline-block shrink-0', settings.watchdogEnabled ? 'bg-emerald-500' : 'bg-[var(--text-muted)]')} />
+                                <span>{settings.watchdogEnabled ? t('scheduler.ui.activeHeartbeat', 'Active') : t('scheduler.ui.inactiveStandby', 'Inactive')}</span>
                             </p>
                         </div>
                     </div>
@@ -1163,10 +1170,10 @@ export default function Scheduler() {
             {/* Configured Tasks List */}
             {settings.mode === 'advanced' && (
                 <div className="space-y-4 pt-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-3">
                         <div>
-                            <h3 className="text-xl font-bold text-white tracking-tight">{t('scheduler.scheduledTasks')}</h3>
-                            <p className="text-xs text-slate-400">{t('scheduler.ui.tasksSubtitle', 'Automated server events and RCON cron jobs')}</p>
+                            <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('scheduler.scheduledTasks')}</h3>
+                            <p className="text-xs text-[var(--text-secondary)]">{t('scheduler.ui.tasksSubtitle', 'Automated server events and RCON cron jobs')}</p>
                         </div>
                         <button
                             onClick={() => {
@@ -1180,19 +1187,20 @@ export default function Scheduler() {
                                 setAnnouncementMsg('');
                                 setIsTaskModalOpen(true);
                             }}
-                            className="flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white px-5 py-2.5 rounded-xl transition-all focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none font-bold text-sm shadow-lg shadow-purple-950/30"
+                            className={cn('flex items-center gap-2 h-9 px-4 rounded-lg transition-colors font-medium text-xs cursor-pointer', theme.primaryButton)}
                         >
-                            <Plus className="w-4 h-4" /> {t('scheduler.addTask')}
+                            <Plus className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{t('scheduler.addTask')}</span>
                         </button>
                     </div>
 
                     {tasks.length === 0 ? (
-                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-12 text-center flex flex-col items-center justify-center gap-3">
-                            <div className="p-4 bg-purple-500/10 border border-purple-500/20 rounded-2xl text-purple-400">
-                                <Calendar className="w-8 h-8" />
+                        <div className="bg-[var(--surface)] border border-dashed border-[var(--border)] rounded-xl p-10 text-center flex flex-col items-center justify-center gap-3">
+                            <div className={cn('w-11 h-11 rounded-xl border flex items-center justify-center', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                                <Calendar className="w-5 h-5" strokeWidth={1.5} />
                             </div>
-                            <h4 className="text-base font-bold text-[var(--text-primary)]">{t('scheduler.ui.noTasksTitle', 'No Scheduled Tasks Configured')}</h4>
-                            <p className="text-xs text-[var(--text-muted)] max-w-sm">{t('scheduler.ui.noTasksDesc', 'Create automated server restarts, wild dino wipes, RCON broadcasts, or world save tasks to execute on a set schedule.')}</p>
+                            <h4 className="text-sm font-semibold text-[var(--text-primary)]">{t('scheduler.ui.noTasksTitle', 'No Scheduled Tasks Configured')}</h4>
+                            <p className="text-xs text-[var(--text-secondary)] max-w-sm">{t('scheduler.ui.noTasksDesc', 'Create automated server restarts, wild dino wipes, RCON broadcasts, or world save tasks to execute on a set schedule.')}</p>
                             <button
                                 onClick={() => {
                                     setEditingTaskId(null);
@@ -1205,31 +1213,32 @@ export default function Scheduler() {
                                     setAnnouncementMsg('');
                                     setIsTaskModalOpen(true);
                                 }}
-                                className="mt-2 flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-lg shadow-purple-950/30 transition-all"
+                                className={cn('mt-1 flex items-center gap-2 h-9 px-4 rounded-lg font-medium text-xs transition-colors cursor-pointer', theme.primaryButton)}
                             >
-                                <Plus className="w-4 h-4" /> {t('scheduler.addTask')}
+                                <Plus className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('scheduler.addTask')}</span>
                             </button>
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                             {tasks.map(task => {
                                 const taskTypeInfo = TASK_TYPES.find(t => t.value === task.taskType) || TASK_TYPES[0];
                                 const Icon = taskTypeInfo.icon;
                                 const cronHuman = describeCron(task.cronExpression);
                                 return (
-                                    <div key={task.id} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 group hover:border-purple-500/40 hover:bg-[var(--surface-hover)] transition-all shadow-xl flex flex-col justify-between space-y-4">
-                                        <div className="space-y-4">
+                                    <div key={task.id} className="bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl p-4 transition-colors flex flex-col justify-between space-y-4">
+                                        <div className="space-y-3.5">
                                             {/* Top Header */}
                                             <div className="flex justify-between items-start gap-3">
-                                                <div className="flex items-center gap-3.5 min-w-0">
-                                                    <div className={cn("p-3 rounded-2xl shrink-0 border border-white/10 shadow-lg", taskTypeInfo.bg)}>
-                                                        <Icon className={cn("w-5.5 h-5.5", taskTypeInfo.color)} />
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className={cn('w-10 h-10 rounded-lg shrink-0 border border-[var(--border)] flex items-center justify-center', taskTypeInfo.bg)}>
+                                                        <Icon className={cn('w-5 h-5', taskTypeInfo.color)} strokeWidth={1.5} />
                                                     </div>
                                                     <div className="overflow-hidden">
-                                                        <h4 className="font-bold text-[var(--text-primary)] text-base truncate" title={task.taskName || getTaskTypeLabel(taskTypeInfo.labelKey)}>
+                                                        <h4 className="font-semibold text-[var(--text-primary)] text-sm truncate" title={task.taskName || getTaskTypeLabel(taskTypeInfo.labelKey)}>
                                                             {task.taskName || getTaskTypeLabel(taskTypeInfo.labelKey)}
                                                         </h4>
-                                                        <div className="text-[10px] text-purple-400 font-extrabold uppercase tracking-wider mt-0.5">
+                                                        <div className={cn('text-xs font-medium mt-0.5', theme.accentText)}>
                                                             {getTaskTypeLabel(taskTypeInfo.labelKey)}
                                                         </div>
                                                     </div>
@@ -1240,69 +1249,73 @@ export default function Scheduler() {
                                                     aria-label={t('scheduler.toggleTask', 'Toggle Task')}
                                                     onClick={() => handleToggleTask(task.id, task.enabled)}
                                                     className={cn(
-                                                        "w-11 h-6 rounded-full relative transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0 mt-0.5",
-                                                        task.enabled ? "bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.4)]" : "bg-[var(--surface-active)] border border-[var(--border)]"
+                                                        'w-10 h-5 rounded-full relative transition-colors shrink-0 mt-0.5 cursor-pointer border',
+                                                        task.enabled ? 'bg-[#30a46c] border-[#30a46c]' : 'bg-[var(--bg-deep)] border-[var(--border-hover)]'
                                                     )}
                                                 >
-                                                    <div className={cn("absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform shadow-md", task.enabled ? "translate-x-5" : "translate-x-0")} />
+                                                    <div className={cn('absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-white transition-transform', task.enabled ? 'translate-x-5' : 'translate-x-0')} />
                                                 </button>
                                             </div>
 
                                             {/* Schedule Info Box */}
-                                            <div className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl p-3 space-y-2 shadow-inner">
+                                            <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg p-3 space-y-1.5">
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <span className="font-mono text-purple-300 font-semibold text-xs bg-purple-500/10 border border-purple-500/25 px-2.5 py-0.5 rounded-md">
-                                                        {task.cronExpression === '@online' ? '⚡ @online' : task.cronExpression}
+                                                    <span className={cn('font-mono font-medium text-xs px-2 py-0.5 rounded-[6px] border inline-flex items-center gap-1', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                                                        {task.cronExpression === '@online' && <Zap className="w-3 h-3" strokeWidth={1.5} />}
+                                                        <span>{task.cronExpression}</span>
                                                     </span>
                                                     {task.preWarningMinutes > 0 && (
-                                                        <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-md shrink-0">
-                                                            ⚠️ {t('scheduler.ui.minWarning', { mins: task.preWarningMinutes, defaultValue: `${task.preWarningMinutes}m Warning` })}
+                                                        <span className="text-xs font-medium text-amber-600 dark:text-amber-400 bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 rounded-[6px] shrink-0">
+                                                            {t('scheduler.ui.minWarning', { mins: task.preWarningMinutes, defaultValue: `${task.preWarningMinutes}m Warning` })}
                                                         </span>
                                                     )}
                                                 </div>
-                                                <p className="text-xs text-[var(--text-secondary)] font-medium flex items-center gap-1.5 leading-tight">
-                                                    <Clock className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                                                <p className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 leading-tight">
+                                                    <Clock className={cn('w-3.5 h-3.5 shrink-0', theme.accentText)} strokeWidth={1.5} />
                                                     <span>{cronHuman}</span>
                                                 </p>
                                             </div>
 
                                             {/* RCON Broadcast or Command Preview */}
                                             {task.message && (
-                                                <div className="text-xs text-[var(--text-secondary)] bg-[var(--surface-active)]/50 p-2.5 rounded-xl border border-[var(--border)] font-sans line-clamp-2">
-                                                    <span className="text-purple-400 font-bold mr-1">📢 {t('scheduler.ui.broadcastLabel', 'Broadcast:')}</span>
-                                                    "{task.message}"
+                                                <div className="text-xs text-[var(--text-secondary)] bg-[var(--bg-deep)] p-2.5 rounded-lg border border-[var(--border)] line-clamp-2 flex items-start gap-1.5">
+                                                    <MessageSquare className={cn('w-3.5 h-3.5 shrink-0 mt-0.5', theme.accentText)} strokeWidth={1.5} />
+                                                    <span>
+                                                        <strong className="text-[var(--text-primary)] mr-1">{t('scheduler.ui.broadcastLabel', 'Broadcast:')}</strong>
+                                                        &ldquo;{task.message}&rdquo;
+                                                    </span>
                                                 </div>
                                             )}
                                             {task.command && task.taskType === 'rcon-command' && (
-                                                <div className="text-xs text-emerald-400 bg-[var(--surface-active)]/50 p-2.5 rounded-xl border border-[var(--border)] font-mono truncate">
-                                                    <span className="text-[var(--text-muted)] font-sans font-bold mr-1">💻 {t('scheduler.ui.commandLabel', 'Command:')}</span>
-                                                    {task.command}
+                                                <div className="text-xs text-emerald-600 dark:text-[#4cc38a] bg-[var(--bg-deep)] p-2.5 rounded-lg border border-[var(--border)] font-mono truncate flex items-center gap-1.5">
+                                                    <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                                    <span className="truncate">{task.command}</span>
                                                 </div>
                                             )}
                                         </div>
 
                                         {/* Footer Row */}
                                         <div className="flex items-center justify-between pt-3 border-t border-[var(--border)]">
-                                            <span className="text-[11px] text-[var(--text-muted)] font-medium flex items-center gap-1">
+                                            <span className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
                                                 <span>{t('scheduler.lastRun')}:</span>
-                                                <span className="text-[var(--text-secondary)] font-mono font-semibold">{task.lastRun ? new Date(task.lastRun).toLocaleString() : t('common.never', 'Never')}</span>
+                                                <span className="text-[var(--text-secondary)] font-mono tabular-nums">{task.lastRun ? new Date(task.lastRun).toLocaleString() : t('common.never', 'Never')}</span>
                                             </span>
                                             <div className="flex items-center gap-1">
                                                 <button
                                                     onClick={() => handleEditTask(task)}
                                                     aria-label={t('common.edit', 'Edit')}
-                                                    className="p-2 text-[var(--text-muted)] hover:text-purple-300 hover:bg-purple-500/15 border border-transparent hover:border-purple-500/30 rounded-xl transition-all"
+                                                    className="h-7 w-7 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-md transition-colors cursor-pointer"
                                                     title={t('common.edit', 'Edit')}
                                                 >
-                                                    <Pencil className="w-4 h-4" />
+                                                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 </button>
                                                 <button
                                                     onClick={() => handleDeleteClick(task.id)}
                                                     aria-label={t('common.delete', 'Delete')}
-                                                    className="p-2 text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/15 border border-transparent hover:border-red-500/30 rounded-xl transition-all"
+                                                    className="h-7 w-7 flex items-center justify-center text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 rounded-md transition-colors cursor-pointer"
                                                     title={t('common.delete', 'Delete')}
                                                 >
-                                                    <Trash2 className="w-4 h-4" />
+                                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 </button>
                                             </div>
                                         </div>
@@ -1320,50 +1333,47 @@ export default function Scheduler() {
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="modal-title"
-                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 md:p-6 animate-in fade-in duration-200"
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 md:p-6"
                     onClick={(e) => { if (e.target === e.currentTarget) { setIsTaskModalOpen(false); setEditingTaskId(null); } }}
                 >
-                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-4xl shadow-2xl shadow-purple-900/15 animate-in fade-in zoom-in-95 duration-200 overflow-hidden flex flex-col max-h-[90vh] backdrop-blur-md">
+                    <div className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl w-full max-w-4xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
                         {/* Modal Header */}
-                        <div className="relative px-6 py-4 border-b border-[var(--border)] shrink-0">
-                            <div className="absolute inset-0 bg-gradient-to-r from-purple-500/10 via-indigo-500/5 to-transparent pointer-events-none" />
-                            <div className="flex items-center justify-between relative z-10">
-                                <div className="flex items-center gap-3">
-                                    <div className="p-2.5 bg-purple-500/10 rounded-xl border border-purple-500/20 shadow-inner">
-                                        {editingTaskId !== null ? <Pencil className="w-5 h-5 text-purple-400" /> : <Plus className="w-5 h-5 text-purple-400" />}
-                                    </div>
-                                    <div>
-                                        <h2 id="modal-title" className="text-lg font-bold text-[var(--text-primary)] tracking-wide flex items-center gap-2">
-                                            {editingTaskId !== null ? t('scheduler.editScheduledTask', 'Edit Scheduled Task') : t('scheduler.addScheduledTask')}
-                                        </h2>
-                                        <p className="text-xs text-[var(--text-muted)]">
-                                            {editingTaskId !== null
-                                                ? t('scheduler.editTaskDesc', 'Modify the task configuration below')
-                                                : t('scheduler.addTaskDesc', 'Configure a new automated task')}
-                                        </p>
-                                    </div>
+                        <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-deep)] shrink-0 flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                                <div className={cn('w-9 h-9 rounded-lg border flex items-center justify-center shrink-0', theme.accentSoftBg, theme.accentBorder, theme.accentText)}>
+                                    {editingTaskId !== null ? <Pencil className="w-4 h-4" strokeWidth={1.5} /> : <Plus className="w-4 h-4" strokeWidth={1.5} />}
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={() => { setIsTaskModalOpen(false); setEditingTaskId(null); }}
-                                    className="p-2 hover:bg-[var(--surface-hover)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none"
-                                    aria-label={t('common.close', 'Close')}
-                                >
-                                    <X className="w-5 h-5" />
-                                </button>
+                                <div>
+                                    <h2 id="modal-title" className="text-base font-semibold text-[var(--text-primary)]">
+                                        {editingTaskId !== null ? t('scheduler.editScheduledTask', 'Edit Scheduled Task') : t('scheduler.addScheduledTask')}
+                                    </h2>
+                                    <p className="text-xs text-[var(--text-secondary)]">
+                                        {editingTaskId !== null
+                                            ? t('scheduler.editTaskDesc', 'Modify the task configuration below')
+                                            : t('scheduler.addTaskDesc', 'Configure a new automated task')}
+                                    </p>
+                                </div>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => { setIsTaskModalOpen(false); setEditingTaskId(null); }}
+                                className="h-8 w-8 flex items-center justify-center hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                                aria-label={t('common.close', 'Close')}
+                            >
+                                <X className="w-4 h-4" strokeWidth={1.5} />
+                            </button>
                         </div>
 
                         {/* Modal Body - 2 Columns */}
-                        <div className="p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className="p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-5 theme-scrollbar">
                             {/* Left Column: Task Identity & Type */}
-                            <div className="space-y-5 bg-[var(--bg-primary)]/50 p-5 rounded-xl border border-[var(--border)] flex flex-col justify-between">
-                                <div className="space-y-5">
+                            <div className="space-y-5 bg-[var(--bg-deep)] p-5 rounded-xl border border-[var(--border)] flex flex-col justify-between">
+                                <div className="space-y-4">
                                     {/* Task Name */}
                                     <div>
-                                        <label htmlFor="new-task-name" className="block text-xs font-bold text-[var(--text-muted)] mb-2 uppercase tracking-wider flex items-center justify-between">
+                                        <label htmlFor="new-task-name" className="text-xs font-medium text-[var(--text-secondary)] mb-1.5 flex items-center justify-between">
                                             <span>{t('scheduler.taskName')}</span>
-                                            <span className="text-[10px] text-[var(--text-muted)] font-normal normal-case">({t('common.optional')})</span>
+                                            <span className="text-xs text-[var(--text-muted)] font-normal">({t('common.optional')})</span>
                                         </label>
                                         <input
                                             id="new-task-name"
@@ -1371,36 +1381,37 @@ export default function Scheduler() {
                                             value={newTaskName}
                                             onChange={(e) => setNewTaskName(e.target.value)}
                                             placeholder={t('scheduler.taskNamePlaceholder')}
-                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all text-sm placeholder:text-[var(--text-muted)]"
+                                            className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-hover)] text-sm placeholder:text-[var(--text-muted)]"
                                         />
                                     </div>
 
                                     {/* Task Type */}
                                     <div>
-                                        <span className="block text-xs font-bold text-[var(--text-muted)] mb-2.5 uppercase tracking-wider">{t('scheduler.taskType')}</span>
-                                        <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label={t('scheduler.taskType')}>
+                                        <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">{t('scheduler.taskType')}</span>
+                                        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('scheduler.taskType')}>
                                             {TASK_TYPES.map((type, idx) => {
                                                 const Icon = type.icon;
                                                 const isLastOdd = idx === TASK_TYPES.length - 1 && TASK_TYPES.length % 2 !== 0;
+                                                const active = newTaskType === type.value;
                                                 return (
                                                     <button
                                                         key={type.value}
                                                         type="button"
                                                         role="radio"
-                                                        aria-checked={newTaskType === type.value}
+                                                        aria-checked={active}
                                                         onClick={() => setNewTaskType(type.value)}
                                                         className={cn(
-                                                            "flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none group",
-                                                            newTaskType === type.value
-                                                                ? `bg-[var(--surface-active)] ${type.border} ring-1 ring-purple-500/40 shadow-md`
-                                                                : "bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]",
-                                                            isLastOdd && "col-span-2"
+                                                            'flex items-center gap-2.5 p-2.5 rounded-lg border text-left transition-colors cursor-pointer',
+                                                            active
+                                                                ? theme.activeRow
+                                                                : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]',
+                                                            isLastOdd && 'col-span-2'
                                                         )}
                                                     >
-                                                        <div className={cn("p-2 rounded-lg transition-transform group-hover:scale-110", type.bg)}>
-                                                            <Icon className={cn("w-4 h-4", type.color)} />
+                                                        <div className={cn('p-1.5 rounded-md', type.bg)}>
+                                                            <Icon className={cn('w-4 h-4', type.color)} strokeWidth={1.5} />
                                                         </div>
-                                                        <span className={cn("text-xs font-semibold leading-snug", newTaskType === type.value ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]")}>
+                                                        <span className={cn('text-xs font-medium leading-snug', active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]')}>
                                                             {getTaskTypeLabel(type.labelKey)}
                                                         </span>
                                                     </button>
@@ -1410,16 +1421,17 @@ export default function Scheduler() {
                                     </div>
                                 </div>
 
-                                <div className="p-3 bg-purple-500/5 border border-purple-500/15 rounded-lg text-[11px] text-purple-300/80 leading-relaxed">
-                                    💡 {t('scheduler.ui.taskTypeHint', 'Select a task type to configure standard maintenance or execution routines.')}
+                                <div className="p-3 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-xs text-[var(--text-secondary)] flex items-start gap-2 leading-relaxed">
+                                    <Info className={cn('w-4 h-4 shrink-0 mt-0.5', theme.accentText)} strokeWidth={1.5} />
+                                    <span>{t('scheduler.ui.taskTypeHint', 'Select a task type to configure standard maintenance or execution routines.')}</span>
                                 </div>
                             </div>
 
                             {/* Right Column: Schedule & Options */}
-                            <div className="space-y-5 bg-[var(--bg-primary)]/50 p-5 rounded-xl border border-[var(--border)]">
+                            <div className="space-y-4 bg-[var(--bg-deep)] p-5 rounded-xl border border-[var(--border)]">
                                 {/* Schedule Configuration */}
                                 <div>
-                                    <label htmlFor="new-task-schedule" className="block text-xs font-bold text-[var(--text-muted)] mb-2 uppercase tracking-wider">{t('scheduler.schedule')}</label>
+                                    <label htmlFor="new-task-schedule" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{t('scheduler.schedule')}</label>
                                     <CustomDropdown
                                         options={[
                                             { value: '0 */1 * * *', label: t('scheduler.ui.every1Hour', 'Every 1 Hour'), desc: t('scheduler.ui.runsEveryHour', 'Runs every single hour'), icon: Clock },
@@ -1435,7 +1447,7 @@ export default function Scheduler() {
                                     />
 
                                     {cronSchedule === 'custom' && (
-                                        <div className="mt-3 space-y-2.5 animate-in slide-in-from-top-2 duration-200">
+                                        <div className="mt-3 space-y-2.5">
                                             <div className="relative">
                                                 <input
                                                     type="text"
@@ -1443,13 +1455,13 @@ export default function Scheduler() {
                                                     value={customCron}
                                                     onChange={(e) => setCustomCron(e.target.value)}
                                                     placeholder={t('scheduler.ui.cronPlaceholder', 'e.g. 0 3 * * 0')}
-                                                    className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 text-[var(--text-primary)] font-mono text-sm focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 focus:outline-none transition-all placeholder:text-[var(--text-muted)]"
+                                                    className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 text-[var(--text-primary)] font-mono text-sm focus:border-[var(--border-hover)] focus:outline-none placeholder:text-[var(--text-muted)]"
                                                 />
                                                 {customCron && (
                                                     <button
                                                         type="button"
                                                         onClick={() => setCustomCron('')}
-                                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] text-xs font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)]"
+                                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] text-xs font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)] cursor-pointer"
                                                     >
                                                         {t('scheduler.ui.clear', 'clear')}
                                                     </button>
@@ -1457,17 +1469,17 @@ export default function Scheduler() {
                                             </div>
 
                                             {/* Format Legend */}
-                                            <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] px-1">
-                                                <span>{t('scheduler.ui.cronMinute', 'MINUTE')}</span>
+                                            <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-muted)] px-1">
+                                                <span>{t('scheduler.ui.cronMinute', 'MIN')}</span>
                                                 <span>{t('scheduler.ui.cronHour', 'HOUR')}</span>
-                                                <span>{t('scheduler.ui.cronDom', 'DAY-OF-MONTH')}</span>
-                                                <span>{t('scheduler.ui.cronMonth', 'MONTH')}</span>
-                                                <span>{t('scheduler.ui.cronDow', 'DAY-OF-WEEK')}</span>
+                                                <span>{t('scheduler.ui.cronDom', 'DOM')}</span>
+                                                <span>{t('scheduler.ui.cronMonth', 'MON')}</span>
+                                                <span>{t('scheduler.ui.cronDow', 'DOW')}</span>
                                             </div>
 
                                             {/* Quick Preset Chips */}
                                             <div>
-                                                <span className="block text-[10px] font-bold text-[var(--text-muted)] mb-1.5 uppercase tracking-wider">{t('scheduler.ui.quickPresets', 'Quick Presets')}</span>
+                                                <span className="block text-xs font-medium text-[var(--text-muted)] mb-1.5">{t('scheduler.ui.quickPresets', 'Quick Presets')}</span>
                                                 <div className="flex flex-wrap gap-1.5">
                                                     {[
                                                         { label: t('scheduler.ui.every15m', 'Every 15m'), expr: '*/15 * * * *' },
@@ -1481,10 +1493,10 @@ export default function Scheduler() {
                                                             type="button"
                                                             onClick={() => setCustomCron(preset.expr)}
                                                             className={cn(
-                                                                "px-2.5 py-1 rounded-lg text-[11px] font-mono transition-all border",
+                                                                'px-2.5 py-1 rounded-md text-xs font-mono transition-colors border cursor-pointer',
                                                                 customCron === preset.expr
-                                                                    ? "bg-purple-500/20 text-purple-300 border-purple-500/50"
-                                                                    : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                                                                    ? theme.activeRow
+                                                                    : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                                             )}
                                                         >
                                                             {preset.label}
@@ -1496,46 +1508,46 @@ export default function Scheduler() {
                                     )}
 
                                     {/* Human Readable Cron Explanation */}
-                                    <div className="mt-2.5 text-xs bg-[var(--surface)] border border-purple-500/20 text-purple-300 px-3.5 py-2.5 rounded-xl font-mono flex items-center gap-2">
-                                        <Terminal className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                                    <div className={cn('mt-2.5 text-xs bg-[var(--surface)] border px-3 py-2 rounded-lg font-mono flex items-center gap-2', theme.accentBorder, theme.accentText)}>
+                                        <Terminal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
                                         <span>{describeCron(cronSchedule === 'custom' ? customCron : cronSchedule)}</span>
                                     </div>
                                 </div>
 
                                 {/* Dynamic Fields: RCON Command */}
                                 {newTaskType === 'rcon-command' && (
-                                    <div className="animate-in slide-in-from-top-2 duration-200">
-                                        <label htmlFor="new-task-rcon" className="block text-xs font-bold text-[var(--text-muted)] mb-2 uppercase tracking-wider">{t('scheduler.rconCommand')}</label>
+                                    <div>
+                                        <label htmlFor="new-task-rcon" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{t('scheduler.rconCommand')}</label>
                                         <input
                                             id="new-task-rcon"
                                             type="text"
                                             value={customCommand}
                                             onChange={(e) => setCustomCommand(e.target.value)}
                                             placeholder={t('scheduler.enterRcon')}
-                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-mono transition-all text-sm placeholder:text-[var(--text-muted)]"
+                                            className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-hover)] font-mono text-sm placeholder:text-[var(--text-muted)]"
                                         />
                                     </div>
                                 )}
 
                                 {/* Automated RCON Broadcast Message */}
-                                <div className="animate-in slide-in-from-top-2 duration-200 space-y-2">
-                                    <label htmlFor="new-task-announcement" className="block text-xs font-bold text-[var(--text-muted)] mb-1 uppercase tracking-wider flex items-center justify-between">
+                                <div className="space-y-2">
+                                    <label htmlFor="new-task-announcement" className="text-xs font-medium text-[var(--text-secondary)] flex items-center justify-between">
                                         <span>{t('scheduler.ui.broadcastTitle', 'Automated RCON Broadcast Message')}</span>
-                                        <span className="text-[10px] text-[var(--text-muted)] font-normal normal-case">({t('common.optional')})</span>
+                                        <span className="text-xs text-[var(--text-muted)] font-normal">({t('common.optional')})</span>
                                     </label>
                                     <div className="relative">
                                         <textarea
                                             id="new-task-announcement"
                                             value={announcementMsg}
                                             onChange={(e) => setAnnouncementMsg(e.target.value)}
-                                            placeholder={t('scheduler.ui.broadcastPlaceholder', 'e.g. Server Notice: Scheduled task executing in {mins} minutes!')}
-                                            className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-purple-500/50 min-h-[85px] transition-all text-sm placeholder:text-[var(--text-muted)] resize-none font-sans"
+                                            placeholder={t('scheduler.ui.broadcastPlaceholder', 'e.g. Server Notice: Scheduled task executing in {mins} minutes')}
+                                            className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-hover)] min-h-[80px] text-sm placeholder:text-[var(--text-muted)] resize-none font-sans"
                                         />
                                         {announcementMsg && (
                                             <button
                                                 type="button"
                                                 onClick={() => setAnnouncementMsg('')}
-                                                className="absolute right-3 bottom-3 text-[var(--text-muted)] hover:text-[var(--text-primary)] text-xs font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)]"
+                                                className="absolute right-2.5 bottom-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] text-xs font-mono bg-[var(--surface-hover)] px-1.5 py-0.5 rounded border border-[var(--border)] cursor-pointer"
                                             >
                                                 {t('scheduler.ui.clear', 'clear')}
                                             </button>
@@ -1544,26 +1556,26 @@ export default function Scheduler() {
 
                                     {/* Broadcast Message Preset Template Chips */}
                                     <div>
-                                        <div className="flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)] mb-1 uppercase tracking-wider">
+                                        <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-1.5">
                                             <span>{t('scheduler.ui.quickTemplates', 'Quick Message Templates')}</span>
-                                            <span className="text-purple-400 font-mono text-[9px]">{t('scheduler.ui.tags', 'Tags:')} {"{mins}"}, {"{server}"}</span>
+                                            <span className={cn('font-mono', theme.accentText)}>{t('scheduler.ui.tags', 'Tags:')} {'{mins}'}, {'{server}'}</span>
                                         </div>
                                         <div className="flex flex-wrap gap-1.5">
                                             {[
-                                                { label: `🔄 ${t('scheduler.ui.tplRestart', 'Restart Warning')}`, text: t('scheduler.ui.tplRestartText', 'Server restart in {mins} minutes. Please find a safe location and log off!') },
-                                                { label: `🦖 ${t('scheduler.ui.tplDino', 'Dino Wipe Notice')}`, text: t('scheduler.ui.tplDinoText', 'Wild Dino Wipe executing in {mins} minutes. Finish taming now!') },
-                                                { label: `💾 ${t('scheduler.ui.tplSave', 'Save Snapshot')}`, text: t('scheduler.ui.tplSaveText', 'World Save Snapshot taking place in {mins} minutes.') },
-                                                { label: `🛠️ ${t('scheduler.ui.tplMaintenance', 'Maintenance')}`, text: t('scheduler.ui.tplMaintenanceText', 'Scheduled server maintenance starting in {mins} minutes.') },
+                                                { label: t('scheduler.ui.tplRestart', 'Restart Warning'), text: t('scheduler.ui.tplRestartText', 'Server restart in {mins} minutes. Please find a safe location and log off.') },
+                                                { label: t('scheduler.ui.tplDino', 'Dino Wipe Notice'), text: t('scheduler.ui.tplDinoText', 'Wild Dino Wipe executing in {mins} minutes. Finish taming now.') },
+                                                { label: t('scheduler.ui.tplSave', 'Save Snapshot'), text: t('scheduler.ui.tplSaveText', 'World Save Snapshot taking place in {mins} minutes.') },
+                                                { label: t('scheduler.ui.tplMaintenance', 'Maintenance'), text: t('scheduler.ui.tplMaintenanceText', 'Scheduled server maintenance starting in {mins} minutes.') },
                                             ].map(tpl => (
                                                 <button
                                                     key={tpl.label}
                                                     type="button"
                                                     onClick={() => setAnnouncementMsg(tpl.text)}
                                                     className={cn(
-                                                        "px-2.5 py-1 rounded-lg text-[11px] transition-all border font-medium",
+                                                        'px-2.5 py-1 rounded-md text-xs transition-colors border font-medium cursor-pointer',
                                                         announcementMsg === tpl.text
-                                                            ? "bg-purple-500/20 text-purple-300 border-purple-500/50"
-                                                            : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                                                            ? theme.activeRow
+                                                            : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                                     )}
                                                 >
                                                     {tpl.label}
@@ -1571,39 +1583,39 @@ export default function Scheduler() {
                                             ))}
                                         </div>
                                     </div>
-                                    <p className="text-[11px] text-[var(--text-muted)]">{t('scheduler.ui.broadcastHint', 'Sent in-game over RCON to all online players prior to task execution.')}</p>
+                                    <p className="text-xs text-[var(--text-muted)]">{t('scheduler.ui.broadcastHint', 'Sent in-game over RCON to all online players prior to task execution.')}</p>
                                 </div>
 
                                 {/* Pre-Warning Minutes */}
                                 <div>
-                                    <label htmlFor="new-task-warning" className="block text-xs font-bold text-[var(--text-muted)] mb-2 uppercase tracking-wider">{t('scheduler.preWarning')}</label>
+                                    <label htmlFor="new-task-warning" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{t('scheduler.preWarning')}</label>
                                     <NumberInput
                                         id="new-task-warning"
                                         integer
                                         min={0}
                                         value={preWarning}
                                         onValueChange={setPreWarning}
-                                        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-purple-500/50 transition-all text-sm font-mono"
+                                        className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 text-[var(--text-primary)] focus:outline-none text-sm font-mono tabular-nums"
                                     />
-                                    <p className="text-[11px] text-[var(--text-muted)] mt-1.5 leading-normal">{t('scheduler.preWarningDesc')}</p>
+                                    <p className="text-xs text-[var(--text-muted)] mt-1 leading-normal">{t('scheduler.preWarningDesc')}</p>
                                 </div>
                             </div>
                         </div>
 
                         {/* Modal Footer */}
-                        <div className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface-active)]/30 flex justify-end gap-3 shrink-0">
+                        <div className="px-6 py-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end gap-2.5 shrink-0">
                             <button
                                 onClick={() => { setIsTaskModalOpen(false); setEditingTaskId(null); }}
-                                className="px-6 py-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl font-semibold text-sm transition-all border border-[var(--border)] focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:outline-none"
+                                className="h-9 px-4 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg font-medium text-xs transition-colors border border-[var(--border)] cursor-pointer"
                             >
                                 {t('common.cancel')}
                             </button>
                             <button
                                 onClick={handleCreateTask}
-                                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-semibold text-sm transition-all shadow-lg shadow-purple-900/20 focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none flex items-center justify-center gap-2"
+                                className={cn('h-9 px-4 rounded-lg font-medium text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer', theme.primaryButton)}
                             >
-                                {editingTaskId !== null ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                                {editingTaskId !== null ? t('common.saveChanges', 'Save Changes') : t('scheduler.createTask')}
+                                {editingTaskId !== null ? <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                <span>{editingTaskId !== null ? t('common.saveChanges', 'Save Changes') : t('scheduler.createTask')}</span>
                             </button>
                         </div>
                     </div>
@@ -1611,52 +1623,16 @@ export default function Scheduler() {
                 document.body
             )}
 
-            {/* Delete Confirmation Modal */}
-            {taskToDelete && createPortal(
-                <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="delete-modal-title"
-                    className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
-                    onClick={(e) => { if (e.target === e.currentTarget) setTaskToDelete(null); }}
-                >
-                    <div className="w-full max-w-sm bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl shadow-red-900/10 overflow-hidden animate-in fade-in zoom-in-95 duration-200 backdrop-blur-md">
-                        {/* Header accent */}
-                        <div className="h-1 bg-gradient-to-r from-red-500 to-orange-500" />
-
-                        <div className="p-6">
-                            <div className="flex flex-col items-center text-center gap-4">
-                                <div className="p-4 bg-red-500/10 rounded-2xl border border-red-500/20">
-                                    <AlertTriangle className="w-8 h-8 text-red-400" />
-                                </div>
-                                <div>
-                                    <h3 id="delete-modal-title" className="text-lg font-bold text-[var(--text-primary)]">{t('common.confirmDelete', 'Confirm Deletion')}</h3>
-                                    <p className="text-sm text-[var(--text-muted)] mt-1.5 leading-relaxed">
-                                        {t('scheduler.confirmDeleteMsg', 'Are you sure you want to delete this task? This action cannot be undone.')}
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="px-6 pb-6 flex gap-3">
-                            <button
-                                onClick={() => setTaskToDelete(null)}
-                                className="flex-1 px-4 py-2.5 text-[var(--text-secondary)] bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] rounded-xl transition-all font-semibold text-sm border border-[var(--border)] focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:outline-none"
-                            >
-                                {t('common.cancel', 'Cancel')}
-                            </button>
-                            <button
-                                onClick={confirmDeleteTask}
-                                className="flex-1 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-all font-semibold text-sm flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none shadow-lg shadow-red-900/20"
-                            >
-                                <Trash2 className="w-4 h-4" />
-                                {t('common.delete', 'Delete')}
-                            </button>
-                        </div>
-                    </div>
-                </div>,
-                document.body
-            )}
+            <ConfirmDialog
+                isOpen={taskToDelete !== null}
+                onClose={() => setTaskToDelete(null)}
+                onConfirm={confirmDeleteTask}
+                title={t('common.confirmDelete', 'Confirm Deletion')}
+                message={t('scheduler.confirmDeleteMsg', 'Are you sure you want to delete this task? This action cannot be undone.')}
+                confirmText={t('common.delete', 'Delete')}
+                cancelText={t('common.cancel', 'Cancel')}
+                variant="danger"
+            />
         </div>
     );
 }

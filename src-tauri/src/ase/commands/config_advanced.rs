@@ -208,9 +208,8 @@ pub async fn create_ase_config_backup(server_id: i64, state: State<'_, AppState>
         
         let name = path.strip_prefix(&config_dir)
             .map_err(|e| e.to_string())?
-            .to_str()
-            .unwrap()
-            .to_string();
+            .to_string_lossy()
+            .into_owned();
 
         if path.is_file() {
             #[allow(deprecated)]

@@ -217,12 +217,22 @@ impl SetupWizard {
         Ok(embed)
     }
 
-    /// Triggered from desktop UI or Tauri command
     pub async fn execute_from_desktop(
         app_handle: &AppHandle,
         bot_token: &str,
         guild_id_str: &str,
         cluster_id: i64,
+    ) -> Result<serde_json::Value, String> {
+        Self::execute_from_desktop_for_game(app_handle, bot_token, guild_id_str, cluster_id, false).await
+    }
+
+    /// Triggered from desktop UI or Tauri command for ASA or ASE
+    pub async fn execute_from_desktop_for_game(
+        app_handle: &AppHandle,
+        bot_token: &str,
+        guild_id_str: &str,
+        cluster_id: i64,
+        is_ase: bool,
     ) -> Result<serde_json::Value, String> {
         let guild_id_u64 = guild_id_str.parse::<u64>().map_err(|_| "Invalid Discord Server/Guild ID".to_string())?;
         let guild_id = GuildId::new(guild_id_u64);
@@ -325,8 +335,13 @@ impl SetupWizard {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 if let Ok(db) = state.db.lock() {
                     if let Ok(conn) = db.get_connection() {
-                        let _ = conn.execute(
-                            "UPDATE discord_bridge_config SET 
+                        let table_name = if is_ase {
+                            "ase_discord_bridge_config"
+                        } else {
+                            "discord_bridge_config"
+                        };
+                        let sql = format!(
+                            "UPDATE {} SET
                                 guild_id = ?1,
                                 channel_id = ?2,
                                 admin_channel_id = ?3,
@@ -338,6 +353,10 @@ impl SetupWizard {
                                 enabled = 1,
                                 updated_at = CURRENT_TIMESTAMP
                             WHERE cluster_id = ?7",
+                            table_name
+                        );
+                        let _ = conn.execute(
+                            &sql,
                             rusqlite::params![
                                 guild_id_str,
                                 cross_chat_ch.to_string(),

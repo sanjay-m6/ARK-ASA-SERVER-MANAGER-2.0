@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Terminal as TerminalIcon,
@@ -39,7 +39,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useAseServerStore } from '../stores/aseServerStore';
 import { connectAseRcon, sendAseRcon } from '../utils/aseCommands';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { useAseRconStore, defaultAseServerState, LogEntry } from '../../stores/aseRconStore';
 import InGameAdminModal from '../../components/server/InGameAdminModal';
 import { NumberInput } from '../../components/ui/NumberInput';
@@ -701,36 +701,17 @@ export default function ASERconConsole() {
     }
   }, [selectedServerId, isStreamingLogs]);
 
-  // Listen for live log streaming events
-  useEffect(() => {
-    let active = true;
-    let unlistenFn: (() => void) | null = null;
-    
-    async function setupListener() {
-      if (!selectedServerId || !isStreamingLogs) return;
-      try {
-        const unlisten = await listen<{ server_id: number; line: string }>('server_log_line', (event) => {
-          if (!active) return;
-          const { server_id, line } = event.payload;
-          if (server_id === selectedServerId) {
-            rconStore.addLogStreamLine(selectedServerId, line);
-          }
-        });
-        unlistenFn = unlisten;
-      } catch (err) {
-        console.error('Failed to listen to log stream:', err);
+  // Listen for live log streaming events safely
+  useTauriEvent<{ server_id: number; line: string }>(
+    'server_log_line',
+    useCallback((payload) => {
+      const { server_id, line } = payload;
+      if (server_id === selectedServerId) {
+        rconStore.addLogStreamLine(selectedServerId, line);
       }
-    }
-    
-    setupListener();
-    
-    return () => {
-      active = false;
-      if (unlistenFn) {
-        unlistenFn();
-      }
-    };
-  }, [selectedServerId, isStreamingLogs]);
+    }, [selectedServerId, rconStore]),
+    Boolean(selectedServerId && isStreamingLogs)
+  );
 
   const parsePlayers = (response: string) => {
     if (response.toLowerCase().includes('no players')) {

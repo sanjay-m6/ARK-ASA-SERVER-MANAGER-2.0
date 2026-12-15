@@ -287,7 +287,7 @@ pub(crate) async fn perform_ase_server_update(
 
     let _ = app_handle.emit(
         "server-status-change",
-        serde_json::json!({ "server_id": server_id, "status": "updating" }),
+        serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": true, "server_type": "ASE" }),
     );
     crate::services::server_installer::emit_install_step(
         &app_handle,
@@ -304,10 +304,15 @@ pub(crate) async fn perform_ase_server_update(
         srv.install_path.clone(),
     );
 
-    let branch_opt = if srv.branch.is_empty() || srv.branch == "default" {
+    let branch_trimmed = srv.branch.trim();
+    let branch_opt = if branch_trimmed.is_empty()
+        || branch_trimmed.eq_ignore_ascii_case("default")
+        || branch_trimmed.eq_ignore_ascii_case("latest")
+        || branch_trimmed.eq_ignore_ascii_case("public")
+    {
         None
     } else {
-        Some(srv.branch.clone())
+        Some(branch_trimmed.to_string())
     };
 
     let normalized_path =
@@ -327,7 +332,7 @@ pub(crate) async fn perform_ase_server_update(
             .map_err(|e| e.to_string())?;
             let _ = app_handle.emit(
                 "server-status-change",
-                serde_json::json!({ "server_id": server_id, "status": "stopped" }),
+                serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": true, "server_type": "ASE" }),
             );
 
             let _ = app_handle.emit(
@@ -353,7 +358,7 @@ pub(crate) async fn perform_ase_server_update(
             .map_err(|e| e.to_string())?;
             let _ = app_handle.emit(
                 "server-status-change",
-                serde_json::json!({ "server_id": server_id, "status": "stopped" }),
+                serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": true, "server_type": "ASE" }),
             );
 
             let _ = app_handle.emit(

@@ -1,32 +1,36 @@
 import { useState, useEffect } from 'react';
-import { MessageSquare, Bell, Send, CheckCircle, XCircle, Loader2, AlertTriangle, Users, Power, RefreshCw, Shield } from 'lucide-react';
+import { MessageSquare, Bell, Send, CheckCircle, XCircle, Loader2, AlertTriangle, Users, Power, RefreshCw, Shield, Info, Mail, Server } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import { getSetting, setSetting } from '../../utils/tauri';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
+import { useGameStore } from '../../stores/gameStore';
+import { getEngineTheme } from '../../utils/gameTheme';
 
 interface AlertConfig {
     key: string;
     label: string;
     description: string;
-    icon: React.ComponentType<{ className?: string }>;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     enabled: boolean;
 }
 
 const DEFAULT_ALERTS: AlertConfig[] = [
-    { key: 'serverStart', label: 'Server Start', description: 'When a server starts successfully', icon: Power, enabled: true },
-    { key: 'serverStop', label: 'Server Stop', description: 'When a server is stopped', icon: Power, enabled: true },
-    { key: 'serverCrash', label: 'Server Crash', description: 'When a server crashes unexpectedly', icon: AlertTriangle, enabled: true },
-    { key: 'playerJoin', label: 'Player Join', description: 'When a player joins the server', icon: Users, enabled: false },
-    { key: 'playerLeave', label: 'Player Leave', description: 'When a player leaves the server', icon: Users, enabled: false },
-    { key: 'serverUpdate', label: 'Server Update', description: 'When server files are updated', icon: RefreshCw, enabled: true },
-    { key: 'backupCompletion', label: 'Backup Complete', description: 'When a backup completes successfully', icon: Shield, enabled: true },
-    { key: 'serverRecovery', label: 'Server Recovery', description: 'When intelligent auto-recovery runs', icon: Shield, enabled: true },
-    { key: 'scheduledRestarts', label: 'Scheduled Tasks', description: 'Scheduled restarts and warnings', icon: Bell, enabled: true },
+    { key: 'serverStart', label: 'Server start', description: 'When a server starts successfully', icon: Power, enabled: true },
+    { key: 'serverStop', label: 'Server stop', description: 'When a server is stopped', icon: Power, enabled: true },
+    { key: 'serverCrash', label: 'Server crash', description: 'When a server crashes unexpectedly', icon: AlertTriangle, enabled: true },
+    { key: 'playerJoin', label: 'Player join', description: 'When a player joins the server', icon: Users, enabled: false },
+    { key: 'playerLeave', label: 'Player leave', description: 'When a player leaves the server', icon: Users, enabled: false },
+    { key: 'serverUpdate', label: 'Server update', description: 'When server files are updated', icon: RefreshCw, enabled: true },
+    { key: 'backupCompletion', label: 'Backup complete', description: 'When a backup completes successfully', icon: Shield, enabled: true },
+    { key: 'serverRecovery', label: 'Server recovery', description: 'When intelligent auto-recovery runs', icon: Shield, enabled: true },
+    { key: 'scheduledRestarts', label: 'Scheduled tasks', description: 'Scheduled restarts and warnings', icon: Bell, enabled: true },
 ];
 
 export default function DiscordIntegration() {
     const { t } = useTranslation();
+    const { activeGame } = useGameStore();
+    const theme = getEngineTheme(activeGame);
     const [webhookUrl, setWebhookUrl] = useState('');
     const [savedWebhookUrl, setSavedWebhookUrl] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -73,10 +77,8 @@ export default function DiscordIntegration() {
         setIsSaving(true);
         try {
             const trimmed = webhookUrl.trim();
-            // Only save webhook if it's non-empty (prevent overwriting a saved URL with empty)
             if (trimmed) {
                 await setSetting('discord_webhook_url', trimmed);
-                // Verify persistence
                 const persisted = await getSetting('discord_webhook_url');
                 if (persisted !== trimmed) {
                     toast.error(t('discordIntegration.persistFailed', 'Webhook failed to persist'));
@@ -93,7 +95,7 @@ export default function DiscordIntegration() {
             }, {} as Record<string, boolean>);
             await setSetting('discord_alerts_config', JSON.stringify(alertConfig));
 
-            toast.success(t('discordIntegration.saved', 'Discord settings saved!'));
+            toast.success(t('discordIntegration.saved', 'Discord settings saved'));
         } catch (error) {
             console.error('Failed to save Discord settings:', error);
             toast.error(t('common.failedSaveSettings', 'Failed to save settings'));
@@ -110,11 +112,10 @@ export default function DiscordIntegration() {
 
     const testWebhook = async () => {
         if (!webhookUrl) {
-            toast.error(t('discordIntegration.enterUrlFirst', 'Please enter a webhook URL first'));
+            toast.error(t('discordIntegration.enterUrlFirst', 'Enter a webhook URL first'));
             return;
         }
 
-        // Validate webhook URL format
         if (!webhookUrl.startsWith('https://discord.com/api/webhooks/') &&
             !webhookUrl.startsWith('https://discordapp.com/api/webhooks/')) {
             toast.error(t('discordIntegration.invalidUrl', 'Invalid Discord webhook URL format'));
@@ -132,21 +133,21 @@ export default function DiscordIntegration() {
                 },
                 body: JSON.stringify({
                     embeds: [{
-                        title: '🎮 ASA Server Manager',
-                        description: 'Webhook test successful! Your Discord integration is working.',
-                        color: 0x00d4aa,
+                        title: 'ASA Server Manager',
+                        description: 'Webhook test succeeded. Discord integration is active.',
+                        color: 0x0ea5e9,
                         timestamp: new Date().toISOString(),
                         footer: {
                             text: 'ARK: Survival Ascended Server Manager'
                         },
                         fields: [
                             {
-                                name: '✅ Status',
+                                name: 'Status',
                                 value: 'Connection verified',
                                 inline: true
                             },
                             {
-                                name: '🔔 Alerts Enabled',
+                                name: 'Alerts Enabled',
                                 value: `${alerts.filter(a => a.enabled).length}/${alerts.length}`,
                                 inline: true
                             }
@@ -157,7 +158,7 @@ export default function DiscordIntegration() {
 
             if (response.ok) {
                 setTestResult('success');
-                toast.success(t('discordIntegration.testSent', 'Test message sent successfully!'));
+                toast.success(t('discordIntegration.testSent', 'Test message sent'));
             } else {
                 setTestResult('error');
                 toast.error(t('discordIntegration.webhookFailed', { defaultValue: 'Webhook failed: {{status}}', status: `${response.status} ${response.statusText}` }));
@@ -176,7 +177,7 @@ export default function DiscordIntegration() {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center py-12">
-                <Loader2 className="w-8 h-8 text-cyan-500 animate-spin" />
+                <Loader2 className={cn('w-6 h-6 animate-spin', theme.accentText)} strokeWidth={1.5} />
             </div>
         );
     }
@@ -184,130 +185,132 @@ export default function DiscordIntegration() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
                 <div>
-                    <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                        <MessageSquare className="w-5 h-5 text-indigo-400" />
-                        {t('discordIntegration.title', 'Discord Webhook Integration')}
+                    <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <MessageSquare className={cn('w-5 h-5', theme.accentText)} strokeWidth={1.5} />
+                        {t('discordIntegration.title', 'Discord webhook integration')}
                     </h3>
-                    <p className="text-sm text-slate-400 mt-1">
+                    <p className="text-sm text-[var(--text-secondary)] mt-0.5">
                         {t('discordIntegration.subtitle', 'Receive server notifications in your Discord channel')}
                     </p>
                 </div>
                 {hasUnsavedChanges && (
                     <button
+                        type="button"
                         onClick={saveSettings}
                         disabled={isSaving}
-                        className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors disabled:opacity-50"
+                        className={cn(
+                            'flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer',
+                            theme.primaryButton
+                        )}
                     >
-                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-                        {t('common.saveChanges', 'Save Changes')}
+                        {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                        {t('common.saveChanges', 'Save changes')}
                     </button>
                 )}
             </div>
 
             {/* Webhook URL */}
-            <div className="glass-panel rounded-2xl p-6 space-y-4">
-                <label className="block text-sm font-medium text-slate-300">
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
                     {t('discordIntegration.webhookUrl', 'Webhook URL')}
                 </label>
-                <div className="flex gap-3">
+                <div className="flex gap-2.5">
                     <input
                         type="url"
                         value={webhookUrl}
                         onChange={(e) => setWebhookUrl(e.target.value)}
                         placeholder="https://discord.com/api/webhooks/..."
-                        className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-sm shadow-inner transition-all"
+                        className="flex-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg px-3.5 h-10 text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] font-mono text-xs transition-colors"
                     />
                     <button
+                        type="button"
                         onClick={testWebhook}
                         disabled={isTesting || !webhookUrl}
                         className={cn(
-                            "flex items-center gap-2 px-6 py-3 rounded-xl transition-all font-medium shadow-sm",
-                            testResult === 'success' && "bg-green-500/20 text-green-400 border border-green-500/30 hover:bg-green-500/30",
-                            testResult === 'error' && "bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30",
-                            !testResult && "bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-500/20 hover:shadow-indigo-500/40",
-                            "disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-slate-700 disabled:text-slate-400 disabled:border-slate-600 disabled:bg-slate-800"
+                            'flex items-center gap-2 px-4 h-10 rounded-lg transition-colors text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                            testResult === 'success' && 'bg-[#30a46c]/15 text-[#4cc38a] border border-[#30a46c]/30 hover:bg-[#30a46c]/25',
+                            testResult === 'error' && 'bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25',
+                            !testResult && theme.primaryButton
                         )}
                     >
                         {isTesting ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                         ) : testResult === 'success' ? (
-                            <CheckCircle className="w-4 h-4" />
+                            <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                         ) : testResult === 'error' ? (
-                            <XCircle className="w-4 h-4" />
+                            <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                         ) : (
-                            <Send className="w-4 h-4" />
+                            <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
                         )}
-                        {isTesting ? t('discordIntegration.testing', 'Testing...') : testResult === 'success' ? t('discordIntegration.success', 'Success!') : testResult === 'error' ? t('discordIntegration.failed', 'Failed') : t('discordIntegration.testWebhook', 'Test Webhook')}
+                        {isTesting
+                            ? t('discordIntegration.testing', 'Testing...')
+                            : testResult === 'success'
+                                ? t('discordIntegration.success', 'Sent')
+                                : testResult === 'error'
+                                    ? t('discordIntegration.failed', 'Failed')
+                                    : t('discordIntegration.testWebhook', 'Test webhook')}
                     </button>
                 </div>
-                <p className="text-xs text-slate-500">
-                    {t('discordIntegration.createHint', 'Create a webhook in your Discord server: Server Settings → Integrations → Webhooks → New Webhook')}
+                <p className="text-xs text-[var(--text-muted)]">
+                    {t('discordIntegration.createHint', 'Create a webhook in Discord: Server Settings -> Integrations -> Webhooks -> New Webhook')}
                 </p>
             </div>
 
             {/* Alert Types */}
-            <div className="bg-slate-800/30 rounded-xl p-5 border border-slate-700/50 space-y-4">
+            <div className="bg-[var(--surface)] rounded-xl p-5 border border-[var(--border)] space-y-4">
                 <div className="flex items-center justify-between">
-                    <h4 className="font-medium text-white flex items-center gap-2">
-                        <Bell className="w-4 h-4 text-amber-400" />
-                        {t('discordIntegration.notificationTypes', 'Notification Types')}
+                    <h4 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Bell className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
+                        {t('discordIntegration.notificationTypes', 'Notification types')}
                     </h4>
-                    <span className="text-sm text-slate-500">
+                    <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums">
                         {t('discordIntegration.enabledCount', { defaultValue: '{{enabled}} of {{total}} enabled', enabled: alerts.filter(a => a.enabled).length, total: alerts.length })}
                     </span>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3 pb-2">
+                <div className="grid sm:grid-cols-2 gap-3">
                     {alerts.map((alert) => {
                         const Icon = alert.icon;
                         return (
                             <div
                                 key={alert.key}
                                 className={cn(
-                                    "flex items-start justify-between p-4 rounded-2xl border transition-all duration-300 cursor-pointer relative overflow-hidden group hover:-translate-y-0.5",
+                                    'flex items-start justify-between p-3.5 rounded-lg border transition-colors cursor-pointer group',
                                     alert.enabled
-                                        ? "bg-gradient-to-br from-indigo-500/10 to-violet-500/5 border-indigo-500/30 shadow-[0_8px_20px_-6px_rgba(99,102,241,0.15)]"
-                                        : "bg-slate-800/40 border-slate-700/50 hover:border-slate-600/80 hover:bg-slate-800/60"
+                                        ? cn(theme.accentSoftBg, theme.accentBorder)
+                                        : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
                                 )}
                                 onClick={() => toggleAlert(alert.key)}
                             >
-                                {/* Background glow when active */}
-                                {alert.enabled && (
-                                    <div className="absolute top-0 right-0 p-16 bg-indigo-500/10 rounded-full blur-2xl -z-10 animate-pulse transition-opacity"></div>
-                                )}
-
-                                <div className="flex gap-4">
+                                <div className="flex gap-3 pr-2">
                                     <div className={cn(
-                                        "p-3 rounded-xl transition-all duration-300 mt-0.5 border shadow-sm",
+                                        'p-2 rounded-lg transition-colors border shrink-0 mt-0.5',
                                         alert.enabled
-                                            ? "bg-indigo-500/20 text-indigo-400 border-indigo-500/30 shadow-indigo-500/10"
-                                            : "bg-slate-800/80 text-slate-400 border-slate-700/80"
+                                            ? cn('bg-[var(--surface)]', theme.accentText, theme.accentBorder)
+                                            : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]'
                                     )}>
-                                        <Icon className="w-5 h-5" />
+                                        <Icon className="w-4 h-4" strokeWidth={1.5} />
                                     </div>
                                     <div>
-                                        <div className={cn(
-                                            "font-bold text-sm tracking-wide mb-1 transition-colors",
-                                            alert.enabled ? "text-white" : "text-slate-300 group-hover:text-slate-200"
-                                        )}>
+                                        <div className="font-medium text-sm text-[var(--text-primary)] mb-0.5">
                                             {t(`discordIntegration.alerts.${alert.key}.label`, alert.label)}
                                         </div>
-                                        <div className="text-xs text-slate-500 leading-relaxed pr-2">
+                                        <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
                                             {t(`discordIntegration.alerts.${alert.key}.description`, alert.description)}
                                         </div>
                                     </div>
                                 </div>
                                 <div className={cn(
-                                    "w-11 h-6 rounded-full transition-all duration-300 relative flex items-center shrink-0 border",
+                                    'w-9 h-5 rounded-full transition-colors relative flex items-center shrink-0 border',
                                     alert.enabled
-                                        ? "bg-indigo-500 border-indigo-400 shadow-[0_0_12px_rgba(99,102,241,0.4)]"
-                                        : "bg-slate-800 border-slate-600"
+                                        ? cn(theme.accentBg, theme.accentBorder)
+                                        : 'bg-[var(--surface-hover)] border-[var(--border)]'
                                 )}>
                                     <div className={cn(
-                                        "w-4 h-4 bg-white rounded-full transition-transform duration-300 shadow-sm mx-1",
-                                        alert.enabled ? "translate-x-5" : "translate-x-0"
+                                        'w-3.5 h-3.5 bg-white rounded-full transition-transform mx-0.5',
+                                        alert.enabled ? 'translate-x-4' : 'translate-x-0'
                                     )} />
                                 </div>
                             </div>
@@ -317,17 +320,20 @@ export default function DiscordIntegration() {
             </div>
 
             {/* Embed Preview */}
-            <div className="glass-panel rounded-2xl p-6 space-y-4">
-                <h4 className="font-bold text-white flex items-center gap-2">
-                    <span className="text-xl">📬</span> {t('discordIntegration.embedPreview', 'Embed Preview')}
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 space-y-3">
+                <h4 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                    {t('discordIntegration.embedPreview', 'Embed preview')}
                 </h4>
-                <div className="bg-[#36393f] rounded-xl overflow-hidden shadow-lg border border-[#202225] relative">
-                    <div className="absolute top-0 right-0 p-12 bg-emerald-500/5 rounded-full blur-2xl -z-0"></div>
+                <div className="bg-[#36393f] rounded-lg overflow-hidden border border-[#202225]">
                     <div className="flex">
-                        <div className="w-1 bg-emerald-500" />
-                        <div className="p-4 space-y-2">
-                            <div className="font-semibold text-white">🖥️ {t('discordIntegration.preview.started', 'Server Started')}</div>
-                            <div className="text-sm text-gray-300">
+                        <div className="w-1 bg-[#30a46c]" />
+                        <div className="p-4 space-y-2 flex-1">
+                            <div className="font-semibold text-sm text-white flex items-center gap-2">
+                                <Server className="w-4 h-4 text-gray-300" strokeWidth={1.5} />
+                                {t('discordIntegration.preview.started', 'Server started')}
+                            </div>
+                            <div className="text-xs text-gray-300">
                                 <strong>{t('discordIntegration.preview.serverName', 'My ARK Server')}</strong> {t('discordIntegration.preview.onlineText', 'is now online and accepting players.')}
                             </div>
                             <div className="flex gap-6 text-xs">
@@ -337,14 +343,14 @@ export default function DiscordIntegration() {
                                 </div>
                                 <div>
                                     <span className="text-gray-400">{t('common.players', 'Players')}</span>
-                                    <div className="text-white">0/70</div>
+                                    <div className="text-white font-mono tabular-nums">0/70</div>
                                 </div>
                                 <div>
                                     <span className="text-gray-400">{t('common.statusLabel', 'Status')}</span>
-                                    <div className="text-emerald-400">{t('common.online', 'Online')}</div>
+                                    <div className="text-[#4cc38a]">{t('common.online', 'Online')}</div>
                                 </div>
                             </div>
-                            <div className="text-xs text-gray-500 pt-2 border-t border-gray-600">
+                            <div className="text-[11px] text-gray-400 pt-2 border-t border-gray-600/60">
                                 ASA Server Manager • {t('discordIntegration.preview.today', 'Today at 12:00 PM')}
                             </div>
                         </div>
@@ -353,14 +359,15 @@ export default function DiscordIntegration() {
             </div>
 
             {/* Info */}
-            <div className="glass-panel rounded-2xl p-6 border-l-4 border-l-indigo-500">
-                <h4 className="text-sm font-bold text-slate-300 mb-3 flex items-center gap-2">
-                    <span className="text-lg">💡</span> {t('discordIntegration.howItWorks', 'How it works')}
+            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5">
+                <h4 className="text-sm font-medium text-[var(--text-primary)] mb-2.5 flex items-center gap-2">
+                    <Info className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                    {t('discordIntegration.howItWorks', 'How it works')}
                 </h4>
-                <ul className="text-sm text-slate-400 space-y-2 font-medium">
-                    <li>• {t('discordIntegration.info1', 'Notifications are sent automatically when enabled events occur')}</li>
-                    <li>• {t('discordIntegration.info2', 'Player join/leave notifications require RCON to be enabled')}</li>
-                    <li>• {t('discordIntegration.info3', 'Each notification includes relevant server details in a rich embed')}</li>
+                <ul className="text-xs text-[var(--text-secondary)] space-y-1.5 list-disc pl-4">
+                    <li>{t('discordIntegration.info1', 'Notifications are sent automatically when enabled events occur')}</li>
+                    <li>{t('discordIntegration.info2', 'Player join and leave notifications require RCON to be enabled')}</li>
+                    <li>{t('discordIntegration.info3', 'Each notification includes server details in an embed')}</li>
                 </ul>
             </div>
         </div>

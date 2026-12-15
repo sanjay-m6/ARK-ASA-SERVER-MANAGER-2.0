@@ -16,6 +16,7 @@ import {
   Square,
   HardDrive,
   GitBranch,
+  Check,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useServerOrganizationStore } from '../../stores/serverOrganizationStore';
@@ -71,17 +72,17 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'online':
-        return 'bg-green-500/20 text-green-400 border-green-500/30';
+        return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25';
       case 'running':
-        return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
+        return 'bg-sky-500/15 text-sky-400 border-sky-500/25';
       case 'starting':
-        return 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30';
+        return 'bg-amber-500/15 text-amber-400 border-amber-500/25';
       case 'stopped':
-        return 'bg-gray-500/20 text-gray-400 border-gray-500/30';
+        return 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)]';
       case 'crashed':
-        return 'bg-red-500/20 text-red-400 border-red-500/30';
+        return 'bg-rose-500/15 text-rose-400 border-rose-500/25';
       default:
-        return 'bg-gray-500/20 text-gray-400 border-gray-500/30';
+        return 'bg-[var(--surface-hover)] text-[var(--text-secondary)] border-[var(--border)]';
     }
   };
 
@@ -192,25 +193,24 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
     <motion.div
       layout
       className={cn(
-        'group relative rounded-lg border backdrop-blur-sm transition-all duration-300',
+        'group relative rounded-xl border transition-colors',
         isDragging ? 'opacity-50' : 'opacity-100',
-        isArchived ? 'border-amber-500/30 bg-amber-500/5' : 'border-slate-700/50 bg-slate-800/40 hover:border-slate-600/50 hover:bg-slate-800/60',
-        colorTag && `border-[${colorTag}]/40 bg-[${colorTag}]/5`,
-        'shadow-lg hover:shadow-xl'
+        isArchived ? 'border-amber-500/30 bg-amber-500/5' : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-hover)]'
       )}
+      style={colorTag ? { borderColor: `${colorTag}66` } : undefined}
     >
       {/* Background Banner */}
       {customization?.customBanner && (
         <div
-          className="absolute inset-x-0 top-0 h-24 rounded-t-lg bg-cover bg-center opacity-20"
+          className="absolute inset-x-0 top-0 h-24 rounded-t-xl bg-cover bg-center opacity-20"
           style={{ backgroundImage: `url(${customization.customBanner})` }}
         />
       )}
 
       {/* Pinned Indicator */}
       {isPinned && (
-        <div className="absolute -right-2 -top-2 z-10 rounded-full bg-gradient-to-r from-purple-600 to-blue-600 p-2 shadow-lg">
-          <Pin className="h-4 w-4 text-white" fill="white" />
+        <div className="absolute -right-2 -top-2 z-10 rounded-full bg-sky-500 p-1.5 shadow-md text-slate-950">
+          <Pin className="h-3.5 w-3.5" fill="currentColor" />
         </div>
       )}
 
@@ -228,19 +228,20 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                     if (e.key === 'Enter') handleRename();
                     if (e.key === 'Escape') setIsRenaming(false);
                   }}
-                  className="flex-1 rounded bg-slate-700/50 px-2 py-1 text-sm text-white outline-none ring-1 ring-purple-500/50"
+                  className="flex-1 rounded-md bg-[var(--input-background)] border border-sky-500/50 px-2 py-1 text-sm text-[var(--text-primary)] outline-none"
                   autoFocus
                 />
                 <button
                   onClick={handleRename}
-                  className="rounded px-2 py-1 text-sm font-medium text-green-400 hover:bg-green-500/20"
+                  aria-label="Save name"
+                  className="rounded-md p-1.5 text-emerald-400 hover:bg-emerald-500/15 cursor-pointer"
                 >
-                  ✓
+                  <Check className="w-4 h-4" />
                 </button>
               </div>
             ) : (
               <h3
-                className="truncate text-lg font-bold text-white cursor-pointer hover:text-purple-400 transition-colors"
+                className="truncate text-base font-semibold text-[var(--text-primary)] cursor-pointer hover:text-sky-400 transition-colors"
                 onClick={() => isRenaming || onOpenServer?.(server)}
               >
                 {displayName}
@@ -250,68 +251,60 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
 
           {/* Action Buttons */}
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
+            <button
               onClick={handleToggleFavorite}
               className={cn(
-                'p-1.5 rounded transition-colors',
-                isFavorite ? 'bg-yellow-500/20 text-yellow-400' : 'bg-slate-700/50 text-slate-400 hover:bg-slate-600/50'
+                'p-1.5 rounded-md transition-colors cursor-pointer',
+                isFavorite ? 'bg-amber-500/15 text-amber-400' : 'bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               )}
               title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             >
               <Star className="h-4 w-4" fill={isFavorite ? 'currentColor' : 'none'} />
-            </motion.button>
+            </button>
 
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
+            <button
               onClick={handleToggleMinimize}
-              className="p-1.5 rounded bg-slate-700/50 text-slate-400 hover:bg-slate-600/50 transition-colors"
+              className="p-1.5 rounded-md bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               title={isMinimized ? 'Expand' : 'Minimize'}
             >
               {isMinimized ? <Maximize2 className="h-4 w-4" /> : <Minimize2 className="h-4 w-4" />}
-            </motion.button>
+            </button>
 
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
+            <button
               onClick={handleTogglePin}
               className={cn(
-                'p-1.5 rounded transition-colors',
-                isPinned ? 'bg-purple-500/20 text-purple-400' : 'bg-slate-700/50 text-slate-400 hover:bg-slate-600/50'
+                'p-1.5 rounded-md transition-colors cursor-pointer',
+                isPinned ? 'bg-sky-500/15 text-sky-400' : 'bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               )}
               title={isPinned ? 'Unpin' : 'Pin to top'}
             >
               <Pin className="h-4 w-4" fill={isPinned ? 'currentColor' : 'none'} />
-            </motion.button>
+            </button>
 
             <div className="relative" ref={menuRef}>
-              <motion.button
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.95 }}
+              <button
                 onClick={() => setIsMenuOpen(!isMenuOpen)}
-                className="p-1.5 rounded bg-slate-700/50 text-slate-400 hover:bg-slate-600/50 transition-colors"
+                className="p-1.5 rounded-md bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <MoreVertical className="h-4 w-4" />
-              </motion.button>
+              </button>
 
               <AnimatePresence>
                 {isMenuOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: -8 }}
+                    initial={{ opacity: 0, y: -6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    className="absolute right-0 z-50 w-48 rounded-lg border border-slate-600 bg-slate-800 shadow-lg"
+                    exit={{ opacity: 0, y: -6 }}
+                    className="absolute right-0 z-50 w-48 rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden"
                   >
                     <button
                       onClick={() => {
                         setIsRenaming(true);
                         setIsMenuOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
-                      <Edit2 className="h-4 w-4" />
+                      <Edit2 className="h-3.5 w-3.5" />
                       Quick Rename
                     </button>
                     {!isArchived ? (
@@ -320,9 +313,9 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                           onArchive?.(server.id);
                           setIsMenuOpen(false);
                         }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-amber-400 transition-colors"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-amber-400 transition-colors cursor-pointer"
                       >
-                        <Archive className="h-4 w-4" />
+                        <Archive className="h-3.5 w-3.5" />
                         Archive Server
                       </button>
                     ) : (
@@ -331,17 +324,17 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                           onRestore?.(server.id);
                           setIsMenuOpen(false);
                         }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-green-400 transition-colors"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-emerald-400 transition-colors cursor-pointer"
                       >
-                        <Archive className="h-4 w-4" />
+                        <Archive className="h-3.5 w-3.5" />
                         Restore Server
                       </button>
                     )}
                     <button
                       onClick={() => setIsMenuOpen(false)}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-blue-400 transition-colors"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-sky-400 transition-colors cursor-pointer"
                     >
-                      <Tag className="h-4 w-4" />
+                      <Tag className="h-3.5 w-3.5" />
                       Add Tags
                     </button>
                     <button
@@ -349,9 +342,9 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                         setShowNotes(!showNotes);
                         setIsMenuOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-green-400 transition-colors"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-emerald-400 transition-colors cursor-pointer"
                     >
-                      <FileText className="h-4 w-4" />
+                      <FileText className="h-3.5 w-3.5" />
                       Edit Notes
                     </button>
                     <button
@@ -361,20 +354,20 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                         setIsMenuOpen(false);
                       }}
                       disabled={server.status !== 'stopped' && server.status !== 'crashed'}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-blue-400 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-sky-400 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                     >
-                      <HardDrive className="h-4 w-4" />
+                      <HardDrive className="h-3.5 w-3.5" />
                       Move / Rename Folder
                     </button>
-                    <div className="my-1 border-t border-slate-700" />
+                    <div className="my-1 border-t border-[var(--border)]" />
                     <button
                       onClick={() => {
                         onDeleteServer?.(server.id);
                         setIsMenuOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 transition-colors"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-3.5 w-3.5" />
                       Delete Server
                     </button>
                   </motion.div>
@@ -394,51 +387,50 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
             >
               {/* Status Badge */}
               <div className="flex items-center justify-between">
-                <span className={cn('px-2 py-1 rounded text-xs font-medium border', getStatusColor(server.status))}>
-                  {server.status.toUpperCase()}
+                <span className={cn('px-2 py-0.5 rounded-full text-xs font-medium border capitalize', getStatusColor(server.status))}>
+                  {server.status}
                 </span>
                 {isArchived && (
-                  <span className="px-2 py-1 rounded text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-400">
-                    ARCHIVED
+                  <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-400">
+                    Archived
                   </span>
                 )}
               </div>
 
               {/* Server Info Grid */}
               <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded bg-slate-700/50 p-2">
-                  <p className="text-slate-400">Map</p>
-                  <p className="font-medium text-white truncate">{server.config.mapName}</p>
+                <div className="rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] p-2.5">
+                  <p className="text-[var(--text-muted)]">Map</p>
+                  <p className="font-medium text-[var(--text-primary)] truncate">{server.config.mapName}</p>
                 </div>
-                <div className="rounded bg-slate-700/50 p-2">
-                  <p className="text-slate-400">Players</p>
-                  <p className="font-medium text-white">
+                <div className="rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] p-2.5 tabular-nums">
+                  <p className="text-[var(--text-muted)]">Players</p>
+                  <p className="font-medium text-[var(--text-primary)] font-mono">
                     0/{server.config.maxPlayers}
                   </p>
                 </div>
                 {serverVersion && (
-                  <div className="col-span-2 rounded bg-slate-700/50 p-2 flex items-center justify-between border border-white/5">
-                    <span className="text-slate-400 flex items-center gap-1.5">
+                  <div className="col-span-2 rounded-lg bg-[var(--bg-primary)] p-2.5 flex items-center justify-between border border-[var(--border)]">
+                    <span className="text-[var(--text-secondary)] flex items-center gap-1.5">
                       <GitBranch className="w-3.5 h-3.5 text-sky-400" /> Version
                     </span>
-                    <span className="font-mono text-xs font-bold text-sky-300 truncate">{serverVersion}</span>
+                    <span className="font-mono text-xs font-medium tabular-nums text-sky-400 truncate">{serverVersion}</span>
                   </div>
                 )}
               </div>
 
               {/* Tags */}
               {tags.length > 0 && (
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {tags.map((tag) => (
-                    <motion.span
+                    <span
                       key={tag}
-                      whileHover={{ scale: 1.05 }}
-                      className="flex items-center gap-1 rounded-full bg-purple-500/20 px-2 py-1 text-xs text-purple-300 border border-purple-500/30 cursor-pointer hover:bg-purple-500/30"
+                      className="flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-300 border border-sky-500/25 cursor-pointer hover:bg-sky-500/20 transition-colors"
                       onClick={() => handleRemoveTag(tag)}
                     >
                       {tag}
-                      <span className="text-purple-400">×</span>
-                    </motion.span>
+                      <span className="text-sky-400">×</span>
+                    </span>
                   ))}
                 </div>
               )}
@@ -450,11 +442,11 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="rounded bg-slate-700/30 p-2"
+                    className="rounded-lg bg-[var(--bg-primary)] border border-[var(--border)] p-2.5"
                   >
                     {showNotes && !notes ? (
                       <textarea
-                        className="w-full h-20 rounded bg-slate-700 text-white text-xs p-2 outline-none ring-1 ring-purple-500/30"
+                        className="w-full h-20 rounded bg-[var(--input-background)] border border-sky-500/40 text-[var(--text-primary)] text-xs p-2 outline-none"
                         placeholder="Add notes about this server..."
                         defaultValue={notes || ''}
                         onBlur={(e) => {
@@ -480,45 +472,39 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
                         }}
                       />
                     ) : (
-                      <p className="text-xs text-slate-300">{notes}</p>
+                      <p className="text-xs text-[var(--text-secondary)]">{notes}</p>
                     )}
                   </motion.div>
                 )}
               </AnimatePresence>
 
               {/* Action Buttons */}
-              <div className="flex gap-2 pt-2">
+              <div className="flex gap-2 pt-1">
                 {server.status === 'stopped' && (
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
+                  <button
                     onClick={() => onStartServer?.(server.id)}
-                    className="flex-1 flex items-center justify-center gap-1 rounded bg-green-600/20 py-1.5 text-xs font-medium text-green-400 border border-green-500/30 hover:bg-green-600/30 transition-colors"
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 py-1.5 text-xs font-medium text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/25 transition-colors cursor-pointer"
                   >
-                    <Zap className="h-3 w-3" />
+                    <Zap className="h-3.5 w-3.5" />
                     Start
-                  </motion.button>
+                  </button>
                 )}
                 {(server.status === 'running' || server.status === 'online') && (
                   <>
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
+                    <button
                       onClick={() => onRestartServer?.(server.id)}
-                      className="flex-1 flex items-center justify-center gap-1 rounded bg-yellow-600/20 py-1.5 text-xs font-medium text-yellow-400 border border-yellow-500/30 hover:bg-yellow-600/30 transition-colors"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 py-1.5 text-xs font-medium text-amber-400 border border-amber-500/25 hover:bg-amber-500/25 transition-colors cursor-pointer"
                     >
-                      <RotateCw className="h-3 w-3" />
+                      <RotateCw className="h-3.5 w-3.5" />
                       Restart
-                    </motion.button>
-                    <motion.button
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
+                    </button>
+                    <button
                       onClick={() => onStopServer?.(server.id)}
-                      className="flex-1 flex items-center justify-center gap-1 rounded bg-red-600/20 py-1.5 text-xs font-medium text-red-400 border border-red-500/30 hover:bg-red-600/30 transition-colors"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 py-1.5 text-xs font-medium text-rose-400 border border-rose-500/25 hover:bg-rose-500/25 transition-colors cursor-pointer"
                     >
-                      <Square className="h-3 w-3" />
+                      <Square className="h-3.5 w-3.5" />
                       Stop
-                    </motion.button>
+                    </button>
                   </>
                 )}
               </div>
@@ -530,10 +516,10 @@ export const EnhancedServerCard: React.FC<EnhancedServerCardProps> = ({
               exit={{ opacity: 0 }}
               className="flex items-center justify-between text-xs"
             >
-              <span className={cn('px-2 py-1 rounded font-medium border', getStatusColor(server.status))}>
-                {server.status.toUpperCase()}
+              <span className={cn('px-2 py-0.5 rounded-full font-medium border capitalize', getStatusColor(server.status))}>
+                {server.status}
               </span>
-              <span className="text-slate-400">{server.config.mapName}</span>
+              <span className="text-[var(--text-secondary)]">{server.config.mapName}</span>
             </motion.div>
           )}
         </AnimatePresence>

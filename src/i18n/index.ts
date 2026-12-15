@@ -18,20 +18,20 @@ import ta from './locales/ta.json';
 import km from './locales/km.json';
 
 export const supportedLanguages = [
-    { code: 'en', name: 'English', nativeName: 'English', flag: '🇬🇧' },
-    { code: 'de', name: 'German', nativeName: 'Deutsch', flag: '🇩🇪' },
-    { code: 'fr', name: 'French', nativeName: 'Français', flag: '🇫🇷' },
-    { code: 'es', name: 'Spanish', nativeName: 'Español', flag: '🇪🇸' },
-    { code: 'it', name: 'Italian', nativeName: 'Italiano', flag: '🇮🇹' },
-    { code: 'pt-BR', name: 'Portuguese (Brazil)', nativeName: 'Português (Brasil)', flag: '🇧🇷' },
-    { code: 'ru', name: 'Russian', nativeName: 'Русский', flag: '🇷🇺' },
-    { code: 'tr', name: 'Turkish', nativeName: 'Türkçe', flag: '🇹🇷' },
-    { code: 'ja', name: 'Japanese', nativeName: '日本語', flag: '🇯🇵' },
-    { code: 'ko', name: 'Korean', nativeName: '한국어', flag: '🇰🇷' },
-    { code: 'zh-CN', name: 'Simplified Chinese', nativeName: '简体中文', flag: '🇨🇳' },
-    { code: 'zh-TW', name: 'Traditional Chinese', nativeName: '繁體中文', flag: '🇹🇼' },
-    { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', flag: '🇮🇳' },
-    { code: 'km', name: 'Khmer', nativeName: 'ភាសាខ្មែរ', flag: '🇰🇭' },
+    { code: 'en', name: 'English', nativeName: 'English', flag: 'EN' },
+    { code: 'de', name: 'German', nativeName: 'Deutsch', flag: 'DE' },
+    { code: 'fr', name: 'French', nativeName: 'Français', flag: 'FR' },
+    { code: 'es', name: 'Spanish', nativeName: 'Español', flag: 'ES' },
+    { code: 'it', name: 'Italian', nativeName: 'Italiano', flag: 'IT' },
+    { code: 'pt-BR', name: 'Portuguese (Brazil)', nativeName: 'Português (Brasil)', flag: 'PT' },
+    { code: 'ru', name: 'Russian', nativeName: 'Русский', flag: 'RU' },
+    { code: 'tr', name: 'Turkish', nativeName: 'Türkçe', flag: 'TR' },
+    { code: 'ja', name: 'Japanese', nativeName: '日本語', flag: 'JA' },
+    { code: 'ko', name: 'Korean', nativeName: '한국어', flag: 'KO' },
+    { code: 'zh-CN', name: 'Simplified Chinese', nativeName: '简体中文', flag: 'ZH' },
+    { code: 'zh-TW', name: 'Traditional Chinese', nativeName: '繁體中文', flag: 'TW' },
+    { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்', flag: 'TA' },
+    { code: 'km', name: 'Khmer', nativeName: 'ភាសាខ្មែរ', flag: 'KM' },
 ] as const;
 
 export type LanguageCode = typeof supportedLanguages[number]['code'];
@@ -70,10 +70,18 @@ i18n
 
 const applyDocumentLanguage = (lng?: string) => {
     if (typeof document === 'undefined') return;
-    const code = (lng || i18n.language || 'en').split('-')[0];
-    document.documentElement.lang = lng || 'en';
-    document.documentElement.setAttribute('data-lang', lng || 'en');
-    document.documentElement.classList.toggle('lang-km', code === 'km');
+    const raw = lng || i18n.language || 'en';
+    const baseCode = raw.split('-')[0].toLowerCase();
+    const bcp47 = raw === 'zh-CN' ? 'zh-Hans' : raw === 'zh-TW' ? 'zh-Hant' : raw;
+    const isCjk = baseCode === 'ja' || baseCode === 'ko' || baseCode === 'zh';
+
+    document.documentElement.lang = bcp47;
+    document.documentElement.setAttribute('data-lang', raw);
+    document.documentElement.classList.toggle('lang-km', baseCode === 'km');
+    document.documentElement.classList.toggle('lang-ja', baseCode === 'ja');
+    document.documentElement.classList.toggle('lang-ko', baseCode === 'ko');
+    document.documentElement.classList.toggle('lang-zh', baseCode === 'zh');
+    document.documentElement.classList.toggle('lang-cjk', isCjk);
 };
 
 i18n.on('languageChanged', applyDocumentLanguage);

@@ -89,8 +89,8 @@ fn fetch_all_firewall_rules() -> std::collections::HashSet<(u16, String)> {
     // Use -DisplayName 'ARK Server*' with -ErrorAction SilentlyContinue so an empty
     // result set doesn't throw a terminating error.
     let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-        Get-NetFirewallRule -DisplayName 'ARK Server*' -ErrorAction SilentlyContinue \
-        | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' } \
+        Get-NetFirewallRule -ErrorAction SilentlyContinue \
+        | Where-Object { $_.DisplayName -like 'ARK*' -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' } \
         | Get-NetFirewallPortFilter \
         | Select-Object LocalPort, Protocol \
         | ConvertTo-Json -Compress";
@@ -974,11 +974,15 @@ pub async fn create_firewall_rules(
             message: res.message,
             requires_admin: false,
         }),
-        Err(e) => Ok(FirewallOperationResult {
-            success: false,
-            message: e,
-            requires_admin: true,
-        }),
+        Err(e) => {
+            let requires_admin = is_elevation_error(&e)
+                || e.contains("Administrative privileges are required");
+            Ok(FirewallOperationResult {
+                success: false,
+                message: e,
+                requires_admin,
+            })
+        }
     }
 }
 
@@ -1403,11 +1407,15 @@ pub async fn create_ase_firewall_rules(
             message: res.message,
             requires_admin: false,
         }),
-        Err(e) => Ok(FirewallOperationResult {
-            success: false,
-            message: e,
-            requires_admin: true,
-        }),
+        Err(e) => {
+            let requires_admin = is_elevation_error(&e)
+                || e.contains("Administrative privileges are required");
+            Ok(FirewallOperationResult {
+                success: false,
+                message: e,
+                requires_admin,
+            })
+        }
     }
 }
 

@@ -171,10 +171,32 @@ impl PluginManagerService {
         None
     }
 
-    /// Validate that a plugin folder contains a DLL matching the folder name
+    /// Check whether a Windows PE plugin DLL looks genuine (valid MZ header and >= 512 bytes)
+    pub fn is_valid_pe_dll(dll_path: &Path) -> bool {
+        let Ok(meta) = std::fs::metadata(dll_path) else {
+            return false;
+        };
+        if meta.len() < 512 {
+            return false;
+        }
+        let Ok(mut file) = std::fs::File::open(dll_path) else {
+            return false;
+        };
+        use std::io::Read;
+        let mut magic = [0u8; 2];
+        matches!(file.read_exact(&mut magic), Ok(())) && magic == *b"MZ"
+    }
+
+    /// Validate that a plugin folder contains a genuine DLL matching the folder name
     fn validate_plugin_dll(plugin_dir: &Path, folder_name: &str) -> Result<(), String> {
         let expected_dll = plugin_dir.join(format!("{}.dll", folder_name));
         if expected_dll.exists() {
+            if !Self::is_valid_pe_dll(&expected_dll) {
+                return Err(format!(
+                    "Plugin DLL '{}.dll' is an invalid or placeholder binary (not a valid Windows PE DLL).",
+                    folder_name
+                ));
+            }
             return Ok(());
         }
 
@@ -198,8 +220,8 @@ impl PluginManagerService {
             ))
         } else {
             Err(format!(
-                "No plugin DLL found in folder '{}'. The folder may be empty or corrupted.",
-                folder_name
+                "No compiled {}.dll found in folder '{}'. Build or copy the compiled plugin DLL here.",
+                folder_name, folder_name
             ))
         }
     }
@@ -221,7 +243,8 @@ impl PluginManagerService {
 
     /// Set the enabled state for a plugin in the database (upsert)
     fn set_plugin_enabled(&self, server_id: i64, folder_name: &str, enabled: bool) -> Result<(), String> {
-        let state = self.app_handle.state::<AppState>();
+        let state = self.app_handle.try_state::<AppState>()
+            .ok_or_else(|| "AppState is not initialized yet".to_string())?;
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
 

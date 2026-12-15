@@ -1,5 +1,30 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { X, Send, Trash2, Loader2, Maximize2, History } from 'lucide-react';
+import {
+    X,
+    Send,
+    Trash2,
+    Loader2,
+    Maximize2,
+    History,
+    Activity,
+    Server,
+    Terminal,
+    Calendar,
+    Puzzle,
+    Sliders,
+    Globe,
+    Archive,
+    FileText,
+    Bot,
+    Wrench,
+    Cpu,
+    MessageSquare,
+    Plug,
+    Folder,
+    Shield,
+    Network,
+    Settings,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCrashNotificationStore } from '../../stores/crashNotificationStore';
@@ -13,10 +38,34 @@ import {
     executeToolCall,
     sanitizeAiModel,
 } from '../../utils/aiAgent';
-import { getPageConfig, buildCopilotSystemPrompt } from './contexts/pageContexts';
+import { getPageConfig, buildCopilotSystemPrompt, type CopilotIconName } from './contexts/pageContexts';
 import { buildLiveContext } from './contexts/useCopilotContext';
 import { CopilotMessage, CopilotStreamBubble } from './CopilotMessage';
 import CopilotSuggestions from './CopilotSuggestions';
+
+function CopilotContextIcon({ name, className }: { name: CopilotIconName; className?: string }) {
+    const props = { className: cn('w-4 h-4', className), strokeWidth: 1.5 };
+    switch (name) {
+        case 'activity': return <Activity {...props} />;
+        case 'server': return <Server {...props} />;
+        case 'terminal': return <Terminal {...props} />;
+        case 'calendar': return <Calendar {...props} />;
+        case 'puzzle': return <Puzzle {...props} />;
+        case 'sliders': return <Sliders {...props} />;
+        case 'globe': return <Globe {...props} />;
+        case 'archive': return <Archive {...props} />;
+        case 'file-text': return <FileText {...props} />;
+        case 'wrench': return <Wrench {...props} />;
+        case 'cpu': return <Cpu {...props} />;
+        case 'message-square': return <MessageSquare {...props} />;
+        case 'plug': return <Plug {...props} />;
+        case 'folder': return <Folder {...props} />;
+        case 'shield': return <Shield {...props} />;
+        case 'network': return <Network {...props} />;
+        case 'settings': return <Settings {...props} />;
+        default: return <Bot {...props} />;
+    }
+}
 
 export default function CopilotPanel() {
     const navigate = useNavigate();
@@ -43,24 +92,20 @@ export default function CopilotPanel() {
     const pageName = t(`copilot.pages.${pageConfig.id}.name`, pageConfig.name);
     const pageSuggestions = pageConfig.suggestions.map((s, i) => t(`copilot.pages.${pageConfig.id}.suggestions.s${i}`, s));
 
-    // Load history on mount
     useEffect(() => {
         loadHistory();
     }, [loadHistory]);
 
-    // Auto-scroll
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, streamingContent]);
 
-    // Focus input when panel opens
     useEffect(() => {
         if (isOpen) {
-            setTimeout(() => inputRef.current?.focus(), 300);
+            setTimeout(() => inputRef.current?.focus(), 200);
         }
     }, [isOpen]);
 
-    // Send message
     const handleSend = useCallback(async (overrideText?: string) => {
         const trimmed = (overrideText || input).trim();
         if (!trimmed || isStreaming) return;
@@ -81,7 +126,7 @@ export default function CopilotPanel() {
             { role: 'system', content: systemPrompt },
             ...useCopilotStore.getState().messages
                 .filter(m => m.role === 'user' || m.role === 'assistant')
-                .slice(-10) // Keep last 10 messages for context window efficiency
+                .slice(-10)
                 .map(m => ({ role: m.role, content: m.content })),
         ];
 
@@ -92,7 +137,6 @@ export default function CopilotPanel() {
             const model = sanitizeAiModel(localStorage.getItem('ai_model'));
             const response = await sendAiMessage(apiMessages, model);
 
-            // Handle tool calls
             if (response.tool_calls && response.tool_calls.length > 0) {
                 const tc = response.tool_calls[0];
                 const tool = TOOL_REGISTRY[tc.name];
@@ -111,15 +155,14 @@ export default function CopilotPanel() {
                     addMessage({
                         id: generateMessageId(),
                         role: 'assistant',
-                        content: t('copilot.requiresConfirmation', { defaultValue: '⚠️ **{{tool}}** requires confirmation. Please use the full AI Assistant for actions that need approval.\n\n👉 [Open AI Assistant](/tools/ai)', tool: tool.label, interpolation: { escapeValue: false } }),
+                        content: t('copilot.requiresConfirmation', { defaultValue: '**{{tool}}** requires confirmation. Use the full AI Assistant for actions needing approval.\n\n[Open AI Assistant](/tools/ai)', tool: tool.label, interpolation: { escapeValue: false } }),
                         timestamp: Date.now(),
                     });
                 } else {
-                    // Auto-execute safe tools
                     const result = await executeToolCall(tc);
                     const followUpMessages = [
                         ...apiMessages,
-                        { role: 'assistant', content: `I'll execute ${tool?.label || tc.name} now.` },
+                        { role: 'assistant', content: `Executing ${tool?.label || tc.name}.` },
                         { role: 'user', content: `Tool "${tc.name}" returned:\n\`\`\`json\n${result.result}\n\`\`\`\n\nProvide a brief summary (2-3 sentences max).` },
                     ];
 
@@ -128,7 +171,7 @@ export default function CopilotPanel() {
                         addMessage({
                             id: generateMessageId(),
                             role: 'assistant',
-                            content: followUp.content || (result.success ? t('copilot.toolDone', '✅ Done.') : t('copilot.toolFailed', '❌ Failed.')),
+                            content: followUp.content || (result.success ? t('copilot.toolDone', 'Done.') : t('copilot.toolFailed', 'Failed.')),
                             timestamp: Date.now(),
                         });
                     } catch {
@@ -136,8 +179,8 @@ export default function CopilotPanel() {
                             id: generateMessageId(),
                             role: 'assistant',
                             content: result.success
-                                ? t('copilot.toolCompleted', { defaultValue: '✅ **{{tool}}** completed.', tool: tool?.label, interpolation: { escapeValue: false } })
-                                : t('copilot.toolFailedNamed', { defaultValue: '❌ **{{tool}}** failed.', tool: tool?.label, interpolation: { escapeValue: false } }),
+                                ? t('copilot.toolCompleted', { defaultValue: '**{{tool}}** completed.', tool: tool?.label, interpolation: { escapeValue: false } })
+                                : t('copilot.toolFailedNamed', { defaultValue: '**{{tool}}** failed.', tool: tool?.label, interpolation: { escapeValue: false } }),
                             timestamp: Date.now(),
                         });
                     }
@@ -155,7 +198,7 @@ export default function CopilotPanel() {
             addMessage({
                 id: generateMessageId(),
                 role: 'assistant',
-                content: `⚠️ ${errorMsg}`,
+                content: errorMsg,
                 timestamp: Date.now(),
             });
         } finally {
@@ -178,49 +221,54 @@ export default function CopilotPanel() {
     if (!isOpen) return null;
 
     return (
-        <div className="copilot-panel fixed top-28 right-20 z-[89] w-[340px] h-[520px] flex flex-col rounded-2xl bg-[#141b2d] border border-slate-700/60 shadow-2xl shadow-black/60 overflow-hidden">
-
+        <div className="copilot-panel fixed top-24 right-6 z-[89] w-[348px] h-[520px] flex flex-col rounded-xl bg-[var(--surface)] border border-[var(--border-hover)] shadow-2xl overflow-hidden">
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/5 bg-white/[0.02]">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-base flex-shrink-0">{pageConfig.icon}</span>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-sky-400 shrink-0">
+                        <CopilotContextIcon name={pageConfig.icon} />
+                    </div>
                     <div className="min-w-0">
-                        <h3 className="text-[13px] font-bold text-white truncate">{pageName}</h3>
-                        <p className="text-[9px] text-slate-500 truncate">{t('copilot.subtitle', 'Infinity AI • Context-aware')}</p>
+                        <h3 className="text-xs font-semibold text-[var(--text-primary)] truncate">{pageName}</h3>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">{t('copilot.subtitle', 'Infinity AI - Context-aware')}</p>
                     </div>
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
                     <button
+                        type="button"
                         onClick={() => useCrashNotificationStore.getState().setArchiveOpen(true)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-cyan-400 hover:bg-cyan-500/10 transition-all"
-                        title={t('copilot.viewCrashArchive', 'View Crash Archive')}
-                        aria-label={t('copilot.viewCrashArchive', 'View Crash Archive')}
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-sky-400 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                        title={t('copilot.viewCrashArchive', 'View crash archive')}
+                        aria-label={t('copilot.viewCrashArchive', 'View crash archive')}
                     >
-                        <History className="w-3.5 h-3.5" />
+                        <History className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                     <button
+                        type="button"
                         onClick={() => navigate('/tools/ai')}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-white hover:bg-white/5 transition-all"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                         title={t('copilot.openFull', 'Open full AI Assistant')}
                         aria-label={t('copilot.openFull', 'Open full AI Assistant')}
                     >
-                        <Maximize2 className="w-3.5 h-3.5" />
+                        <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                     <button
+                        type="button"
                         onClick={clearMessages}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                         title={t('copilot.clearChat', 'Clear chat')}
                         aria-label={t('copilot.clearChat', 'Clear chat')}
                     >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                     <button
+                        type="button"
                         onClick={close}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-white hover:bg-white/5 transition-all"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                         title={t('common.close', 'Close')}
                         aria-label={t('copilot.closeCopilot', 'Close copilot')}
                     >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                 </div>
             </div>
@@ -235,12 +283,14 @@ export default function CopilotPanel() {
             )}
 
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto py-2 space-y-0.5 scrollbar-hide">
+            <div className="flex-1 overflow-y-auto py-2 space-y-0.5 custom-scrollbar">
                 {messages.length === 0 && !isStreaming && (
                     <div className="flex flex-col items-center justify-center h-full text-center px-6">
-                        <span className="text-3xl mb-3">{pageConfig.icon}</span>
-                        <p className="text-[12px] text-slate-400 max-w-[200px]">
-                            {t('copilot.emptyHint', 'Ask me anything about this page or use a suggestion above.')}
+                        <div className="w-10 h-10 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] flex items-center justify-center text-sky-400 mb-3">
+                            <CopilotContextIcon name={pageConfig.icon} className="w-5 h-5" />
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)] max-w-[220px]">
+                            {t('copilot.emptyHint', 'Ask about this page or select a suggestion above.')}
                         </p>
                     </div>
                 )}
@@ -255,7 +305,7 @@ export default function CopilotPanel() {
             </div>
 
             {/* Input */}
-            <div className="border-t border-white/5 p-2.5">
+            <div className="border-t border-[var(--border)] p-2.5 bg-[var(--bg-deep)]">
                 <div className="flex items-end gap-2">
                     <textarea
                         ref={inputRef}
@@ -264,26 +314,27 @@ export default function CopilotPanel() {
                         onKeyDown={handleKeyDown}
                         placeholder={t('copilot.placeholder', { defaultValue: 'Ask {{name}}...', name: pageName })}
                         rows={1}
-                        className="flex-1 bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2 text-[13px] text-white placeholder-slate-500 resize-none focus:outline-none focus:border-cyan-500/30 transition-all"
+                        className="flex-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] resize-none focus:outline-none focus:border-sky-500/60 transition-colors"
                         style={{ minHeight: '36px', maxHeight: '72px' }}
                         disabled={isStreaming}
                     />
                     <button
+                        type="button"
                         onClick={() => handleSend()}
                         disabled={!input.trim() || isStreaming}
                         className={cn(
-                            "p-2 rounded-lg transition-all flex-shrink-0",
+                            'p-2 rounded-lg transition-colors flex-shrink-0 cursor-pointer',
                             input.trim() && !isStreaming
-                                ? "bg-cyan-500/90 text-white hover:bg-cyan-400/90"
-                                : "bg-slate-800/50 text-slate-600 cursor-not-allowed"
+                                ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                                : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)] cursor-not-allowed'
                         )}
                         aria-label={t('copilot.send', 'Send message')}
                     >
-                        {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                        {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Send className="w-4 h-4" strokeWidth={1.5} />}
                     </button>
                 </div>
-                <p className="text-[9px] text-slate-600 mt-1.5 text-center">
-                    {t('copilot.enterHint', 'Enter to send • Shift+Enter for newline')}
+                <p className="text-[11px] text-[var(--text-muted)] mt-1.5 text-center">
+                    {t('copilot.enterHint', 'Enter to send - Shift+Enter for newline')}
                 </p>
             </div>
         </div>

@@ -863,8 +863,58 @@ pub async fn toggle_ase_cluster_cross_chat(
         }
     }
 
+    // Use negative signed key (-cluster_id) so ASE cluster relays never collide with ASA clusters
+    let relay_key = -cluster_id.abs();
+    if enabled {
+        let servers = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, name, install_path, ip_address, rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), map_name
+                     FROM ase_servers
+                     WHERE cluster_id = ?1 OR CAST(cluster_id AS INTEGER) = ?1
+                        OR id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1)",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([cluster_id], |row| {
+                    let ip_opt: Option<String> = row.get(3)?;
+                    let rcon_addr = ip_opt
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && s != "0.0.0.0")
+                        .unwrap_or_else(|| "127.0.0.1".to_string());
+                    let map_name: String = row.get::<_, Option<String>>(6)?.unwrap_or_default();
+                    let display_name = if !map_name.trim().is_empty() {
+                        Some(crate::commands::cluster::auto_clean_map_name(&map_name))
+                    } else {
+                        None
+                    };
+                    Ok(crate::services::cross_chat::CrossChatServer {
+                        server_id: row.get(0)?,
+                        server_name: row.get(1)?,
+                        display_name,
+                        install_path: row.get(2)?,
+                        rcon_address: rcon_addr,
+                        rcon_port: row.get::<_, i64>(4)? as u16,
+                        rcon_password: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        is_ase: true,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            rows.filter_map(Result::ok).collect::<Vec<_>>()
+        };
+
+        if !servers.is_empty() {
+            let _ = state.cross_chat.enable_for_cluster(relay_key, servers.clone()).await;
+            state.cross_chat.clone().start_chat_relay(relay_key, servers).await;
+        }
+    } else {
+        let _ = state.cross_chat.disable_for_cluster(relay_key).await;
+    }
+
     println!(
-        "  ✅ Cross-chat {} for cluster {}",
+        "  ✅ ASE Cross-chat {} for cluster {}",
         if enabled { "enabled" } else { "disabled" },
         cluster_id
     );

@@ -463,8 +463,14 @@ async fn sync_mods_to_ini(state: &State<'_, AppState>, server_id: i64) -> Result
     };
 
     // Update GameUserSettings.ini
-    let config_path = PathBuf::from(&install_path)
-        .join("ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini");
+    let install_buf = PathBuf::from(&install_path);
+    let sub_dir = crate::platform::Platform::server_config_subdir(&install_buf, "ASA");
+    let config_path = install_buf
+        .join("ShooterGame")
+        .join("Saved")
+        .join("Config")
+        .join(sub_dir)
+        .join("GameUserSettings.ini");
 
     if config_path.exists() {
         let content = std::fs::read_to_string(&config_path).map_err(|e| e.to_string())?;

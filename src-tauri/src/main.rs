@@ -17,6 +17,39 @@ use simplelog::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 fn main() {
+    let args: Vec<String> = env::args().collect();
+    let safe_mode = args.contains(&"--safe-mode".to_string());
+    let disable_gpu = args.contains(&"--disable-gpu".to_string());
+    let wait_pid = args
+        .iter()
+        .position(|a| a == "--wait-pid")
+        .and_then(|pos| args.get(pos + 1))
+        .and_then(|pid_str| pid_str.parse::<u32>().ok());
+
+    // Wait briefly for an exiting parent process during UAC/updater relaunch so
+    // WebView2 user-data locks, SQLite WAL handles, and single-instance sockets
+    // are fully released before initializing.
+    if let Some(pid) = wait_pid {
+        wait_for_previous_process(pid);
+    }
+
+    // Enforce single instance BEFORE writing app.lock / startup.log or opening SQLite/WebView2.
+    let app_data_dir = get_app_data_dir();
+    let _single_instance_guard = match ark_server_manager_lib::utils::single_instance::try_acquire(
+        &app_data_dir,
+        wait_pid,
+    ) {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => {
+            // Existing primary instance acknowledged focus request; exit duplicate cleanly.
+            return;
+        }
+        Err(e) => {
+            eprintln!("⚠️ Single-instance check failed ({}); continuing startup.", e);
+            None
+        }
+    };
+
     // 1. Initialize Logging
     let log_path = setup_logging();
     log::info!("--------------------------------------------------------------------------------");
@@ -63,9 +96,6 @@ fn main() {
 
     // 3. Run Application with catch_unwind
     log::info!("Initializing Tauri app...");
-    let args: Vec<String> = env::args().collect();
-    let safe_mode = args.contains(&"--safe-mode".to_string());
-    let disable_gpu = args.contains(&"--disable-gpu".to_string());
 
     if safe_mode {
         log::warn!("--------------------------------------------------");
@@ -110,6 +140,31 @@ fn main() {
     }
 }
 
+fn wait_for_previous_process(wait_pid: u32) {
+    use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
+    let current_pid = std::process::id();
+    if wait_pid == 0 || wait_pid == current_pid {
+        return;
+    }
+
+    log::info!("Waiting for previous instance PID {} to exit before startup...", wait_pid);
+    let target = Pid::from_u32(wait_pid);
+    let mut sys = System::new_with_specifics(
+        RefreshKind::new().with_processes(ProcessRefreshKind::new()),
+    );
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(6) {
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+        if sys.process(target).is_none() {
+            log::info!("Previous instance PID {} exited in {:?}.", wait_pid, start.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    log::warn!("Timed out waiting for PID {} to exit; continuing startup with recovery guards.", wait_pid);
+}
+
 fn setup_logging() -> PathBuf {
     let mut path = get_app_data_dir();
     path.push("startup.log");
@@ -123,14 +178,18 @@ fn setup_logging() -> PathBuf {
     // Check for lock file (Crash Detection)
     let lock_file = path.with_file_name("app.lock");
     if lock_file.exists() {
-        log::warn!("⚠️ Lock file found! The application may have crashed previously.");
-        // We could enable safe mode here automatically if desired,
-        // but for now logging it is sufficient for diagnosis.
+        let prev_pid = std::fs::read_to_string(&lock_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        log::warn!(
+            "⚠️ Lock file found (previous PID: {:?}) — the application may have exited unexpectedly.",
+            prev_pid
+        );
     }
 
-    // Create lock file
+    // Create lock file with current PID
     if let Ok(mut file) = File::create(&lock_file) {
-        let _ = write!(file, "running");
+        let _ = write!(file, "{}", std::process::id());
     }
 
     path

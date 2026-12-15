@@ -3,6 +3,7 @@ pub mod anti_cheat;
 pub mod api_key_manager;
 pub mod ark_rcon;
 pub mod backup_service;
+pub mod cloud_backup;
 pub mod config_generator;
 pub mod cross_chat;
 pub mod discord;
@@ -21,6 +22,7 @@ pub mod process_manager;
 pub mod rcon;
 pub mod scheduler;
 pub mod routines;
+pub mod save_inspector;
 pub mod server_installer;
 pub mod steamcmd;
 pub mod mod_watchdog;
@@ -28,6 +30,7 @@ pub mod mod_validator;
 pub mod workshop_metadata;
 pub mod server_organization;
 pub mod system_analyzer;
+pub mod web_panel;
 
 pub mod ase_discord_bridge;
 

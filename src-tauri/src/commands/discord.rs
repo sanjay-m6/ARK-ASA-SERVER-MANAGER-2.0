@@ -778,22 +778,31 @@ pub async fn get_discord_diagnostics(
     })
 }
 
-/// Trigger automated channel setup via desktop UI
+/// Trigger automated channel setup via desktop UI (ASA or ASE)
 #[tauri::command]
 pub async fn trigger_discord_setup(
     app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
     cluster_id: i64,
     guild_id: String,
+    is_ase: Option<bool>,
 ) -> Result<serde_json::Value, String> {
+    let resolved_ase = is_ase.unwrap_or(false);
+    let table_name = if resolved_ase {
+        "ase_discord_bridge_config"
+    } else {
+        "discord_bridge_config"
+    };
+
     let bot_token = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT bot_token FROM discord_bridge_config WHERE cluster_id = ?1",
+            &format!("SELECT bot_token FROM {} WHERE cluster_id = ?1", table_name),
             [cluster_id],
             |row| row.get::<_, String>(0),
-        ).map_err(|_| "No bot token configured for this cluster. Please set bot token first.".to_string())?
+        )
+        .map_err(|_| "No bot token configured for this cluster. Please set bot token first.".to_string())?
     };
 
     if bot_token.is_empty() {
@@ -804,15 +813,23 @@ pub async fn trigger_discord_setup(
         return Err("Guild ID is required for setup.".to_string());
     }
 
-    let result = crate::services::discord::setup::SetupOrchestrator::execute_from_desktop(
+    let result = crate::services::discord::setup::SetupOrchestrator::execute_from_desktop_for_game(
         &app_handle,
         &bot_token,
         &guild_id,
         cluster_id,
-    ).await.map_err(|e| format!("Setup failed: {}", e))?;
+        resolved_ase,
+    )
+    .await
+    .map_err(|e| format!("Setup failed: {}", e))?;
 
-    // Also update in-memory config
-    if let Ok(Some(cfg)) = get_discord_bridge_config(state.clone(), cluster_id).await {
+    if resolved_ase {
+        if let Ok(Some(cfg)) =
+            crate::ase::commands::discord::get_ase_discord_bridge_config(state.clone(), cluster_id).await
+        {
+            state.ase_discord_bridge.configure(cfg).await;
+        }
+    } else if let Ok(Some(cfg)) = get_discord_bridge_config(state.clone(), cluster_id).await {
         state.discord_bridge.configure(cfg).await;
     }
 
@@ -822,8 +839,156 @@ pub async fn trigger_discord_setup(
 /// Force immediate refresh of Discord live status dashboard
 #[tauri::command]
 pub async fn refresh_discord_dashboard(
+    app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
     _cluster_id: Option<i64>,
+    is_ase: Option<bool>,
 ) -> Result<(), String> {
-    state.discord_bridge.trigger_dashboard_refresh().await
+    if is_ase == Some(true) {
+        crate::ase::commands::discord::send_ase_discord_status_update(state, app_handle).await
+    } else {
+        state.discord_bridge.trigger_dashboard_refresh().await
+    }
+}
+
+/// Measure real HTTPS round-trip latency (ms) to the Discord gateway endpoint
+#[tauri::command]
+pub async fn measure_discord_gateway_ping() -> Result<u64, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| format!("HTTP client error: {}", e))?;
+
+    let start = std::time::Instant::now();
+    let resp = client
+        .get("https://discord.com/api/v10/gateway")
+        .send()
+        .await
+        .map_err(|e| format!("Discord API unreachable: {}", e))?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+
+    if !resp.status().is_success() {
+        return Err(format!("Discord gateway returned HTTP {}", resp.status()));
+    }
+
+    Ok(elapsed_ms.max(1))
+}
+
+/// Send an admin broadcast message from Discord Hub to BOTH Discord channel and running cluster servers via RCON
+#[tauri::command]
+pub async fn send_discord_hub_message(
+    state: State<'_, AppState>,
+    rcon_state: State<'_, crate::commands::rcon::RconState>,
+    cluster_id: i64,
+    is_ase: Option<bool>,
+    message: String,
+) -> Result<String, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Message cannot be empty".to_string());
+    }
+
+    let resolved_ase = is_ase.unwrap_or(false);
+    let table_name = if resolved_ase {
+        "ase_discord_bridge_config"
+    } else {
+        "discord_bridge_config"
+    };
+
+    let (bot_token_opt, channel_id_opt, running_server_ids): (Option<String>, Option<String>, Vec<i64>) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+
+        let bridge_pair = conn
+            .query_row(
+                &format!("SELECT bot_token, channel_id FROM {} WHERE cluster_id = ?1", table_name),
+                [cluster_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .ok();
+
+        let sql = if resolved_ase {
+            "SELECT id FROM ase_servers
+             WHERE (cluster_id = ?1 OR CAST(cluster_id AS INTEGER) = ?1
+                    OR id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1))
+               AND status IN ('running', 'online')"
+        } else {
+            "SELECT id FROM servers
+             WHERE (cluster_id = ?1 OR id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1))
+               AND status IN ('running', 'online')"
+        };
+        let mut ids = Vec::new();
+        if let Ok(mut stmt) = conn.prepare(sql) {
+            if let Ok(rows) = stmt.query_map([cluster_id], |r| r.get::<_, i64>(0)) {
+                ids = rows.filter_map(|r| r.ok()).collect();
+            }
+        }
+
+        match bridge_pair {
+            Some((tok, ch)) => (Some(tok), Some(ch), ids),
+            None => (None, None, ids),
+        }
+    };
+
+    let mut delivered_discord = false;
+    let mut discord_err: Option<String> = None;
+
+    if let (Some(token), Some(channel_id)) = (bot_token_opt, channel_id_opt) {
+        if !token.trim().is_empty() && !channel_id.trim().is_empty() {
+            let client = reqwest::Client::new();
+            let url = format!("https://discord.com/api/v10/channels/{}/messages", channel_id.trim());
+            let payload = serde_json::json!({
+                "content": format!("**[Admin Broadcast]** {}", trimmed)
+            });
+            match client
+                .post(&url)
+                .header("Authorization", format!("Bot {}", token.trim()))
+                .header("Content-Type", "application/json")
+                .json(&payload)
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    delivered_discord = true;
+                }
+                Ok(resp) => {
+                    let st = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    discord_err = Some(format!("Discord HTTP {}: {}", st, body));
+                }
+                Err(e) => {
+                    discord_err = Some(format!("Discord error: {}", e));
+                }
+            }
+        }
+    }
+
+    let mut delivered_servers = 0usize;
+    let safe_msg = trimmed.replace('"', "'");
+    let rcon_cmd = format!("ServerChat \"[Admin] {}\"", safe_msg);
+
+    for srv_id in running_server_ids {
+        let res = if resolved_ase {
+            crate::ase::commands::rcon::send_ase_rcon_internal(srv_id, &rcon_cmd, &state)
+                .await
+                .map(|_| ())
+        } else {
+            rcon_state.0.send_command(srv_id, &rcon_cmd).await.map(|_| ())
+        };
+        if res.is_ok() {
+            delivered_servers += 1;
+        }
+    }
+
+    if !delivered_discord && delivered_servers == 0 {
+        return Err(discord_err.unwrap_or_else(|| {
+            "No connected Discord channel or running game servers available to receive this broadcast".to_string()
+        }));
+    }
+
+    Ok(format!(
+        "Delivered (Discord: {}, Game servers: {})",
+        if delivered_discord { "sent" } else { "skipped" },
+        delivered_servers
+    ))
 }

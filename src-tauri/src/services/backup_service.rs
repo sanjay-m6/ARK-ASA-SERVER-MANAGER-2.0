@@ -63,7 +63,8 @@ impl BackupService {
 
         // Backup configs
         if options.include_configs {
-            let mut config_dir = server_path.join("ShooterGame/Saved/Config/WindowsServer");
+            let sub_dir = crate::platform::Platform::server_config_subdir(server_path, "AUTO");
+            let mut config_dir = server_path.join(format!("ShooterGame/Saved/Config/{}", sub_dir));
             if !config_dir.exists() {
                 let asa_config = server_path.join("ShooterGame/Saved/Config/Windows");
                 if asa_config.exists() {
@@ -170,13 +171,9 @@ impl BackupService {
 
                 let mut file = File::open(path)
                     .map_err(|e| format!("Failed to open file for backup: {}", e))?;
-                let mut buffer = Vec::new();
-                file.read_to_end(&mut buffer)
-                    .map_err(|e| format!("Failed to read file: {}", e))?;
-
-                total_size += buffer.len() as u64;
-                zip.write_all(&buffer)
-                    .map_err(|e| format!("Failed to write to zip: {}", e))?;
+                let bytes_copied = std::io::copy(&mut file, zip)
+                    .map_err(|e| format!("Failed to stream file into zip: {}", e))?;
+                total_size += bytes_copied;
             } else if path.is_dir() && !archive_path.ends_with('/') {
                 zip.add_directory(format!("{}/", archive_path), *options)
                     .map_err(|e| format!("Failed to create directory in zip: {}", e))?;
@@ -200,10 +197,9 @@ impl BackupService {
                 .by_index(i)
                 .map_err(|e| format!("Failed to read archive entry {}: {}", i, e))?;
 
-            // Read file contents to verify
-            let mut buffer = Vec::new();
-            file.read_to_end(&mut buffer)
-                .map_err(|e| format!("Failed to read archive contents: {}", e))?;
+            // Stream file contents through ZIP CRC check without buffering entire archive in RAM
+            std::io::copy(&mut file, &mut std::io::sink())
+                .map_err(|e| format!("Failed to verify archive contents: {}", e))?;
         }
 
         println!("✅ Backup verified: {} entries", archive.len());
@@ -256,7 +252,8 @@ impl BackupService {
                     Ok(p) => p,
                     Err(_) => continue,
                 };
-                let mut target_config_dir = server_path.join("ShooterGame/Saved/Config/WindowsServer");
+                let sub_dir = crate::platform::Platform::server_config_subdir(server_path, "AUTO");
+                let mut target_config_dir = server_path.join(format!("ShooterGame/Saved/Config/{}", sub_dir));
                 if !target_config_dir.exists() && server_path.join("ShooterGame/Saved/Config/Windows").exists() {
                     target_config_dir = server_path.join("ShooterGame/Saved/Config/Windows");
                 }
@@ -358,5 +355,42 @@ impl BackupService {
         app_data_dir
             .join("backups")
             .join(format!("server_{}", server_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BackupService;
+    use crate::models::{BackupOptions, BackupType};
+
+    #[test]
+    fn streaming_backup_create_verify_and_list_roundtrip() {
+        let root = std::env::temp_dir().join(format!("ark_backup_svc_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let server_dir = root.join("server");
+        let saved_dir = server_dir.join("ShooterGame/Saved");
+        let cfg_dir = saved_dir.join("Config/WindowsServer");
+        let backup_dir = root.join("backups");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::write(cfg_dir.join("GameUserSettings.ini"), b"[ServerSettings]\n").unwrap();
+        std::fs::create_dir_all(saved_dir.join("SavedArks")).unwrap();
+        std::fs::write(saved_dir.join("SavedArks/TheIsland.ark"), vec![42u8; 4096]).unwrap();
+
+        let backup = BackupService::create_backup(
+            &server_dir,
+            &backup_dir,
+            1,
+            BackupType::Manual,
+            &BackupOptions::default(),
+        )
+        .unwrap();
+        assert!(backup.size > 0);
+        assert!(BackupService::verify_backup(&backup.file_path).unwrap());
+
+        let contents = BackupService::get_backup_contents(&backup.file_path).unwrap();
+        assert!(contents.iter().any(|c| c.contains("GameUserSettings.ini")));
+        assert!(contents.iter().any(|c| c.contains("TheIsland.ark")));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -9,6 +9,7 @@ import { useModOrganizationStore } from '../../stores/modOrganizationStore';
 import { ModCategory } from '../../types/mod-organization';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 const PRESET_COLORS = [
   '#0284c7', // Sky Blue
@@ -55,6 +56,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
   const [showImportModal, setShowImportModal] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
   const [copiedModIds, setCopiedModIds] = useState(false);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: string; name: string } | null>(null);
 
   // Compute Mod IDs string for active category or all custom categories
   const activeCatName = categories.find(c => c.id === activeCategoryId)?.name || t('modOrganization.allMods', 'All Mods');
@@ -130,10 +132,14 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
   };
 
   const handleDelete = (id: string, name: string) => {
-    if (confirm(t('modOrganization.confirmDelete', { name, defaultValue: `Are you sure you want to delete category "${name}"?` }))) {
-      deleteCategory(id);
-      toast.success(t('modOrganization.categoryDeleted', { name, defaultValue: `Category "${name}" deleted.` }));
-    }
+    setConfirmDeleteCat({ id, name });
+  };
+
+  const confirmDeleteCategory = () => {
+    if (!confirmDeleteCat) return;
+    deleteCategory(confirmDeleteCat.id);
+    toast.success(t('modOrganization.categoryDeleted', { name: confirmDeleteCat.name, defaultValue: `Category "${confirmDeleteCat.name}" deleted.` }));
+    setConfirmDeleteCat(null);
   };
 
   const handleImportSubmit = (e: React.FormEvent) => {
@@ -153,11 +159,11 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
   return (
     <div className={`w-full ${className}`}>
       {/* Category Bar Container */}
-      <div className="glass-panel border border-[var(--border)] rounded-2xl p-2.5 backdrop-blur-xl shadow-lg flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Left: Header Label & Category Badges */}
         <div className="flex flex-wrap items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-          <div className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider border-r border-[var(--border)] mr-1">
-            <Filter className="w-3.5 h-3.5 text-sky-400" />
+          <div className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] border-r border-[var(--border)] mr-1">
+            <Filter className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
             <span>{t('modOrganization.categories', 'Categories')}</span>
           </div>
 
@@ -169,18 +175,17 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
               <button
                 key={cat.id}
                 onClick={() => setActiveCategoryId(cat.id)}
-                className={`group relative flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 border whitespace-nowrap shadow-sm ${
+                className={`group relative flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-[var(--surface-active)] text-[var(--text-primary)] shadow-md'
-                    : 'bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)]'
+                    ? 'bg-[var(--surface-active)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-primary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] border-[var(--border)]'
                 }`}
                 style={{
                   borderColor: isActive ? cat.color : undefined,
-                  boxShadow: isActive ? `0 0 12px ${cat.color}25` : undefined,
                 }}
               >
                 <span 
-                  className="w-2 h-2 rounded-full shrink-0 transition-transform group-hover:scale-125"
+                  className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: cat.color }}
                 />
                 <span className="flex items-center gap-1.5">
@@ -190,8 +195,8 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
                 {count > 0 && (
                   <span 
-                    className={`ml-1 px-1.5 py-0.2 rounded-full font-mono text-[10px] ${
-                      isActive ? 'bg-sky-500/20 text-sky-400 font-bold' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
+                    className={`ml-1 px-1.5 py-0.5 rounded-full font-mono text-[11px] tabular-nums ${
+                      isActive ? 'bg-sky-500/15 text-sky-400 font-semibold' : 'bg-[var(--surface-hover)] text-[var(--text-muted)]'
                     }`}
                   >
                     {count}
@@ -206,28 +211,28 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setShowShareModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-sky-400 hover:text-sky-300 border border-[var(--border)] hover:border-sky-500/40 rounded-xl transition-all text-xs font-semibold shadow-sm"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] text-sky-400 border border-[var(--border)] hover:border-sky-500/40 rounded-lg transition-colors text-xs font-medium cursor-pointer"
             title={t('modOrganization.copyIdsTooltip', 'Copy Comma-Separated Mod IDs for active category')}
           >
-            <Copy className="w-3.5 h-3.5" />
+            <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>{t('modOrganization.copyIds', 'Copy Mod IDs')}</span>
           </button>
 
           <button
             onClick={() => setShowImportModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-purple-400 hover:text-purple-300 border border-[var(--border)] hover:border-purple-500/40 rounded-xl transition-all text-xs font-semibold shadow-sm"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-lg transition-colors text-xs font-medium cursor-pointer"
             title={t('modOrganization.importTooltip', 'Import Categories setup from JSON / Share Code')}
           >
-            <Upload className="w-3.5 h-3.5" />
+            <Upload className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
             <span>{t('modOrganization.import', 'Import')}</span>
           </button>
 
           <button
             onClick={() => setShowManageModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border)] hover:border-sky-500/40 rounded-xl transition-all text-xs font-semibold shadow-sm"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-lg transition-colors text-xs font-medium cursor-pointer"
             title={t('modOrganization.manageTooltip', 'Manage Custom Mod Categories')}
           >
-            <Layers className="w-3.5 h-3.5 text-sky-400" />
+            <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
             <span>{t('common.manage', 'Manage')}</span>
           </button>
         </div>
@@ -235,16 +240,16 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
       {/* Category Management Modal */}
       {showManageModal && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/70 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
-          <div className="glass-panel border border-[var(--border)] rounded-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl my-auto">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/75 overflow-y-auto">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl my-auto">
             {/* Modal Header */}
-            <div className="p-5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--surface-hover)] shrink-0">
+            <div className="p-5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--bg-deep)] shrink-0">
               <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
-                  <SlidersHorizontal className="w-5 h-5 text-sky-400" />
+                <h2 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                   {t('modOrganization.modalTitle', 'Mod Categories & Organization')}
                 </h2>
-                <p className="text-[var(--text-muted)] text-xs mt-0.5">
+                <p className="text-[var(--text-secondary)] text-xs mt-0.5">
                   {t('modOrganization.modalSubtitle', 'Create custom mod folders and categorize your mods')}
                 </p>
               </div>
@@ -253,9 +258,10 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                   setShowManageModal(false);
                   setEditingCategory(null);
                 }}
-                className="p-2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] rounded-xl transition-colors"
+                aria-label={t('common.close', 'Close')}
+                className="p-2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" strokeWidth={1.5} />
               </button>
             </div>
 
@@ -264,8 +270,8 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
               <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
                 {/* Left Side: Create / Edit Category Form (5 Columns) */}
                 <div className="md:col-span-5 space-y-4">
-                  <form onSubmit={handleCreateCategory} className="bg-[var(--surface)] rounded-xl p-5 border border-[var(--border)] space-y-4">
-                    <h3 className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider flex items-center justify-between">
+                  <form onSubmit={handleCreateCategory} className="bg-[var(--bg-primary)] rounded-xl p-5 border border-[var(--border)] space-y-4">
+                    <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center justify-between">
                       <span>{editingCategory ? t('modOrganization.editCategory', 'Edit Category') : t('modOrganization.createCategory', 'Create New Category')}</span>
                       {editingCategory && (
                         <button
@@ -276,7 +282,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                             setNewCatDesc('');
                             setNewCatColor('#0284c7');
                           }}
-                          className="text-xs text-sky-400 hover:underline font-semibold"
+                          className="text-xs text-sky-400 hover:underline font-medium cursor-pointer"
                         >
                           {t('modOrganization.cancelEdit', 'Cancel Edit')}
                         </button>
@@ -291,7 +297,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                           value={newCatName}
                           onChange={(e) => setNewCatName(e.target.value)}
                           placeholder={t('modOrganization.categoryNamePlaceholder', 'e.g. Dino Mods, Gameplay Mods, Boss Arena')}
-                          className="w-full bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-sky-500 transition-colors"
+                          className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-sky-500 transition-colors"
                           required
                         />
                       </div>
@@ -303,26 +309,26 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                           value={newCatDesc}
                           onChange={(e) => setNewCatDesc(e.target.value)}
                           placeholder={t('modOrganization.descriptionPlaceholder', 'Brief description of this mod collection')}
-                          className="w-full bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-sky-500 transition-colors"
+                          className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-sky-500 transition-colors"
                         />
                       </div>
 
                       <div>
                         <label className="block text-xs font-medium text-[var(--text-muted)] mb-1.5">{t('modOrganization.tagColor', 'Tag Color')}</label>
-                        <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
                           {PRESET_COLORS.map((c) => (
                             <button
                               key={c}
                               type="button"
                               onClick={() => setNewCatColor(c)}
-                              className={`w-6 h-6 rounded-full transition-transform ${
-                                newCatColor === c ? 'scale-125 ring-2 ring-sky-400 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'
+                              className={`w-6 h-6 rounded-full transition-opacity cursor-pointer ${
+                                newCatColor === c ? 'ring-2 ring-sky-400 ring-offset-2 ring-offset-[var(--bg-primary)]' : 'opacity-75 hover:opacity-100'
                               }`}
                               style={{ backgroundColor: c }}
                             />
                           ))}
                           <label 
-                            className="relative w-6 h-6 rounded-full cursor-pointer border border-[var(--border)] hover:scale-110 transition-transform flex items-center justify-center shrink-0 shadow-sm"
+                            className="relative w-6 h-6 rounded-full cursor-pointer border border-[var(--border)] flex items-center justify-center shrink-0"
                             style={{ backgroundColor: newCatColor }}
                             title={t('modOrganization.customColor', 'Custom Color Picker')}
                           >
@@ -341,7 +347,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                     <button
                       type="submit"
                       disabled={!newCatName.trim()}
-                      className="w-full py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-xs uppercase tracking-wider rounded-lg shadow-lg shadow-sky-500/20 transition-all disabled:opacity-50 flex items-center justify-center gap-2 mt-2"
+                      className="w-full py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2 mt-2 cursor-pointer"
                     >
                       {editingCategory ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                       <span>{editingCategory ? t('modOrganization.updateCategory', 'Update Category') : t('modOrganization.addCategory', 'Add Category')}</span>
@@ -351,7 +357,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
                 {/* Right Side: Active Categories List (7 Columns) */}
                 <div className="md:col-span-7 space-y-3">
-                  <h3 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center justify-between tabular-nums">
                     <span>{t('modOrganization.activeCategories', { count: categories.length, defaultValue: `Active Categories (${categories.length})` })}</span>
                   </h3>
 
@@ -359,26 +365,26 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                     {categories.map((cat) => (
                       <div
                         key={cat.id}
-                        className={`flex items-center justify-between p-3.5 bg-[var(--surface)] border rounded-xl transition-all ${
+                        className={`flex items-center justify-between p-3.5 bg-[var(--bg-primary)] border rounded-xl transition-colors ${
                           editingCategory?.id === cat.id ? 'border-sky-500/60 bg-sky-500/10' : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                         }`}
                       >
                         <div className="flex items-center gap-3">
                           <span 
-                            className="w-3.5 h-3.5 rounded-full shrink-0 shadow-sm" 
+                            className="w-3.5 h-3.5 rounded-full shrink-0" 
                             style={{ backgroundColor: cat.color }} 
                           />
                           <div>
-                            <p className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                            <p className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
                               <span>{cat.name}</span>
                               {cat.isSystem && (
-                                <span className="px-2 py-0.5 bg-[var(--surface-hover)] text-[var(--text-muted)] text-[10px] uppercase font-bold rounded">
+                                <span className="px-2 py-0.5 bg-[var(--surface-hover)] text-[var(--text-muted)] text-xs font-medium rounded">
                                   {t('modOrganization.system', 'System')}
                                 </span>
                               )}
                             </p>
                             {cat.description && (
-                              <p className="text-[var(--text-muted)] text-xs mt-0.5">{cat.description}</p>
+                              <p className="text-[var(--text-secondary)] text-xs mt-0.5">{cat.description}</p>
                             )}
                           </div>
                         </div>
@@ -387,14 +393,14 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                           <div className="flex items-center gap-1">
                             <button
                               onClick={() => handleStartEdit(cat)}
-                              className="p-1.5 text-[var(--text-muted)] hover:text-sky-400 hover:bg-[var(--surface-hover)] rounded-lg transition-colors"
+                              className="p-1.5 text-[var(--text-muted)] hover:text-sky-400 hover:bg-[var(--surface-hover)] rounded-lg transition-colors cursor-pointer"
                               title={t('modOrganization.editCategory', 'Edit Category')}
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                             <button
                               onClick={() => handleDelete(cat.id, cat.name)}
-                              className="p-1.5 text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--surface-hover)] rounded-lg transition-colors"
+                              className="p-1.5 text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--surface-hover)] rounded-lg transition-colors cursor-pointer"
                               title={t('modOrganization.deleteCategory', 'Delete Category')}
                             >
                               <Trash2 className="w-4 h-4" />
@@ -409,16 +415,16 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 border-t border-[var(--border)] bg-[var(--surface-hover)] flex items-center justify-between shrink-0">
+            <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => {
                     setShowManageModal(false);
                     setShowShareModal(true);
                   }}
-                  className="px-3.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                  className="px-3.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/25 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Share2 className="w-3.5 h-3.5" />
+                  <Share2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>{t('modOrganization.shareProfile', 'Share Profile')}</span>
                 </button>
                 <button
@@ -426,9 +432,9 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                     setShowManageModal(false);
                     setShowImportModal(true);
                   }}
-                  className="px-3.5 py-1.5 bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                  className="px-3.5 py-1.5 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/25 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Upload className="w-3.5 h-3.5" />
+                  <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>{t('modOrganization.importSetup', 'Import Setup')}</span>
                 </button>
               </div>
@@ -438,7 +444,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                   setShowManageModal(false);
                   setEditingCategory(null);
                 }}
-                className="px-6 py-2 bg-[var(--surface-active)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] text-xs font-bold rounded-xl transition-colors shadow-sm"
+                className="px-5 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border)] text-xs font-medium rounded-lg transition-colors cursor-pointer"
               >
                 {t('common.done', 'Done')}
               </button>
@@ -450,24 +456,24 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
       {/* Copy Mod IDs Modal */}
       {showShareModal && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="glass-panel border border-[var(--border)] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 my-auto">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-              <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <Copy className="w-5 h-5 text-sky-400" />
+              <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <Copy className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                 {t('modOrganization.copyIds', 'Copy Mod IDs')}
               </h3>
-              <button onClick={() => setShowShareModal(false)} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg">
+              <button onClick={() => setShowShareModal(false)} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[var(--text-muted)]">
-                  {t('modOrganization.categoryLabel', 'Category:')} <span className="font-bold text-sky-400">{activeCatName}</span>
+                <span className="text-[var(--text-secondary)]">
+                  {t('modOrganization.categoryLabel', 'Category:')} <span className="font-semibold text-sky-400">{activeCatName}</span>
                 </span>
-                <span className="text-[var(--text-muted)] font-mono text-[11px]">
+                <span className="text-[var(--text-muted)] font-mono text-xs tabular-nums">
                   {t('modOrganization.modsCount', { count: modIdsString ? modIdsString.split(',').length : 0, defaultValue: `${modIdsString ? modIdsString.split(',').length : 0} Mods` })}
                 </span>
               </div>
@@ -478,7 +484,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                   readOnly
                   value={modIdsString || t('modOrganization.noModsInCategory', 'No mods in this category yet.')}
                   rows={4}
-                  className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl p-3.5 font-mono text-xs text-sky-400 focus:outline-none custom-scrollbar break-all select-all"
+                  className="w-full bg-[var(--bg-primary)] border border-[var(--border)] rounded-xl p-3.5 font-mono text-xs text-sky-400 focus:outline-none custom-scrollbar break-all select-all"
                 />
               </div>
 
@@ -486,9 +492,9 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                 <button
                   onClick={handleCopyModIds}
                   disabled={!modIdsString}
-                  className="px-5 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-sky-500/20 transition-all disabled:opacity-50"
+                  className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {copiedModIds ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  {copiedModIds ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
                   <span>{copiedModIds ? t('modOrganization.copiedIds', 'Copied Mod IDs!') : t('modOrganization.copyIds', 'Copy Mod IDs')}</span>
                 </button>
               </div>
@@ -500,19 +506,19 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
       {/* Import Categories Modal */}
       {showImportModal && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="glass-panel border border-[var(--border)] rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-4 my-auto">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75">
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-              <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                <Upload className="w-5 h-5 text-purple-400" />
+              <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <Upload className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                 {t('modOrganization.importTitle', 'Import Mod Categories & Setup')}
               </h3>
-              <button onClick={() => setShowImportModal(false)} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg">
+              <button onClick={() => setShowImportModal(false)} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-[var(--text-muted)] text-xs">
+            <p className="text-[var(--text-secondary)] text-xs">
               {t('modOrganization.importDescA', 'Paste a share link')} (<span className="font-mono text-sky-400">#data=...</span>) {t('modOrganization.importDescB', 'or raw JSON setup code:')}
             </p>
 
@@ -522,23 +528,23 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                 onChange={(e) => setImportJsonText(e.target.value)}
                 placeholder={t('modOrganization.importPlaceholder', 'Paste share link or JSON code here...')}
                 rows={6}
-                className="w-full bg-[var(--surface)] border border-[var(--border)] focus:border-purple-500/80 rounded-xl p-3.5 font-mono text-xs text-[var(--text-primary)] focus:outline-none custom-scrollbar"
+                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] focus:border-sky-500 rounded-xl p-3.5 font-mono text-xs text-[var(--text-primary)] focus:outline-none custom-scrollbar"
               />
 
-              <div className="flex items-center justify-end gap-3">
+              <div className="flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setShowImportModal(false)}
-                  className="px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] rounded-xl text-xs font-bold"
+                  className="px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium cursor-pointer"
                 >
                   {t('common.cancel', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={!importJsonText.trim()}
-                  className="px-5 py-2 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-400 hover:to-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-purple-500/20 transition-all disabled:opacity-50"
+                  className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  <Upload className="w-4 h-4" />
+                  <Upload className="w-4 h-4" strokeWidth={1.5} />
                   <span>{t('modOrganization.importJson', 'Import JSON')}</span>
                 </button>
               </div>
@@ -547,6 +553,16 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
         </div>,
         document.body
       )}
+
+      <ConfirmDialog
+        isOpen={!!confirmDeleteCat}
+        onClose={() => setConfirmDeleteCat(null)}
+        onConfirm={confirmDeleteCategory}
+        title={t('modOrganization.deleteCategory', 'Delete Category')}
+        message={t('modOrganization.confirmDelete', { name: confirmDeleteCat?.name ?? '', defaultValue: `Are you sure you want to delete category "${confirmDeleteCat?.name ?? ''}"?` })}
+        confirmText={t('common.delete', 'Delete')}
+        variant="danger"
+      />
     </div>
   );
 }

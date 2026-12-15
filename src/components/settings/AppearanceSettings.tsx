@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { 
-    Palette, Check, Sliders, Sparkles, RefreshCw, Copy, CheckCheck, 
+import {
+    Palette, Check, Sliders, RefreshCw, Copy, CheckCheck,
     Upload, Sun, Moon, Zap, Layers, Eye, Flame, Compass
 } from 'lucide-react';
 import { useThemeStore, AVAILABLE_THEMES, AppTheme, CustomThemeConfig } from '../../stores/themeStore';
@@ -10,12 +10,10 @@ import toast from 'react-hot-toast';
 
 const QUICK_INSPIRATION_PRESETS: Array<{
     name: string;
-    icon: string;
     config: CustomThemeConfig;
 }> = [
     {
         name: 'Cyberpunk Neon',
-        icon: '⚡',
         config: {
             baseMode: 'oled',
             primaryAccent: '#00f0ff',
@@ -28,7 +26,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Toxic Mint',
-        icon: '🍃',
         config: {
             baseMode: 'dark',
             primaryAccent: '#10b981',
@@ -41,7 +38,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Crimson Blood',
-        icon: '🩸',
         config: {
             baseMode: 'oled',
             primaryAccent: '#ef4444',
@@ -54,7 +50,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Royal Amethyst',
-        icon: '👑',
         config: {
             baseMode: 'dark',
             primaryAccent: '#a855f7',
@@ -67,7 +62,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Solar Flare',
-        icon: '☀️',
         config: {
             baseMode: 'dark',
             primaryAccent: '#f59e0b',
@@ -80,7 +74,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Deep Oceanic',
-        icon: '🌊',
         config: {
             baseMode: 'dark',
             primaryAccent: '#0284c7',
@@ -93,7 +86,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Sakura Pink',
-        icon: '🌸',
         config: {
             baseMode: 'dark',
             primaryAccent: '#f472b6',
@@ -106,7 +98,6 @@ const QUICK_INSPIRATION_PRESETS: Array<{
     },
     {
         name: 'Pure Stealth OLED',
-        icon: '🕶️',
         config: {
             baseMode: 'oled',
             primaryAccent: '#38bdf8',
@@ -165,13 +156,13 @@ export default function AppearanceSettings() {
 
     const handleApplyCustomTheme = () => {
         setTheme('custom');
-        toast.success(t('settings.appearance.customApplied', 'Applied your Custom Theme configuration!'), { id: 'theme-switch-toast' });
+        toast.success(t('settings.appearance.customApplied', 'Applied your Custom Theme configuration'), { id: 'theme-switch-toast' });
     };
 
     const handleCopyConfig = () => {
         navigator.clipboard.writeText(JSON.stringify(customConfig, null, 2));
         setCopiedJson(true);
-        toast.success(t('settings.appearance.configCopied', 'Custom theme config copied to clipboard!'));
+        toast.success(t('settings.appearance.configCopied', 'Custom theme config copied to clipboard'));
         setTimeout(() => setCopiedJson(false), 2000);
     };
 
@@ -184,7 +175,7 @@ export default function AppearanceSettings() {
             if (activeTheme !== 'custom') {
                 setTheme('custom');
             }
-            toast.success(t('settings.appearance.configImported', 'Successfully imported custom theme config!'));
+            toast.success(t('settings.appearance.configImported', 'Successfully imported custom theme config'));
         } catch {
             toast.error(t('settings.appearance.invalidConfig', 'Invalid theme configuration JSON format.'));
         }
@@ -198,59 +189,58 @@ export default function AppearanceSettings() {
     const isCustomActive = activeTheme === 'custom';
 
     return (
-        <div className="space-y-8 animate-in slide-in-from-left-4 duration-300">
+        <div className="space-y-6">
             {/* Header Banner */}
-            <div className="glass-panel rounded-3xl p-7 shadow-xl relative overflow-hidden bg-[var(--surface)] border border-[var(--border)]">
-                <div className="absolute top-0 right-0 w-80 h-80 bg-gradient-to-bl from-sky-500/10 via-purple-500/5 to-transparent rounded-full blur-3xl pointer-events-none" />
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 relative z-10">
-                    <div className="flex items-start gap-4">
-                        <div className="p-3 bg-gradient-to-br from-sky-500/20 to-blue-600/10 border border-sky-500/30 rounded-2xl shadow-inner text-sky-400">
-                            <Palette className="w-6 h-6" />
+            <div className="rounded-xl p-6 bg-[var(--surface)] border border-[var(--border)]">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5">
+                        <div className="w-10 h-10 rounded-lg bg-sky-500/12 border border-sky-500/25 flex items-center justify-center text-sky-600 dark:text-sky-400 shrink-0">
+                            <Palette className="w-5 h-5" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <div className="flex items-center gap-3">
-                                <h2 className="text-xl font-bold text-[var(--text-primary)]">
+                            <div className="flex items-center gap-2.5 flex-wrap">
+                                <h2 className="text-base font-semibold text-[var(--text-primary)]">
                                     {t('settings.appearance.title', 'Application Theme & Visual Style')}
                                 </h2>
-                                <span className="px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wider bg-sky-500/20 text-sky-400 border border-sky-500/30">
+                                <span className="px-2 py-0.5 rounded-[6px] text-xs font-medium bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/25">
                                     {t('settings.appearance.stylesBadge', '10 Styles + Custom')}
                                 </span>
                             </div>
-                            <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
+                            <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
                                 {t('settings.appearance.description', 'Customize the visual atmosphere of ARK Server Manager. Changes apply globally in real-time across all panels, dashboards, terminals, and modals.')}
                             </p>
                         </div>
                     </div>
 
                     {/* Mode Navigation Tabs */}
-                    <div className="flex items-center bg-[var(--bg-primary)] p-1.5 rounded-2xl border border-[var(--border)] shrink-0 self-stretch sm:self-auto">
+                    <div className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[var(--bg-deep)] border border-[var(--border)] shrink-0 self-stretch sm:self-auto">
                         <button
                             type="button"
                             onClick={() => setActiveTab('presets')}
                             className={cn(
-                                "flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all",
+                                'flex-1 sm:flex-initial flex items-center justify-center gap-2 h-8 px-3 rounded-[6px] text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
                                 activeTab === 'presets'
-                                    ? "bg-[var(--surface)] text-[var(--text-primary)] shadow-md border border-[var(--border)]"
-                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                             )}
                         >
-                            <Compass className="w-4 h-4 text-sky-400" />
+                            <Compass className="w-4 h-4" strokeWidth={1.5} />
                             <span>{t('settings.appearance.presetsTab', { defaultValue: 'Presets ({{count}})', count: AVAILABLE_THEMES.length })}</span>
                         </button>
                         <button
                             type="button"
                             onClick={() => setActiveTab('studio')}
                             className={cn(
-                                "flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all",
+                                'flex-1 sm:flex-initial flex items-center justify-center gap-2 h-8 px-3 rounded-[6px] text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap',
                                 activeTab === 'studio'
-                                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-900/30"
-                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                             )}
                         >
-                            <Sparkles className="w-4 h-4 text-amber-300" />
+                            <Sliders className="w-4 h-4" strokeWidth={1.5} />
                             <span>{t('settings.appearance.studioTab', 'Custom UI Studio')}</span>
                             {isCustomActive && (
-                                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
                             )}
                         </button>
                     </div>
@@ -259,9 +249,9 @@ export default function AppearanceSettings() {
 
             {/* TAB 1: PRESET THEMES */}
             {activeTab === 'presets' && (
-                <div className="space-y-6">
+                <div className="space-y-5">
                     {/* Category Filter Pills */}
-                    <div className="flex items-center gap-2 flex-wrap pb-1">
+                    <div className="flex items-center gap-2 flex-wrap">
                         {[
                             { id: 'all', label: t('settings.appearance.categories.all', 'All Themes'), count: AVAILABLE_THEMES.length },
                             { id: 'dark', label: t('settings.appearance.categories.dark', 'Dark Charcoal'), count: AVAILABLE_THEMES.filter(t => t.category === 'dark').length },
@@ -273,19 +263,19 @@ export default function AppearanceSettings() {
                                 type="button"
                                 onClick={() => setSelectedCategory(cat.id as any)}
                                 className={cn(
-                                    "px-4 py-2 rounded-xl text-xs font-bold transition-all border",
+                                    'h-8 px-3 rounded-lg text-xs font-medium transition-colors border cursor-pointer',
                                     selectedCategory === cat.id
-                                        ? "bg-sky-500/20 text-sky-300 border-sky-500/50 shadow-sm"
-                                        : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+                                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/35'
+                                        : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                 )}
                             >
-                                {cat.label} <span className="opacity-60 text-[10px] ml-1">({cat.count})</span>
+                                {cat.label} <span className="font-mono tabular-nums text-[var(--text-muted)] ml-1">({cat.count})</span>
                             </button>
                         ))}
                     </div>
 
                     {/* Theme Selector Grid */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         {filteredThemes.map((themeItem) => {
                             const isSelected = activeTheme === themeItem.id;
                             const { id, name, description, category, badge, colors } = themeItem;
@@ -295,15 +285,15 @@ export default function AppearanceSettings() {
                                     key={id}
                                     onClick={() => handleSelectTheme(id)}
                                     className={cn(
-                                        "group relative rounded-3xl p-6 transition-all duration-300 cursor-pointer border flex flex-col justify-between overflow-hidden shadow-xl bg-[var(--surface)]",
+                                        'group relative rounded-xl p-5 transition-colors duration-150 cursor-pointer border flex flex-col justify-between bg-[var(--surface)]',
                                         isSelected
-                                            ? "border-sky-500 ring-2 ring-sky-500/40 shadow-sky-500/10"
-                                            : "border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]"
+                                            ? 'border-sky-500/60 bg-sky-500/5'
+                                            : 'border-[var(--border)] hover:border-[var(--border-hover)]'
                                     )}
                                 >
                                     {/* Miniature Desktop UI Simulator Preview */}
-                                    <div 
-                                        className="w-full h-32 rounded-2xl mb-5 overflow-hidden border border-black/10 dark:border-white/10 relative p-2.5 flex flex-col justify-between select-none shadow-inner"
+                                    <div
+                                        className="w-full h-32 rounded-lg mb-4 overflow-hidden border border-[var(--border)] relative p-2.5 flex flex-col justify-between select-none"
                                         style={{ backgroundColor: colors.background }}
                                     >
                                         {/* Top mini titlebar */}
@@ -358,18 +348,18 @@ export default function AppearanceSettings() {
                                     </div>
 
                                     {/* Theme Details & Palette Swatches */}
-                                    <div className="space-y-4">
+                                    <div className="space-y-3">
                                         <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-2.5">
-                                                <h3 className="text-lg font-bold text-[var(--text-primary)] group-hover:text-sky-400 transition-colors">
+                                            <div className="flex items-center gap-2">
+                                                <h3 className="text-base font-semibold text-[var(--text-primary)] group-hover:text-sky-400 transition-colors">
                                                     {name}
                                                 </h3>
                                                 {badge && (
                                                     <span className={cn(
-                                                        "px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider",
-                                                        category === 'dark' ? "bg-slate-500/15 text-[var(--text-secondary)] border border-[var(--border)]" :
-                                                        category === 'special' ? "bg-purple-500/20 text-purple-300 border border-purple-500/40" :
-                                                        "bg-blue-500/20 text-blue-400 border border-blue-500/40"
+                                                        "px-2 py-0.5 rounded-md text-[11px] font-medium",
+                                                        category === 'dark' ? "bg-[var(--bg-deep)] text-[var(--text-secondary)] border border-[var(--border)]" :
+                                                        category === 'special' ? "bg-amber-500/15 text-amber-400 border border-amber-500/30" :
+                                                        "bg-sky-500/15 text-sky-400 border border-sky-500/30"
                                                     )}>
                                                         {t(`settings.appearance.themes.${id}.badge`, badge)}
                                                     </span>
@@ -378,14 +368,14 @@ export default function AppearanceSettings() {
 
                                             {/* Active Radio Pill */}
                                             <div className={cn(
-                                                "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all",
+                                                "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors",
                                                 isSelected
-                                                    ? "bg-sky-500 text-white shadow-md shadow-sky-500/30"
+                                                    ? "bg-sky-500 text-slate-950"
                                                     : "bg-[var(--surface-hover)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
                                             )}>
                                                 {isSelected ? (
                                                     <>
-                                                        <Check className="w-3.5 h-3.5" />
+                                                        <Check className="w-3.5 h-3.5" strokeWidth={2} />
                                                         <span>{t('common.active', 'Active')}</span>
                                                     </>
                                                 ) : (
@@ -400,15 +390,15 @@ export default function AppearanceSettings() {
 
                                         {/* Color Swatches */}
                                         <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                                            <span className="font-semibold">{t('settings.appearance.palette', 'Palette Swatches')}</span>
+                                            <span className="font-medium">{t('settings.appearance.palette', 'Palette swatches')}</span>
                                             <div className="flex items-center gap-1.5">
-                                                <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/20 shadow-sm" style={{ backgroundColor: colors.background }} title="Background" />
-                                                <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/20 shadow-sm" style={{ backgroundColor: colors.card }} title="Card/Surface" />
-                                                <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/20 shadow-sm" style={{ backgroundColor: colors.accent }} title="Primary Accent" />
+                                                <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style={{ backgroundColor: colors.background }} title="Background" />
+                                                <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style={{ backgroundColor: colors.card }} title="Card/Surface" />
+                                                <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style={{ backgroundColor: colors.accent }} title="Primary Accent" />
                                                 {colors.accentSecondary && (
-                                                    <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/20 shadow-sm" style={{ backgroundColor: colors.accentSecondary }} title="Secondary Accent" />
+                                                    <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style={{ backgroundColor: colors.accentSecondary }} title="Secondary Accent" />
                                                 )}
-                                                <span className="w-4 h-4 rounded-full border border-black/20 dark:border-white/20 shadow-sm" style={{ backgroundColor: colors.statusSuccess }} title="Status Indicator" />
+                                                <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style={{ backgroundColor: colors.statusSuccess }} title="Status Indicator" />
                                             </div>
                                         </div>
                                     </div>
@@ -421,75 +411,75 @@ export default function AppearanceSettings() {
 
             {/* TAB 2: CUSTOM THEME STUDIO */}
             {activeTab === 'studio' && (
-                <div className="space-y-8">
+                <div className="space-y-6">
                     {/* Studio Intro & Quick Apply Bar */}
-                    <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                        <div className="flex items-center gap-4">
-                            <div className="p-3.5 bg-gradient-to-br from-purple-500/20 to-indigo-600/20 border border-purple-500/30 rounded-2xl text-purple-400">
-                                <Sliders className="w-6 h-6" />
+                    <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3.5">
+                            <div className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-sky-400 shrink-0">
+                                <Sliders className="w-5 h-5" strokeWidth={1.5} />
                             </div>
                             <div>
-                                <h3 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
-                                    <span>{t('settings.appearance.studioTitle', 'Personalize Your Own ARK Server Manager UI')}</span>
+                                <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2 flex-wrap">
+                                    <span>{t('settings.appearance.studioTitle', 'Personalize the ARK Server Manager UI')}</span>
                                     {isCustomActive && (
-                                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                            {t('settings.appearance.currentlyActive', 'Currently Active')}
+                                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#30a46c]/15 text-[#4cc38a] border border-[#30a46c]/30">
+                                            {t('settings.appearance.currentlyActive', 'Active')}
                                         </span>
                                     )}
                                 </h3>
                                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                                    {t('settings.appearance.studioDescription', 'Pick custom accents, background tones, and glass aesthetics. Changes preview instantly and apply globally.')}
+                                    {t('settings.appearance.studioDescription', 'Pick custom accents, background tones, and surface styles. Changes preview live.')}
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2.5 w-full md:w-auto">
+                        <div className="flex items-center gap-2 w-full md:w-auto">
                             {!isCustomActive && (
                                 <button
                                     type="button"
                                     onClick={handleApplyCustomTheme}
-                                    className="flex-1 md:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-bold text-xs shadow-lg shadow-purple-950/30 transition-all cursor-pointer"
+                                    className="flex-1 md:flex-initial flex items-center justify-center gap-2 px-4 h-9 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg font-semibold text-xs transition-colors cursor-pointer"
                                 >
-                                    <Sparkles className="w-4 h-4" />
-                                    <span>{t('settings.appearance.activateCustom', 'Activate Custom Theme')}</span>
+                                    <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                                    <span>{t('settings.appearance.activateCustom', 'Activate custom theme')}</span>
                                 </button>
                             )}
                             <button
                                 type="button"
                                 onClick={handleCopyConfig}
-                                className="p-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl border border-[var(--border)] transition-all cursor-pointer"
-                                title={t('settings.appearance.copyJson', 'Copy Theme JSON')}
+                                className="p-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
+                                title={t('settings.appearance.copyJson', 'Copy theme JSON')}
                             >
-                                {copiedJson ? <CheckCheck className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                                {copiedJson ? <CheckCheck className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
                             </button>
                             <button
                                 type="button"
                                 onClick={handleImportConfig}
-                                className="p-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl border border-[var(--border)] transition-all cursor-pointer"
-                                title={t('settings.appearance.importJson', 'Import Theme JSON')}
+                                className="p-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
+                                title={t('settings.appearance.importJson', 'Import theme JSON')}
                             >
-                                <Upload className="w-4 h-4" />
+                                <Upload className="w-4 h-4" strokeWidth={1.5} />
                             </button>
                             <button
                                 type="button"
                                 onClick={resetCustomTheme}
-                                className="p-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-muted)] hover:text-red-400 rounded-xl border border-[var(--border)] transition-all cursor-pointer"
-                                title={t('settings.appearance.resetDefaults', 'Reset to Defaults')}
+                                className="p-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-red-400 rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
+                                title={t('settings.appearance.resetDefaults', 'Reset to defaults')}
                             >
-                                <RefreshCw className="w-4 h-4" />
+                                <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
                             </button>
                         </div>
                     </div>
 
                     {/* Quick Inspiration Preset Badges */}
-                    <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-3">
+                    <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3">
                         <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                                {t('settings.appearance.quickInspiration', 'Quick Palette Inspiration')}
+                            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                                {t('settings.appearance.quickInspiration', 'Quick palette inspiration')}
                             </span>
-                            <span className="text-[11px] text-[var(--text-muted)]">{t('settings.appearance.clickCardHint', 'Click any card to load values into studio')}</span>
+                            <span className="text-xs text-[var(--text-muted)]">{t('settings.appearance.clickCardHint', 'Click any preset to load into studio')}</span>
                         </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                             {QUICK_INSPIRATION_PRESETS.map((preset) => (
                                 <button
                                     key={preset.name}
@@ -498,17 +488,19 @@ export default function AppearanceSettings() {
                                         setCustomConfig(preset.config);
                                         toast.success(t('settings.appearance.presetLoaded', { defaultValue: 'Loaded "{{name}}" preset', name: preset.name }));
                                     }}
-                                    className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-purple-500/40 text-left transition-all group cursor-pointer"
+                                    className="flex items-center gap-2.5 p-3 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-left transition-colors group cursor-pointer"
                                 >
-                                    <span className="text-lg">{preset.icon}</span>
+                                    <div className="w-7 h-7 rounded-md border border-[var(--border)] flex items-center justify-center shrink-0" style={{ backgroundColor: preset.config.backgroundTint }}>
+                                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: preset.config.primaryAccent }} />
+                                    </div>
                                     <div className="overflow-hidden">
-                                        <p className="text-xs font-bold text-[var(--text-primary)] truncate group-hover:text-purple-300">
+                                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                                             {preset.name}
                                         </p>
                                         <div className="flex items-center gap-1 mt-1">
-                                            <span className="w-2.5 h-2.5 rounded-full border border-white/20" style={{ backgroundColor: preset.config.primaryAccent }} />
-                                            <span className="w-2.5 h-2.5 rounded-full border border-white/20" style={{ backgroundColor: preset.config.secondaryAccent }} />
-                                            <span className="w-2.5 h-2.5 rounded-full border border-white/20" style={{ backgroundColor: preset.config.backgroundTint }} />
+                                            <span className="w-2 h-2 rounded-full border border-[var(--border)]" style={{ backgroundColor: preset.config.primaryAccent }} />
+                                            <span className="w-2 h-2 rounded-full border border-[var(--border)]" style={{ backgroundColor: preset.config.secondaryAccent }} />
+                                            <span className="w-2 h-2 rounded-full border border-[var(--border)]" style={{ backgroundColor: preset.config.backgroundTint }} />
                                         </div>
                                     </div>
                                 </button>
@@ -517,20 +509,20 @@ export default function AppearanceSettings() {
                     </div>
 
                     {/* Interactive Customizer Grid */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                         {/* Column 1 & 2: Controls */}
-                        <div className="lg:col-span-2 space-y-6">
+                        <div className="lg:col-span-2 space-y-5">
                             {/* Base Mode */}
-                            <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-4">
-                                <h4 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                    <Sun className="w-4 h-4 text-amber-400" />
-                                    <span>{t('settings.appearance.baseMode', '1. Base Theme Mode')}</span>
+                            <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3.5">
+                                <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                    <Sun className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
+                                    <span>{t('settings.appearance.baseMode', '1. Base theme mode')}</span>
                                 </h4>
-                                <div className="grid grid-cols-3 gap-3">
+                                <div className="grid grid-cols-3 gap-2.5">
                                     {[
-                                        { id: 'dark', label: t('settings.appearance.modes.dark', 'Dark Charcoal'), desc: t('settings.appearance.modes.darkDesc', 'Balanced dark surfaces'), icon: Moon },
-                                        { id: 'oled', label: t('settings.appearance.modes.oled', 'Pitch Black (OLED)'), desc: t('settings.appearance.modes.oledDesc', 'True pure #000000 black'), icon: Zap },
-                                        { id: 'light', label: t('settings.appearance.modes.light', 'Clean Light'), desc: t('settings.appearance.modes.lightDesc', 'Crisp high-contrast light'), icon: Sun },
+                                        { id: 'dark', label: t('settings.appearance.modes.dark', 'Dark Graphite'), desc: t('settings.appearance.modes.darkDesc', 'Balanced dark surfaces'), icon: Moon },
+                                        { id: 'oled', label: t('settings.appearance.modes.oled', 'Pitch Black (OLED)'), desc: t('settings.appearance.modes.oledDesc', 'True #000000 black'), icon: Zap },
+                                        { id: 'light', label: t('settings.appearance.modes.light', 'Clean Light'), desc: t('settings.appearance.modes.lightDesc', 'High-contrast light'), icon: Sun },
                                     ].map((mode) => {
                                         const Icon = mode.icon;
                                         const isSelected = customConfig.baseMode === mode.id;
@@ -540,19 +532,19 @@ export default function AppearanceSettings() {
                                                 type="button"
                                                 onClick={() => setCustomConfig({ baseMode: mode.id as any })}
                                                 className={cn(
-                                                    "p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 cursor-pointer",
+                                                    "p-3.5 rounded-lg border text-left transition-colors flex flex-col justify-between gap-2.5 cursor-pointer",
                                                     isSelected
-                                                        ? "bg-purple-500/15 border-purple-500/60 ring-2 ring-purple-500/30"
-                                                        : "bg-[var(--bg-primary)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                                        ? "bg-sky-500/10 border-sky-500/50"
+                                                        : "bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]"
                                                 )}
                                             >
                                                 <div className="flex items-center justify-between">
-                                                    <Icon className={cn("w-5 h-5", isSelected ? "text-purple-400" : "text-[var(--text-muted)]")} />
-                                                    {isSelected && <Check className="w-4 h-4 text-purple-400" />}
+                                                    <Icon className={cn("w-4 h-4", isSelected ? "text-sky-400" : "text-[var(--text-muted)]")} strokeWidth={1.5} />
+                                                    {isSelected && <Check className="w-3.5 h-3.5 text-sky-400" strokeWidth={2} />}
                                                 </div>
                                                 <div>
-                                                    <p className="font-bold text-xs text-[var(--text-primary)]">{mode.label}</p>
-                                                    <p className="text-[10px] text-[var(--text-muted)] mt-0.5">{mode.desc}</p>
+                                                    <p className="font-medium text-xs text-[var(--text-primary)]">{mode.label}</p>
+                                                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{mode.desc}</p>
                                                 </div>
                                             </button>
                                         );
@@ -561,30 +553,30 @@ export default function AppearanceSettings() {
                             </div>
 
                             {/* Primary Accent Color */}
-                            <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-4">
+                            <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3.5">
                                 <div className="flex items-center justify-between">
-                                    <h4 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                        <Flame className="w-4 h-4 text-rose-400" />
-                                        <span>{t('settings.appearance.primaryAccent', '2. Primary Accent Color')}</span>
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                        <Flame className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
+                                        <span>{t('settings.appearance.primaryAccent', '2. Primary accent color')}</span>
                                     </h4>
                                     <div className="flex items-center gap-2">
                                         <input
                                             type="color"
                                             value={customConfig.primaryAccent}
                                             onChange={(e) => setCustomConfig({ primaryAccent: e.target.value })}
-                                            className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0"
-                                            title={t('settings.appearance.pickColor', 'Pick exact color')}
+                                            className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                                            title={t('settings.appearance.pickColor', 'Pick color')}
                                         />
                                         <input
                                             type="text"
                                             value={customConfig.primaryAccent}
                                             onChange={(e) => setCustomConfig({ primaryAccent: e.target.value })}
-                                            className="w-24 bg-[var(--bg-primary)] border border-[var(--border)] px-2.5 py-1 rounded-lg text-xs font-mono text-[var(--text-primary)]"
+                                            className="w-24 bg-[var(--bg-deep)] border border-[var(--border)] px-2.5 h-8 rounded-lg text-xs font-mono text-[var(--text-primary)]"
                                         />
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2.5">
+                                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                                     {ACCENT_COLOR_SWATCHES.map((swatch) => {
                                         const isSelected = customConfig.primaryAccent.toLowerCase() === swatch.hex.toLowerCase();
                                         return (
@@ -593,14 +585,14 @@ export default function AppearanceSettings() {
                                                 type="button"
                                                 onClick={() => setCustomConfig({ primaryAccent: swatch.hex })}
                                                 className={cn(
-                                                    "p-2.5 rounded-xl border flex items-center gap-2 transition-all cursor-pointer",
+                                                    "p-2 rounded-lg border flex items-center gap-2 transition-colors cursor-pointer",
                                                     isSelected
-                                                        ? "bg-[var(--bg-primary)] border-white/40 ring-2 ring-white/30"
-                                                        : "bg-[var(--bg-primary)] border-[var(--border)] hover:border-[var(--border-hover)]"
+                                                        ? "bg-[var(--bg-deep)] border-[var(--text-primary)]"
+                                                        : "bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]"
                                                 )}
                                             >
-                                                <span className="w-4 h-4 rounded-full border border-black/20 shrink-0" style={{ backgroundColor: swatch.hex }} />
-                                                <span className="text-[11px] font-semibold text-[var(--text-secondary)] truncate">{t(`settings.appearance.colors.${swatch.id}`, swatch.label)}</span>
+                                                <span className="w-3.5 h-3.5 rounded-full border border-[var(--border)] shrink-0" style={{ backgroundColor: swatch.hex }} />
+                                                <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">{t(`settings.appearance.colors.${swatch.id}`, swatch.label)}</span>
                                             </button>
                                         );
                                     })}
@@ -608,25 +600,25 @@ export default function AppearanceSettings() {
                             </div>
 
                             {/* Secondary Accent Color & Background Tint */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                                 {/* Secondary Accent */}
-                                <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-4">
+                                <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3.5">
                                     <div className="flex items-center justify-between">
-                                        <h4 className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">
-                                            {t('settings.appearance.secondaryAccent', 'Secondary Accent')}
+                                        <h4 className="text-xs font-semibold text-[var(--text-secondary)]">
+                                            {t('settings.appearance.secondaryAccent', 'Secondary accent')}
                                         </h4>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-1.5">
                                             <input
                                                 type="color"
                                                 value={customConfig.secondaryAccent}
                                                 onChange={(e) => setCustomConfig({ secondaryAccent: e.target.value })}
-                                                className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0"
+                                                className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
                                             />
                                             <input
                                                 type="text"
                                                 value={customConfig.secondaryAccent}
                                                 onChange={(e) => setCustomConfig({ secondaryAccent: e.target.value })}
-                                                className="w-20 bg-[var(--bg-primary)] border border-[var(--border)] px-2 py-0.5 rounded-lg text-xs font-mono text-[var(--text-primary)]"
+                                                className="w-20 bg-[var(--bg-deep)] border border-[var(--border)] px-2 h-7 rounded-md text-xs font-mono text-[var(--text-primary)]"
                                             />
                                         </div>
                                     </div>
@@ -637,10 +629,10 @@ export default function AppearanceSettings() {
                                                 type="button"
                                                 onClick={() => setCustomConfig({ secondaryAccent: swatch.hex })}
                                                 className={cn(
-                                                    "w-7 h-7 rounded-full border transition-all cursor-pointer",
+                                                    "w-6 h-6 rounded-full border transition-colors cursor-pointer",
                                                     customConfig.secondaryAccent.toLowerCase() === swatch.hex.toLowerCase()
-                                                        ? "ring-2 ring-white scale-110"
-                                                        : "border-black/20 hover:scale-105"
+                                                        ? "ring-2 ring-[var(--text-primary)] border-transparent"
+                                                        : "border-[var(--border)] hover:border-[var(--text-secondary)]"
                                                 )}
                                                 style={{ backgroundColor: swatch.hex }}
                                                 title={t(`settings.appearance.colors.${swatch.id}`, swatch.label)}
@@ -650,23 +642,23 @@ export default function AppearanceSettings() {
                                 </div>
 
                                 {/* Background Tint */}
-                                <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-4">
+                                <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3.5">
                                     <div className="flex items-center justify-between">
-                                        <h4 className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">
-                                            {t('settings.appearance.backgroundTone', 'Background Tone')}
+                                        <h4 className="text-xs font-semibold text-[var(--text-secondary)]">
+                                            {t('settings.appearance.backgroundTone', 'Background tone')}
                                         </h4>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-1.5">
                                             <input
                                                 type="color"
                                                 value={customConfig.backgroundTint}
                                                 onChange={(e) => setCustomConfig({ backgroundTint: e.target.value })}
-                                                className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0"
+                                                className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
                                             />
                                             <input
                                                 type="text"
                                                 value={customConfig.backgroundTint}
                                                 onChange={(e) => setCustomConfig({ backgroundTint: e.target.value })}
-                                                className="w-20 bg-[var(--bg-primary)] border border-[var(--border)] px-2 py-0.5 rounded-lg text-xs font-mono text-[var(--text-primary)]"
+                                                className="w-20 bg-[var(--bg-deep)] border border-[var(--border)] px-2 h-7 rounded-md text-xs font-mono text-[var(--text-primary)]"
                                             />
                                         </div>
                                     </div>
@@ -677,10 +669,10 @@ export default function AppearanceSettings() {
                                                 type="button"
                                                 onClick={() => setCustomConfig({ backgroundTint: swatch.hex })}
                                                 className={cn(
-                                                    "w-7 h-7 rounded-full border transition-all cursor-pointer",
+                                                    "w-6 h-6 rounded-full border transition-colors cursor-pointer",
                                                     customConfig.backgroundTint.toLowerCase() === swatch.hex.toLowerCase()
-                                                        ? "ring-2 ring-white scale-110"
-                                                        : "border-white/20 hover:scale-105"
+                                                        ? "ring-2 ring-[var(--text-primary)] border-transparent"
+                                                        : "border-[var(--border)] hover:border-[var(--text-secondary)]"
                                                 )}
                                                 style={{ backgroundColor: swatch.hex }}
                                                 title={t(`settings.appearance.colors.${swatch.id}`, swatch.label)}
@@ -691,16 +683,16 @@ export default function AppearanceSettings() {
                             </div>
 
                             {/* Surface Style & Glow Intensity */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                {/* Surface Glassmorphism */}
-                                <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-3">
-                                    <h4 className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                        <Layers className="w-4 h-4 text-blue-400" />
-                                        <span>{t('settings.appearance.surfaceStyle', 'Surface & Glass Style')}</span>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                {/* Surface Style */}
+                                <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3">
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                        <Layers className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                                        <span>{t('settings.appearance.surfaceStyle', 'Surface style')}</span>
                                     </h4>
                                     <div className="grid grid-cols-3 gap-2">
                                         {[
-                                            { id: 'glass', label: t('settings.appearance.surface.glass', 'Glass') },
+                                            { id: 'glass', label: t('settings.appearance.surface.glass', 'Translucent') },
                                             { id: 'frosted', label: t('settings.appearance.surface.frosted', 'Frosted') },
                                             { id: 'solid', label: t('settings.appearance.surface.solid', 'Solid') },
                                         ].map((item) => (
@@ -709,10 +701,10 @@ export default function AppearanceSettings() {
                                                 type="button"
                                                 onClick={() => setCustomConfig({ surfaceStyle: item.id as any })}
                                                 className={cn(
-                                                    "py-2.5 px-3 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer",
+                                                    "py-2 px-3 rounded-lg border text-xs font-medium transition-colors text-center cursor-pointer",
                                                     customConfig.surfaceStyle === item.id
-                                                        ? "bg-purple-500/20 text-purple-300 border-purple-500/60 ring-1 ring-purple-500/40"
-                                                        : "bg-[var(--bg-primary)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                        ? "bg-sky-500/15 text-sky-400 border-sky-500/40"
+                                                        : "bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                                 )}
                                             >
                                                 {item.label}
@@ -721,27 +713,27 @@ export default function AppearanceSettings() {
                                     </div>
                                 </div>
 
-                                {/* Glow Intensity */}
-                                <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl space-y-3">
-                                    <h4 className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                        <Zap className="w-4 h-4 text-amber-400" />
-                                        <span>{t('settings.appearance.glowIntensity', 'Border Glow Intensity')}</span>
+                                {/* Border Accent */}
+                                <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] space-y-3">
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                        <Zap className="w-4 h-4 text-[#e5933a]" strokeWidth={1.5} />
+                                        <span>{t('settings.appearance.glowIntensity', 'Border accent')}</span>
                                     </h4>
                                     <div className="grid grid-cols-3 gap-2">
                                         {[
                                             { id: 'none', label: t('common.none', 'None') },
                                             { id: 'subtle', label: t('settings.appearance.glow.subtle', 'Subtle') },
-                                            { id: 'vibrant', label: t('settings.appearance.glow.vibrant', 'Vibrant') },
+                                            { id: 'vibrant', label: t('settings.appearance.glow.vibrant', 'Accent') },
                                         ].map((item) => (
                                             <button
                                                 key={item.id}
                                                 type="button"
                                                 onClick={() => setCustomConfig({ glowIntensity: item.id as any })}
                                                 className={cn(
-                                                    "py-2.5 px-3 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer",
+                                                    "py-2 px-3 rounded-lg border text-xs font-medium transition-colors text-center cursor-pointer",
                                                     customConfig.glowIntensity === item.id
-                                                        ? "bg-amber-500/20 text-amber-300 border-amber-500/60 ring-1 ring-amber-500/40"
-                                                        : "bg-[var(--bg-primary)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                        ? "bg-[#e5933a]/15 text-[#e5933a] border-[#e5933a]/40"
+                                                        : "bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                                 )}
                                             >
                                                 {item.label}
@@ -753,74 +745,73 @@ export default function AppearanceSettings() {
                         </div>
 
                         {/* Column 3: Live Real-Time Interactive Preview Card */}
-                        <div className="space-y-6">
-                            <div className="bg-[var(--surface)] p-6 rounded-3xl border border-[var(--border)] shadow-xl sticky top-6 space-y-5">
+                        <div className="space-y-5">
+                            <div className="bg-[var(--surface)] p-5 rounded-xl border border-[var(--border)] sticky top-6 space-y-4">
                                 <div className="flex items-center justify-between">
-                                    <h4 className="text-sm font-bold text-[var(--text-primary)] uppercase tracking-wider flex items-center gap-2">
-                                        <Eye className="w-4 h-4 text-emerald-400" />
-                                        <span>{t('settings.appearance.livePreview', 'Live UI Preview')}</span>
+                                    <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                        <Eye className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+                                        <span>{t('settings.appearance.livePreview', 'Live UI preview')}</span>
                                     </h4>
-                                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                                        {t('settings.appearance.realtime', 'Realtime')}
+                                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#30a46c]/15 text-[#4cc38a] border border-[#30a46c]/30">
+                                        {t('settings.appearance.realtime', 'Live')}
                                     </span>
                                 </div>
 
                                 {/* Simulated Application Window */}
                                 <div 
-                                    className="w-full rounded-2xl border p-4 select-none shadow-2xl flex flex-col gap-3 transition-colors duration-300"
+                                    className="w-full rounded-lg border p-3.5 select-none flex flex-col gap-2.5 transition-colors duration-200"
                                     style={{ 
                                         backgroundColor: customConfig.baseMode === 'oled' ? '#000000' : customConfig.backgroundTint,
                                         borderColor: customConfig.primaryAccent + '40',
-                                        boxShadow: customConfig.glowIntensity === 'vibrant' ? `0 0 25px ${customConfig.primaryAccent}35` : 'none'
                                     }}
                                 >
                                     {/* Mock Title Bar */}
                                     <div 
-                                        className="flex items-center justify-between p-2.5 rounded-xl border"
+                                        className="flex items-center justify-between p-2 rounded-md border"
                                         style={{ 
-                                            backgroundColor: customConfig.baseMode === 'light' ? 'rgba(255,255,255,0.9)' : 'rgba(20,25,40,0.85)',
+                                            backgroundColor: customConfig.baseMode === 'light' ? 'rgba(255,255,255,0.9)' : 'rgba(25,25,27,0.9)',
                                             borderColor: customConfig.primaryAccent + '25'
                                         }}
                                     >
                                         <div className="flex items-center gap-2">
-                                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: customConfig.primaryAccent }} />
-                                            <span className="text-xs font-bold" style={{ color: customConfig.baseMode === 'light' ? '#0f172a' : '#ffffff' }}>
+                                            <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: customConfig.primaryAccent }} />
+                                            <span className="text-xs font-semibold" style={{ color: customConfig.baseMode === 'light' ? '#111827' : '#ffffff' }}>
                                                 ARK Server Manager
                                             </span>
                                         </div>
-                                        <span className="text-[10px] font-mono px-2 py-0.5 rounded" style={{ backgroundColor: customConfig.primaryAccent + '20', color: customConfig.primaryAccent }}>
+                                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: customConfig.primaryAccent + '20', color: customConfig.primaryAccent }}>
                                             v4.6.15
                                         </span>
                                     </div>
 
                                     {/* Mock Server Card */}
                                     <div 
-                                        className="p-4 rounded-xl border flex flex-col gap-2.5"
+                                        className="p-3.5 rounded-md border flex flex-col gap-2"
                                         style={{ 
-                                            backgroundColor: customConfig.baseMode === 'light' ? 'rgba(255,255,255,0.95)' : 'rgba(15,20,34,0.9)',
+                                            backgroundColor: customConfig.baseMode === 'light' ? 'rgba(255,255,255,0.95)' : 'rgba(20,20,21,0.95)',
                                             borderColor: customConfig.primaryAccent + '30'
                                         }}
                                     >
                                         <div className="flex items-center justify-between">
                                             <div className="flex items-center gap-2">
-                                                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                                                <span className="text-xs font-bold" style={{ color: customConfig.baseMode === 'light' ? '#0f172a' : '#ffffff' }}>
+                                                <div className="w-2 h-2 rounded-full bg-[#30a46c]" />
+                                                <span className="text-xs font-semibold" style={{ color: customConfig.baseMode === 'light' ? '#111827' : '#ffffff' }}>
                                                     {t('settings.appearance.mockServerName', 'The Island PvP Server')}
                                                 </span>
                                             </div>
-                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded" style={{ backgroundColor: '#10b98120', color: '#10b981' }}>
-                                                {t('common.online', 'Online').toUpperCase()}
+                                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: '#30a46c25', color: '#4cc38a' }}>
+                                                {t('common.online', 'Online')}
                                             </span>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2 text-[11px] pt-2 border-t" style={{ borderColor: customConfig.primaryAccent + '20' }}>
+                                        <div className="grid grid-cols-2 gap-2 text-[11px] pt-2 border-t tabular-nums" style={{ borderColor: customConfig.primaryAccent + '20' }}>
                                             <div>
-                                                <span className="block opacity-60 text-[9px] uppercase tracking-wider" style={{ color: customConfig.baseMode === 'light' ? '#64748b' : '#94a3b8' }}>{t('common.players', 'Players')}</span>
-                                                <span className="font-bold" style={{ color: customConfig.baseMode === 'light' ? '#0f172a' : '#ffffff' }}>24 / 70</span>
+                                                <span className="block opacity-70 text-[10px]" style={{ color: customConfig.baseMode === 'light' ? '#64748b' : '#94a3b8' }}>{t('common.players', 'Players')}</span>
+                                                <span className="font-semibold font-mono" style={{ color: customConfig.baseMode === 'light' ? '#111827' : '#ffffff' }}>24 / 70</span>
                                             </div>
                                             <div>
-                                                <span className="block opacity-60 text-[9px] uppercase tracking-wider" style={{ color: customConfig.baseMode === 'light' ? '#64748b' : '#94a3b8' }}>{t('settings.appearance.memory', 'Memory')}</span>
-                                                <span className="font-bold" style={{ color: customConfig.baseMode === 'light' ? '#0f172a' : '#ffffff' }}>4.8 GB</span>
+                                                <span className="block opacity-70 text-[10px]" style={{ color: customConfig.baseMode === 'light' ? '#64748b' : '#94a3b8' }}>{t('settings.appearance.memory', 'Memory')}</span>
+                                                <span className="font-semibold font-mono" style={{ color: customConfig.baseMode === 'light' ? '#111827' : '#ffffff' }}>4.8 GB</span>
                                             </div>
                                         </div>
 
@@ -828,14 +819,14 @@ export default function AppearanceSettings() {
                                         <div className="flex gap-2 pt-1">
                                             <button 
                                                 type="button" 
-                                                className="flex-1 py-1.5 rounded-lg text-white font-bold text-[11px] shadow-sm"
+                                                className="flex-1 py-1.5 rounded-md text-slate-950 font-semibold text-[11px]"
                                                 style={{ backgroundColor: customConfig.primaryAccent }}
                                             >
-                                                {t('settings.appearance.startServer', 'Start Server')}
+                                                {t('settings.appearance.startServer', 'Start server')}
                                             </button>
                                             <button 
                                                 type="button" 
-                                                className="px-3 py-1.5 rounded-lg font-bold text-[11px] border"
+                                                className="px-3 py-1.5 rounded-md font-semibold text-[11px] border"
                                                 style={{ 
                                                     backgroundColor: customConfig.secondaryAccent + '20',
                                                     borderColor: customConfig.secondaryAccent + '40',
@@ -849,9 +840,9 @@ export default function AppearanceSettings() {
 
                                     {/* Mock Terminal Stream */}
                                     <div 
-                                        className="p-2.5 rounded-lg border font-mono text-[10px] space-y-1"
+                                        className="p-2.5 rounded-md border font-mono text-[10px] space-y-1 tabular-nums"
                                         style={{ 
-                                            backgroundColor: customConfig.baseMode === 'light' ? '#f1f5f9' : '#04060a',
+                                            backgroundColor: customConfig.baseMode === 'light' ? '#f1f5f9' : '#0f0f10',
                                             borderColor: customConfig.primaryAccent + '25',
                                             color: customConfig.primaryAccent
                                         }}
@@ -867,14 +858,14 @@ export default function AppearanceSettings() {
                                     </div>
                                 </div>
 
-                                {/* Big Apply CTA Button */}
+                                {/* Apply CTA Button */}
                                 <button
                                     type="button"
                                     onClick={handleApplyCustomTheme}
-                                    className="w-full py-3.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-2xl font-bold text-sm shadow-xl shadow-purple-950/40 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                                    className="w-full h-10 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                                 >
-                                    <Sparkles className="w-5 h-5 text-amber-300" />
-                                    <span>{t('settings.appearance.applyCustomNow', 'Apply Custom Theme Now')}</span>
+                                    <Check className="w-4 h-4" strokeWidth={2} />
+                                    <span>{t('settings.appearance.applyCustomNow', 'Apply custom theme')}</span>
                                 </button>
                             </div>
                         </div>

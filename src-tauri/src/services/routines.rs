@@ -34,6 +34,8 @@ pub enum RoutineStep {
     /// Change a single INI value. `file` is "GameUserSettings" or "Game"
     SetConfig { file: String, section: String, key: String, value: String },
     DestroyWildDinos,
+    /// Full Seasonal / Map Wipe step: save, stop server, archive SavedArks if `archiveFirst`, delete save files
+    WipeWorld { archive_first: bool, #[serde(default)] wipe_cluster: bool },
 }
 
 impl RoutineStep {
@@ -51,8 +53,13 @@ impl RoutineStep {
             RoutineStep::UpdateServer => "updateServer".into(),
             RoutineStep::SetConfig { key, value, .. } => format!("{}={}", key, value),
             RoutineStep::DestroyWildDinos => "destroyWildDinos".into(),
+            RoutineStep::WipeWorld { .. } => "wipeWorld".into(),
         }
     }
+}
+
+fn default_server_type() -> String {
+    "ASA".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +68,8 @@ pub struct Routine {
     #[serde(default)]
     pub id: i64,
     pub server_id: i64,
+    #[serde(default = "default_server_type")]
+    pub server_type: String,
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -87,6 +96,7 @@ fn default_true() -> bool {
 pub struct RunningRoutine {
     pub routine_id: i64,
     pub server_id: i64,
+    pub server_type: String,
     pub name: String,
     pub step_index: usize,
     pub step_count: usize,
@@ -101,6 +111,7 @@ pub struct RunningRoutine {
 struct ProgressEvent {
     routine_id: i64,
     server_id: i64,
+    server_type: String,
     name: String,
     step_index: usize,
     step_count: usize,
@@ -116,6 +127,7 @@ static RUNNING: LazyLock<Mutex<HashMap<i64, RunningRoutine>>> = LazyLock::new(||
 pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS scheduled_routines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     server_id INTEGER NOT NULL,
+    server_type TEXT NOT NULL DEFAULT 'ASA',
     name TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     cron_expression TEXT NOT NULL DEFAULT '@manual',
@@ -128,7 +140,12 @@ pub const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS scheduled_routine
 )";
 
 pub fn ensure_table(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.execute(CREATE_TABLE_SQL, []).map(|_| ()).map_err(|e| e.to_string())
+    conn.execute(CREATE_TABLE_SQL, []).map_err(|e| e.to_string())?;
+    let _ = conn.execute(
+        "ALTER TABLE scheduled_routines ADD COLUMN server_type TEXT NOT NULL DEFAULT 'ASA'",
+        [],
+    );
+    Ok(())
 }
 
 pub fn row_to_routine(row: &rusqlite::Row) -> rusqlite::Result<Routine> {
@@ -146,21 +163,38 @@ pub fn row_to_routine(row: &rusqlite::Row) -> rusqlite::Result<Routine> {
         last_run: row.get(7)?,
         last_status: row.get(8)?,
         last_error: row.get(9)?,
+        server_type: row.get::<_, Option<String>>(10)?.unwrap_or_else(|| "ASA".to_string()),
     })
 }
 
 pub const SELECT_COLUMNS: &str =
-    "id, server_id, name, enabled, cron_expression, run_once, steps_json, last_run, last_status, last_error";
+    "id, server_id, name, enabled, cron_expression, run_once, steps_json, last_run, last_status, last_error, server_type";
 
 pub fn running_routines() -> Vec<RunningRoutine> {
     RUNNING.lock().map(|m| m.values().cloned().collect()).unwrap_or_default()
 }
 
 pub fn cancel(server_id: i64) -> bool {
+    cancel_for_server(server_id, None)
+}
+
+/// Cancel a running routine for either ASA or ASE (`server_type` disambiguates).
+pub fn cancel_for_server(server_id: i64, server_type: Option<&str>) -> bool {
     if let Ok(map) = RUNNING.lock() {
-        if let Some(r) = map.get(&server_id) {
-            r.cancel.store(true, Ordering::SeqCst);
-            return true;
+        if let Some(st) = server_type {
+            let key = running_key(server_id, st);
+            if let Some(r) = map.get(&key) {
+                r.cancel.store(true, Ordering::SeqCst);
+                return true;
+            }
+            return false;
+        }
+        // Fallback when caller omits server_type: check positive (ASA) then negative (ASE) slot
+        for key in [server_id.abs(), -server_id.abs()] {
+            if let Some(r) = map.get(&key) {
+                r.cancel.store(true, Ordering::SeqCst);
+                return true;
+            }
         }
     }
     false
@@ -203,22 +237,33 @@ pub async fn process_due_routines(app: &AppHandle, time: DateTime<Local>) {
     }
 }
 
+/// Signed key separating ASA (`> 0`) and ASE (`< 0`) slots in `RUNNING`
+fn running_key(server_id: i64, server_type: &str) -> i64 {
+    if server_type.eq_ignore_ascii_case("ASE") {
+        -server_id.abs()
+    } else {
+        server_id
+    }
+}
+
 /// Start a routine in the background. Fails if another routine is already running on that server.
 pub fn start(app: AppHandle, routine: Routine) -> Result<(), String> {
     if routine.steps.is_empty() {
         return Err("Routine has no steps".into());
     }
+    let slot_key = running_key(routine.server_id, &routine.server_type);
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut map = RUNNING.lock().map_err(|e| e.to_string())?;
-        if let Some(existing) = map.get(&routine.server_id) {
+        if let Some(existing) = map.get(&slot_key) {
             return Err(format!("Routine '{}' is already running on this server", existing.name));
         }
         map.insert(
-            routine.server_id,
+            slot_key,
             RunningRoutine {
                 routine_id: routine.id,
                 server_id: routine.server_id,
+                server_type: routine.server_type.clone(),
                 name: routine.name.clone(),
                 step_index: 0,
                 step_count: routine.steps.len(),
@@ -233,11 +278,17 @@ pub fn start(app: AppHandle, routine: Routine) -> Result<(), String> {
     update_run_record(&app, routine.id, "running", None, false);
 
     tauri::async_runtime::spawn(async move {
-        log::info!("📋 [Routine] Starting '{}' on server {} ({} steps)", routine.name, routine.server_id, routine.steps.len());
-        let result = run_steps(&app, &routine, &cancel).await;
+        log::info!(
+            "📋 [Routine] Starting '{}' on {} server {} ({} steps)",
+            routine.name,
+            routine.server_type,
+            routine.server_id,
+            routine.steps.len()
+        );
+        let result = run_steps(&app, &routine, slot_key, &cancel).await;
 
         if let Ok(mut map) = RUNNING.lock() {
-            map.remove(&routine.server_id);
+            map.remove(&slot_key);
         }
 
         let (status, error) = match &result {
@@ -272,6 +323,7 @@ fn emit(app: &AppHandle, routine: &Routine, step_index: usize, step_label: Strin
         ProgressEvent {
             routine_id: routine.id,
             server_id: routine.server_id,
+            server_type: routine.server_type.clone(),
             name: routine.name.clone(),
             step_index,
             step_count: routine.steps.len(),
@@ -282,14 +334,14 @@ fn emit(app: &AppHandle, routine: &Routine, step_index: usize, step_label: Strin
     );
 }
 
-async fn run_steps(app: &AppHandle, routine: &Routine, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+async fn run_steps(app: &AppHandle, routine: &Routine, slot_key: i64, cancel: &Arc<AtomicBool>) -> Result<(), String> {
     for (i, step) in routine.steps.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             return Err(CANCELLED.into());
         }
         let label = step.label();
         if let Ok(mut map) = RUNNING.lock() {
-            if let Some(r) = map.get_mut(&routine.server_id) {
+            if let Some(r) = map.get_mut(&slot_key) {
                 r.step_index = i;
                 r.step_label = label.clone();
             }
@@ -297,7 +349,7 @@ async fn run_steps(app: &AppHandle, routine: &Routine, cancel: &Arc<AtomicBool>)
         emit(app, routine, i, label.clone(), "running", None);
         log::info!("📋 [Routine] '{}' step {}/{}: {}", routine.name, i + 1, routine.steps.len(), label);
 
-        run_step(app, routine.server_id, step, cancel)
+        run_step(app, routine.server_id, &routine.server_type, step, cancel)
             .await
             .map_err(|e| if e == CANCELLED { e } else { format!("Step {} ({}): {}", i + 1, label, e) })?;
     }
@@ -315,13 +367,34 @@ async fn cancellable_sleep(secs: u64, cancel: &Arc<AtomicBool>) -> Result<(), St
     Ok(())
 }
 
-fn is_running(app: &AppHandle, server_id: i64) -> bool {
-    app.state::<AppState>().process_manager.is_server_running(server_id)
+fn is_ase_type(server_type: &str) -> bool {
+    server_type.eq_ignore_ascii_case("ASE")
 }
 
-async fn wait_until_stopped(app: &AppHandle, server_id: i64, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+fn is_running(app: &AppHandle, server_id: i64, server_type: &str) -> bool {
+    let state = app.state::<AppState>();
+    if is_ase_type(server_type) {
+        if let Ok(db) = state.db.lock() {
+            if let Ok(conn) = db.get_connection() {
+                if let Ok((st, pid_opt)) = conn.query_row(
+                    "SELECT status, process_id FROM ase_servers WHERE id = ?1",
+                    [server_id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<u32>>(1)?)),
+                ) {
+                    return matches!(st.to_lowercase().as_str(), "running" | "online" | "starting")
+                        || pid_opt.is_some();
+                }
+            }
+        }
+        false
+    } else {
+        state.process_manager.is_server_running(server_id)
+    }
+}
+
+async fn wait_until_stopped(app: &AppHandle, server_id: i64, server_type: &str, cancel: &Arc<AtomicBool>) -> Result<(), String> {
     for _ in 0..180 {
-        if !is_running(app, server_id) {
+        if !is_running(app, server_id, server_type) {
             return Ok(());
         }
         cancellable_sleep(1, cancel).await?;
@@ -330,48 +403,64 @@ async fn wait_until_stopped(app: &AppHandle, server_id: i64, cancel: &Arc<Atomic
 }
 
 /// Best effort: messages to an offline server are skipped, not errors
-async fn rcon(app: &AppHandle, server_id: i64, command: &str) {
-    if !is_running(app, server_id) {
+async fn rcon(app: &AppHandle, server_id: i64, server_type: &str, command: &str) {
+    if !is_running(app, server_id, server_type) {
         return;
     }
-    if let Some(rcon_state) = app.try_state::<RconState>() {
+    if is_ase_type(server_type) {
+        let state = app.state::<AppState>();
+        if let Err(e) = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, command, &state).await {
+            log::warn!("📋 [Routine] ASE RCON '{}' failed: {}", command, e);
+        }
+    } else if let Some(rcon_state) = app.try_state::<RconState>() {
         if let Err(e) = rcon_state.inner().0.send_command(server_id, command).await {
             log::warn!("📋 [Routine] RCON '{}' failed: {}", command, e);
         }
     }
 }
 
-async fn broadcast(app: &AppHandle, server_id: i64, message: &str) {
-    // Double quotes would end the RCON argument early
+async fn broadcast(app: &AppHandle, server_id: i64, server_type: &str, message: &str) {
     let msg = message.replace('"', "'");
-    rcon(app, server_id, &format!("Broadcast \"{}\"", msg)).await;
-    rcon(app, server_id, &format!("ServerChat \"{}\"", msg)).await;
+    rcon(app, server_id, server_type, &format!("Broadcast \"{}\"", msg)).await;
+    rcon(app, server_id, server_type, &format!("ServerChat \"{}\"", msg)).await;
 }
 
-async fn stop(app: &AppHandle, server_id: i64, cancel: &Arc<AtomicBool>) -> Result<(), String> {
-    if !is_running(app, server_id) {
+async fn stop(app: &AppHandle, server_id: i64, server_type: &str, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    if !is_running(app, server_id, server_type) {
         return Ok(());
     }
     let state = app.state::<AppState>();
-    state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::ScheduledRestart);
-    if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-        guardian.0.lock().await.mark_as_stopping(server_id).await;
+    if is_ase_type(server_type) {
+        if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
+            guardian.0.lock().await.mark_as_stopping(-server_id.abs()).await;
+        }
+        crate::ase::commands::server::stop_ase_server(server_id, state).await?;
+    } else {
+        state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::ScheduledRestart);
+        if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
+            guardian.0.lock().await.mark_as_stopping(server_id).await;
+        }
+        crate::commands::server::stop_server(state, server_id).await?;
     }
-    crate::commands::server::stop_server(app.state::<AppState>(), server_id).await?;
-    wait_until_stopped(app, server_id, cancel).await
+    wait_until_stopped(app, server_id, server_type, cancel).await
 }
 
-async fn start_server(app: &AppHandle, server_id: i64) -> Result<(), String> {
-    if is_running(app, server_id) {
+async fn start_server(app: &AppHandle, server_id: i64, server_type: &str) -> Result<(), String> {
+    if is_running(app, server_id, server_type) {
         return Ok(());
     }
-    crate::commands::server::start_server(app.clone(), server_id, false).await
+    if is_ase_type(server_type) {
+        let state = app.state::<AppState>();
+        crate::ase::commands::server::start_ase_server(app.clone(), server_id, state).await
+    } else {
+        crate::commands::server::start_server(app.clone(), server_id, false).await
+    }
 }
 
-async fn run_step(app: &AppHandle, server_id: i64, step: &RoutineStep, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &RoutineStep, cancel: &Arc<AtomicBool>) -> Result<(), String> {
     match step {
         RoutineStep::Broadcast { message } => {
-            broadcast(app, server_id, message).await;
+            broadcast(app, server_id, server_type, message).await;
             Ok(())
         }
         RoutineStep::Countdown { minutes, message } => {
@@ -379,7 +468,7 @@ async fn run_step(app: &AppHandle, server_id: i64, step: &RoutineStep, cancel: &
             marks.sort_unstable_by(|a, b| b.cmp(a));
             marks.dedup();
             for (idx, m) in marks.iter().enumerate() {
-                broadcast(app, server_id, &message.replace("{minutes}", &m.to_string())).await;
+                broadcast(app, server_id, server_type, &message.replace("{minutes}", &m.to_string())).await;
                 let next = marks.get(idx + 1).copied().unwrap_or(0);
                 cancellable_sleep(((m - next) as u64) * 60, cancel).await?;
             }
@@ -387,38 +476,49 @@ async fn run_step(app: &AppHandle, server_id: i64, step: &RoutineStep, cancel: &
         }
         RoutineStep::Wait { minutes } => cancellable_sleep(*minutes as u64 * 60, cancel).await,
         RoutineStep::Rcon { command } => {
-            rcon(app, server_id, command).await;
+            rcon(app, server_id, server_type, command).await;
             Ok(())
         }
         RoutineStep::SaveWorld => {
-            rcon(app, server_id, "SaveWorld").await;
-            // Give ARK time to write the save before the next step (usually a stop)
+            rcon(app, server_id, server_type, "SaveWorld").await;
             cancellable_sleep(10, cancel).await
         }
         RoutineStep::DestroyWildDinos => {
-            rcon(app, server_id, "DestroyWildDinos").await;
+            rcon(app, server_id, server_type, "DestroyWildDinos").await;
             Ok(())
         }
-        RoutineStep::Stop => stop(app, server_id, cancel).await,
-        RoutineStep::Start => start_server(app, server_id).await,
+        RoutineStep::Stop => stop(app, server_id, server_type, cancel).await,
+        RoutineStep::Start => start_server(app, server_id, server_type).await,
         RoutineStep::Restart => {
-            stop(app, server_id, cancel).await?;
+            stop(app, server_id, server_type, cancel).await?;
             cancellable_sleep(5, cancel).await?;
-            start_server(app, server_id).await
+            start_server(app, server_id, server_type).await
         }
-        RoutineStep::Backup => crate::commands::backup::create_backup(
-            app.state::<AppState>(),
-            server_id,
-            "auto".to_string(),
-            None,
-        )
-        .await
-        .map(|_| ()),
-        RoutineStep::UpdateServer => {
-            // update_server stops the server itself and leaves it stopped
-            crate::commands::server::update_server(app.clone(), app.state::<AppState>(), server_id)
+        RoutineStep::Backup => {
+            if is_ase_type(server_type) {
+                crate::ase::commands::backup::create_ase_backup(server_id, app.state::<AppState>())
+                    .await
+                    .map(|_| ())
+            } else {
+                crate::commands::backup::create_backup(
+                    app.state::<AppState>(),
+                    server_id,
+                    "auto".to_string(),
+                    None,
+                )
                 .await
                 .map(|_| ())
+            }
+        }
+        RoutineStep::UpdateServer => {
+            if is_ase_type(server_type) {
+                stop(app, server_id, server_type, cancel).await?;
+                crate::ase::commands::server::perform_ase_server_update(app.clone(), server_id).await
+            } else {
+                crate::commands::server::update_server(app.clone(), app.state::<AppState>(), server_id)
+                    .await
+                    .map(|_| ())
+            }
         }
         RoutineStep::SetConfig { file, section, key, value } => {
             if file != "GameUserSettings" && file != "Game" {
@@ -427,11 +527,93 @@ async fn run_step(app: &AppHandle, server_id: i64, step: &RoutineStep, cancel: &
             if key.trim().is_empty() || section.trim().is_empty() {
                 return Err("Section and key are required".into());
             }
-            let current = crate::commands::config::read_config(app.state::<AppState>(), server_id, file.clone()).await?;
-            let updated = crate::services::ini_parser::IniParser::update_key(&current, section.trim(), key.trim(), value.trim());
-            // save_config merges, syncs critical values to the DB and keeps a copy to re-apply if the
-            // server is running (ARK overwrites GameUserSettings.ini on shutdown)
-            crate::commands::config::save_config(app.state::<AppState>(), server_id, file.clone(), updated, None).await
+            if is_ase_type(server_type) {
+                let filename = format!("{}.ini", file);
+                let current = crate::ase::commands::config_advanced::read_ase_ini_raw(server_id, filename.clone(), app.state::<AppState>()).await?;
+                let updated = crate::services::ini_parser::IniParser::update_key(&current, section.trim(), key.trim(), value.trim());
+                crate::ase::commands::config_advanced::write_ase_ini_raw(server_id, filename, updated, app.state::<AppState>()).await
+            } else {
+                let current = crate::commands::config::read_config(app.state::<AppState>(), server_id, file.clone()).await?;
+                let updated = crate::services::ini_parser::IniParser::update_key(&current, section.trim(), key.trim(), value.trim());
+                crate::commands::config::save_config(app.state::<AppState>(), server_id, file.clone(), updated, None).await
+            }
+        }
+        RoutineStep::WipeWorld { archive_first, wipe_cluster } => {
+            // 1. Ensure server is saved and cleanly stopped before deleting world save files
+            if is_running(app, server_id, server_type) {
+                broadcast(app, server_id, server_type, "Seasonal World Wipe starting! Saving and shutting down...").await;
+                rcon(app, server_id, server_type, "SaveWorld").await;
+                cancellable_sleep(5, cancel).await?;
+                stop(app, server_id, server_type, cancel).await?;
+            }
+
+            // 2. Archive backup before destructive wipe if requested
+            if *archive_first {
+                if is_ase_type(server_type) {
+                    crate::ase::commands::backup::create_ase_backup(server_id, app.state::<AppState>()).await.map(|_| ())?;
+                } else {
+                    crate::commands::backup::create_backup(
+                        app.state::<AppState>(),
+                        server_id,
+                        "pre_wipe".to_string(),
+                        None,
+                    )
+                    .await
+                    .map(|_| ())?;
+                }
+            }
+
+            // 3. Remove world/tribe/profile files from SavedArks (preserving Saved/Config/*.ini)
+            let (install_path, cluster_id_opt): (String, Option<String>) = {
+                let state = app.state::<AppState>();
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let conn = db.get_connection().map_err(|e| e.to_string())?;
+                if is_ase_type(server_type) {
+                    conn.query_row(
+                        "SELECT install_path, NULLIF(cluster_id, '') FROM ase_servers WHERE id = ?1",
+                        [server_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?
+                } else {
+                    conn.query_row(
+                        "SELECT install_path, CAST(cluster_id AS TEXT) FROM servers WHERE id = ?1",
+                        [server_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?
+                }
+            };
+
+            let saved_arks = std::path::PathBuf::from(&install_path)
+                .join("ShooterGame")
+                .join("Saved")
+                .join("SavedArks");
+            if saved_arks.exists() {
+                for entry in std::fs::read_dir(&saved_arks).map_err(|e| e.to_string())?.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        let _ = std::fs::remove_dir_all(&p);
+                    } else if p.is_file() {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+
+            if *wipe_cluster {
+                let cluster_dir = std::path::PathBuf::from(&install_path)
+                    .join("ShooterGame")
+                    .join("Saved")
+                    .join("clusters");
+                if let Some(cid) = cluster_id_opt {
+                    let target = cluster_dir.join(cid);
+                    if target.exists() {
+                        let _ = std::fs::remove_dir_all(&target);
+                    }
+                }
+            }
+
+            Ok(())
         }
     }
 }

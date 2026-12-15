@@ -1,28 +1,43 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
-import { useHardwareStore } from '../stores/hardwareStore';
-import { useServerStore } from '../stores/serverStore';
 import {
   Cpu,
   Server,
   Save,
   AlertTriangle,
-  Zap,
-  Shield,
-  Layers,
   Activity,
   Check,
   Copy,
   Sliders,
-  Sparkles,
   RefreshCw,
-  Radio
+  Shield,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { getHardwareAllocationKey, useHardwareStore } from '../stores/hardwareStore';
+import { useServerStore } from '../stores/serverStore';
+import { useAseServerStore } from '../ase/stores/aseServerStore';
+import PageHeader from '../components/ui/PageHeader';
+import StatusBadge from '../components/ui/StatusBadge';
+import { getEngineTheme } from '../utils/gameTheme';
+import { cn } from '../utils/helpers';
+import type { ServerType } from '../types';
 
-const Hardware: React.FC = () => {
+interface HardwareViewProps {
+  engine?: ServerType;
+}
+
+export function HardwareView({ engine = 'ASA' }: HardwareViewProps) {
   const { t } = useTranslation();
-  const { servers, refreshServers } = useServerStore();
+  const asaServers = useServerStore((s) => s.servers);
+  const refreshAsaServers = useServerStore((s) => s.refreshServers);
+  const aseServers = useAseServerStore((s) => s.servers);
+  const refreshAseServers = useAseServerStore((s) => s.refreshServers);
+
+  const isASE = engine === 'ASE';
+  const servers = isASE ? aseServers : asaServers;
+  const refreshServers = isASE ? refreshAseServers : refreshAsaServers;
+  const tokens = getEngineTheme(engine);
+
   const { cpuTopology, allocations, fetchTopology, fetchAllocation, saveAllocation, loading, error } = useHardwareStore();
 
   const [selectedServerId, setSelectedServerId] = useState<number | null>(null);
@@ -40,29 +55,29 @@ const Hardware: React.FC = () => {
     process_priority: 'Normal',
   });
 
-  // Load initial topology and servers
   useEffect(() => {
     refreshServers();
     fetchTopology();
   }, [refreshServers, fetchTopology]);
 
-  // Fetch allocation for all servers to detect cluster core overlap
   useEffect(() => {
     if (servers.length > 0) {
-      servers.forEach((s) => fetchAllocation(s.id));
-      if (selectedServerId === null) {
+      servers.forEach((s) => fetchAllocation(s.id, engine));
+      if (selectedServerId === null || !servers.some((s) => s.id === selectedServerId)) {
         setSelectedServerId(servers[0].id);
       }
+    } else {
+      setSelectedServerId(null);
     }
-  }, [servers, fetchAllocation, selectedServerId]);
+  }, [servers, fetchAllocation, selectedServerId, engine]);
 
   const totalCores = cpuTopology?.logical_cores || 8;
-  const physicalCores = cpuTopology?.physical_cores || totalCores / 2;
+  const physicalCores = cpuTopology?.physical_cores || Math.max(1, Math.floor(totalCores / 2));
 
-  // Sync local state when selected server or allocations update
   useEffect(() => {
-    if (selectedServerId && allocations[selectedServerId]) {
-      const alloc = allocations[selectedServerId];
+    if (!selectedServerId) return;
+    const alloc = allocations[getHardwareAllocationKey(selectedServerId, engine)];
+    if (alloc) {
       let parsedAffinity: number[] = [];
       try {
         parsedAffinity = JSON.parse(alloc.cpuAffinity || '[]');
@@ -78,14 +93,13 @@ const Hardware: React.FC = () => {
         process_priority: alloc.processPriority || 'Normal',
       });
     }
-  }, [allocations, selectedServerId, totalCores]);
+  }, [allocations, selectedServerId, totalCores, engine]);
 
   const selectedServer = useMemo(
     () => servers.find((s) => s.id === selectedServerId),
     [servers, selectedServerId]
   );
 
-  // Toggle individual core
   const handleToggleCore = (coreIndex: number) => {
     if (localAllocation.use_all_cores) return;
 
@@ -98,7 +112,6 @@ const Hardware: React.FC = () => {
     });
   };
 
-  // Presets
   const applyPreset = (presetType: 'all' | 'even' | 'odd' | 'skip_os' | 'first_half' | 'second_half' | 'none') => {
     if (presetType === 'all') {
       setLocalAllocation((prev) => ({
@@ -113,15 +126,12 @@ const Hardware: React.FC = () => {
     let selected: number[] = [];
     switch (presetType) {
       case 'even':
-        // Even indices represent primary physical cores on HT systems
         selected = Array.from({ length: totalCores }, (_, i) => i).filter((i) => i % 2 === 0);
         break;
       case 'odd':
-        // Odd indices represent hyperthreaded secondary cores
         selected = Array.from({ length: totalCores }, (_, i) => i).filter((i) => i % 2 !== 0);
         break;
       case 'skip_os':
-        // Skip Core 0 and Core 1 (keep free for host OS & background workers)
         selected = Array.from({ length: totalCores }, (_, i) => i).filter((i) => i >= 2);
         break;
       case 'first_half':
@@ -142,10 +152,8 @@ const Hardware: React.FC = () => {
     }));
   };
 
-  // Calculate Bitmask & Hex Affinity
   const affinityMaskHex = useMemo(() => {
     if (localAllocation.use_all_cores || localAllocation.cpu_affinity.length === 0) {
-      // Full mask for all cores
       const fullMask = (BigInt(1) << BigInt(totalCores)) - BigInt(1);
       return `0x${fullMask.toString(16).toUpperCase().padStart(8, '0')}`;
     }
@@ -156,12 +164,11 @@ const Hardware: React.FC = () => {
     return `0x${mask.toString(16).toUpperCase().padStart(8, '0')}`;
   }, [localAllocation, totalCores]);
 
-  // Compute other servers assigned to each core
   const coreUsageMap = useMemo(() => {
     const map: Record<number, string[]> = {};
     servers.forEach((srv) => {
       if (srv.id === selectedServerId) return;
-      const alloc = allocations[srv.id];
+      const alloc = allocations[getHardwareAllocationKey(srv.id, engine)];
       if (!alloc) return;
       if (alloc.useAllCores) {
         for (let i = 0; i < totalCores; i++) {
@@ -176,14 +183,13 @@ const Hardware: React.FC = () => {
             map[c].push(srv.name);
           });
         } catch {
-          // ignore
+          // ignore invalid JSON
         }
       }
     });
     return map;
-  }, [servers, selectedServerId, allocations, totalCores]);
+  }, [servers, selectedServerId, allocations, totalCores, engine]);
 
-  // Handle Priority Selection
   const handleSelectPriority = (priorityVal: string) => {
     if (priorityVal === 'RealTime') {
       setPendingPriority(priorityVal);
@@ -203,14 +209,13 @@ const Hardware: React.FC = () => {
 
   const handleSave = async () => {
     if (!selectedServerId) {
-      toast.error(t('hardware.selectServerFirst', 'Please select a server first'));
+      toast.error(t('hardware.selectServerFirst', 'Select a server first'));
       return;
     }
 
     let finalUseAllCores = localAllocation.use_all_cores;
     let finalAffinity = localAllocation.cpu_affinity;
 
-    // Auto-fallback: if no cores selected when saving, revert to all cores to ensure process can execute
     if (!finalUseAllCores && finalAffinity.length === 0) {
       finalUseAllCores = true;
       finalAffinity = Array.from({ length: totalCores }, (_, i) => i);
@@ -224,18 +229,12 @@ const Hardware: React.FC = () => {
     try {
       await saveAllocation({
         serverId: selectedServerId,
+        serverType: engine,
         useAllCores: finalUseAllCores,
         cpuAffinity: JSON.stringify(finalAffinity),
         processPriority: localAllocation.process_priority,
       });
-      toast.success(t('hardware.savedSuccess', 'Hardware allocation settings saved successfully!'), {
-        icon: '⚡',
-        style: {
-          background: '#1e293b',
-          color: '#f8fafc',
-          border: '1px solid #3b82f6',
-        },
-      });
+      toast.success(t('hardware.savedSuccess', 'Hardware allocation saved'));
     } catch (e) {
       toast.error(t('hardware.saveFailed', { error: String(e), defaultValue: `Failed to save: ${String(e)}` }));
     }
@@ -244,7 +243,7 @@ const Hardware: React.FC = () => {
   const copyMaskToClipboard = () => {
     navigator.clipboard.writeText(affinityMaskHex);
     setCopiedMask(true);
-    toast.success(t('hardware.maskCopied', { mask: affinityMaskHex, defaultValue: `Copied Affinity Mask (${affinityMaskHex}) to clipboard` }));
+    toast.success(t('hardware.maskCopied', { mask: affinityMaskHex, defaultValue: `Copied affinity mask ${affinityMaskHex}` }));
     setTimeout(() => setCopiedMask(false), 2000);
   };
 
@@ -252,38 +251,38 @@ const Hardware: React.FC = () => {
     {
       value: 'Idle',
       label: t('hardware.priorityIdle', 'Idle'),
-      desc: t('hardware.priorityIdleDesc', 'Lowest priority. Only receives CPU time when system is idle.'),
-      badgeBg: 'bg-gray-800 text-gray-400 border-gray-700',
+      desc: t('hardware.priorityIdleDesc', 'Lowest priority. Runs only when host CPU is otherwise idle.'),
+      tagTone: 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)]',
     },
     {
       value: 'BelowNormal',
       label: t('hardware.priorityBelowNormal', 'Below Normal'),
-      desc: t('hardware.priorityBelowNormalDesc', 'Slightly reduced priority for background support services.'),
-      badgeBg: 'bg-slate-800 text-slate-300 border-slate-600',
+      desc: t('hardware.priorityBelowNormalDesc', 'Reduced priority suitable for secondary background nodes.'),
+      tagTone: 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)]',
     },
     {
       value: 'Normal',
       label: t('hardware.priorityNormal', 'Normal'),
-      desc: t('hardware.priorityNormalDesc', 'Standard Windows process priority balance.'),
-      badgeBg: 'bg-blue-900/40 text-blue-300 border-blue-600/40',
+      desc: t('hardware.priorityNormalDesc', 'Default Windows scheduling priority.'),
+      tagTone: 'bg-[var(--bg-deep)] text-[var(--text-primary)] border-[var(--border)]',
     },
     {
       value: 'AboveNormal',
       label: t('hardware.priorityAboveNormal', 'Above Normal'),
-      desc: t('hardware.priorityAboveNormalDesc', 'Ensures process priority over standard desktop applications.'),
-      badgeBg: 'bg-cyan-900/40 text-cyan-300 border-cyan-500/40',
+      desc: t('hardware.priorityAboveNormalDesc', 'Schedules server threads ahead of normal desktop apps.'),
+      tagTone: cn(tokens.accentSoftBg, tokens.accentText, tokens.accentBorder),
     },
     {
       value: 'High',
       label: t('hardware.priorityHigh', 'High (Recommended)'),
-      desc: t('hardware.priorityHighDesc', 'Top priority for dedicated game servers. Prevents frame stutter.'),
-      badgeBg: 'bg-indigo-900/50 text-indigo-200 border-indigo-500/50',
+      desc: t('hardware.priorityHighDesc', 'Recommended for active dedicated servers to reduce tick jitter.'),
+      tagTone: 'bg-emerald-500/12 text-emerald-600 dark:text-[#4cc38a] border-emerald-500/25',
     },
     {
       value: 'RealTime',
-      label: t('hardware.priorityRealTime', 'RealTime ⚠️'),
-      desc: t('hardware.priorityRealTimeDesc', 'Highest possible execution priority. May lock host OS if overloaded.'),
-      badgeBg: 'bg-rose-950/60 text-rose-300 border-rose-600/60',
+      label: t('hardware.priorityRealTime', 'RealTime (Caution)'),
+      desc: t('hardware.priorityRealTimeDesc', 'Preempts OS drivers and I/O. Can lock host responsiveness under heavy load.'),
+      tagTone: 'bg-rose-500/12 text-rose-600 dark:text-[#e5484d] border-rose-500/25',
     },
   ];
 
@@ -292,424 +291,378 @@ const Hardware: React.FC = () => {
     : localAllocation.cpu_affinity.length;
 
   return (
-    <div className="p-6 min-h-screen bg-transparent text-[var(--text-primary)] flex flex-col gap-6">
-      {/* Top Telemetry Header */}
-      <div className="relative overflow-hidden rounded-2xl glass-panel border border-[var(--border)] p-6 shadow-2xl backdrop-blur-xl">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-1/3 -mb-12 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 border border-cyan-500/30 text-cyan-400 shadow-lg shadow-cyan-500/10">
-              <Cpu className="w-8 h-8 animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center gap-3">
-                <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
-                  {t('hardware.title', 'Hardware & CPU Allocation')}
-                </h1>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  <Sparkles className="w-3.5 h-3.5" /> {t('hardware.highPerfEngine', 'High Performance Engine')}
-                </span>
-              </div>
-              <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-2xl">
-                {t('hardware.subtitle', 'Optimize process priorities and isolate specific physical/logical CPU cores per ARK server instance to eliminate micro-stuttering and core contention.')}
-              </p>
-            </div>
-          </div>
-
-          {/* Quick Hardware Stats Badges */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-inner">
-              <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                <Layers className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs text-[var(--text-muted)] font-medium">{t('hardware.logicalCores', 'Logical Cores')}</div>
-                <div className="text-lg font-bold text-[var(--text-primary)]">{t('hardware.threadsCount', { count: totalCores, defaultValue: `${totalCores} Threads` })}</div>
-              </div>
-            </div>
-
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-inner">
-              <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <Zap className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs text-[var(--text-muted)] font-medium">{t('hardware.physicalCores', 'Physical Cores')}</div>
-                <div className="text-lg font-bold text-emerald-400">{t('hardware.coresCount', { count: physicalCores, defaultValue: `${physicalCores} Cores` })}</div>
-              </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={isASE ? t('ase.hardware.title', 'Hardware & CPU Allocation') : t('hardware.title', 'Hardware & CPU Allocation')}
+        subtitle={t('hardware.subtitle', 'Isolate logical CPU cores and configure Windows process priority per server instance')}
+        icon={Cpu}
+        engine={engine}
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="h-9 px-3 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)] flex items-center gap-2 text-xs">
+              <span className="text-[var(--text-muted)]">{t('hardware.logicalCores', 'Logical')}</span>
+              <span className="font-mono font-medium tabular-nums text-[var(--text-primary)]">{totalCores}</span>
+              <span className="text-[var(--border-hover)]">/</span>
+              <span className="text-[var(--text-muted)]">{t('hardware.physicalCores', 'Physical')}</span>
+              <span className="font-mono font-medium tabular-nums text-emerald-600 dark:text-[#4cc38a]">{physicalCores}</span>
             </div>
 
             <button
+              type="button"
               onClick={() => {
                 refreshServers();
                 fetchTopology();
-                if (selectedServerId) fetchAllocation(selectedServerId);
+                if (selectedServerId) fetchAllocation(selectedServerId, engine);
                 toast.success(t('hardware.refreshed', 'Refreshed hardware status'));
               }}
-              className="p-3 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
-              title={t('hardware.refreshTelemetry', 'Refresh Telemetry')}
+              className="w-9 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center justify-center cursor-pointer"
+              title={t('hardware.refreshTelemetry', 'Refresh topology')}
+              aria-label={t('hardware.refreshTelemetry', 'Refresh topology')}
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} strokeWidth={1.5} />
             </button>
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {error && (
-        <div className="bg-rose-500/10 border border-rose-500/40 text-rose-300 p-4 rounded-xl flex items-center gap-3 shadow-lg">
-          <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0" />
-          <div className="text-sm font-medium">{error}</div>
+        <div className="bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-[#e5484d] p-4 rounded-xl flex items-center gap-3 text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Main Grid Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
-        {/* Left Column: Server Selector Panel */}
-        <div className="lg:col-span-4 flex flex-col gap-4">
-          <div className="glass-panel rounded-2xl border border-[var(--border)] p-5 shadow-xl flex flex-col flex-1">
-            <div className="flex items-center justify-between pb-4 mb-4 border-b border-[var(--border)]">
-              <div className="flex items-center gap-2.5">
-                <Server className="w-5 h-5 text-cyan-400" />
-                <h2 className="text-base font-bold text-[var(--text-primary)] tracking-wide">{t('hardware.clusterInstances', 'Cluster Instances')}</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Server List */}
+        <div className="lg:col-span-4 bg-[var(--surface)] rounded-xl border border-[var(--border)] p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+            <h2 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+              <Server className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+              <span>{t('hardware.clusterInstances', 'Cluster instances')}</span>
+            </h2>
+            <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+              {servers.length}
+            </span>
+          </div>
+
+          <div className="space-y-2 overflow-y-auto max-h-[600px] pr-0.5 custom-scrollbar">
+            {servers.length === 0 ? (
+              <div className="text-center py-10 px-4 border border-dashed border-[var(--border)] rounded-xl">
+                <Server className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-50" strokeWidth={1.5} />
+                <p className="text-xs text-[var(--text-secondary)]">{t('hardware.noServers', 'No servers configured')}</p>
               </div>
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]">
-                {t('hardware.serversCount', { count: servers.length, defaultValue: `${servers.length} Servers` })}
-              </span>
-            </div>
-
-            <div className="space-y-2.5 overflow-y-auto flex-1 max-h-[600px] pr-1 custom-scrollbar">
-              {servers.length === 0 ? (
-                <div className="text-center py-12 px-4 border border-dashed border-[var(--border)] rounded-xl">
-                  <Server className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-2 opacity-50" />
-                  <p className="text-sm text-[var(--text-muted)]">{t('hardware.noServers', 'No servers configured in ARK Manager.')}</p>
-                </div>
-              ) : (
-                servers.map((server) => {
-                  const isSelected = selectedServerId === server.id;
-                  const alloc = allocations[server.id];
-                  let serverCoresCount = totalCores;
-                  if (alloc && !alloc.useAllCores) {
-                    try {
-                      serverCoresCount = JSON.parse(alloc.cpuAffinity || '[]').length;
-                    } catch {
-                      serverCoresCount = 0;
-                    }
+            ) : (
+              servers.map((server: any) => {
+                const isSelected = selectedServerId === server.id;
+                const alloc = allocations[getHardwareAllocationKey(server.id, engine)];
+                let serverCoresCount = totalCores;
+                if (alloc && !alloc.useAllCores) {
+                  try {
+                    serverCoresCount = JSON.parse(alloc.cpuAffinity || '[]').length;
+                  } catch {
+                    serverCoresCount = 0;
                   }
+                }
+                const mapLabel = server.config?.mapName || server.mapName || (isASE ? 'ASE Server' : 'ASA Server');
 
-                  const isOnline = server.status === 'online' || server.status === 'running';
+                return (
+                  <button
+                    key={server.id}
+                    type="button"
+                    onClick={() => setSelectedServerId(server.id)}
+                    className={cn(
+                      'w-full text-left p-3.5 rounded-[10px] transition-colors duration-150 border cursor-pointer relative',
+                      isSelected
+                        ? tokens.activeRow
+                        : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="font-medium text-sm text-[var(--text-primary)] truncate">
+                        {server.name}
+                      </span>
+                      <StatusBadge status={server.status || 'stopped'} />
+                    </div>
 
-                  return (
-                    <button
-                      key={server.id}
-                      onClick={() => setSelectedServerId(server.id)}
-                      className={`w-full text-left p-4 rounded-xl transition-all duration-200 border relative group overflow-hidden cursor-pointer ${
-                        isSelected
-                          ? 'bg-gradient-to-r from-blue-900/30 via-slate-900 to-slate-900 border-blue-500/60 shadow-lg shadow-blue-500/10 text-white'
-                          : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {isSelected && (
-                        <div className="absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b from-cyan-400 to-blue-600 rounded-l-xl" />
-                      )}
-
-                      <div className="flex items-start justify-between gap-2 mb-1.5">
-                        <div className="font-bold text-sm tracking-wide text-[var(--text-primary)] group-hover:text-cyan-400 transition-colors">
-                          {server.name}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              isOnline ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-slate-400'
-                            }`}
-                          />
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            {server.status ? t(`logs.serverStatus.${server.status}`, { defaultValue: server.status }) : t('common.offline', 'Offline')}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] mt-2 pt-2 border-t border-[var(--border)]">
-                        <span className="truncate max-w-[140px] text-[var(--text-muted)]">
-                          {server.config?.mapName || t('hardware.asaServer', 'ASA Server')}
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--surface-hover)] border border-[var(--border)] text-cyan-400 text-[11px] font-mono font-semibold">
-                          <Cpu className="w-3 h-3 text-cyan-400" />
-                          {alloc?.useAllCores ? t('hardware.presetAll', 'All Cores') : t('hardware.coresCount', { count: serverCoresCount, defaultValue: `${serverCoresCount} Cores` })}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                    <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border)]">
+                      <span className="truncate max-w-[150px]">{mapLabel}</span>
+                      <span className={cn('font-mono tabular-nums font-medium', tokens.accentText)}>
+                        {!alloc || alloc.useAllCores
+                          ? t('hardware.presetAll', 'All cores')
+                          : t('hardware.coresCount', { count: serverCoresCount, defaultValue: `${serverCoresCount} cores` })}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 
-        {/* Right Column: Configuration & Core Affinity Matrix */}
+        {/* Right Column: Core Affinity Matrix & Process Priority */}
         <div className="lg:col-span-8 flex flex-col gap-6">
           {!selectedServerId ? (
-            <div className="glass-panel rounded-2xl border border-[var(--border)] p-12 text-center flex flex-col items-center justify-center flex-1 shadow-xl">
-              <div className="p-4 rounded-2xl bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-muted)] mb-4">
-                <Sliders className="w-10 h-10" />
+            <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-12 text-center flex flex-col items-center justify-center">
+              <div className="w-10 h-10 rounded-[10px] bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-muted)] flex items-center justify-center mb-3">
+                <Sliders className="w-5 h-5" strokeWidth={1.5} />
               </div>
-              <h3 className="text-lg font-bold text-[var(--text-primary)] mb-1">{t('hardware.noInstanceSelected', 'No Instance Selected')}</h3>
-              <p className="text-[var(--text-secondary)] text-sm max-w-sm">
-                {t('hardware.noInstanceSelectedDesc', 'Select an ARK server instance from the cluster list on the left to configure CPU core affinity and process priority settings.')}
+              <h3 className="text-base font-medium text-[var(--text-primary)] mb-1">
+                {t('hardware.noInstanceSelected', 'No instance selected')}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] max-w-sm">
+                {t('hardware.noInstanceSelectedDesc', 'Select a server from the cluster list to configure CPU affinity and process priority')}
               </p>
             </div>
           ) : (
             <>
-              {/* Header & Save Action Panel */}
-              <div className="glass-panel rounded-2xl border border-[var(--border)] p-6 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-cyan-400 mb-1">
-                    <Radio className="w-3.5 h-3.5" /> {t('hardware.instanceProfile', 'Instance Hardware Profile')}
+              <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-xs text-[var(--text-muted)] mb-1">
+                    {t('hardware.instanceProfile', 'Instance hardware profile')}
                   </div>
-                  <h2 className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                    {selectedServer?.name}
-                    <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]">
-                      {t('hardware.idLabel', { id: selectedServerId, defaultValue: `ID: ${selectedServerId}` })}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-lg font-medium text-[var(--text-primary)] truncate">
+                      {selectedServer?.name}
+                    </h2>
+                    <span className="text-xs font-mono tabular-nums px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] text-[var(--text-secondary)] border border-[var(--border)]">
+                      #{selectedServerId}
                     </span>
-                  </h2>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={handleSave}
-                    disabled={loading}
-                    className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" />
-                    {loading ? t('hardware.saving', 'Saving...') : t('hardware.applySave', 'Apply & Save Settings')}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={loading}
+                  className={cn(
+                    'w-full sm:w-auto px-4 h-9 text-xs rounded-[8px] transition-colors duration-150 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer',
+                    tokens.primaryButton
+                  )}
+                >
+                  <Save className="w-4 h-4" strokeWidth={1.5} />
+                  <span>{loading ? t('hardware.saving', 'Saving') : t('hardware.applySave', 'Apply & save')}</span>
+                </button>
               </div>
 
-              {/* Core Affinity Visual Matrix Section */}
-              <div className="glass-panel rounded-2xl border border-[var(--border)] p-6 shadow-xl flex flex-col gap-6">
-                <div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-3">
-                    <div>
-                      <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                        <Cpu className="w-5 h-5 text-cyan-400" />
-                        {t('hardware.affinityMatrix', 'CPU Core Affinity Matrix')}
-                      </h3>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                        {t('hardware.affinityMatrixDesc', 'Select which logical processors this server process can execute on.')}
-                      </p>
-                    </div>
-
-                    {/* Toggle Use All Cores */}
-                    <label className="flex items-center gap-3 cursor-pointer bg-[var(--surface-hover)] border border-[var(--border)] px-4 py-2 rounded-xl hover:border-[var(--border-hover)] transition-colors shadow-inner">
-                      <input
-                        type="checkbox"
-                        checked={localAllocation.use_all_cores}
-                        onChange={(e) =>
-                          setLocalAllocation((prev) => {
-                            const isChecked = e.target.checked;
-                            let newAffinity = prev.cpu_affinity;
-                            if (isChecked) {
-                              newAffinity = Array.from({ length: totalCores }, (_, i) => i);
-                            } else if (newAffinity.length === 0) {
-                              newAffinity = Array.from({ length: totalCores }, (_, i) => i);
-                            }
-                            return {
-                              ...prev,
-                              use_all_cores: isChecked,
-                              cpu_affinity: newAffinity,
-                            };
-                          })
-                        }
-                        className="w-4 h-4 text-cyan-500 rounded border-[var(--border)] bg-[var(--surface)] focus:ring-cyan-500"
-                      />
-                      <div className="text-xs font-bold text-[var(--text-primary)]">{t('hardware.useAllCoresDefault', 'Use All Cores (Default)')}</div>
-                    </label>
+              {/* CPU Core Affinity Matrix */}
+              <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                      <Cpu className={cn('w-4 h-4', tokens.accentText)} strokeWidth={1.5} />
+                      <span>{t('hardware.affinityMatrix', 'CPU core affinity')}</span>
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                      {t('hardware.affinityMatrixDesc', 'Choose which logical processors this server instance runs on')}
+                    </p>
                   </div>
 
-                  {/* Affinity Presets Toolbar */}
-                  <div className="bg-[var(--surface-hover)] border border-[var(--border)] rounded-xl p-3 mb-6 flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-[var(--text-muted)] mr-1 flex items-center gap-1">
-                      <Sliders className="w-3.5 h-3.5 text-cyan-400" /> {t('hardware.presetsLabel', 'Presets:')}
-                    </span>
-                    <button
-                      onClick={() => applyPreset('all')}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      ⚡ {t('hardware.presetAll', 'All Cores')}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('even')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                    >
-                      🎯 {t('hardware.presetPhysicalEven', 'Physical Cores (Even)')}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('odd')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                    >
-                      🔀 {t('hardware.presetHyperthreads', 'Hyperthreads (Odd)')}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('skip_os')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                    >
-                      🛡️ {t('hardware.presetReserveOs', 'Reserve Cores 0-1 for OS')}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('first_half')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                    >
-                      🌓 {t('hardware.presetFirstHalfRange', { end: Math.ceil(totalCores / 2) - 1, defaultValue: `First Half (0-${Math.ceil(totalCores / 2) - 1})` })}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('second_half')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] border border-[var(--border)] transition-all hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                    >
-                      🌗 {t('hardware.presetSecondHalfRange', { start: Math.ceil(totalCores / 2), end: totalCores - 1, defaultValue: `Second Half (${Math.ceil(totalCores / 2)}-${totalCores - 1})` })}
-                    </button>
-                    <button
-                      onClick={() => applyPreset('none')}
-                      disabled={localAllocation.use_all_cores}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-rose-500/20 text-[var(--text-muted)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/40 transition-all disabled:opacity-40 ml-auto cursor-pointer"
-                    >
-                      {t('hardware.clearSelection', 'Clear Selection')}
-                    </button>
-                  </div>
-
-                  {/* Core Grid Visualizer */}
-                  <div
-                    className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-6 gap-3.5 p-4 bg-[var(--surface)] rounded-xl border border-[var(--border)] transition-opacity duration-300 ${
-                      localAllocation.use_all_cores ? 'opacity-70' : ''
-                    }`}
-                  >
-                    {Array.from({ length: totalCores }).map((_, i) => {
-                      const isSelected =
-                        localAllocation.use_all_cores ||
-                        localAllocation.cpu_affinity.includes(i);
-                      const isPhysicalPrimary = i % 2 === 0;
-                      const activeOtherServers = coreUsageMap[i] || [];
-
-                      return (
-                        <button
-                          key={i}
-                          onClick={() => handleToggleCore(i)}
-                          disabled={localAllocation.use_all_cores}
-                          className={`relative group p-3.5 rounded-xl border text-center transition-all duration-200 flex flex-col items-center justify-between min-h-[100px] min-w-[105px] ${
-                            isSelected
-                              ? 'bg-gradient-to-b from-blue-900/40 to-cyan-950/40 border-cyan-500/60 shadow-[0_0_15px_rgba(6,182,212,0.15)] text-white'
-                              : 'bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-active)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
-                          } ${localAllocation.use_all_cores ? 'cursor-default' : 'cursor-pointer active:scale-95'}`}
-                        >
-                          {/* Core Tag */}
-                          <div className="flex items-center justify-between w-full text-[10px] font-mono text-[var(--text-muted)] mb-1 gap-1">
-                            <span className="font-bold text-[var(--text-primary)] shrink-0">#{i}</span>
-                            <span className="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)] whitespace-nowrap shrink-0">
-                              {isPhysicalPrimary ? 'P-CORE' : 'HT'}
-                            </span>
-                          </div>
-
-                          {/* Core Icon & Status */}
-                          <div className="my-1">
-                            <Cpu
-                              className={`w-6 h-6 transition-transform group-hover:scale-110 ${
-                                isSelected ? 'text-cyan-400 filter drop-shadow-[0_0_8px_rgba(34,211,238,0.5)]' : 'text-[var(--text-muted)]'
-                              }`}
-                            />
-                          </div>
-
-                          <div className="text-xs font-bold tracking-wider mt-1 whitespace-nowrap">
-                            {t('hardware.coreN', { n: i, defaultValue: `Core ${i}` })}
-                          </div>
-
-                          {/* Conflict / Cluster Usage Badge */}
-                          {activeOtherServers.length > 0 && (
-                            <div
-                              className="mt-1.5 w-full text-[10px] font-medium whitespace-nowrap text-center px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono tracking-tight"
-                              title={t('hardware.usedBy', { servers: activeOtherServers.join(', '), defaultValue: `Used by: ${activeOtherServers.join(', ')}` })}
-                            >
-                              {t('hardware.shared', { count: activeOtherServers.length, defaultValue: `Shared (${activeOtherServers.length})` })}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <label className="flex items-center gap-2.5 cursor-pointer bg-[var(--bg-deep)] border border-[var(--border)] px-3.5 h-9 rounded-[8px] hover:border-[var(--border-hover)] transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={localAllocation.use_all_cores}
+                      onChange={(e) =>
+                        setLocalAllocation((prev) => {
+                          const isChecked = e.target.checked;
+                          const nextAffinity =
+                            isChecked || prev.cpu_affinity.length === 0
+                              ? Array.from({ length: totalCores }, (_, i) => i)
+                              : prev.cpu_affinity;
+                          return {
+                            ...prev,
+                            use_all_cores: isChecked,
+                            cpu_affinity: nextAffinity,
+                          };
+                        })
+                      }
+                      className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
+                    />
+                    <span className="text-xs font-medium text-[var(--text-primary)]">{t('hardware.useAllCoresDefault', 'Use all cores')}</span>
+                  </label>
                 </div>
 
-                {/* Affinity Telemetry & Hex Bitmask Bar */}
-                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+                {/* Affinity Presets */}
+                <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] p-2.5 flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[var(--text-muted)] px-1">
+                    {t('hardware.presetsLabel', 'Presets')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('all')}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors cursor-pointer"
+                  >
+                    {t('hardware.presetAll', 'All cores')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('even')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {t('hardware.presetPhysicalEven', 'Physical (even)')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('odd')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {t('hardware.presetHyperthreads', 'Threads (odd)')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('skip_os')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {t('hardware.presetReserveOs', 'Reserve 0-1 for OS')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('first_half')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {t('hardware.presetFirstHalfRange', { end: Math.ceil(totalCores / 2) - 1, defaultValue: `First half (0-${Math.ceil(totalCores / 2) - 1})` })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('second_half')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {t('hardware.presetSecondHalfRange', { start: Math.ceil(totalCores / 2), end: totalCores - 1, defaultValue: `Second half (${Math.ceil(totalCores / 2)}-${totalCores - 1})` })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset('none')}
+                    disabled={localAllocation.use_all_cores}
+                    className="px-2.5 h-7 rounded-[6px] text-xs font-medium bg-[var(--surface)] hover:bg-rose-500/12 text-[var(--text-muted)] hover:text-rose-500 border border-[var(--border)] transition-colors disabled:opacity-40 ml-auto cursor-pointer"
+                  >
+                    {t('hardware.clearSelection', 'Clear')}
+                  </button>
+                </div>
+
+                {/* Core Grid */}
+                <div
+                  className={cn(
+                    'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3 p-4 bg-[var(--bg-deep)] rounded-xl border border-[var(--border)] transition-opacity duration-150',
+                    localAllocation.use_all_cores && 'opacity-70'
+                  )}
+                >
+                  {Array.from({ length: totalCores }).map((_, i) => {
+                    const isSelected = localAllocation.use_all_cores || localAllocation.cpu_affinity.includes(i);
+                    const isPhysicalPrimary = i % 2 === 0;
+                    const activeOtherServers = coreUsageMap[i] || [];
+
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => handleToggleCore(i)}
+                        disabled={localAllocation.use_all_cores}
+                        className={cn(
+                          'p-3 rounded-[10px] border text-center transition-colors duration-150 flex flex-col items-center justify-between min-h-[96px]',
+                          isSelected
+                            ? tokens.activeRow
+                            : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-hover)]',
+                          localAllocation.use_all_cores ? 'cursor-default' : 'cursor-pointer'
+                        )}
+                      >
+                        <div className="flex items-center justify-between w-full text-xs font-mono tabular-nums gap-1">
+                          <span className="font-medium text-[var(--text-primary)]">#{i}</span>
+                          <span className="text-xs px-1.5 py-px rounded-[4px] bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-muted)]">
+                            {isPhysicalPrimary ? 'P' : 'T'}
+                          </span>
+                        </div>
+
+                        <Cpu
+                          className={cn('w-5 h-5 my-1', isSelected ? tokens.accentText : 'text-[var(--text-muted)]')}
+                          strokeWidth={1.5}
+                        />
+
+                        <div className="text-xs font-medium text-[var(--text-primary)]">
+                          {t('hardware.coreN', { n: i, defaultValue: `Core ${i}` })}
+                        </div>
+
+                        {activeOtherServers.length > 0 && (
+                          <div
+                            className="mt-1.5 w-full text-xs font-mono tabular-nums text-center px-1.5 py-0.5 rounded-[4px] bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 truncate"
+                            title={t('hardware.usedBy', { servers: activeOtherServers.join(', '), defaultValue: `Used by: ${activeOtherServers.join(', ')}` })}
+                          >
+                            {t('hardware.shared', { count: activeOtherServers.length, defaultValue: `Shared (${activeOtherServers.length})` })}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Affinity Capacity & Hex Bitmask */}
+                <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-lg bg-blue-900/30 border border-blue-600/30 text-blue-400">
-                      <Activity className="w-5 h-5" />
+                    <div className={cn('w-9 h-9 rounded-[8px] border flex items-center justify-center', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                      <Activity className="w-4 h-4" strokeWidth={1.5} />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-[var(--text-muted)]">{t('hardware.selectedCapacity', 'Selected Allocation Capacity')}</div>
-                      <div className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-                        {t('hardware.coresAssigned', { active: activeCoresCount, total: totalCores, defaultValue: `${activeCoresCount} of ${totalCores} Logical Cores Assigned` })}
-                        <span className="text-xs font-normal text-[var(--text-secondary)] font-mono">
-                          {t('hardware.cpuCapacity', { percent: Math.round((activeCoresCount / totalCores) * 100), defaultValue: `(${Math.round((activeCoresCount / totalCores) * 100)}% CPU Capacity)` })}
-                        </span>
+                      <div className="text-xs text-[var(--text-muted)]">{t('hardware.selectedCapacity', 'Allocated capacity')}</div>
+                      <div className="text-sm font-medium text-[var(--text-primary)] font-mono tabular-nums">
+                        {activeCoresCount} / {totalCores} {t('hardware.logicalUnit', 'cores')} ({Math.round((activeCoresCount / totalCores) * 100)}%)
                       </div>
                     </div>
                   </div>
 
-                  {/* Hex Mask Display */}
-                  <div className="flex items-center gap-3 bg-[var(--surface-hover)] border border-[var(--border)] px-4 py-2 rounded-xl">
-                    <div className="text-xs font-semibold text-[var(--text-secondary)] font-mono">{t('hardware.affinityMaskLabel', 'Affinity Mask:')}</div>
-                    <code className="text-sm font-bold text-cyan-400 font-mono tracking-wider">
+                  <div className="flex items-center gap-2.5 bg-[var(--surface)] border border-[var(--border)] px-3 py-1.5 rounded-[8px]">
+                    <span className="text-xs text-[var(--text-muted)]">{t('hardware.affinityMaskLabel', 'Mask')}</span>
+                    <code className={cn('text-sm font-mono tabular-nums font-medium', tokens.accentText)}>
                       {affinityMaskHex}
                     </code>
                     <button
+                      type="button"
                       onClick={copyMaskToClipboard}
-                      className="p-1.5 bg-[var(--surface)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg transition-colors border border-[var(--border)] cursor-pointer"
-                      title={t('hardware.copyHexMask', 'Copy Hex Mask')}
+                      className="p-1.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] transition-colors border border-[var(--border)] cursor-pointer"
+                      title={t('hardware.copyHexMask', 'Copy hex mask')}
                     >
-                      {copiedMask ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                      {copiedMask ? <Check className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* Process Priority Selection Grid */}
-              <div className="glass-panel rounded-2xl border border-[var(--border)] p-6 shadow-xl flex flex-col gap-4">
+              {/* Process Priority */}
+              <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-5 space-y-4">
                 <div>
-                  <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                    <Shield className="w-5 h-5 text-indigo-400" />
-                    {t('hardware.priorityLevel', 'Process Priority Level')}
+                  <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                    <Shield className={cn('w-4 h-4', tokens.accentText)} strokeWidth={1.5} />
+                    <span>{t('hardware.priorityLevel', 'Process priority')}</span>
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    {t('hardware.priorityLevelDesc', 'Configure process scheduling priority in Windows Task Scheduler for this server binary.')}
+                    {t('hardware.priorityLevelDesc', 'Set OS process scheduling priority for the server executable')}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {priorities.map((p) => {
                     const isSelected = localAllocation.process_priority === p.value;
                     return (
                       <button
+                        type="button"
                         key={p.value}
                         onClick={() => handleSelectPriority(p.value)}
-                        className={`text-left p-4 rounded-xl border transition-all duration-200 flex flex-col justify-between cursor-pointer ${
+                        className={cn(
+                          'text-left p-4 rounded-xl border transition-colors duration-150 flex flex-col justify-between cursor-pointer',
                           isSelected
-                            ? 'bg-[var(--surface-hover)] border-indigo-500/80 shadow-[0_0_15px_rgba(99,102,241,0.15)] ring-1 ring-indigo-500'
-                            : 'bg-[var(--surface)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]'
-                        }`}
+                            ? tokens.activeRow
+                            : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]'
+                        )}
                       >
-                        <div className="flex items-center justify-between mb-2">
-                          <span
-                            className={`text-xs font-bold px-2.5 py-1 rounded-md border ${p.badgeBg}`}
-                          >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className={cn('text-xs font-medium px-2 py-0.5 rounded-[4px] border', p.tagTone)}>
                             {p.label}
                           </span>
-                          {isSelected && <Check className="w-4 h-4 text-indigo-400 font-bold" />}
+                          {isSelected && <Check className={cn('w-4 h-4', tokens.accentText)} strokeWidth={1.5} />}
                         </div>
-                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed mt-1">{p.desc}</p>
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{p.desc}</p>
                       </button>
                     );
                   })}
@@ -722,39 +675,41 @@ const Hardware: React.FC = () => {
 
       {/* RealTime Priority Warning Modal */}
       {showRealTimeWarning && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-rose-600/50 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3 text-rose-400">
-              <div className="p-3 bg-rose-950/60 border border-rose-600/40 rounded-xl">
-                <AlertTriangle className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-[var(--surface)] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-rose-500/12 border border-rose-500/25 rounded-[10px] flex items-center justify-center text-rose-500 dark:text-[#e5484d]">
+                <AlertTriangle className="w-5 h-5" strokeWidth={1.5} />
               </div>
-              <h3 className="text-lg font-bold text-white">{t('hardware.rtCautionTitle', 'Caution: RealTime Priority')}</h3>
+              <h3 className="text-base font-medium text-[var(--text-primary)]">{t('hardware.rtCautionTitle', 'RealTime priority warning')}</h3>
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
               <Trans
                 i18nKey="hardware.rtCautionDesc"
-                defaults="Setting a process priority to <0>RealTime</0> forces Windows to execute server threads ahead of system drivers, keyboard/mouse input, and operating system kernels."
-                components={[<strong className="text-rose-400" />]}
+                defaults="Setting priority to <0>RealTime</0> executes server threads ahead of OS drivers and input devices."
+                components={[<strong className="text-rose-500 dark:text-[#e5484d]" />]}
               />
             </p>
-            <p className="text-xs text-slate-400 bg-slate-950 p-3 rounded-lg border border-slate-800">
-              {t('hardware.rtCautionNote', 'If the ARK server experiences heavy CPU load, your operating system may freeze or stop responding to remote desktop input. High priority is usually recommended instead.')}
+            <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)]">
+              {t('hardware.rtCautionNote', 'High priority is recommended instead to keep the host system responsive under peak CPU load.')}
             </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => {
                   setShowRealTimeWarning(false);
                   setPendingPriority(null);
                 }}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition-colors"
+                className="px-4 h-9 rounded-[8px] bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] text-xs font-medium transition-colors cursor-pointer"
               >
                 {t('hardware.cancel', 'Cancel')}
               </button>
               <button
+                type="button"
                 onClick={confirmRealTimePriority}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold transition-colors shadow-lg shadow-rose-600/30"
+                className="px-4 h-9 rounded-[8px] bg-[#e5484d] hover:bg-rose-500 text-white text-xs font-medium transition-colors cursor-pointer"
               >
-                {t('hardware.enableRealTime', 'I Understand, Enable RealTime')}
+                {t('hardware.enableRealTime', 'Enable RealTime')}
               </button>
             </div>
           </div>
@@ -762,6 +717,8 @@ const Hardware: React.FC = () => {
       )}
     </div>
   );
-};
+}
+
+const Hardware: React.FC = () => <HardwareView engine="ASA" />;
 
 export default Hardware;

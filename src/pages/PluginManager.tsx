@@ -20,6 +20,12 @@ import {
     Info
 } from 'lucide-react';
 import { cn } from '../utils/helpers';
+import { getEngineTheme } from '../utils/gameTheme';
+import PageHeader from '../components/ui/PageHeader';
+import FilterTabs from '../components/ui/FilterTabs';
+import StatusBadge from '../components/ui/StatusBadge';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import ServerSelect from '../components/ui/ServerSelect';
 import {
     scanPlugins,
     selectPluginArchive,
@@ -55,6 +61,7 @@ export default function PluginManager() {
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'error' | 'missing'>('all');
     const [isActionLoading, setIsActionLoading] = useState(false);
+    const [confirmUninstallPlugin, setConfirmUninstallPlugin] = useState<PluginInfo | null>(null);
 
     const selectedServer = useMemo(() => servers.find(s => s.id === selectedServerId), [servers, selectedServerId]);
 
@@ -209,7 +216,7 @@ export default function PluginManager() {
             toast.loading(t('plugins.importing', 'Importing plugin...'), { id: 'import' });
 
             const plugin = await importPluginArchive(selectedServerId, archivePath);
-            toast.success(t('plugins.importSuccess', 'Plugin "{{name}}" imported successfully!', { name: plugin.name }), { id: 'import' });
+            toast.success(t('plugins.importSuccess', 'Plugin "{{name}}" imported successfully', { name: plugin.name }), { id: 'import' });
 
             await loadPluginData();
         } catch (error) {
@@ -231,7 +238,7 @@ export default function PluginManager() {
         const toastId = toast.loading(t('plugins.creatingDefault', 'Creating default plugin template...'));
         try {
             await createDefaultPlugin(selectedServerId);
-            toast.success(t('plugins.createDefaultSuccess', 'DefaultPlugin template created! Configure parameters in config.json.'), { id: toastId, duration: 6000 });
+            toast.success(t('plugins.createDefaultSuccess', 'DefaultPlugin template created. Configure parameters in config.json.'), { id: toastId, duration: 6000 });
             await loadPluginData();
         } catch (error) {
             console.error('Failed to create default plugin:', error);
@@ -242,9 +249,8 @@ export default function PluginManager() {
     };
 
     // Uninstall a plugin
-    const handleUninstallPlugin = async (plugin: PluginInfo) => {
+    const executeUninstallPlugin = async (plugin: PluginInfo) => {
         if (!selectedServerId) return;
-        if (!confirm(t('plugins.confirmUninstall', 'Are you sure you want to uninstall "{{name}}"? This deletes its folder and config files.', { name: plugin.name }))) return;
 
         const toastId = toast.loading(t('plugins.uninstalling', 'Uninstalling plugin...'));
         try {
@@ -257,6 +263,8 @@ export default function PluginManager() {
         } catch (error) {
             console.error('Failed to uninstall plugin:', error);
             toast.error(t('plugins.uninstallFailed', 'Failed to uninstall: {{error}}', { error: String(error) }), { id: toastId });
+        } finally {
+            setConfirmUninstallPlugin(null);
         }
     };
 
@@ -329,58 +337,79 @@ export default function PluginManager() {
         };
     };
 
+    const theme = getEngineTheme('ASA');
+
+    const filterItems = useMemo(() => {
+        if (!scanResult) return [];
+        const filters = ['all', 'enabled', 'disabled', 'error', 'missing'] as const;
+        return filters.map(filter => ({
+            id: filter,
+            label: t(`plugins.filter.${filter}`, filter.charAt(0).toUpperCase() + filter.slice(1)),
+            count: scanResult.plugins.filter(p => {
+                if (filter === 'all') return true;
+                if (filter === 'enabled') return p.enabled && p.status === 'enabled';
+                if (filter === 'disabled') return !p.enabled && p.status === 'disabled';
+                return p.status === filter;
+            }).length,
+        }));
+    }, [scanResult, t]);
+
     return (
-        <div className="space-y-6 animate-in fade-in duration-500 relative pb-20">
-            {/* Header section */}
-            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-5">
-                <div className="space-y-1">
-                    <h1 className="text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-fuchsia-400">
-                        {t('plugins.title', 'Plugin Manager')}
-                    </h1>
-                    <p className="text-slate-400 mt-2 text-base max-w-2xl leading-relaxed">
-                        {t('plugins.subtitle', 'Manage ASA Server API plugins, toggle launch modes, and validate dependencies')}
-                    </p>
-                </div>
+        <div className="space-y-6 pb-16">
+            <PageHeader
+                title={t('plugins.title', 'Plugin Manager')}
+                subtitle={t('plugins.subtitle', 'Manage ASA Server API plugins, toggle launch modes, and validate dependencies')}
+                icon={Plug}
+                engine="ASA"
+                actions={
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        {servers.length > 0 && (
+                            <ServerSelect
+                                value={selectedServerId}
+                                onChange={setSelectedServerId}
+                                accentColor="sky"
+                                className="w-52"
+                            />
+                        )}
+                        <button
+                            onClick={handleOpenPluginsFolder}
+                            disabled={!selectedServerId}
+                            className="flex items-center gap-2 h-9 px-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg transition-colors disabled:opacity-50 font-medium text-xs cursor-pointer"
+                            title={t('plugins.openFolderTooltip', 'Open Plugins directory in File Explorer')}
+                        >
+                            <FolderOpen className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />
+                            <span>{t('plugins.openFolder', 'Plugins Folder')}</span>
+                        </button>
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <button
-                        onClick={handleOpenPluginsFolder}
-                        disabled={!selectedServerId}
-                        className="flex items-center space-x-2 px-4 py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/80 hover:border-slate-600 rounded-xl transition-all disabled:opacity-50 font-semibold text-sm cursor-pointer"
-                        title={t('plugins.openFolderTooltip', 'Open Plugins directory in File Explorer')}
-                    >
-                        <FolderOpen className="w-4 h-4 text-violet-400" />
-                        <span>{t('plugins.openFolder', 'Plugins Folder')}</span>
-                    </button>
+                        <button
+                            onClick={handleCreateDefaultPlugin}
+                            disabled={isCreatingDefault || !selectedServerId}
+                            className="flex items-center gap-2 h-9 px-3.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg transition-colors disabled:opacity-50 font-medium text-xs cursor-pointer"
+                        >
+                            {isCreatingDefault ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Plug className={cn('w-4 h-4', theme.accentText)} strokeWidth={1.5} />}
+                            <span>{t('plugins.createDefault', 'Create Template')}</span>
+                        </button>
 
-                    <button
-                        onClick={handleCreateDefaultPlugin}
-                        disabled={isCreatingDefault || !selectedServerId}
-                        className="flex items-center space-x-2 px-4 py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/80 hover:border-slate-600 rounded-xl transition-all disabled:opacity-50 font-semibold text-sm cursor-pointer"
-                    >
-                        {isCreatingDefault ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plug className="w-4 h-4 text-violet-400" />}
-                        <span>{t('plugins.createDefault', 'Create Template')}</span>
-                    </button>
-
-                    <button
-                        onClick={handleImportPlugin}
-                        disabled={isImporting || !selectedServerId}
-                        className="flex items-center space-x-2 px-5 py-2.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white rounded-xl transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 font-semibold text-sm cursor-pointer"
-                    >
-                        {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                        <span>{t('plugins.import', 'Import Plugin')}</span>
-                    </button>
-                </div>
-            </div>
+                        <button
+                            onClick={handleImportPlugin}
+                            disabled={isImporting || !selectedServerId}
+                            className={cn('flex items-center gap-2 h-9 px-4 rounded-lg transition-colors disabled:opacity-50 font-medium text-xs cursor-pointer', theme.primaryButton)}
+                        >
+                            {isImporting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Download className="w-4 h-4" strokeWidth={1.5} />}
+                            <span>{t('plugins.import', 'Import Plugin')}</span>
+                        </button>
+                    </div>
+                }
+            />
 
             {/* Launch banner & Warnings container */}
             {selectedServerId && scanResult && (
                 <div className="space-y-4">
                     {/* Running warning */}
                     {isServerRunning && (
-                        <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-2xl p-4 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
-                            <Info className="w-5 h-5 text-cyan-400 shrink-0" />
-                            <p className="text-cyan-200/90 text-sm font-medium">
+                        <div className="bg-sky-500/10 border border-sky-500/25 rounded-xl p-4 flex items-center gap-3">
+                            <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" strokeWidth={1.5} />
+                            <p className="text-[var(--text-primary)] text-xs font-medium">
                                 {t('plugins.serverRunningWarning', 'Server is currently running/online. Changes to plugin states will take effect on next start.')}
                             </p>
                         </div>
@@ -389,50 +418,43 @@ export default function PluginManager() {
                     {/* Two-column Launch Status & Controls */}
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                         {/* LEFT — Launch Mode Status Panel */}
-                        <div className={cn(
-                            "rounded-2xl p-5 border transition-all duration-300 flex items-start gap-4",
-                            scanResult.launchExecutable === 'AsaApiLoader.exe'
-                                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                                : "bg-blue-500/10 border-blue-500/20 text-blue-400"
-                        )}>
+                        <div className="rounded-xl p-5 border border-[var(--border)] bg-[var(--surface)] flex items-start gap-4">
                             <div className={cn(
-                                "p-3 rounded-xl shrink-0",
-                                scanResult.launchExecutable === 'AsaApiLoader.exe' ? "bg-emerald-500/20" : "bg-blue-500/20"
+                                'w-10 h-10 rounded-lg border flex items-center justify-center shrink-0',
+                                scanResult.launchExecutable === 'AsaApiLoader.exe'
+                                    ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-[#4cc38a]'
+                                    : cn(theme.accentSoftBg, theme.accentBorder, theme.accentText)
                             )}>
-                                <Plug className="w-6 h-6" />
+                                <Plug className="w-5 h-5" strokeWidth={1.5} />
                             </div>
                             <div className="flex-1 min-w-0">
-                                <h3 className="font-bold text-white text-base">
+                                <h3 className="font-semibold text-[var(--text-primary)] text-sm">
                                     {scanResult.launchExecutable === 'AsaApiLoader.exe'
                                         ? t('plugins.loaderLaunchMode', 'Launch Mode: Plugin Loader Active')
                                         : t('plugins.normalLaunchMode', 'Launch Mode: Normal Server Active')
                                     }
                                 </h3>
-                                <p className="text-slate-400 text-sm mt-1 leading-relaxed">
+                                <p className="text-[var(--text-secondary)] text-xs mt-1 leading-relaxed">
                                     {scanResult.launchExecutable === 'AsaApiLoader.exe'
                                         ? t('plugins.loaderLaunchDesc', 'Using {{exe}} to launch the server with hook plugins.', { exe: scanResult.launchExecutable })
                                         : t('plugins.normalLaunchDesc', 'Using {{exe}} (plugins loader disabled or missing).', { exe: scanResult.launchExecutable })
                                     }
                                 </p>
-                                <div className="mt-3 font-mono text-xs bg-slate-950/40 px-3 py-2 rounded-lg border border-white/5 select-all inline-block">
+                                <div className="mt-2.5 font-mono text-xs bg-[var(--bg-deep)] px-3 py-1.5 rounded-lg border border-[var(--border)] text-[var(--text-primary)] select-all inline-block">
                                     {scanResult.launchExecutable}
                                 </div>
                             </div>
                         </div>
 
                         {/* RIGHT — Server Controls Panel */}
-                        <div className="rounded-2xl p-5 border border-slate-800/80 bg-slate-900/30 flex flex-col justify-between gap-4">
+                        <div className="rounded-xl p-5 border border-[var(--border)] bg-[var(--surface)] flex flex-col justify-between gap-4">
                             <div className="flex items-center justify-between gap-3">
-                                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{t('plugins.serverControls', 'Server Controls')}</span>
+                                <span className="text-xs font-medium text-[var(--text-muted)]">{t('plugins.serverControls', 'Server Controls')}</span>
                                 {selectedServer && (
-                                    <span className={cn(
-                                        "px-2.5 py-1 text-[10px] font-bold rounded-lg uppercase tracking-wider border",
-                                        isServerRunning
-                                            ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/20"
-                                            : "bg-slate-800 text-slate-400 border-slate-700"
-                                    )}>
-                                        {t(`logs.serverStatus.${selectedServer.status || 'stopped'}`, { defaultValue: selectedServer.status || 'stopped' })}
-                                    </span>
+                                    <StatusBadge
+                                        status={selectedServer.status || 'stopped'}
+                                        label={t(`logs.serverStatus.${selectedServer.status || 'stopped'}`, { defaultValue: selectedServer.status || 'stopped' })}
+                                    />
                                 )}
                             </div>
 
@@ -443,16 +465,16 @@ export default function PluginManager() {
                                         onClick={isServerRunning ? handleStopServerAction : handleStartServerAction}
                                         disabled={isActionLoading || selectedServer.status === 'starting' || selectedServer.status === 'updating' || selectedServer.status === 'restarting'}
                                         className={cn(
-                                            "flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-md select-none",
+                                            'flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer select-none border disabled:opacity-50',
                                             isServerRunning
-                                                ? "bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/20 hover:border-red-500/30"
-                                                : "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/20 hover:border-emerald-500/30"
+                                                ? 'bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border-rose-500/25'
+                                                : 'bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border-emerald-500/25'
                                         )}
                                     >
                                         {isActionLoading ? (
-                                            <Loader2 className="w-4 h-4 animate-spin" />
+                                            <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
                                         ) : (
-                                            <Server className="w-4 h-4" />
+                                            <Server className="w-4 h-4" strokeWidth={1.5} />
                                         )}
                                         <span>
                                             {isServerRunning
@@ -464,16 +486,16 @@ export default function PluginManager() {
                                 )}
 
                                 {/* API Loader Toggle */}
-                                <div className="flex items-center gap-2.5 bg-slate-950/40 px-4 py-2.5 rounded-xl border border-white/5">
-                                    <span className="text-xs font-semibold text-slate-350">
+                                <div className="flex items-center gap-2.5 bg-[var(--bg-deep)] px-3.5 h-9 rounded-lg border border-[var(--border)]">
+                                    <span className="text-xs font-medium text-[var(--text-secondary)]">
                                         {t('plugins.serverApiToggle', 'Server API (Loader)')}
                                     </span>
                                     <button
                                         onClick={handleToggleApiLoader}
                                         disabled={!scanResult.loaderInstalled || isServerRunning}
                                         className={cn(
-                                            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-violet-550 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50 disabled:cursor-not-allowed",
-                                            scanResult.apiLoaderEnabled ? "bg-violet-600" : "bg-slate-700"
+                                            'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-transparent transition-colors duration-150 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed',
+                                            scanResult.apiLoaderEnabled ? theme.accentBg : 'bg-[var(--surface-active)] border-[var(--border)]'
                                         )}
                                         role="switch"
                                         aria-checked={scanResult.apiLoaderEnabled}
@@ -481,8 +503,8 @@ export default function PluginManager() {
                                         <span
                                             aria-hidden="true"
                                             className={cn(
-                                                "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
-                                                scanResult.apiLoaderEnabled ? "translate-x-5" : "translate-x-0"
+                                                'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition duration-150',
+                                                scanResult.apiLoaderEnabled ? 'translate-x-4' : 'translate-x-0.5'
                                             )}
                                         />
                                     </button>
@@ -493,37 +515,37 @@ export default function PluginManager() {
 
                     {/* Loader warning banner */}
                     {!scanResult.loaderInstalled && (
-                        <div className="bg-amber-500/10 border border-amber-500/20 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-4 duration-300">
-                            <div className="flex items-start gap-4">
-                                <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0 mt-1 md:mt-0" />
+                        <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                            <div className="flex items-start gap-3.5">
+                                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" strokeWidth={1.5} />
                                 <div>
-                                    <h4 className="text-white font-bold">{t('plugins.loaderMissing', 'ASA Server API (AsaApiLoader.exe) Not Installed')}</h4>
-                                    <p className="text-slate-400 text-sm mt-1 leading-relaxed">
+                                    <h4 className="text-[var(--text-primary)] font-semibold text-sm">{t('plugins.loaderMissing', 'ASA Server API (AsaApiLoader.exe) Not Installed')}</h4>
+                                    <p className="text-[var(--text-secondary)] text-xs mt-1 leading-relaxed">
                                         {t('plugins.loaderMissingDesc', 'The plugin loader is required to load enabled plugins. Toggling plugins is locked until you install the API.')}
                                     </p>
                                 </div>
                             </div>
-                            <div className="flex items-center gap-3 shrink-0 self-end md:self-center">
+                            <div className="flex items-center gap-2.5 shrink-0 self-end md:self-center">
                                 <button
                                     onClick={handleInstallAsaApi}
                                     disabled={isInstallingApi}
-                                    className="flex items-center space-x-2 px-5 py-2.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white rounded-xl transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 font-bold text-sm cursor-pointer shrink-0"
+                                    className={cn('flex items-center gap-2 h-9 px-4 rounded-lg transition-colors disabled:opacity-50 font-medium text-xs cursor-pointer shrink-0', theme.primaryButton)}
                                 >
                                     {isInstallingApi ? (
                                         <>
-                                            <Loader2 className="w-4 h-4 animate-spin animate-infinite" />
+                                            <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
                                             <span>{t('plugins.installing', 'Installing...')}</span>
                                         </>
                                     ) : (
                                         <>
-                                            <Download className="w-4 h-4" />
+                                            <Download className="w-4 h-4" strokeWidth={1.5} />
                                             <span>{t('plugins.autoInstallApi', 'Auto Install API')}</span>
                                         </>
                                     )}
                                 </button>
                                 <button
                                     onClick={() => openUrl(`${PLUGIN_REPOSITORY_URL}resources/asa-server-api.31/`)}
-                                    className="px-4 py-2.5 bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 hover:border-slate-600 rounded-xl transition-all text-sm font-bold cursor-pointer shrink-0"
+                                    className="h-9 px-3.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg transition-colors text-xs font-medium cursor-pointer shrink-0"
                                 >
                                     {t('plugins.manualDownload', 'Manual Download')}
                                 </button>
@@ -535,156 +557,138 @@ export default function PluginManager() {
 
             {/* Main plugins directory container */}
             {selectedServerId && scanResult && (
-                <div className="space-y-5">
+                <div className="space-y-4">
                     {/* Control and filtering bar */}
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-900/30 border border-slate-800/60 rounded-2xl p-4">
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4">
                         {/* Search and Tabs */}
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
-                            <div className="relative flex-1 max-w-lg">
-                                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3 flex-1">
+                            <div className="relative flex-1 max-w-md">
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                 <input
                                     type="text"
                                     placeholder={t('plugins.searchPlaceholder', 'Filter by name or folder...')}
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950/50 border border-slate-700/70 hover:border-slate-600 focus:border-violet-500 focus:ring-1 focus:ring-violet-500/20 rounded-xl transition-all text-sm outline-none text-white placeholder:text-slate-500"
+                                    className="w-full h-9 pl-9 pr-3 bg-[var(--input-background)] border border-[var(--input-border)] focus:border-[var(--border-hover)] rounded-lg transition-colors text-xs outline-none text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                                 />
                             </div>
 
-                            {/* Category Filter tabs */}
-                            <div className="flex bg-slate-950/50 p-1 rounded-xl border border-slate-800/80 overflow-x-auto shrink-0">
-                                {(['all', 'enabled', 'disabled', 'error', 'missing'] as const).map((filter) => {
-                                    const count = scanResult.plugins.filter(p => {
-                                        if (filter === 'all') return true;
-                                        if (filter === 'enabled') return p.enabled && p.status === 'enabled';
-                                        if (filter === 'disabled') return !p.enabled && p.status === 'disabled';
-                                        return p.status === filter;
-                                    }).length;
-
-                                    return (
-                                        <button
-                                            key={filter}
-                                            onClick={() => setStatusFilter(filter)}
-                                            className={cn(
-                                                "px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap",
-                                                statusFilter === filter
-                                                    ? "bg-violet-600/20 text-violet-300 border border-violet-500/30"
-                                                    : "text-slate-400 hover:text-white border border-transparent"
-                                            )}
-                                        >
-                                            {t(`plugins.filter.${filter}`, filter)} ({count})
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                            <FilterTabs
+                                engine="ASA"
+                                value={statusFilter}
+                                onChange={setStatusFilter}
+                                items={filterItems}
+                            />
                         </div>
 
                         {/* Bulk Enable/Disable buttons */}
-                        <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0">
                             <button
                                 onClick={() => handleSetAllPlugins(true)}
                                 disabled={!scanResult.loaderInstalled || scanResult.plugins.length === 0}
-                                className="px-4 py-2 bg-slate-950/50 hover:bg-slate-800 border border-slate-700/60 text-slate-300 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
+                                className="h-9 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
                             >
                                 {t('plugins.enableAll', 'Enable All')}
                             </button>
                             <button
                                 onClick={() => handleSetAllPlugins(false)}
                                 disabled={!scanResult.loaderInstalled || scanResult.plugins.length === 0}
-                                className="px-4 py-2 bg-slate-950/50 hover:bg-slate-800 border border-slate-700/60 text-slate-300 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
+                                className="h-9 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer"
                             >
                                 {t('plugins.disableAll', 'Disable All')}
                             </button>
                             <button
                                 onClick={() => loadPluginData()}
                                 disabled={isLoading}
-                                className="p-2.5 bg-slate-950/50 hover:bg-slate-800 border border-slate-700/60 text-slate-300 rounded-xl transition-all cursor-pointer"
+                                className="h-9 w-9 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg transition-colors cursor-pointer"
                                 title={t('plugins.refresh', 'Refresh list')}
                             >
-                                <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
+                                <RefreshCw className={cn('w-4 h-4', isLoading && 'animate-spin')} strokeWidth={1.5} />
                             </button>
                         </div>
                     </div>
 
                     {/* Plugins grid list */}
                     {isLoading ? (
-                        <div className="flex flex-col items-center justify-center py-20 bg-slate-900/10 rounded-2xl border border-slate-800">
-                            <Loader2 className="w-10 h-10 text-violet-500 animate-spin mb-4" />
-                            <p className="text-slate-400 text-sm font-medium">{t('plugins.scanningFolder', 'Scanning plugins folder...')}</p>
+                        <div className="flex flex-col items-center justify-center py-20 bg-[var(--surface)] rounded-xl border border-[var(--border)]">
+                            <Loader2 className={cn('w-7 h-7 animate-spin mb-3', theme.accentText)} strokeWidth={1.5} />
+                            <p className="text-[var(--text-secondary)] text-sm font-medium">{t('plugins.scanningFolder', 'Scanning plugins folder...')}</p>
                         </div>
                     ) : filteredPlugins.length === 0 ? (
-                        <div className="text-center py-20 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                            <Package className="w-16 h-16 text-slate-650 mx-auto mb-4" />
-                            <h3 className="text-xl font-semibold text-slate-300">{t('plugins.noPlugins', 'No Plugins Discovered')}</h3>
-                            <p className="text-slate-500 mt-2 mb-6 max-w-md mx-auto leading-relaxed">
+                        <div className="text-center py-16 bg-[var(--surface)] rounded-xl border border-dashed border-[var(--border)]">
+                            <Package className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                            <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('plugins.noPlugins', 'No Plugins Discovered')}</h3>
+                            <p className="text-sm text-[var(--text-secondary)] mt-1.5 mb-5 max-w-md mx-auto leading-relaxed">
                                 {searchQuery || statusFilter !== 'all'
                                     ? t('plugins.noMatchingPlugins', 'No plugins matching current filters were found.')
                                     : t('plugins.noPluginsDesc', 'No plugins found in the directory. Download and import archives to activate hooks.')}
                             </p>
                             {!searchQuery && statusFilter === 'all' && (
-                                <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-                                    <button
-                                        onClick={() => openUrl(PLUGIN_REPOSITORY_URL)}
-                                        className="inline-flex items-center space-x-2 px-5 py-2.5 bg-violet-600/20 hover:bg-violet-500/30 text-violet-300 border border-violet-500/30 rounded-xl transition-all font-medium cursor-pointer text-sm"
-                                    >
-                                        <ExternalLink className="w-4 h-4" />
-                                        <span>{t('plugins.visitRepo', 'Browse Official Repository')}</span>
-                                    </button>
-                                </div>
+                                <button
+                                    onClick={() => openUrl(PLUGIN_REPOSITORY_URL)}
+                                    className={cn('inline-flex items-center gap-2 h-9 px-4 rounded-lg transition-colors font-medium cursor-pointer text-xs border', theme.accentSoftBg, theme.accentBorder, theme.accentText)}
+                                >
+                                    <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+                                    <span>{t('plugins.visitRepo', 'Browse Official Repository')}</span>
+                                </button>
                             )}
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                             {filteredPlugins.map((plugin) => {
                                 const isExpanded = expandedPluginId === plugin.id;
-                                const statusColor = {
-                                    enabled: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
-                                    disabled: 'bg-slate-750 text-slate-400 border-slate-700',
-                                    error: 'bg-red-500/15 text-red-400 border-red-500/20',
-                                    missing: 'bg-amber-500/15 text-amber-400 border-amber-500/20'
-                                }[plugin.status];
+                                const badgeStatus =
+                                    plugin.status === 'enabled'
+                                        ? 'online'
+                                        : plugin.status === 'error'
+                                            ? 'crashed'
+                                            : plugin.status === 'missing'
+                                                ? 'outdated'
+                                                : 'stopped';
 
                                 return (
                                     <div
                                         key={plugin.id}
                                         className={cn(
-                                            "glass-panel rounded-2xl border transition-all duration-300 overflow-hidden",
-                                            isExpanded ? "border-violet-500/40 shadow-lg shadow-violet-500/5 bg-slate-900/40 xl:col-span-2" : "border-slate-800 hover:border-slate-700/80 bg-slate-950/20",
-                                            plugin.status === 'error' && "border-red-500/30",
-                                            plugin.status === 'missing' && "border-amber-500/30"
+                                            'bg-[var(--surface)] rounded-xl border transition-colors overflow-hidden',
+                                            isExpanded
+                                                ? cn(theme.accentBorder, 'xl:col-span-2')
+                                                : 'border-[var(--border)] hover:border-[var(--border-hover)]',
+                                            plugin.status === 'error' && 'border-rose-500/30',
+                                            plugin.status === 'missing' && 'border-amber-500/30'
                                         )}
                                     >
                                         {/* Card Top / Header row */}
                                         <div
                                             onClick={() => setExpandedPluginId(isExpanded ? null : plugin.id)}
-                                            className="p-5 flex items-center justify-between gap-4 cursor-pointer select-none"
+                                            className="p-4 flex items-center justify-between gap-4 cursor-pointer select-none"
                                         >
-                                            <div className="flex items-center gap-4 flex-1 min-w-0">
+                                            <div className="flex items-center gap-3.5 flex-1 min-w-0">
                                                 <div className={cn(
-                                                    "p-3 rounded-xl shrink-0 border transition-all",
+                                                    'w-10 h-10 rounded-lg shrink-0 border flex items-center justify-center transition-colors',
                                                     plugin.enabled && plugin.status === 'enabled'
-                                                        ? "bg-violet-500/10 text-violet-400 border-violet-500/20"
-                                                        : "bg-slate-900 text-slate-500 border-slate-800"
+                                                        ? cn(theme.accentSoftBg, theme.accentText, theme.accentBorder)
+                                                        : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)]'
                                                 )}>
-                                                    <Plug className="w-5 h-5" />
+                                                    <Plug className="w-4 h-4" strokeWidth={1.5} />
                                                 </div>
                                                 <div className="min-w-0">
                                                     <div className="flex flex-wrap items-center gap-2">
-                                                        <h4 className="text-white font-bold truncate text-base">{plugin.name}</h4>
-                                                        <span className="text-xs font-mono text-slate-450 bg-slate-900 px-2 py-0.5 rounded border border-white/5">
+                                                        <h4 className="text-[var(--text-primary)] font-semibold truncate text-sm">{plugin.name}</h4>
+                                                        <span className="text-xs font-mono text-[var(--text-secondary)] bg-[var(--bg-deep)] px-2 py-0.5 rounded-[6px] border border-[var(--border)]">
                                                             {plugin.folderName}
                                                         </span>
                                                         {plugin.version && (
-                                                            <span className="text-xs text-slate-500 font-semibold">v{plugin.version}</span>
+                                                            <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">v{plugin.version}</span>
                                                         )}
                                                     </div>
-                                                    <div className="flex items-center gap-2 mt-1">
+                                                    <div className="flex items-center gap-2 mt-1 text-xs text-[var(--text-muted)]">
                                                         {plugin.author && (
-                                                            <span className="text-xs text-slate-450">{t('plugins.by', 'by {{author}}', { author: plugin.author })}</span>
+                                                            <span>{t('plugins.by', 'by {{author}}', { author: plugin.author })}</span>
                                                         )}
-                                                        {plugin.author && plugin.dependencies.length > 0 && <span className="text-slate-700 text-xs">•</span>}
+                                                        {plugin.author && plugin.dependencies.length > 0 && <span>•</span>}
                                                         {plugin.dependencies.length > 0 && (
-                                                            <span className="text-xs text-slate-455">
+                                                            <span className="font-mono tabular-nums">
                                                                 {t('plugins.depCount', '{{count}} dependencies', { count: plugin.dependencies.length })}
                                                             </span>
                                                         )}
@@ -693,63 +697,62 @@ export default function PluginManager() {
                                             </div>
 
                                             {/* Badges, Toggle and Arrow controls */}
-                                            <div className="flex items-center gap-4 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                                {/* Status badge */}
-                                                <span className={cn(
-                                                    "px-2.5 py-1 text-xs font-bold rounded-lg uppercase tracking-wider border",
-                                                    statusColor
-                                                )}>
-                                                    {t(`plugins.status.${plugin.status}`, plugin.status)}
-                                                </span>
+                                            <div className="flex items-center gap-2.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                <StatusBadge
+                                                    status={badgeStatus}
+                                                    label={t(`plugins.status.${plugin.status}`, plugin.status)}
+                                                />
 
                                                 {/* Power toggle */}
                                                 <button
                                                     onClick={() => handleTogglePlugin(plugin)}
                                                     disabled={!scanResult.loaderInstalled || plugin.status === 'error' || plugin.status === 'missing'}
                                                     className={cn(
-                                                        "p-2 rounded-xl transition-all border shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                                                        'h-8 w-8 flex items-center justify-center rounded-lg transition-colors border shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
                                                         plugin.enabled && plugin.status === 'enabled'
-                                                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20 hover:text-emerald-350"
-                                                            : "bg-slate-900 text-slate-500 border-slate-800 hover:text-slate-350 hover:border-slate-700"
+                                                            ? 'bg-emerald-500/12 text-emerald-600 dark:text-[#4cc38a] border-emerald-500/25 hover:bg-emerald-500/20'
+                                                            : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
                                                     )}
                                                     title={plugin.enabled ? t('plugins.clickToDisable', 'Disable plugin') : t('plugins.clickToEnable', 'Enable plugin')}
                                                 >
-                                                    <Power className="w-4 h-4" />
+                                                    <Power className="w-4 h-4" strokeWidth={1.5} />
                                                 </button>
 
                                                 {/* Expand chevron */}
                                                 <button
                                                     onClick={() => setExpandedPluginId(isExpanded ? null : plugin.id)}
-                                                    className="p-1.5 hover:bg-slate-850 text-slate-500 hover:text-white rounded-lg transition-all cursor-pointer"
+                                                    className="h-8 w-8 flex items-center justify-center hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg transition-colors cursor-pointer"
                                                 >
-                                                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                                    {isExpanded ? <ChevronUp className="w-4 h-4" strokeWidth={1.5} /> : <ChevronDown className="w-4 h-4" strokeWidth={1.5} />}
                                                 </button>
                                             </div>
                                         </div>
 
                                         {/* Expandable plugin details panel */}
                                         {isExpanded && (
-                                            <div className="px-5 pb-5 pt-1 border-t border-slate-900 bg-slate-900/25 space-y-4 animate-in slide-in-from-top-2 duration-300">
+                                            <div className="px-4 pb-4 pt-3 border-t border-[var(--border)] bg-[var(--bg-deep)] space-y-4">
                                                 {/* Error banner inside plugin if error exists */}
                                                 {plugin.statusMessage && (
                                                     <div className={cn(
-                                                        "p-4 rounded-xl flex items-start gap-3 border text-sm font-medium",
-                                                        plugin.status === 'error' ? "bg-red-500/10 border-red-500/20 text-red-400" : "bg-amber-500/10 border-amber-500/20 text-amber-400"
+                                                        'p-3.5 rounded-lg flex items-start gap-2.5 border text-xs',
+                                                        plugin.status === 'error'
+                                                            ? 'bg-rose-500/10 border-rose-500/25 text-rose-600 dark:text-[#e5484d]'
+                                                            : 'bg-amber-500/10 border-amber-500/25 text-amber-600 dark:text-amber-400'
                                                     )}>
-                                                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
                                                         <div>
-                                                            <h5 className="font-bold text-white mb-1">
+                                                            <h5 className="font-semibold text-[var(--text-primary)] mb-0.5">
                                                                 {plugin.status === 'error' ? t('plugins.errorDetected', 'Plugin Loading Error') : t('plugins.missingTitle', 'Plugin Missing')}
                                                             </h5>
-                                                            <p className="text-slate-300 leading-relaxed">{plugin.statusMessage}</p>
+                                                            <p className="text-[var(--text-secondary)] leading-relaxed">{plugin.statusMessage}</p>
                                                         </div>
                                                     </div>
                                                 )}
 
                                                 {/* Description */}
                                                 <div>
-                                                    <h5 className="text-xs uppercase tracking-wider font-bold text-slate-500 mb-1">{t('plugins.description', 'Description')}</h5>
-                                                    <p className="text-slate-300 text-sm leading-relaxed max-w-4xl">
+                                                    <h5 className="text-xs font-medium text-[var(--text-muted)] mb-1">{t('plugins.description', 'Description')}</h5>
+                                                    <p className="text-[var(--text-secondary)] text-sm leading-relaxed max-w-4xl">
                                                         {plugin.description || t('plugins.noDescription', 'No description provided for this plugin.')}
                                                     </p>
                                                 </div>
@@ -757,29 +760,29 @@ export default function PluginManager() {
                                                 {/* Dependencies */}
                                                 {plugin.dependencies.length > 0 && (
                                                     <div>
-                                                        <h5 className="text-xs uppercase tracking-wider font-bold text-slate-500 mb-2">{t('plugins.dependencies', 'Dependencies')}</h5>
+                                                        <h5 className="text-xs font-medium text-[var(--text-muted)] mb-2">{t('plugins.dependencies', 'Dependencies')}</h5>
                                                         <div className="flex flex-col gap-2 max-w-md">
                                                             {plugin.dependencies.map(dep => {
                                                                 const state = getDependencyState(dep);
                                                                 return (
-                                                                    <div key={dep} className="flex items-center justify-between p-2.5 bg-slate-950/40 rounded-lg border border-white/5 text-sm">
-                                                                        <span className="font-mono text-slate-300">{dep}</span>
+                                                                    <div key={dep} className="flex items-center justify-between p-2.5 bg-[var(--surface)] rounded-lg border border-[var(--border)] text-xs">
+                                                                        <span className="font-mono text-[var(--text-primary)]">{dep}</span>
                                                                         <div className="flex items-center gap-2">
                                                                             {state.exists ? (
                                                                                 state.enabled ? (
-                                                                                    <span className="flex items-center gap-1 text-emerald-400 font-semibold text-xs bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                                                                                        <Check className="w-3.5 h-3.5" />
+                                                                                    <span className="flex items-center gap-1 text-emerald-600 dark:text-[#4cc38a] font-medium text-xs bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 rounded-[6px]">
+                                                                                        <Check className="w-3 h-3" strokeWidth={1.5} />
                                                                                         <span>{t('plugins.depActive', 'Active')}</span>
                                                                                     </span>
                                                                                 ) : (
-                                                                                    <span className="flex items-center gap-1 text-amber-400 font-semibold text-xs bg-amber-500/10 px-2 py-0.5 rounded-full">
-                                                                                        <AlertTriangle className="w-3.5 h-3.5" />
+                                                                                    <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium text-xs bg-amber-500/12 border border-amber-500/25 px-2 py-0.5 rounded-[6px]">
+                                                                                        <AlertTriangle className="w-3 h-3" strokeWidth={1.5} />
                                                                                         <span>{t('plugins.depDisabled', 'Disabled')}</span>
                                                                                     </span>
                                                                                 )
                                                                             ) : (
-                                                                                <span className="flex items-center gap-1 text-red-400 font-semibold text-xs bg-red-500/10 px-2 py-0.5 rounded-full">
-                                                                                    <XCircle className="w-3.5 h-3.5" />
+                                                                                <span className="flex items-center gap-1 text-rose-600 dark:text-[#e5484d] font-medium text-xs bg-rose-500/12 border border-rose-500/25 px-2 py-0.5 rounded-[6px]">
+                                                                                    <XCircle className="w-3 h-3" strokeWidth={1.5} />
                                                                                     <span>{t('plugins.depMissing', 'Missing')}</span>
                                                                                 </span>
                                                                             )}
@@ -793,24 +796,22 @@ export default function PluginManager() {
 
                                                 {/* Install Path */}
                                                 <div>
-                                                    <h5 className="text-xs uppercase tracking-wider font-bold text-slate-500 mb-1">{t('plugins.installPath', 'Installed Path')}</h5>
-                                                    <div className="flex items-center gap-3">
-                                                        <code className="text-xs font-mono text-violet-300 bg-slate-955/60 border border-white/5 px-3 py-2 rounded-xl block flex-1 overflow-x-auto select-all">
-                                                            {plugin.installedPath}
-                                                        </code>
-                                                    </div>
+                                                    <h5 className="text-xs font-medium text-[var(--text-muted)] mb-1">{t('plugins.installPath', 'Installed Path')}</h5>
+                                                    <code className={cn('text-xs font-mono bg-[var(--surface)] border border-[var(--border)] px-3 py-2 rounded-lg block overflow-x-auto select-all', theme.accentText)}>
+                                                        {plugin.installedPath}
+                                                    </code>
                                                 </div>
 
                                                 {/* Danger/Action Panel */}
-                                                <div className="pt-2 flex items-center justify-between border-t border-slate-900 bg-transparent">
-                                                    <div className="text-xs text-slate-500 font-mono">
+                                                <div className="pt-3 flex items-center justify-between border-t border-[var(--border)]">
+                                                    <div className="text-xs text-[var(--text-muted)] font-mono">
                                                         {t('plugins.id', 'ID: {{id}}', { id: plugin.id })}
                                                     </div>
                                                     <button
-                                                        onClick={() => handleUninstallPlugin(plugin)}
-                                                        className="flex items-center gap-2 px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 border border-red-500/20 rounded-xl transition-all text-xs font-bold cursor-pointer"
+                                                        onClick={() => setConfirmUninstallPlugin(plugin)}
+                                                        className="flex items-center gap-1.5 h-8 px-3 bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-[#e5484d] border border-rose-500/25 rounded-lg transition-colors text-xs font-medium cursor-pointer"
                                                     >
-                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                         <span>{t('plugins.delete', 'Uninstall Plugin')}</span>
                                                     </button>
                                                 </div>
@@ -826,26 +827,26 @@ export default function PluginManager() {
 
             {/* Loading state when scan result is not yet available */}
             {selectedServerId && isLoading && !scanResult && (
-                <div className="flex flex-col items-center justify-center py-24 glass-panel rounded-2xl border border-slate-800 animate-in fade-in duration-300">
-                    <Loader2 className="w-10 h-10 text-violet-500 animate-spin mb-4" />
-                    <p className="text-slate-300 text-base font-semibold">{t('plugins.scanningFolder', 'Scanning plugins folder...')}</p>
-                    <p className="text-slate-500 text-sm mt-1">{t('plugins.loadingDetails', 'Checking server directory and plugin configurations.')}</p>
+                <div className="flex flex-col items-center justify-center py-20 bg-[var(--surface)] rounded-xl border border-[var(--border)]">
+                    <Loader2 className={cn('w-7 h-7 animate-spin mb-3', theme.accentText)} strokeWidth={1.5} />
+                    <p className="text-[var(--text-primary)] text-sm font-medium">{t('plugins.scanningFolder', 'Scanning plugins folder...')}</p>
+                    <p className="text-[var(--text-secondary)] text-xs mt-1">{t('plugins.loadingDetails', 'Checking server directory and plugin configurations.')}</p>
                 </div>
             )}
 
             {/* Error or unable to load state */}
             {selectedServerId && !isLoading && !scanResult && (
-                <div className="text-center py-20 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50 animate-in fade-in duration-300">
-                    <AlertTriangle className="w-16 h-16 text-amber-400 mx-auto mb-4" />
-                    <h3 className="text-xl font-bold text-white">{t('plugins.unableToLoad', 'Plugins Unavailable')}</h3>
-                    <p className="text-slate-400 mt-2 mb-6 max-w-md mx-auto leading-relaxed text-sm">
+                <div className="text-center py-16 bg-[var(--surface)] rounded-xl border border-dashed border-[var(--border)]">
+                    <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" strokeWidth={1.5} />
+                    <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('plugins.unableToLoad', 'Plugins Unavailable')}</h3>
+                    <p className="text-[var(--text-secondary)] mt-1.5 mb-5 max-w-md mx-auto leading-relaxed text-sm">
                         {t('plugins.unableToLoadDesc', 'Could not load plugin data for this server. Check that the server directory exists and is accessible.')}
                     </p>
                     <button
                         onClick={() => loadPluginData()}
-                        className="inline-flex items-center space-x-2 px-5 py-2.5 bg-violet-600/20 hover:bg-violet-500/30 text-violet-300 border border-violet-500/30 rounded-xl transition-all font-semibold cursor-pointer text-sm"
+                        className={cn('inline-flex items-center gap-2 h-9 px-4 border rounded-lg transition-colors font-medium cursor-pointer text-xs', theme.accentSoftBg, theme.accentBorder, theme.accentText)}
                     >
-                        <RefreshCw className="w-4 h-4" />
+                        <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
                         <span>{t('plugins.retry', 'Retry Scan')}</span>
                     </button>
                 </div>
@@ -853,12 +854,21 @@ export default function PluginManager() {
 
             {/* Inactive Server Selected details */}
             {!selectedServerId && (
-                <div className="text-center py-20 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                    <Server className="w-16 h-16 text-slate-655 mx-auto mb-4" />
-                    <h3 className="text-xl font-semibold text-slate-300">{t('plugins.noServerSelected', 'No Server Selected')}</h3>
-                    <p className="text-slate-500 mt-2">{t('plugins.selectServerDesc', 'Select an ASA game server from the dropdown to audit and configure its hook plugins.')}</p>
+                <div className="text-center py-16 bg-[var(--surface)] rounded-xl border border-dashed border-[var(--border)]">
+                    <Server className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                    <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('plugins.noServerSelected', 'No Server Selected')}</h3>
+                    <p className="text-sm text-[var(--text-secondary)] mt-1">{t('plugins.selectServerDesc', 'Select an ASA game server from the dropdown to audit and configure its hook plugins.')}</p>
                 </div>
             )}
+
+            <ConfirmDialog
+                isOpen={confirmUninstallPlugin !== null}
+                onClose={() => setConfirmUninstallPlugin(null)}
+                onConfirm={() => confirmUninstallPlugin && executeUninstallPlugin(confirmUninstallPlugin)}
+                title={t('plugins.delete', 'Uninstall Plugin')}
+                message={t('plugins.confirmUninstall', 'Are you sure you want to uninstall "{{name}}"? This deletes its folder and config files.', { name: confirmUninstallPlugin?.name || '' })}
+                variant="danger"
+            />
         </div>
     );
 }

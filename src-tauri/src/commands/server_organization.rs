@@ -449,7 +449,9 @@ pub async fn search_servers(
     let mut results = Vec::new();
     for row in rows {
         if let Ok(mut val) = row {
-            let server_id = val["id"].as_i64().unwrap();
+            let Some(server_id) = val["id"].as_i64() else {
+                continue;
+            };
             
             let is_archived: bool = conn.query_row(
                 "SELECT COUNT(*) FROM server_archive WHERE server_id = ?1",
@@ -638,7 +640,9 @@ pub async fn get_servers_by_tag(
     
     let mut results = Vec::new();
     for row in server_rows.flatten() {
-        let server_id = row["id"].as_i64().unwrap();
+        let Some(server_id) = row["id"].as_i64() else {
+            continue;
+        };
         if let Ok(Some(custom)) = ServerOrganizationService::get_server_customization(&conn, server_id) {
             if custom.tags.contains(&tag) {
                 results.push(row);
@@ -932,7 +936,9 @@ pub async fn auto_archive_inactive_servers(
          WHERE last_started < ?1 AND id NOT IN (SELECT server_id FROM server_archive)"
     ).map_err(|e| e.to_string())?;
     
-    let server_ids: Vec<i64> = stmt.query_map(rusqlite::params![cutoff], |row| row.get::<_, i64>(0)).unwrap()
+    let server_ids: Vec<i64> = stmt
+        .query_map(rusqlite::params![cutoff], |row| row.get::<_, i64>(0))
+        .map_err(|e| e.to_string())?
         .flatten()
         .collect();
         

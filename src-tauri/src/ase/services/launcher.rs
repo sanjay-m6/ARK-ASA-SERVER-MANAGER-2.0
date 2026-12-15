@@ -240,7 +240,7 @@ impl AseLauncher {
     pub fn build_arguments(
         server: &AseServer,
         _config: &AseGameConfig,
-        _public_ip: Option<String>,
+        public_ip: Option<String>,
         active_mod_ids: &[String],
         cluster_dir: Option<String>,
     ) -> Vec<String> {
@@ -265,12 +265,8 @@ impl AseLauncher {
         if server.max_players > 0 {
             launch_string.push_str(&format!("?MaxPlayers={}", server.max_players));
         }
-        if !server.server_password.is_empty() {
-            launch_string.push_str(&format!("?ServerPassword={}", server.server_password));
-        }
-        if !server.admin_password.is_empty() {
-            launch_string.push_str(&format!("?ServerAdminPassword={}", server.admin_password));
-        }
+        // ServerPassword and ServerAdminPassword are written to GameUserSettings.ini (below / via ConfigEditor)
+        // rather than exposed as plaintext CLI URL parameters, avoiding OS process-list leaks and URL parser corruption.
         // RCON settings belong in the launch string as query parameters
         if server.rcon_port > 0 {
             launch_string.push_str("?RCONEnabled=True");
@@ -355,20 +351,32 @@ impl AseLauncher {
         if _config.structure_memory_optimizations { args.push("-StructureMemoryOptimizations".to_string()); }
         if _config.structure_stasis_grid { args.push("-StructureStasisGrid".to_string()); }
         if _config.enable_crossplay { args.push("-crossplay".to_string()); }
-        if _config.enable_public_ip_for_epic { args.push("-PublicIPForEpic".to_string()); }
+        if _config.enable_public_ip_for_epic {
+            if let Some(ref ip) = public_ip {
+                let trimmed = ip.trim();
+                if !trimmed.is_empty() {
+                    args.push(format!("-PublicIPForEpic={}", trimmed));
+                }
+            }
+        }
         if _config.epic_store_players_only { args.push("-epiconly".to_string()); }
         if _config.force_allow_cave_flyers { args.push("-ForceAllowCaveFlyers".to_string()); }
         if _config.b_force_can_ride_fliers == Some(true) { args.push("-bForceCanRideFliers".to_string()); }
-        
-        if _config.no_anti_speed_hack { args.push("?bDisableAntiSpeedHack=True".to_string()); }
-        if _config.speed_hack_cpu_bias != 1.0 { args.push(format!("?SpeedHackBias={}", _config.speed_hack_cpu_bias)); }
-        
-        if _config.enable_auto_force_respawn_dinos && _config.auto_force_respawn_dinos_interval > 0.0 {
-            args.push(format!("?AutoDestroyDecayedDinos={}", _config.auto_force_respawn_dinos_interval));
-        }
 
-        if !_config.alternate_save_directory_name.is_empty() {
-            args.push(format!("?AltSaveDirectoryName={}", _config.alternate_save_directory_name));
+        // ARK URL query flags (`?key=value`) MUST be appended to args[0] (`launch_string`), never separate argv tokens.
+        if !args.is_empty() {
+            if _config.no_anti_speed_hack {
+                args[0].push_str("?bDisableAntiSpeedHack=True");
+            }
+            if _config.speed_hack_cpu_bias != 1.0 {
+                args[0].push_str(&format!("?SpeedHackBias={}", _config.speed_hack_cpu_bias));
+            }
+            if _config.enable_auto_force_respawn_dinos && _config.auto_force_respawn_dinos_interval > 0.0 {
+                args[0].push_str(&format!("?AutoDestroyDecayedDinos={}", _config.auto_force_respawn_dinos_interval));
+            }
+            if !_config.alternate_save_directory_name.is_empty() {
+                args[0].push_str(&format!("?AltSaveDirectoryName={}", _config.alternate_save_directory_name));
+            }
         }
 
         if !server.cluster_id.is_empty() {
@@ -635,7 +643,50 @@ impl AseLauncher {
             }
         }
 
+        // Sync DB passwords to GameUserSettings.ini before spawning so passwords work without CLI exposure
+        {
+            let install_buf = PathBuf::from(&server.install_path);
+            let sub_dir = crate::platform::Platform::server_config_subdir(&install_buf, "ASE");
+            let gus_path = install_buf
+                .join("ShooterGame")
+                .join("Saved")
+                .join("Config")
+                .join(sub_dir)
+                .join("GameUserSettings.ini");
+            if let Some(parent) = gus_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let existing = if gus_path.exists() {
+                crate::services::ini_parser::IniParser::read_file_to_string(&gus_path).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut updated = existing.clone();
+            if !server.server_password.is_empty() {
+                updated = crate::services::ini_parser::IniParser::update_key(
+                    &updated,
+                    "ServerSettings",
+                    "ServerPassword",
+                    &server.server_password,
+                );
+            }
+            if !server.admin_password.is_empty() {
+                updated = crate::services::ini_parser::IniParser::update_key(
+                    &updated,
+                    "ServerSettings",
+                    "ServerAdminPassword",
+                    &server.admin_password,
+                );
+            }
+            if updated != existing && !crate::services::ini_parser::IniParser::is_file_readonly(&gus_path) {
+                let _ = crate::services::ini_parser::IniParser::write_string_to_file_utf8(&gus_path, &updated);
+            }
+        }
+
         let mut cmd = std::process::Command::new(&exe_path);
+        if let Some(exe_dir) = exe_path.parent() {
+            cmd.current_dir(exe_dir);
+        }
         cmd.args(&args);
 
         #[cfg(target_os = "windows")]
@@ -649,24 +700,42 @@ impl AseLauncher {
         let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn server: {}", e))?;
         let pid = child.id();
 
-        // Set process priority to HIGH for faster loading
-        #[cfg(target_os = "windows")]
-        unsafe {
-            let handle = windows_sys::Win32::System::Threading::OpenProcess(
-                windows_sys::Win32::System::Threading::PROCESS_SET_INFORMATION,
-                0,
-                pid,
-            );
-            if !handle.is_null() {
-                // HIGH_PRIORITY_CLASS = 0x00000080
-                windows_sys::Win32::System::Threading::SetPriorityClass(handle, 0x00000080);
-                windows_sys::Win32::Foundation::CloseHandle(handle);
-            }
-        }
-
         {
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
+
+            // Apply configured hardware allocation (affinity + priority), or default to High priority on launch
+            let hw_opt = conn
+                .query_row(
+                    "SELECT use_all_cores, cpu_affinity, process_priority FROM hardware_allocation WHERE server_id = ?1 AND server_type = 'ASE'",
+                    [server_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, i32>(0)? != 0,
+                            row.get::<_, String>(1).unwrap_or_else(|_| "[]".to_string()),
+                            row.get::<_, String>(2).unwrap_or_else(|_| "Normal".to_string()),
+                        ))
+                    },
+                )
+                .ok();
+            if let Some((use_all_cores, affinity_json, priority)) = hw_opt {
+                crate::commands::hardware::apply_process_hardware_limits_to_pid(
+                    pid,
+                    use_all_cores,
+                    &affinity_json,
+                    &priority,
+                    server_id,
+                );
+            } else {
+                crate::commands::hardware::apply_process_hardware_limits_to_pid(
+                    pid,
+                    true,
+                    "[]",
+                    "High",
+                    server_id,
+                );
+            }
+
             conn.execute(
                 "UPDATE ase_servers SET status = 'starting', process_id = ?1 WHERE id = ?2",
                 rusqlite::params![pid, server_id],
@@ -676,7 +745,9 @@ impl AseLauncher {
         use tauri::Manager;
         let _ = _app.emit("server-status-change", serde_json::json!({
             "server_id": server_id,
-            "status": "starting"
+            "status": "starting",
+            "is_ase": true,
+            "server_type": "ASE"
         }));
 
         // Register new PID with Guardian watchdog
@@ -759,7 +830,9 @@ impl AseLauncher {
                 }
                 let _ = app_for_guard.emit("server-status-change", serde_json::json!({
                     "server_id": server_id,
-                    "status": status_str
+                    "status": status_str,
+                    "is_ase": true,
+                    "server_type": "ASE"
                 }));
             });
         });
@@ -867,7 +940,9 @@ impl AseLauncher {
                             }
                             let _ = app_clone_watch.emit("server-status-change", serde_json::json!({
                                 "server_id": server_id,
-                                "status": "online"
+                                "status": "online",
+                                "is_ase": true,
+                                "server_type": "ASE"
                             }));
 
                             let app_wh = app_clone_watch.clone();
@@ -921,7 +996,9 @@ impl AseLauncher {
                                     let _ = conn.execute("UPDATE ase_servers SET status = 'online' WHERE id = ?1", [server_id]);
                                     let _ = app_clone_query.emit("server-status-change", serde_json::json!({
                                         "server_id": server_id,
-                                        "status": "online"
+                                        "status": "online",
+                                        "is_ase": true,
+                                        "server_type": "ASE"
                                     }));
                                     println!("🟢 [INFO] [ASE] Updated database status to online via active UDP query for server {}", server_id);
 
@@ -1041,7 +1118,9 @@ impl AseLauncher {
         use tauri::Manager;
         let _ = state.app_handle.emit("server-status-change", serde_json::json!({
             "server_id": server_id,
-            "status": "stopped"
+            "status": "stopped",
+            "is_ase": true,
+            "server_type": "ASE"
         }));
 
         // Send Discord webhook for server stop

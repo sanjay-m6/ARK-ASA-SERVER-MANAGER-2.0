@@ -1,58 +1,162 @@
 import { useState, useEffect } from 'react';
-import { Database, Plus, RotateCcw, Trash2, HardDrive } from 'lucide-react';
+import { Database, Plus, RotateCcw, Trash2, HardDrive, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useAseServerStore } from '../stores/aseServerStore';
 import { createAseBackup, listAseBackups, restoreAseBackup, deleteAseBackup } from '../utils/aseCommands';
-import { formatBytes } from '../../utils/helpers';
+import { cn, formatBytes } from '../../utils/helpers';
 import type { AseBackup } from '../types/ase.types';
-
+import PageHeader from '../../components/ui/PageHeader';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
+import { getEngineTheme } from '../../utils/gameTheme';
 
 export default function ASEBackups() {
   const { t } = useTranslation();
+  const tokens = getEngineTheme('ASE');
   const { activeServer } = useAseServerStore();
   const [selectedServer, setSelectedServer] = useState<number | null>(() => activeServer?.id || null);
   const [backups, setBackups] = useState<AseBackup[]>([]);
+  const [isCreating, setIsCreating] = useState(false);
+  const [confirmState, setConfirmState] = useState<{ action: 'restore' | 'delete'; id: number } | null>(null);
+  const [isConfirmLoading, setIsConfirmLoading] = useState(false);
 
   useEffect(() => {
     if (activeServer) {
       setSelectedServer(activeServer.id);
     }
   }, [activeServer]);
-  const [isCreating, setIsCreating] = useState(false);
 
-  useEffect(() => { if (selectedServer) loadBackups(selectedServer); }, [selectedServer]);
-  const loadBackups = async (id: number) => { try { const b = await listAseBackups(id); setBackups(b); } catch { setBackups([]); } };
-  const handleCreate = async () => { if (!selectedServer) return; setIsCreating(true); try { await createAseBackup(selectedServer); toast.success(t('ase.backups.created', 'Backup created')); loadBackups(selectedServer); } catch (e) { toast.error(`${e}`); } finally { setIsCreating(false); } };
-  const handleRestore = async (id: number) => { if (!confirm(t('ase.backups.confirmRestore', 'Restore this backup? Current save data will be overwritten.'))) return; try { await restoreAseBackup(id); toast.success(t('ase.backups.restored', 'Backup restored')); } catch (e) { toast.error(`${e}`); } };
-  const handleDelete = async (id: number) => { if (!confirm(t('ase.backups.confirmDelete', 'Delete this backup?'))) return; try { await deleteAseBackup(id); setBackups(prev => prev.filter(b => b.id !== id)); toast.success(t('ase.backups.deleted', 'Backup deleted')); } catch (e) { toast.error(`${e}`); } };
+  const loadBackups = async (id: number) => {
+    try {
+      const b = await listAseBackups(id);
+      setBackups(b);
+    } catch {
+      setBackups([]);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedServer) loadBackups(selectedServer);
+  }, [selectedServer]);
+
+  const handleCreate = async () => {
+    if (!selectedServer) return;
+    setIsCreating(true);
+    try {
+      await createAseBackup(selectedServer);
+      toast.success(t('ase.backups.created', 'Backup created'));
+      loadBackups(selectedServer);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmState || !selectedServer) return;
+    setIsConfirmLoading(true);
+    try {
+      if (confirmState.action === 'restore') {
+        await restoreAseBackup(confirmState.id, selectedServer);
+        toast.success(t('ase.backups.restored', 'Backup restored'));
+      } else {
+        await deleteAseBackup(confirmState.id);
+        setBackups(prev => prev.filter(b => b.id !== confirmState.id));
+        toast.success(t('ase.backups.deleted', 'Backup deleted'));
+      }
+      setConfirmState(null);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setIsConfirmLoading(false);
+    }
+  };
 
   return (
-    <motion.div className="space-y-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold text-white flex items-center gap-3"><div className="p-2.5 bg-amber-500/10 rounded-xl"><Database className="w-6 h-6 text-amber-400" /></div>{t('ase.backups.title', 'ASE Backups')}</h1><p className="text-sm text-slate-400 mt-1">{t('ase.backups.subtitle', 'Backup .ark save files, tribes, and profiles')}</p></div>
-        <div className="flex items-center gap-3">
+    <div className="space-y-6">
+      <PageHeader
+        title={t('ase.backups.title', 'Backups')}
+        subtitle={t('ase.backups.subtitle', 'Archive .ark worlds, tribe records, and survivor profiles')}
+        icon={Database}
+        engine="ASE"
+        actions={
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={isCreating || !selectedServer}
+            className={cn('px-4 h-9 rounded-[8px] text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer', tokens.primaryButton)}
+          >
+            {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" strokeWidth={1.5} />}
+            <span>{isCreating ? t('ase.backups.creating', 'Creating') : t('ase.backups.create', 'Create backup')}</span>
+          </button>
+        }
+      />
 
-          <button onClick={handleCreate} disabled={isCreating || !selectedServer} className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-white rounded-xl text-sm font-semibold flex items-center gap-2 transition-all focus:outline-none"><Plus className="w-4 h-4" />{isCreating ? t('ase.backups.creating', 'Creating...') : t('ase.backups.create', 'Create Backup')}</button>
-        </div>
+      <div className="flex items-center gap-2.5 p-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-secondary)]">
+        <HardDrive className={cn('w-4 h-4 shrink-0', tokens.accentText)} strokeWidth={1.5} />
+        <span>{t('ase.backups.includes', 'Backups archive SavedArks/ (.ark world saves, .arktribe, .arkprofile, and tribute files)')}</span>
       </div>
 
-      <div className="flex items-center gap-2 p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl"><HardDrive className="w-4 h-4 text-amber-400 flex-shrink-0" /><span className="text-xs text-amber-300">{t('ase.backups.includes', 'Backups include: SavedArks/ (.ark world saves, .arktribe, .arkprofile, .arktributetribute files)')}</span></div>
-
       {backups.length === 0 ? (
-        <div className="text-center py-16 border-2 border-dashed border-white/10 rounded-2xl"><Database className="w-16 h-16 text-slate-600 mx-auto mb-4" /><h3 className="text-xl font-semibold text-slate-300 mb-2">{t('ase.backups.empty', 'No Backups')}</h3><p className="text-slate-500 text-sm">{t('ase.backups.emptyDesc', 'Create your first backup to protect your world data')}</p></div>
+        <div className="text-center py-12 px-6 border border-dashed border-[var(--border)] rounded-xl bg-[var(--surface)]">
+          <Database className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-60" strokeWidth={1.5} />
+          <h3 className="text-sm font-medium text-[var(--text-primary)] mb-1">{t('ase.backups.empty', 'No backups')}</h3>
+          <p className="text-xs text-[var(--text-secondary)]">{t('ase.backups.emptyDesc', 'Create a backup to snapshot your SavedArks data')}</p>
+        </div>
       ) : (
-        <div className="space-y-3">{backups.map(b => (
-          <div key={b.id} className="glass-panel rounded-xl p-4 flex items-center justify-between">
-            <div className="flex items-center gap-4"><Database className="w-5 h-5 text-amber-400" /><div><p className="text-sm font-medium text-white">{new Date(b.createdAt).toLocaleString()}</p><p className="text-xs text-slate-500 mt-0.5">{formatBytes(b.sizeBytes)}</p></div></div>
-            <div className="flex items-center gap-2">
-              <button onClick={() => handleRestore(b.id)} className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded-lg text-xs font-bold flex items-center gap-1 transition-all focus:outline-none"><RotateCcw className="w-3.5 h-3.5" />{t('ase.backups.restore', 'Restore')}</button>
-              <button onClick={() => handleDelete(b.id)} className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors focus:outline-none"><Trash2 className="w-4 h-4" /></button>
+        <div className="space-y-2.5">
+          {backups.map(b => (
+            <div key={b.id} className="bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl p-4 flex items-center justify-between gap-4 transition-colors">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className={cn('w-9 h-9 rounded-[8px] border flex items-center justify-center shrink-0', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}>
+                  <Database className="w-4 h-4" strokeWidth={1.5} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium font-mono tabular-nums text-[var(--text-primary)]">{new Date(b.createdAt).toLocaleString()}</p>
+                  <p className="text-xs font-mono tabular-nums text-[var(--text-muted)] mt-0.5">{formatBytes(b.sizeBytes)}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmState({ action: 'restore', id: b.id })}
+                  className={cn('px-3 h-8 border rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>{t('ase.backups.restore', 'Restore')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmState({ action: 'delete', id: b.id })}
+                  className="w-8 h-8 flex items-center justify-center rounded-[6px] bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-muted)] hover:text-rose-500 border border-[var(--border)] transition-colors cursor-pointer"
+                  title={t('common.delete', 'Delete')}
+                >
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
-          </div>
-        ))}</div>
+          ))}
+        </div>
       )}
-    </motion.div>
+
+      <ConfirmDialog
+        isOpen={!!confirmState}
+        onClose={() => !isConfirmLoading && setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+        isLoading={isConfirmLoading}
+        title={
+          confirmState?.action === 'restore'
+            ? t('ase.backups.confirmRestoreTitle', 'Restore backup?')
+            : t('ase.backups.confirmDeleteTitle', 'Delete backup?')
+        }
+        message={
+          confirmState?.action === 'restore'
+            ? t('ase.backups.confirmRestore', 'Restore this backup? Current save files will be overwritten.')
+            : t('ase.backups.confirmDelete', 'Delete this backup permanently?')
+        }
+        variant={confirmState?.action === 'restore' ? 'warning' : 'danger'}
+      />
+    </div>
   );
 }

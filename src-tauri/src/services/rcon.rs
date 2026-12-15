@@ -437,7 +437,7 @@ impl RconService {
                             // 2. If not found in ASA servers (or if negative ID), check ASE ase_servers
                             if !auto_connected {
                                 let clean_id = server_id.abs();
-                                if let Ok(mut stmt) = conn.prepare("SELECT '127.0.0.1', rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), status FROM ase_servers WHERE id = ?1") {
+                                if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), status FROM ase_servers WHERE id = ?1") {
                                     if let Ok(mut rows) = stmt.query([clean_id]) {
                                         if let Ok(Some(row)) = rows.next() {
                                             let status = row.get::<_, String>(3).unwrap_or_default();
@@ -738,11 +738,11 @@ impl RconService {
                                        AND admin_password IS NOT NULL \
                                        AND admin_password != '' \
                                      UNION ALL \
-                                     SELECT -id AS id, '127.0.0.1' AS ip_address, rcon_port, admin_password \
+                                     SELECT -id AS id, COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1') AS ip_address, rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password) AS rcon_pwd \
                                      FROM ase_servers \
                                      WHERE status IN ('running', 'online') \
-                                       AND admin_password IS NOT NULL \
-                                       AND admin_password != ''"
+                                       AND COALESCE(NULLIF(rcon_password, ''), admin_password) IS NOT NULL \
+                                       AND COALESCE(NULLIF(rcon_password, ''), admin_password) != ''"
                                 ) {
                                     Ok(s) => s,
                                     Err(e) => {

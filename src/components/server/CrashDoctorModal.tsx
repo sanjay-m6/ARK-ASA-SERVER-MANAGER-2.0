@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { diagnoseServerCrash, repairAndRecoverServer } from '../../utils/tauri';
 import { CrashDiagnosisReport, ServerRepairOptions } from '../../types';
 import { toast } from 'react-hot-toast';
-import { listen } from '@tauri-apps/api/event';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 
 interface CrashDoctorModalProps {
     isOpen: boolean;
@@ -87,23 +87,16 @@ export default function CrashDoctorModal({
         }
     }, [isOpen, serverId, runDiagnosis]);
 
-    // Listen to real-time server logs during recovery
-    useEffect(() => {
-        if (!isOpen || !serverId) return;
-
-        let unlisten: (() => void) | undefined;
-        listen<{ server_id: number; line: string }>('server_log', (event) => {
-            if (event.payload.server_id === serverId) {
-                setRepairLogs((prev) => [...prev.slice(-40), event.payload.line]);
+    // Listen to real-time server logs during recovery without leaking on rapid close
+    useTauriEvent<{ server_id: number; line: string }>(
+        'server_log',
+        useCallback((payload) => {
+            if (payload.server_id === serverId) {
+                setRepairLogs((prev) => [...prev.slice(-40), payload.line]);
             }
-        }).then((fn) => {
-            unlisten = fn;
-        });
-
-        return () => {
-            if (unlisten) unlisten();
-        };
-    }, [isOpen, serverId]);
+        }, [serverId]),
+        Boolean(isOpen && serverId)
+    );
 
     if (!isOpen || !serverId) return null;
 

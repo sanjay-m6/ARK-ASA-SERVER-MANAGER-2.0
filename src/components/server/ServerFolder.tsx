@@ -92,28 +92,24 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
         onDragOver={handleDragOver}
         onDrop={handleDrop}
         className={cn(
-          'group flex items-center gap-2 rounded-lg px-3 py-2 transition-all duration-200',
-          'cursor-pointer hover:bg-slate-700/50',
-          isSelected && 'bg-purple-600/20 border-l-2 border-purple-500',
-          isDraggingOver && 'bg-purple-500/20 border-l-2 border-purple-400'
+          'group flex items-center gap-2 rounded-lg px-3 py-2 transition-colors',
+          'cursor-pointer hover:bg-[var(--surface-hover)]',
+          isSelected && 'bg-sky-500/15 border-l-2 border-sky-500',
+          isDraggingOver && 'bg-sky-500/15 border-l-2 border-sky-400'
         )}
         style={{ paddingLeft: `calc(${paddingLeft}px + 0.75rem)` }}
       >
         {/* Expand/Collapse Button */}
         {hasChildren && (
-          <motion.button
-            whileHover={{ scale: 1.1 }}
-            whileTap={{ scale: 0.95 }}
+          <button
             onClick={(e) => {
               e.stopPropagation();
               setIsExpanded(!isExpanded);
             }}
-            className="p-0.5"
+            className="p-0.5 cursor-pointer"
           >
-            <motion.div animate={{ rotate: isExpanded ? 0 : -90 }}>
-              <ChevronDown className="h-4 w-4 text-slate-400" />
-            </motion.div>
-          </motion.button>
+            <ChevronDown className={cn("h-4 w-4 text-[var(--text-muted)] transition-transform", !isExpanded && "-rotate-90")} />
+          </button>
         )}
         {!hasChildren && <div className="w-4" />}
 
@@ -126,6 +122,7 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
             <Folder
               className="h-4 w-4"
               style={{ color: folder.color }}
+              strokeWidth={1.5}
             />
           </div>
         </div>
@@ -143,10 +140,10 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
                 if (e.key === 'Escape') setIsRenaming(false);
               }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full rounded bg-slate-700/50 px-2 py-1 text-sm text-white outline-none ring-1 ring-purple-500/50"
+              className="w-full rounded bg-[var(--input-background)] border border-sky-500/50 px-2 py-1 text-sm text-[var(--text-primary)] outline-none"
             />
           ) : (
-            <span className="text-sm font-medium text-white truncate">
+            <span className="text-sm font-medium text-[var(--text-primary)] truncate">
               {folder.name}
             </span>
           )}
@@ -154,45 +151,41 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
 
         {/* Server Count */}
         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <span className="text-xs text-slate-400">
+          <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
             <Hash className="h-3 w-3 inline mr-0.5" />
             {serverCount}
           </span>
 
           {/* Action Buttons */}
-          <motion.button
-            whileHover={{ scale: 1.1 }}
-            whileTap={{ scale: 0.95 }}
+          <button
             onClick={(e) => {
               e.stopPropagation();
               onCreateSubfolder?.(folder.id);
             }}
-            className="p-1 rounded hover:bg-slate-600/50 text-slate-400 hover:text-slate-300 transition-colors"
+            className="p-1 rounded hover:bg-[var(--surface-active)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Create subfolder"
           >
-            <FolderPlus className="h-4 w-4" />
-          </motion.button>
+            <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
+          </button>
 
           <div className="relative">
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
+            <button
               onClick={(e) => {
                 e.stopPropagation();
                 setShowMenu(!showMenu);
               }}
-              className="p-1 rounded hover:bg-slate-600/50 text-slate-400 hover:text-slate-300 transition-colors"
+              className="p-1 rounded hover:bg-[var(--surface-active)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <MoreVertical className="h-4 w-4" />
-            </motion.button>
+            </button>
 
             <AnimatePresence>
               {showMenu && (
                 <motion.div
-                  initial={{ opacity: 0, y: -8 }}
+                  initial={{ opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  className="absolute right-0 z-50 w-40 rounded-lg border border-slate-600 bg-slate-800 shadow-lg"
+                  exit={{ opacity: 0, y: -6 }}
+                  className="absolute right-0 z-50 w-40 rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -201,9 +194,9 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
                       setIsRenaming(true);
                       setShowMenu(false);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    <Edit2 className="h-4 w-4" />
+                    <Edit2 className="h-3.5 w-3.5" />
                     Rename
                   </button>
                   <button
@@ -212,9 +205,9 @@ export const ServerFolderComponent: React.FC<ServerFolderComponentProps> = ({
                       onDeleteFolder?.(folder.id);
                       setShowMenu(false);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 transition-colors"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
                     Delete
                   </button>
                 </motion.div>

@@ -82,10 +82,10 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
     const { t } = useTranslation();
     const statusLabel = (status: string) =>
         status === 'running' || status === 'online'
-            ? t('common.online', 'Online').toUpperCase()
+            ? t('common.online', 'Online')
             : status === 'stopped'
-                ? t('common.offline', 'Offline').toUpperCase()
-                : t(`visualClusterBuilder.status.${status}`, status).toUpperCase();
+                ? t('common.offline', 'Offline')
+                : t(`visualClusterBuilder.status.${status}`, status);
     const canvasRef = useRef<HTMLDivElement>(null);
     const [nodes, setNodes] = useState<ClusterNode[]>([]);
     const [dragging, setDragging] = useState<number | null>(null);
@@ -258,46 +258,46 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
     const totalPlayers = nodes.reduce((sum, n) => sum + n.players, 0);
 
     const renderToolbar = (isFullscreen: boolean) => (
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-xl z-10 relative">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)] bg-[var(--bg-deep)] z-10 relative">
             <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-pink-500/20 to-purple-600/20 border border-pink-500/30 flex items-center justify-center shadow-lg shadow-pink-500/10">
-                    <Network className="w-5 h-5 text-pink-400" />
+                <div className="w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/25 flex items-center justify-center">
+                    <Network className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                 </div>
                 <div>
                     <div className="flex items-center gap-2">
-                        <span className="text-[var(--text-primary)] font-bold text-sm block leading-none tracking-wide">{t('visualClusterBuilder.title', 'Cluster Topology')}</span>
+                        <span className="text-[var(--text-primary)] font-semibold text-sm block leading-none">{t('visualClusterBuilder.title', 'Cluster Topology')}</span>
                         {isFullscreen && (
-                            <span className="px-2 py-0.5 rounded-md bg-pink-500/15 text-pink-400 border border-pink-500/30 text-[10px] font-bold uppercase">{cluster.name}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-400 border border-sky-500/25 text-xs font-medium">{cluster.name}</span>
                         )}
                     </div>
-                    <span className="text-[var(--text-muted)] text-[10px] uppercase tracking-wider block mt-1">
+                    <span className="text-[var(--text-muted)] text-xs block mt-1">
                         {isFullscreen ? t('visualClusterBuilder.subtitleFullscreen', 'Interactive Network Map • Fullscreen View') : t('visualClusterBuilder.subtitle', 'Interactive Network Map')}
                     </span>
                 </div>
             </div>
 
             {/* Center Stats Chips */}
-            <div className="hidden md:flex items-center gap-2">
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                    <Wifi className="w-3 h-3 text-emerald-400" />
-                    <span className="text-[10px] font-bold text-emerald-400">{t('visualClusterBuilder.onlineCount', { defaultValue: '{{count}} Online', count: onlineCount })}</span>
+            <div className="hidden md:flex items-center gap-2 tabular-nums">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
+                    <Wifi className="w-3 h-3 text-emerald-400" strokeWidth={1.5} />
+                    <span className="text-xs font-medium text-emerald-400">{t('visualClusterBuilder.onlineCount', { defaultValue: '{{count}} Online', count: onlineCount })}</span>
                 </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)]">
-                    <WifiOff className="w-3 h-3 text-[var(--text-muted)]" />
-                    <span className="text-[10px] font-bold text-[var(--text-secondary)]">{t('visualClusterBuilder.offlineCount', { defaultValue: '{{count}} Offline', count: offlineCount })}</span>
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                    <WifiOff className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">{t('visualClusterBuilder.offlineCount', { defaultValue: '{{count}} Offline', count: offlineCount })}</span>
                 </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/20">
-                    <Users className="w-3 h-3 text-sky-400" />
-                    <span className="text-[10px] font-bold text-sky-400">{t('visualClusterBuilder.playersCount', { defaultValue: '{{count}} Players', count: totalPlayers })}</span>
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/10 border border-sky-500/25">
+                    <Users className="w-3 h-3 text-sky-400" strokeWidth={1.5} />
+                    <span className="text-xs font-medium text-sky-400">{t('visualClusterBuilder.playersCount', { defaultValue: '{{count}} Players', count: totalPlayers })}</span>
                 </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20">
-                    <Globe className="w-3 h-3 text-indigo-400" />
-                    <span className="text-[10px] font-bold text-indigo-400">{t('visualClusterBuilder.nodesCount', { defaultValue: '{{count}} Nodes', count: nodes.length })}</span>
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+                    <Globe className="w-3 h-3 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">{t('visualClusterBuilder.nodesCount', { defaultValue: '{{count}} Nodes', count: nodes.length })}</span>
                 </div>
                 {(cluster.clusterPath.startsWith('\\\\') || cluster.clusterPath.startsWith('//') || cluster.clusterPath.includes(':')) && (
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20" title={t('visualClusterBuilder.storagePath', { defaultValue: 'Cluster storage path: {{path}}', path: cluster.clusterPath })}>
-                        <HardDrive className="w-3 h-3 text-purple-400" />
-                        <span className="text-[10px] font-bold text-purple-300">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25" title={t('visualClusterBuilder.storagePath', { defaultValue: 'Cluster storage path: {{path}}', path: cluster.clusterPath })}>
+                        <HardDrive className="w-3 h-3 text-amber-400" strokeWidth={1.5} />
+                        <span className="text-xs font-medium text-amber-300">
                             {cluster.clusterPath.startsWith('\\\\') || cluster.clusterPath.startsWith('//') ? t('visualClusterBuilder.networkShare', 'Network Share') : t('visualClusterBuilder.customPath', 'Custom Path')}
                         </span>
                     </div>
@@ -308,54 +308,54 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
                 {/* Auto-Center View */}
                 <button
                     onClick={resetView}
-                    className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] rounded-xl text-[var(--text-secondary)] hover:text-sky-400 transition-all border border-[var(--border)] shadow-inner cursor-pointer"
+                    className="p-2 bg-[var(--surface)] hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-secondary)] hover:text-sky-400 transition-colors border border-[var(--border)] cursor-pointer"
                     title={t('visualClusterBuilder.resetView', 'Auto-Center & Reset Zoom (100%)')}
                 >
-                    <Focus className="w-3.5 h-3.5" />
+                    <Focus className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </button>
                 {/* Zoom Out */}
                 <button
                     onClick={() => setZoom(z => Math.max(0.3, z - 0.1))}
-                    className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all border border-[var(--border)] shadow-inner cursor-pointer"
+                    className="p-2 bg-[var(--surface)] hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors border border-[var(--border)] cursor-pointer"
                     title={t('visualClusterBuilder.zoomOut', 'Zoom Out')}
                 >
-                    <ZoomOut className="w-3.5 h-3.5" />
+                    <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </button>
-                <span className="text-xs text-[var(--text-secondary)] font-mono w-12 text-center bg-[var(--surface)] px-2 py-1.5 rounded-lg shadow-inner border border-[var(--border)]">{Math.round(zoom * 100)}%</span>
+                <span className="text-xs text-[var(--text-secondary)] font-mono tabular-nums w-12 text-center bg-[var(--surface)] px-2 py-1.5 rounded-lg border border-[var(--border)]">{Math.round(zoom * 100)}%</span>
                 {/* Zoom In */}
                 <button
                     onClick={() => setZoom(z => Math.min(2.0, z + 0.1))}
-                    className="p-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all border border-[var(--border)] shadow-inner cursor-pointer"
+                    className="p-2 bg-[var(--surface)] hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors border border-[var(--border)] cursor-pointer"
                     title={t('visualClusterBuilder.zoomIn', 'Zoom In')}
                 >
-                    <ZoomIn className="w-3.5 h-3.5" />
+                    <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </button>
                 {/* Maximize / Exit Fullscreen Button */}
                 {isFullscreen ? (
                     <>
                         <button
                             onClick={() => setIsMaximized(false)}
-                            className="px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 rounded-xl transition-all shadow-inner ml-1 cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+                            className="px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 rounded-lg transition-colors ml-1 cursor-pointer flex items-center gap-1.5 text-xs font-medium"
                             title={t('visualClusterBuilder.exitFullscreenEsc', 'Exit Fullscreen (Esc)')}
                         >
-                            <Minimize2 className="w-3.5 h-3.5" />
+                            <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                             <span>{t('visualClusterBuilder.exitFullscreen', 'Exit Fullscreen')}</span>
                         </button>
                         <button
                             onClick={() => setIsMaximized(false)}
-                            className="p-2 bg-[var(--surface-hover)] hover:bg-rose-500/20 text-[var(--text-secondary)] hover:text-rose-400 rounded-xl transition-all border border-[var(--border)] hover:border-rose-500/30 shadow-inner cursor-pointer"
+                            className="p-2 bg-[var(--surface)] hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 rounded-lg transition-colors border border-[var(--border)] hover:border-rose-500/30 cursor-pointer"
                             title={t('visualClusterBuilder.closeEsc', 'Close (Esc)')}
                         >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>
                     </>
                 ) : (
                     <button
                         onClick={() => setIsMaximized(true)}
-                        className="p-2 rounded-xl transition-all border shadow-inner bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-secondary)] hover:text-sky-400 border-[var(--border)] cursor-pointer"
+                        className="p-2 rounded-lg transition-colors border bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-sky-400 border-[var(--border)] cursor-pointer"
                         title={t('visualClusterBuilder.maximize', 'Maximize Interactive Map (Fullscreen)')}
                     >
-                        <Maximize2 className="w-3.5 h-3.5" />
+                        <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                 )}
             </div>
@@ -426,15 +426,12 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
                 <div
                     className="absolute flex items-center justify-center pointer-events-none z-10"
                     style={{
-                        left: hubX - 28,
-                        top: hubY - 28,
+                        left: hubX - 24,
+                        top: hubY - 24,
                     }}
                 >
-                    <div className="w-14 h-14 rounded-full bg-gradient-to-br from-slate-900/95 to-slate-800/90 border-2 border-pink-500/40 flex items-center justify-center shadow-[0_0_40px_rgba(236,72,153,0.25),0_0_80px_rgba(236,72,153,0.1)] backdrop-blur-xl">
-                        <Link2 className="w-7 h-7 text-pink-400 drop-shadow-[0_0_12px_rgba(236,72,153,0.9)]" />
-                        <div className="absolute inset-0 rounded-full border-2 border-pink-500/20 animate-ping opacity-40" style={{ animationDuration: '3s' }}></div>
-                        {/* Outer glow ring */}
-                        <div className="absolute -inset-2 rounded-full border border-pink-500/10 animate-pulse" style={{ animationDuration: '4s' }}></div>
+                    <div className="w-12 h-12 rounded-full bg-[var(--surface)] border border-sky-500/40 flex items-center justify-center shadow-lg">
+                        <Link2 className="w-5 h-5 text-sky-400" strokeWidth={1.5} />
                     </div>
                 </div>
             )}
@@ -462,101 +459,90 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
                             onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
                             onDoubleClick={() => setSelectedNode(node.id)}
                         >
-                            {/* Glassmorphic Node Body */}
+                            {/* Node Body */}
                             <div
                                 className={cn(
-                                    "relative w-[72px] h-[72px] rounded-2xl flex flex-col items-center justify-center backdrop-blur-md transition-all duration-300",
-                                    isSelected ? "ring-2 ring-offset-2 ring-offset-slate-950 scale-110 shadow-2xl" : "hover:scale-105 hover:shadow-xl"
+                                    "relative w-[72px] h-[72px] rounded-xl flex flex-col items-center justify-center transition-colors bg-[#19191b]",
+                                    isSelected ? "ring-2 ring-offset-2 ring-offset-[#0f0f10] shadow-xl" : "hover:shadow-lg"
                                 )}
                                 style={{
-                                    background: isActive
-                                        ? `linear-gradient(135deg, ${color}15, ${color}08)`
-                                        : isCrashed
-                                            ? 'linear-gradient(135deg, rgba(239,68,68,0.12), rgba(239,68,68,0.05))'
-                                            : 'linear-gradient(135deg, rgba(30,41,59,0.9), rgba(15,23,42,0.95))',
-                                    border: `1.5px solid ${isActive ? `${color}60` : isCrashed ? 'rgba(239,68,68,0.4)' : 'rgba(71,85,105,0.35)'}`,
-                                    boxShadow: isActive
-                                        ? `inset 0 1px 0 ${color}20, 0 0 30px ${color}20, 0 4px 20px rgba(0,0,0,0.4)`
-                                        : isCrashed
-                                            ? 'inset 0 0 15px rgba(239,68,68,0.15), 0 4px 20px rgba(0,0,0,0.4)'
-                                            : '0 4px 20px rgba(0,0,0,0.4)',
-                                    ...(isSelected ? { ringColor: color } : {})
+                                    border: `1.5px solid ${isActive ? `${color}70` : isCrashed ? 'rgba(239,68,68,0.45)' : 'rgba(113,113,122,0.35)'}`,
                                 }}
                             >
-                                <ServerIcon className={cn("w-6 h-6 mb-0.5 transition-all", isActive ? "drop-shadow-lg" : "")} style={{ color: isActive ? color : isCrashed ? '#ef4444' : '#64748b' }} />
+                                <ServerIcon className="w-6 h-6 mb-0.5" style={{ color: isActive ? color : isCrashed ? '#ef4444' : '#71717a' }} strokeWidth={1.5} />
                                 
                                 {/* Status Text Pill inside Node */}
                                 <div className={cn(
-                                    "text-[7px] font-extrabold px-2 py-[2px] rounded-full uppercase tracking-[0.08em] mt-0.5",
-                                    isActive ? "bg-green-500/20 text-green-400 shadow-[0_0_8px_rgba(34,197,94,0.3)]" : isCrashed ? "bg-red-500/20 text-red-400" : "bg-slate-800/80 text-slate-500"
+                                    "text-[10px] font-medium px-2 py-0.5 rounded-full mt-0.5",
+                                    isActive ? "bg-emerald-500/15 text-emerald-400" : isCrashed ? "bg-rose-500/15 text-rose-400" : "bg-[#232325] text-zinc-400"
                                 )}>
                                     {statusLabel(node.status)}
                                 </div>
 
                                 {/* Top Right Activity Indicator */}
                                 {isActive && (
-                                    <div className="absolute -top-1 -right-1 w-4 h-4 bg-slate-950 rounded-full flex items-center justify-center border border-slate-800">
-                                        <div className="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse shadow-[0_0_10px_rgba(34,197,94,0.9)]" />
+                                    <div className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[#0f0f10] rounded-full flex items-center justify-center border border-[#27272a]">
+                                        <div className="w-2 h-2 rounded-full bg-emerald-400" />
                                     </div>
                                 )}
 
                                 {/* Colored accent bar at bottom */}
                                 <div 
                                     className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full"
-                                    style={{ background: isActive ? color : isCrashed ? '#ef4444' : 'rgba(71,85,105,0.3)' }}
+                                    style={{ background: isActive ? color : isCrashed ? '#ef4444' : 'rgba(113,113,122,0.3)' }}
                                 />
                             </div>
 
                             {/* Label underneath */}
-                            <div className="absolute top-[80px] left-1/2 -translate-x-1/2 text-center pointer-events-none w-[140px]">
-                                <p className="text-[11px] font-bold text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] truncate">{node.name}</p>
-                                <p className="text-[9px] text-slate-500 drop-shadow-md truncate font-medium">{(node.mapName && node.mapName !== 'Unknown' ? node.mapName : t('visualClusterBuilder.unknown', 'Unknown')).replace('_WP', '')}</p>
+                            <div className="absolute top-[78px] left-1/2 -translate-x-1/2 text-center pointer-events-none w-[140px]">
+                                <p className="text-xs font-medium text-white truncate">{node.name}</p>
+                                <p className="text-[11px] text-zinc-400 truncate">{(node.mapName && node.mapName !== 'Unknown' ? node.mapName : t('visualClusterBuilder.unknown', 'Unknown')).replace('_WP', '')}</p>
                             </div>
 
                             {/* Hover / Select Popover Tooltip */}
                             <AnimatePresence>
                                 {(isSelected || (dragging !== node.id)) && (
                                     <motion.div 
-                                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                                        exit={{ opacity: 0, y: 5, scale: 0.95 }}
-                                        transition={{ duration: 0.15 }}
+                                        initial={{ opacity: 0, y: 6 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={{ opacity: 0, y: 4 }}
+                                        transition={{ duration: 0.14 }}
                                         className={cn(
-                                            "absolute left-full ml-5 top-1/2 -translate-y-1/2 z-50",
+                                            "absolute left-full ml-4 top-1/2 -translate-y-1/2 z-50",
                                             isSelected ? "block" : "hidden group-hover:block"
                                         )}
                                     >
-                                        <div className="bg-[var(--card-background)] backdrop-blur-2xl border border-[var(--border)] rounded-2xl p-4 shadow-2xl min-w-[210px] pointer-events-auto cursor-default text-[var(--text-primary)]">
+                                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 shadow-2xl min-w-[220px] pointer-events-auto cursor-default text-[var(--text-primary)]">
                                             {/* Triangle pointer */}
                                             <div className="absolute right-full top-1/2 -translate-y-1/2 -mr-[1px] w-0 h-0 border-y-8 border-y-transparent border-r-8 border-r-[var(--border)]">
-                                                <div className="absolute -right-[9px] -top-[7px] w-0 h-0 border-y-[7px] border-y-transparent border-r-[7px] border-r-[var(--card-background)]"></div>
+                                                <div className="absolute -right-[9px] -top-[7px] w-0 h-0 border-y-[7px] border-y-transparent border-r-[7px] border-r-[var(--surface)]"></div>
                                             </div>
 
                                             {/* Server Name + Status */}
-                                            <div className="flex items-center justify-between mb-2">
-                                                <p className="text-sm text-[var(--text-primary)] font-bold truncate max-w-[140px]">{node.name}</p>
+                                            <div className="flex items-center justify-between gap-2 mb-2.5">
+                                                <p className="text-sm text-[var(--text-primary)] font-semibold truncate max-w-[140px]">{node.name}</p>
                                                 <div className={cn(
-                                                    "flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide",
-                                                    isActive ? "bg-green-500/15 text-green-400" : isCrashed ? "bg-red-500/15 text-red-400" : "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                                                    "flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium",
+                                                    isActive ? "bg-emerald-500/15 text-emerald-400" : isCrashed ? "bg-rose-500/15 text-rose-400" : "bg-[var(--surface-hover)] text-[var(--text-muted)]"
                                                 )}>
-                                                    <div className={cn("w-1.5 h-1.5 rounded-full", isActive ? "bg-green-500" : isCrashed ? "bg-red-500" : "bg-slate-400")} />
+                                                    <div className={cn("w-1.5 h-1.5 rounded-full", isActive ? "bg-emerald-400" : isCrashed ? "bg-rose-400" : "bg-zinc-400")} />
                                                     {statusLabel(node.status)}
                                                 </div>
                                             </div>
 
                                             {/* Info Grid */}
-                                            <div className="grid grid-cols-2 gap-1.5 text-[10px] text-[var(--text-secondary)] mb-3 bg-[var(--surface)] rounded-xl p-2.5 shadow-inner border border-[var(--border)]">
+                                            <div className="grid grid-cols-2 gap-1.5 text-xs text-[var(--text-secondary)] mb-3 bg-[var(--bg-primary)] rounded-lg p-2.5 border border-[var(--border)] tabular-nums">
                                                 <div className="col-span-2 flex items-center gap-1.5 pb-1.5 border-b border-[var(--border)] mb-0.5">
                                                     <Globe className="w-3 h-3 text-[var(--text-muted)]" />
-                                                    <span className="text-[var(--text-primary)] font-semibold">{node.mapName}</span>
+                                                    <span className="text-[var(--text-primary)] font-medium">{node.mapName}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1">
-                                                    <Hash className="w-2.5 h-2.5 text-[var(--text-muted)]" />
+                                                    <Hash className="w-3 h-3 text-[var(--text-muted)]" />
                                                     <span className="text-[var(--text-secondary)]">{t('visualClusterBuilder.game', 'Game:')}</span>
                                                     <span className="text-[var(--text-primary)] font-mono font-medium">{node.ports.gamePort}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1">
-                                                    <Hash className="w-2.5 h-2.5 text-[var(--text-muted)]" />
+                                                    <Hash className="w-3 h-3 text-[var(--text-muted)]" />
                                                     <span className="text-[var(--text-secondary)]">{t('visualClusterBuilder.query', 'Query:')}</span>
                                                     <span className="text-[var(--text-primary)] font-mono font-medium">{node.ports.queryPort}</span>
                                                 </div>
@@ -564,22 +550,22 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
                                                     <>
                                                         <div className="flex items-center gap-1.5 text-sky-400">
                                                             <Cpu className="w-3 h-3"/>
-                                                            <span className="font-bold">{node.cpu}%</span>
+                                                            <span className="font-semibold">{node.cpu}%</span>
                                                             <span className="text-[var(--text-muted)]">CPU</span>
                                                         </div>
-                                                        <div className="flex items-center gap-1.5 text-violet-400">
+                                                        <div className="flex items-center gap-1.5 text-amber-400">
                                                             <HardDrive className="w-3 h-3"/>
-                                                            <span className="font-bold">{node.ram}%</span>
+                                                            <span className="font-semibold">{node.ram}%</span>
                                                             <span className="text-[var(--text-muted)]">RAM</span>
                                                         </div>
                                                         <div className="flex items-center gap-1.5 text-emerald-400">
                                                             <Users className="w-3 h-3"/>
-                                                            <span className="font-bold">{node.players}/{node.maxPlayers}</span>
+                                                            <span className="font-semibold">{node.players}/{node.maxPlayers}</span>
                                                             <span className="text-[var(--text-muted)]">{t('common.players', 'Players')}</span>
                                                         </div>
                                                         <div className="flex items-center gap-1.5 text-amber-400">
                                                             <Clock className="w-3 h-3"/>
-                                                            <span className="font-bold">{node.uptime}</span>
+                                                            <span className="font-semibold">{node.uptime}</span>
                                                         </div>
                                                     </>
                                                 )}
@@ -596,19 +582,19 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
                                             {/* Quick Actions inside Tooltip */}
                                             <div className="flex items-center gap-1.5">
                                                 {(node.status === 'stopped' || node.status === 'crashed') && onStartServer && (
-                                                    <button onClick={(e) => { e.stopPropagation(); onStartServer(node.serverId); }} className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-green-500/10 hover:bg-green-500/20 text-green-400 border border-green-500/30 rounded-xl shadow-inner text-[10px] font-bold transition-all cursor-pointer">
+                                                    <button onClick={(e) => { e.stopPropagation(); onStartServer(node.serverId); }} className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/25 rounded-lg text-xs font-medium transition-colors cursor-pointer">
                                                         <Play className="w-3 h-3" /> {t('common.start', 'Start')}
                                                     </button>
                                                 )}
                                                 {(node.status === 'running' || node.status === 'online') && onStopServer && (
-                                                    <button onClick={(e) => { e.stopPropagation(); onStopServer(node.serverId); }} className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-xl shadow-inner text-[10px] font-bold transition-all cursor-pointer">
+                                                    <button onClick={(e) => { e.stopPropagation(); onStopServer(node.serverId); }} className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/25 rounded-lg text-xs font-medium transition-colors cursor-pointer">
                                                         <Square className="w-3 h-3" /> {t('common.stop', 'Stop')}
                                                     </button>
                                                 )}
                                                 {onRemoveServer && (
                                                     <button
                                                         onClick={(e) => { e.stopPropagation(); onRemoveServer(node.serverId); }}
-                                                        className="flex items-center justify-center w-8 h-8 bg-[var(--surface-hover)] hover:bg-red-500/20 text-[var(--text-secondary)] hover:text-red-400 border border-[var(--border)] hover:border-red-500/30 rounded-xl transition-all cursor-pointer"
+                                                        className="flex items-center justify-center w-8 h-8 bg-[var(--surface-hover)] hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/25 rounded-lg transition-colors cursor-pointer"
                                                         title={t('visualClusterBuilder.unlink', 'Unlink from Cluster')}
                                                     >
                                                         <Unlink className="w-3 h-3" />
@@ -629,18 +615,18 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
     const renderAddServerBar = () => {
         if (!onAddServer || availableServers.length === 0) return null;
         return (
-            <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--surface)] backdrop-blur flex items-center gap-4">
-                <span className="text-xs text-[var(--text-muted)] flex items-center gap-1.5 font-bold uppercase tracking-wider">
-                    <Move className="w-3.5 h-3.5" />
+            <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--bg-deep)] flex items-center gap-4">
+                <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 font-medium">
+                    <Move className="w-3.5 h-3.5" strokeWidth={1.5} />
                     {t('visualClusterBuilder.addNode', 'Add Node')}
                 </span>
-                <div className="h-5 w-px bg-[var(--border)]" />
+                <div className="h-4 w-px bg-[var(--border)]" />
                 <div className="flex flex-wrap gap-2">
                     {availableServers.slice(0, 5).map(s => (
                         <button
                             key={s.id}
                             onClick={() => onAddServer(s.id)}
-                            className="px-3.5 py-1.5 bg-[var(--surface-hover)] hover:bg-pink-500/15 text-[var(--text-secondary)] hover:text-pink-400 border border-[var(--border)] hover:border-pink-500/40 rounded-xl text-xs font-semibold transition-all shadow-inner hover:shadow-[0_0_15px_rgba(236,72,153,0.15)] cursor-pointer"
+                            className="px-3 py-1 bg-[var(--surface)] hover:bg-sky-500/15 text-[var(--text-secondary)] hover:text-sky-400 border border-[var(--border)] hover:border-sky-500/35 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                         >
                             + {s.name}
                         </button>
@@ -661,15 +647,14 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
     return (
         <>
             {/* In-Page View */}
-            <div className="glass-panel rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xl relative">
+            <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] overflow-hidden relative">
                 {renderToolbar(false)}
                 <div
                     ref={!isMaximized ? canvasRef : undefined}
                     className={cn(
-                        "relative w-full h-[520px] select-none overflow-hidden",
+                        "relative w-full h-[520px] select-none overflow-hidden bg-[#0a0a0c]",
                         panning ? "cursor-grabbing" : "cursor-grab"
                     )}
-                    style={{ background: 'radial-gradient(ellipse at 50% 50%, #0f172a 0%, #020617 70%, #000000 100%)' }}
                     onMouseDown={handleCanvasMouseDown}
                     onMouseMove={handleMouseMove}
                     onMouseUp={handleMouseUp}
@@ -683,15 +668,14 @@ export default function VisualClusterBuilder({ cluster, servers, allServers, onA
 
             {/* Fullscreen View via React Portal to Document Body */}
             {isMaximized && createPortal(
-                <div className="fixed inset-0 z-[999999] bg-[#060a14] flex flex-col select-none overflow-hidden animate-in fade-in duration-200">
+                <div className="fixed inset-0 z-[999999] bg-[#0a0a0c] flex flex-col select-none overflow-hidden">
                     {renderToolbar(true)}
                     <div
                         ref={canvasRef}
                         className={cn(
-                            "relative flex-1 w-full select-none overflow-hidden",
+                            "relative flex-1 w-full select-none overflow-hidden bg-[#0a0a0c]",
                             panning ? "cursor-grabbing" : "cursor-grab"
                         )}
-                        style={{ background: 'radial-gradient(ellipse at 50% 50%, #0f172a 0%, #020617 70%, #000000 100%)' }}
                         onMouseDown={handleCanvasMouseDown}
                         onMouseMove={handleMouseMove}
                         onMouseUp={handleMouseUp}

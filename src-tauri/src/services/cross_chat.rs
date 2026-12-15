@@ -42,6 +42,18 @@ pub struct CrossChatServer {
     pub rcon_address: String,
     pub rcon_port: u16,
     pub rcon_password: String,
+    #[serde(default)]
+    pub is_ase: bool,
+}
+
+impl CrossChatServer {
+    pub fn rcon_target_id(&self) -> i64 {
+        if self.is_ase {
+            -self.server_id.abs()
+        } else {
+            self.server_id
+        }
+    }
 }
 
 /// Cross-Server Chat Service
@@ -88,17 +100,17 @@ impl CrossChatService {
     ) -> Result<(), String> {
         println!("🔗 Enabling cross-chat for cluster {}", cluster_id);
 
-        // Connect to all servers via RCON
+        // Connect to all servers via RCON (using signed target ID so ASA and ASE IDs never collide)
         for server in &servers {
-            self.rcon_service
+            let _ = self
+                .rcon_service
                 .connect(
-                    server.server_id,
+                    server.rcon_target_id(),
                     &server.rcon_address,
                     server.rcon_port,
                     &server.rcon_password,
                 )
-                .await?;
-            println!("  ✅ Connected to {} RCON", server.server_name);
+                .await;
         }
 
         // Store config
@@ -176,12 +188,18 @@ impl CrossChatService {
             format!("[{}] {}: {}", name_to_show, player_name, message)
         };
 
+        let is_source_ase = cluster_servers
+            .iter()
+            .find(|s| s.server_id == source_server_id)
+            .map(|s| s.is_ase)
+            .unwrap_or(false);
+
         for server in cluster_servers {
             if server.server_id != source_server_id {
                 // Relay chat via ServerChat (avoiding [ANNOUNCEMENT] broadcast banner)
                 match self
                     .rcon_service
-                    .server_chat(server.server_id, &formatted_message)
+                    .server_chat(server.rcon_target_id(), &formatted_message)
                     .await
                 {
                     Ok(_) => {
@@ -197,17 +215,24 @@ impl CrossChatService {
             }
         }
 
-        // Forward to Discord bridge if configured
+        // Forward to the matching Discord bridge (ASA vs ASE)
         if let Some(app) = &self.app_handle {
             use tauri::Manager;
             if let Some(state) = app.try_state::<crate::AppState>() {
-                let discord = state.discord_bridge.clone();
                 let src_name = name_to_show.to_string();
                 let plr_name = player_name.to_string();
                 let msg_text = message.to_string();
-                tokio::spawn(async move {
-                    let _ = discord.send_to_discord(&src_name, &plr_name, &msg_text).await;
-                });
+                if is_source_ase {
+                    let ase_discord = state.ase_discord_bridge.clone();
+                    tokio::spawn(async move {
+                        let _ = ase_discord.send_to_discord(&src_name, &plr_name, &msg_text).await;
+                    });
+                } else {
+                    let discord = state.discord_bridge.clone();
+                    tokio::spawn(async move {
+                        let _ = discord.send_to_discord(&src_name, &plr_name, &msg_text).await;
+                    });
+                }
             }
         }
 
@@ -247,7 +272,7 @@ impl CrossChatService {
                 }
 
                 for server in &servers_rcon {
-                    if let Ok(chat_resp) = service_rcon.rcon_service.send_command(server.server_id, "GetChat").await {
+                    if let Ok(chat_resp) = service_rcon.rcon_service.send_command(server.rcon_target_id(), "GetChat").await {
                         let chat_text = chat_resp.data.unwrap_or_default();
                         if !chat_text.trim().is_empty() && !chat_text.contains("No chat messages") {
                             for line in chat_text.lines() {
@@ -363,6 +388,107 @@ impl CrossChatService {
     /// Stop the polling loop
     pub fn stop_polling(&self) {
         self.running.store(false, Ordering::Relaxed);
+    }
+
+    /// Restore cross-chat relays that were persisted as enabled in the database on app boot
+    pub async fn restore_enabled_clusters(self: Arc<Self>) {
+        let Some(ref app_handle) = self.app_handle else {
+            return;
+        };
+        use tauri::Manager;
+        let (asa_clusters, ase_clusters): (Vec<(i64, Vec<CrossChatServer>)>, Vec<(i64, Vec<CrossChatServer>)>) = {
+            let Some(state) = app_handle.try_state::<crate::AppState>() else {
+                return;
+            };
+            let Ok(db) = state.db.lock() else {
+                return;
+            };
+            let Ok(conn) = db.get_connection() else {
+                return;
+            };
+
+            let mut asa_out = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT DISTINCT cluster_id FROM cluster_settings WHERE key = 'cross_chat_enabled' AND value = 'true'",
+            ) {
+                if let Ok(cids) = stmt.query_map([], |r| r.get::<_, i64>(0)) {
+                    for cid in cids.flatten() {
+                        let mode: String = conn
+                            .query_row(
+                                "SELECT value FROM cluster_settings WHERE cluster_id = ?1 AND key = 'cross_chat_mode'",
+                                [cid],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or_else(|_| "lacc".to_string());
+                        if mode != "native" {
+                            continue;
+                        }
+                        if let Ok(mut s_stmt) = conn.prepare(
+                            "SELECT id, name, install_path, ip_address, rcon_port, admin_password FROM servers WHERE cluster_id = ?1",
+                        ) {
+                            if let Ok(rows) = s_stmt.query_map([cid], |r| {
+                                Ok(CrossChatServer {
+                                    server_id: r.get(0)?,
+                                    server_name: r.get(1)?,
+                                    display_name: None,
+                                    install_path: r.get(2)?,
+                                    rcon_address: r.get::<_, Option<String>>(3)?.unwrap_or_else(|| "127.0.0.1".to_string()),
+                                    rcon_port: r.get::<_, i64>(4)? as u16,
+                                    rcon_password: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                                    is_ase: false,
+                                })
+                            }) {
+                                let srvs: Vec<_> = rows.filter_map(Result::ok).collect();
+                                if !srvs.is_empty() {
+                                    asa_out.push((cid, srvs));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut ase_out = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT DISTINCT cluster_id FROM ase_cluster_settings WHERE key = 'cross_chat_enabled' AND value = 'true'",
+            ) {
+                if let Ok(cids) = stmt.query_map([], |r| r.get::<_, i64>(0)) {
+                    for cid in cids.flatten() {
+                        if let Ok(mut s_stmt) = conn.prepare(
+                            "SELECT id, name, install_path, ip_address, rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password)
+                             FROM ase_servers
+                             WHERE cluster_id = ?1 OR CAST(cluster_id AS INTEGER) = ?1
+                                OR id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1)",
+                        ) {
+                            if let Ok(rows) = s_stmt.query_map([cid], |r| {
+                                Ok(CrossChatServer {
+                                    server_id: r.get(0)?,
+                                    server_name: r.get(1)?,
+                                    display_name: None,
+                                    install_path: r.get(2)?,
+                                    rcon_address: r.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string()),
+                                    rcon_port: r.get::<_, i64>(4)? as u16,
+                                    rcon_password: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                                    is_ase: true,
+                                })
+                            }) {
+                                let srvs: Vec<_> = rows.filter_map(Result::ok).collect();
+                                if !srvs.is_empty() {
+                                    ase_out.push((-cid.abs(), srvs));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            (asa_out, ase_out)
+        };
+
+        for (cid, srvs) in asa_clusters.into_iter().chain(ase_clusters.into_iter()) {
+            let _ = self.enable_for_cluster(cid, srvs.clone()).await;
+            self.clone().start_chat_relay(cid, srvs).await;
+        }
     }
 }
 

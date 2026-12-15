@@ -18,35 +18,35 @@ export function SettingsToggle({
     const { t } = useTranslation();
     return (
         <div
-            className="bg-slate-800/50 rounded-lg p-4 border border-slate-700/50 hover:border-cyan-500/30 transition-colors cursor-pointer"
+            className="bg-[var(--surface)] rounded-xl p-4 border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer"
             onClick={() => onChange(!value)}
         >
-            <div className="flex justify-between items-center">
-                <div className="flex-1">
-                    <label className="text-white font-medium cursor-pointer">{label}</label>
+            <div className="flex justify-between items-center gap-4">
+                <div className="flex-1 min-w-0">
+                    <label className="text-[var(--text-primary)] text-sm font-medium cursor-pointer block">{label}</label>
                     {description && (
-                        <p className="text-slate-400 text-sm mt-1">{description}</p>
+                        <p className="text-[var(--text-secondary)] text-xs mt-1">{description}</p>
                     )}
                 </div>
 
-                <div className="ml-4">
+                <div className="shrink-0">
                     <div
-                        className={`relative w-14 h-7 rounded-full transition-all duration-300 ${value
-                                ? 'bg-gradient-to-r from-cyan-500 to-blue-500'
-                                : 'bg-slate-600'
+                        className={`relative w-11 h-6 rounded-full transition-colors ${value
+                            ? 'bg-sky-600'
+                            : 'bg-[var(--surface-active)]'
                             }`}
                     >
                         <div
-                            className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-lg transition-all duration-300 ${value ? 'left-8' : 'left-1'
+                            className={`absolute top-1 left-1 w-4 h-4 bg-white rounded-full transition-transform ${value ? 'translate-x-5' : 'translate-x-0'
                                 }`}
                         />
                     </div>
                 </div>
             </div>
 
-            <div className={`mt-2 text-xs font-medium transition-colors ${value ? 'text-cyan-400' : 'text-slate-500'
+            <div className={`mt-2 text-xs font-medium transition-colors ${value ? 'text-sky-400' : 'text-[var(--text-muted)]'
                 }`}>
-                {value ? t('settingsToggle.enabled', 'ENABLED') : t('settingsToggle.disabled', 'DISABLED')}
+                {value ? t('settingsToggle.enabled', 'Enabled') : t('settingsToggle.disabled', 'Disabled')}
             </div>
         </div>
     );
