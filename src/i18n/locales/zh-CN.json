@@ -207,7 +207,6 @@
     "autoSaves": "自动保存",
     "aiAssistant": "人工智能助手",
     "tribeLogs": "部落日志",
-    "upnp": "UPnP 端口转发",
     "serverOrganization": "服务器组织",
     "wiki": "维基指南",
     "boostManager": "活动倍率管理",
@@ -3541,20 +3540,6 @@
     "searchPlaceholder": "搜索部落日志关键词...",
     "noEntries": "当前服务器未找到任何部落日志记录。",
     "noEntriesDesc": "当游戏内发生驯服、玩家阵亡或建筑损毁等事件后，日志将自动呈现于此处"
-  },
-  "upnp": {
-    "title": "UPnP 路由器端口自动映射",
-    "subtitle": "自动配置路由器端口转发规则，无需手动登录路由器后台",
-    "gateway": "UPnP IGD 网关状态",
-    "gatewayAddr": "路由器网关局域网地址",
-    "externalIp": "外部公网 IP",
-    "status": "UPnP IGD 服务状态",
-    "available": "支持 IGD 端口自动映射",
-    "clickDiscover": "点击“发现路由器网关”向局域网广播并监听 UPnP 路由器响应。",
-    "results": "端口映射结果",
-    "forwarded": "已映射",
-    "portForward": "端口转发",
-    "remove": "移除规则"
   },
   "exportProfile": {
     "noSelection": "请至少勾选一个需要导出的服务器配置。",

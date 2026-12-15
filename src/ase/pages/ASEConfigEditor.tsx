@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { Save, RotateCcw, ChevronDown, ChevronUp, Check, CheckSquare, Settings2, Users, Flame, Hammer, MonitorPlay, Search, Shield, Globe, Cpu, Map, Compass, Download, FileText, Database, Loader2, Sliders, AlertTriangle, X, ExternalLink, Copy, GraduationCap, BarChart3, RefreshCw, TerminalSquare, Lock, Unlock } from 'lucide-react';
+import { Save, RotateCcw, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Check, CheckSquare, Settings2, Users, Flame, Hammer, MonitorPlay, Search, Shield, Globe, Cpu, Map, Compass, Download, FileText, Database, Loader2, Sliders, AlertTriangle, X, ExternalLink, Copy, GraduationCap, BarChart3, RefreshCw, TerminalSquare, Lock, Unlock, Pencil, Info } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
+
+const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;
 import { useAseServerStore } from '../stores/aseServerStore';
 import { readAseConfig, writeAseConfig, updateAseServer, getAseLaunchArguments, syncAseServerFromIni, getAseConfigDiagnostics, readAseIniRaw, writeAseIniRaw, validateAseConfig } from '../utils/aseCommands';
 import { AseGameConfig, AseDiagnostics, ValidationResult } from '../types/ase.types';
@@ -188,40 +190,44 @@ const defaultConfig: AseGameConfig = {
 type ConfigFile = 'GameUserSettings.ini' | 'Game.ini';
 type TabType = 'administration' | 'general' | 'rates' | 'player' | 'breeding' | 'structures' | 'pvp' | 'tribe' | 'transfer' | 'environment' | 'engrams' | 'admin' | 'advanced' | 'server_options' | 'search' | 'diagnostics' | 'stats' | 'levels' | 'dino_control' | 'players';
 
-const FieldWrapper = memo(({ label, description, children, file, layout = 'vertical', configKey }: { label: string; description?: string; children: React.ReactNode; file?: string; layout?: 'horizontal' | 'vertical', configKey?: string }) => {
+const aseFieldClass =
+  'w-full h-9 px-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors duration-150 ease-unslop tabular-nums';
+
+const FieldWrapper = memo(({ label, description, children, file, layout = 'vertical', configKey, className }: { label: string; description?: string; children: React.ReactNode; file?: string; layout?: 'horizontal' | 'vertical'; configKey?: string; className?: string }) => {
   const { t } = useTranslation();
   return (
     <div className={cn(
-      "p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:scale-[1.01] hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] group relative flex flex-col justify-between gap-4 w-full min-h-[120px]",
-      layout === 'horizontal' ? "sm:flex-row sm:items-start" : "flex-col"
+      'p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop flex justify-between gap-3 w-full',
+      layout === 'horizontal' ? 'sm:flex-row sm:items-start flex-col' : 'flex-col',
+      className
     )}>
-      <div className="flex-1 min-w-0 z-10 text-left">
-        <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1.5 text-sm group-hover:text-white transition-colors">
-          {label}
+      <div className="flex-1 min-w-0 text-left">
+        <div className="flex items-center gap-2 mb-1 text-sm font-medium text-[var(--text-primary)]">
+          <span>{label}</span>
           {configKey && (
             <button
+              type="button"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 window.open(`https://ark.wiki.gg/wiki/Server_configuration#${configKey}`, '_blank');
               }}
-              className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800"
+              className="text-[var(--text-muted)] hover:text-[var(--game-accent-ink)] transition-colors duration-150 ease-unslop p-1 rounded-[6px] hover:bg-[var(--surface-hover)] cursor-pointer"
               title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: configKey })}
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
           )}
         </div>
-        {description && <div className="text-xs text-slate-400 leading-relaxed font-medium">{description}</div>}
+        {description && <div className="text-xs text-[var(--text-secondary)] leading-5">{description}</div>}
         {file && (
-          <div className="mt-3 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-[9px] uppercase font-black text-slate-400 border border-slate-800/80">
+          <div className="mt-2.5 inline-flex items-center px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] font-mono text-xs text-[var(--text-muted)] border border-[var(--border)]">
             {file}
           </div>
         )}
       </div>
       <div className={cn(
-        "z-10",
-        layout === 'horizontal' ? "w-auto shrink-0 flex justify-end items-start" : "w-full"
+        layout === 'horizontal' ? 'w-auto shrink-0 flex justify-end items-start' : 'w-full'
       )}>
         {children}
       </div>
@@ -234,18 +240,20 @@ const Toggle = memo(({ label, value, onChange, desc, file, configKey }: { label:
   <FieldWrapper label={label} description={desc} file={file} layout="horizontal" configKey={configKey}>
     <button
       type="button"
+      role="switch"
+      aria-checked={value}
       onClick={(e) => { e.preventDefault(); onChange(!value); }}
       className={cn(
-        "relative w-14 h-7 rounded-full transition-all duration-300 focus:outline-none flex-shrink-0 mt-1",
+        'relative w-11 h-6 rounded-full transition-colors duration-150 ease-unslop focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--game-accent)]/40 shrink-0 mt-0.5 cursor-pointer',
         value
-          ? "bg-gradient-to-r from-amber-500 to-orange-500 shadow-lg shadow-amber-500/30"
-          : "bg-slate-800 border border-slate-700/50"
+          ? 'bg-[var(--game-accent)] border border-transparent'
+          : 'bg-[var(--bg-tertiary)] border border-[var(--border)]'
       )}
     >
       <span
         className={cn(
-          "block w-5 h-5 rounded-full bg-white shadow-lg transform transition-all duration-300",
-          value ? "translate-x-8" : "translate-x-1"
+          'block w-4 h-4 rounded-full transition-transform duration-150 ease-unslop',
+          value ? 'translate-x-5 bg-zinc-950' : 'translate-x-1 bg-[var(--text-secondary)]'
         )}
       />
     </button>
@@ -260,7 +268,7 @@ const NumberField = memo(({ label, value, onChange, desc, file, configKey }: { l
       <NumberInput
         value={value}
         onValueChange={onChange}
-        className="w-full bg-slate-950/60 border border-slate-800 hover:border-slate-700 focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none font-mono transition-all text-sm placeholder-slate-600 shadow-inner"
+        className={aseFieldClass}
       />
     </FieldWrapper>
   );
@@ -290,14 +298,24 @@ const TextInput = memo(({ label, value, onChange, desc, placeholder, file, confi
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        className="w-full bg-slate-950/60 border border-slate-800 hover:border-slate-700 focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 rounded-xl px-4 py-2.5 text-slate-200 focus:outline-none font-mono transition-all text-sm placeholder-slate-600 shadow-inner"
+        className={aseFieldClass}
       />
     </FieldWrapper>
   );
 });
 TextInput.displayName = 'TextInput';
 
-const TextAreaInput = memo(({ idKey, label, value, onChange, desc, file }: { idKey: string, label: string; value: string; onChange: (v: string) => void; desc?: string; file?: string }) => {
+const MOTD_SWATCHES = [
+  { name: 'Red', color: '1,0,0,1', hex: '#ef4444' },
+  { name: 'Green', color: '0,1,0,1', hex: '#22c55e' },
+  { name: 'Blue', color: '0,0.5,1,1', hex: '#3b82f6' },
+  { name: 'Yellow', color: '1,1,0,1', hex: '#facc15' },
+  { name: 'Orange', color: '1,0.65,0,1', hex: '#f97316' },
+  { name: 'Cyan', color: '0,1,1,1', hex: '#22d3ee' },
+  { name: 'White', color: '1,1,1,1', hex: '#ffffff' },
+] as const;
+
+const TextAreaInput = memo(({ idKey, label, value, onChange, desc, file }: { idKey: string; label: string; value: string; onChange: (v: string) => void; desc?: string; file?: string }) => {
   const { t } = useTranslation();
   const [localValue, setLocalValue] = useState<string>(value || '');
 
@@ -360,36 +378,28 @@ const TextAreaInput = memo(({ idKey, label, value, onChange, desc, file }: { idK
       <div className="w-full flex flex-col">
         {/* Toolbar */}
         {idKey === 'motd' && (
-          <div className="flex flex-wrap items-center gap-2 bg-slate-950/80 p-2.5 rounded-t-xl border border-slate-800/85 border-b-0">
-            <span className="text-[10px] uppercase font-bold text-slate-500 select-none mr-1">{t('ase.configEditor.motdColors', 'MOTD Colors:')}</span>
-            {[
-              { name: 'Red', color: '1,0,0,1', bg: 'bg-red-500' },
-              { name: 'Green', color: '0,1,0,1', bg: 'bg-emerald-500' },
-              { name: 'Blue', color: '0,0.5,1,1', bg: 'bg-blue-500' },
-              { name: 'Yellow', color: '1,1,0,1', bg: 'bg-amber-400' },
-              { name: 'Orange', color: '1,0.65,0,1', bg: 'bg-orange-500' },
-              { name: 'Cyan', color: '0,1,1,1', bg: 'bg-cyan-400' },
-              { name: 'White', color: '1,1,1,1', bg: 'bg-white' },
-            ].map(c => (
+          <div className="flex flex-wrap items-center gap-2 bg-[var(--bg-deep)] px-3 py-2 rounded-t-[8px] border border-[var(--input-border)] border-b-0">
+            <span className="text-xs font-medium text-[var(--text-muted)] select-none mr-1">
+              {t('ase.configEditor.motdColors', 'MOTD Colors').replace(/:$/, '')}
+            </span>
+            {MOTD_SWATCHES.map(c => (
               <button
                 key={c.name}
                 type="button"
                 onClick={() => insertColorTag(c.color)}
-                className={cn(
-                  "w-5 h-5 rounded-full border border-white/10 hover:scale-110 active:scale-95 transition-all shadow-sm",
-                  c.bg
-                )}
+                className="w-5 h-5 rounded-full border border-[var(--border-hover)] cursor-pointer shrink-0"
+                style={{ backgroundColor: c.hex }}
                 title={t('ase.configEditor.formatTo', { defaultValue: 'Format selection to {{color}}', color: t(`ase.configEditor.colors.${c.name}`, c.name) })}
               />
             ))}
-            <div className="h-4 w-px bg-slate-850 mx-1" />
+            <div className="h-4 w-px bg-[var(--border)] mx-1" />
             <button
               type="button"
               onClick={insertNewline}
-              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800/80 text-[10px] font-bold transition-colors"
+              className="px-2.5 py-1 rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-mono transition-colors duration-150 ease-unslop cursor-pointer"
               title={t('configEditor.motd.insertNewlineTitle', 'Insert literal newline \\n tag')}
             >
-              + New Line (\n)
+              + \n
             </button>
           </div>
         )}
@@ -400,22 +410,24 @@ const TextAreaInput = memo(({ idKey, label, value, onChange, desc, file }: { idK
           value={localValue}
           onChange={handleChange}
           onBlur={handleBlur}
-          placeholder={idKey === 'motd' ? t('ase.configEditor.motdPlaceholder', 'Enter server welcome message... Use \\n for line breaks, or color presets above.') : t('ase.configEditor.entriesPlaceholder', 'Enter entries (one per line)...')}
+          placeholder={idKey === 'motd' ? t('ase.configEditor.motdPlaceholder', 'Enter server welcome message using \\n for line breaks') : t('ase.configEditor.entriesPlaceholder', 'Enter entries (one per line)')}
           rows={4}
           className={cn(
-            "w-full bg-slate-950/60 border border-slate-800 hover:border-slate-700 focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 px-4 py-3 text-slate-200 focus:outline-none font-mono transition-all text-sm placeholder-slate-650 shadow-inner resize-y min-h-[90px]",
-            idKey === 'motd' ? "rounded-b-xl" : "rounded-xl"
+            'w-full bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] px-3 py-2.5 text-[var(--text-primary)] focus:outline-none font-mono transition-colors duration-150 ease-unslop text-xs placeholder:text-[var(--text-muted)] resize-y min-h-[92px]',
+            idKey === 'motd' ? 'rounded-b-[8px]' : 'rounded-[8px]'
           )}
         />
 
         {/* Real-time Game Preview */}
         {idKey === 'motd' && (
-          <div className="mt-2.5 flex flex-col gap-1.5 bg-slate-950/40 border border-white/5 rounded-2xl p-4">
-            <div className="text-[10px] uppercase font-black text-slate-500 tracking-wider flex items-center justify-between">
-              <span>{t('configEditor.motd.broadcastPreview', 'In-Game Broadcast Preview')}</span>
-              <span className="text-[8px] bg-amber-500/10 border border-amber-500/20 text-amber-400 font-bold px-1.5 py-0.5 rounded">{t('configEditor.motd.realTime', 'Real-Time')}</span>
+          <div className="mt-3 flex flex-col gap-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] p-3">
+            <div className="text-xs text-[var(--text-muted)] flex items-center justify-between">
+              <span className="font-medium">{t('configEditor.motd.broadcastPreview', 'In-Game Broadcast Preview')}</span>
+              <span className="font-mono text-xs bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] text-[var(--game-accent-ink)] px-2 py-0.5 rounded-[4px]">
+                {t('configEditor.motd.realTime', 'Real-Time')}
+              </span>
             </div>
-            <div className="text-sm font-semibold tracking-wide leading-relaxed p-2.5 rounded-xl bg-black/30 border border-slate-900/60 font-sans break-words select-none max-h-[150px] overflow-y-auto custom-scrollbar text-left">
+            <div className="text-sm font-medium leading-6 p-3 rounded-[6px] bg-[var(--bg-primary)] border border-[var(--border)] font-sans break-words select-none max-h-[150px] overflow-y-auto custom-scrollbar text-left">
               {renderMotdPreview(localValue)}
             </div>
           </div>
@@ -426,24 +438,24 @@ const TextAreaInput = memo(({ idKey, label, value, onChange, desc, file }: { idK
 });
 TextAreaInput.displayName = 'TextAreaInput';
 
-const SelectInput = memo(({ label, value, onChange, desc, options, file, configKey }: { label: string; value: string; onChange: (v: string) => void; desc?: string; options: { label: string, value: string }[], file?: string; configKey?: string }) => (
+const SelectInput = memo(({ label, value, onChange, desc, options, file, configKey }: { label: string; value: string; onChange: (v: string) => void; desc?: string; options: { label: string; value: string }[]; file?: string; configKey?: string }) => (
   <FieldWrapper label={label} description={desc} file={file} layout="vertical" configKey={configKey}>
     <div className="relative">
       <select
         value={value ?? ''}
         onChange={e => onChange(e.target.value)}
-        className="w-full appearance-none bg-slate-950/60 border border-slate-800 hover:border-slate-700 focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 rounded-xl px-4 py-2.5 pr-10 text-slate-200 focus:outline-none transition-all cursor-pointer text-sm font-medium shadow-inner"
+        className="w-full h-9 appearance-none bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] px-3 pr-9 text-xs font-medium text-[var(--text-primary)] focus:outline-none transition-colors duration-150 ease-unslop cursor-pointer"
       >
-        {options.map(opt => <option key={opt.value} value={opt.value} className="bg-[#121225]">{opt.label}</option>)}
+        {options.map(opt => <option key={opt.value} value={opt.value} className="bg-[var(--bg-primary)] text-[var(--text-primary)]">{opt.label}</option>)}
       </select>
-      <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+      <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
     </div>
   </FieldWrapper>
 ));
 SelectInput.displayName = 'SelectInput';
 
 const renderMotdPreview = (text: string) => {
-  if (!text) return <span className="text-slate-500 italic text-xs">{i18n.t('ase.configEditor.noMotd', 'No message entered yet.')}</span>;
+  if (!text) return <span className="text-[var(--text-muted)] text-xs">{i18n.t('ase.configEditor.noMotd', 'No message entered')}</span>;
 
   const lines = text.split('\\n');
 
@@ -470,7 +482,7 @@ const renderMotdPreview = (text: string) => {
         const style = { color: `rgba(${r}, ${g}, ${b}, ${a})` };
 
         elements.push(
-          <span key={matchIndex} style={style} className="font-bold">
+          <span key={matchIndex} style={style} className="font-semibold">
             {textVal}
           </span>
         );
@@ -774,7 +786,7 @@ export default function ASEConfigEditor() {
     try {
       const toastId = toast.loading(t('ase.configEditor.addingFirewall', 'Adding firewall rules (requires admin)...'));
       await invoke('create_ase_firewall_rules', { serverId: selectedServer });
-      toast.success(t('ase.configEditor.firewallAdded', 'Firewall rules added successfully!'), { id: toastId });
+      toast.success(t('ase.configEditor.firewallAdded', 'Firewall rules added'), { id: toastId });
     } catch (err) {
       console.error("Failed to add firewall rules", err);
       toast.error(t('ase.configEditor.firewallFailed', { defaultValue: 'Failed to add firewall rules: {{error}}', error: String(err) }));
@@ -863,9 +875,7 @@ export default function ASEConfigEditor() {
       loadDiagnostics(selectedServer);
       // Refresh servers list to reflect updates in UI
       await useAseServerStore.getState().refreshServers();
-      toast.success(t('configEditor.toasts.saveSuccess', 'Configuration saved successfully'), {
-        style: { background: '#10b981', color: '#fff', borderRadius: '12px' }
-      });
+      toast.success(t('configEditor.toasts.saveSuccess', 'Configuration saved'));
     } catch (e) {
       toast.error(t('ase.configEditor.saveFailed', { defaultValue: 'Failed to save config: {{error}}', error: String(e) }));
     } finally {
@@ -1075,20 +1085,35 @@ export default function ASEConfigEditor() {
           ...prev,
           launcherArgs: updatedArgs
         }));
-        toast.success(t('ase.configEditor.modLaunchConfigured', { defaultValue: '{{name}} mod launch parameters auto-configured in Advanced tab!', name: preset.name }));
+        toast.success(t('ase.configEditor.modLaunchConfigured', { defaultValue: '{{name}} mod launch parameters configured in Advanced', name: preset.name }));
       }
     }
   };
 
   const renderMapSelector = () => {
+    const mapGroups = [
+      {
+        title: t('ase.configEditor.officialMapsGroup', 'Official Maps'),
+        icon: Globe,
+        maps: groupedMaps.official,
+        showAuthor: false,
+      },
+      {
+        title: t('ase.configEditor.moddedMapsGroup', 'Workshop Modded Maps'),
+        icon: Compass,
+        maps: groupedMaps.modded,
+        showAuthor: true,
+      },
+    ];
+
     return (
-      <div className="p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left">
+      <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop flex flex-col gap-4 text-left">
         <div className="flex-1 min-w-0">
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1.5 text-sm group-hover:text-white transition-colors">
+          <div className="text-sm font-medium text-[var(--text-primary)] mb-1">
             {t('ase.configEditor.mapProfile', 'Active Map Profile')}
           </div>
-          <div className="text-xs text-slate-450 leading-relaxed font-medium">
-            {t('ase.configEditor.mapProfileDesc', 'Select the active map for this ARK: Survival Evolved server instance.')}
+          <div className="text-xs text-[var(--text-secondary)] leading-5">
+            {t('ase.configEditor.mapProfileDesc', 'Select the active map for this ARK: Survival Evolved server instance')}
           </div>
         </div>
 
@@ -1097,185 +1122,147 @@ export default function ASEConfigEditor() {
           <button
             type="button"
             onClick={() => setIsMapOpen(!isMapOpen)}
-            className="w-full flex items-center justify-between bg-slate-950/60 border border-slate-800 hover:border-amber-500/50 rounded-xl px-4 py-3 text-white transition-all focus:outline-none focus:border-amber-500 focus:shadow-[0_0_15px_rgba(245,158,11,0.15)] text-left cursor-pointer"
+            className="w-full flex items-center justify-between bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] px-3 py-2.5 text-[var(--text-primary)] transition-colors duration-150 ease-unslop focus:outline-none text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="text-xl">
-                {selectedMapMeta ? selectedMapMeta.icon : (dropdownValue === '__CUSTOM__' ? '✏️' : '🗺️')}
-              </span>
-              <div>
-                <div className="font-semibold text-slate-100 leading-tight">
-                  {dropdownValue === '__CUSTOM__' ? (mapName || t('ase.configEditor.customMap', 'Custom Map')) : (selectedMapMeta ? selectedMapMeta.name : (mapName || t('ase.configEditor.customMap', 'Custom Map')))}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] flex items-center justify-center text-[var(--game-accent-ink)] shrink-0">
+                {dropdownValue === '__CUSTOM__' ? (
+                  <Pencil className="w-4 h-4" strokeWidth={1.5} />
+                ) : selectedMapMeta?.isModded ? (
+                  <Compass className="w-4 h-4" strokeWidth={1.5} />
+                ) : (
+                  <Map className="w-4 h-4" strokeWidth={1.5} />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                  {dropdownValue === '__CUSTOM__'
+                    ? (mapName || t('ase.configEditor.customMap', 'Custom Map'))
+                    : (selectedMapMeta ? selectedMapMeta.name : (mapName || t('ase.configEditor.customMap', 'Custom Map')))}
                 </div>
-                <div className="text-[10px] text-amber-500 font-semibold tracking-wider uppercase mt-0.5">
-                  {dropdownValue === '__CUSTOM__' ? (mapName ? t('ase.configEditor.customModMap', 'Custom Mod Map') : t('ase.configEditor.customMapArg', 'Custom Map Argument')) : (selectedMapMeta ? (selectedMapMeta.author ? `${t(`ase.maps.dlcType.${selectedMapMeta.dlcType.replace(/\s+/g, '')}`, selectedMapMeta.dlcType)} • ${t('ase.installWizard.byAuthor', { defaultValue: 'By {{author}}', author: selectedMapMeta.author })}` : t(`ase.maps.dlcType.${selectedMapMeta.dlcType.replace(/\s+/g, '')}`, selectedMapMeta.dlcType)) : t('ase.configEditor.officialMap', 'Official Map'))}
+                <div className="text-xs text-[var(--game-accent-ink)] font-medium mt-0.5 truncate">
+                  {dropdownValue === '__CUSTOM__'
+                    ? (mapName ? t('ase.configEditor.customModMap', 'Custom Mod Map') : t('ase.configEditor.customMapArg', 'Custom Map Argument'))
+                    : (selectedMapMeta
+                      ? (selectedMapMeta.author
+                        ? `${t(`ase.maps.dlcType.${selectedMapMeta.dlcType.replace(/\s+/g, '')}`, selectedMapMeta.dlcType)} · ${t('ase.installWizard.byAuthor', { defaultValue: 'By {{author}}', author: selectedMapMeta.author })}`
+                        : t(`ase.maps.dlcType.${selectedMapMeta.dlcType.replace(/\s+/g, '')}`, selectedMapMeta.dlcType))
+                      : t('ase.configEditor.officialMap', 'Official Map'))}
                 </div>
               </div>
             </div>
-            {isMapOpen ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
+            {isMapOpen ? (
+              <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+            )}
           </button>
 
           {/* Options Dropdown */}
           {isMapOpen && (
-            <div className="absolute left-0 right-0 mt-2 bg-slate-900/98 border border-slate-800 rounded-xl shadow-2xl overflow-hidden max-h-[380px] overflow-y-auto backdrop-blur-md transition-all duration-200 z-30 p-1.5 space-y-3 custom-scrollbar">
-
-              {/* Official Maps */}
-              <div className="space-y-1">
-                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-450 uppercase tracking-widest bg-slate-950/45 border border-slate-800/40 rounded-lg flex items-center gap-1.5 select-none">
-                  <Globe className="w-3 h-3 text-amber-500" /> Official Maps
-                </div>
-                <div className="space-y-1">
-                  {groupedMaps.official.map(m => {
-                    const isSelected = mapName === m.serverArg;
-                    return (
-                      <button
-                        key={m.serverArg}
-                        type="button"
-                        onClick={() => {
-                          setIsCustomMode(false);
-                          handleMapChange(m.serverArg);
-                          setIsMapOpen(false);
-                        }}
-                        className={cn(
-                          "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                          isSelected
-                            ? "bg-amber-500/15 border-amber-500/50 text-amber-400 font-medium shadow-[0_0_12px_rgba(245,158,11,0.15)]"
-                            : "text-slate-355 hover:bg-slate-800/40 border-transparent hover:text-white hover:border-slate-700/50"
-                        )}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {m.image && (
-                            <div className="w-14 h-9 rounded-md overflow-hidden relative border border-slate-700/40 flex-shrink-0 bg-slate-950">
-                              <img
-                                src={m.image}
-                                alt={m.name}
-                                className="w-full h-full object-cover"
-                              />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                              <span className="text-base flex-shrink-0">{m.icon || '🏝️'}</span>
-                              <span className="truncate">{m.name}</span>
-                            </div>
-                            <div className="text-[10px] text-slate-450 truncate mt-0.5 flex items-center gap-1.5">
-                              <span>{m.size || 'Unknown Size'}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          {m.dlcType && (
-                            <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-355">
-                              {m.dlcType}
-                            </span>
-                          )}
-                          {isSelected && <Check className="w-4 h-4 text-amber-500" />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Modded Maps */}
-              {groupedMaps.modded && groupedMaps.modded.length > 0 && (
-                <div className="space-y-1">
-                  <div className="px-3 py-1.5 text-[10px] font-bold text-slate-450 uppercase tracking-widest bg-slate-950/45 border border-slate-800/40 rounded-lg flex items-center gap-1.5 select-none">
-                    <Compass className="w-3 h-3 text-amber-500" /> Workshop Modded Maps
-                  </div>
-                  <div className="space-y-1">
-                    {groupedMaps.modded.map(m => {
-                      const isSelected = mapName === m.serverArg;
-                      return (
-                        <button
-                          key={m.serverArg}
-                          type="button"
-                          onClick={() => {
-                            setIsCustomMode(false);
-                            handleMapChange(m.serverArg);
-                            setIsMapOpen(false);
-                          }}
-                          className={cn(
-                            "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                            isSelected
-                              ? "bg-amber-500/15 border-amber-500/50 text-amber-400 font-medium shadow-[0_0_12px_rgba(245,158,11,0.15)]"
-                              : "text-slate-355 hover:bg-slate-800/40 border-transparent hover:text-white hover:border-slate-700/50"
-                          )}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            {m.image && (
-                              <div className="w-14 h-9 rounded-md overflow-hidden relative border border-slate-700/40 flex-shrink-0 bg-slate-950">
-                                <img
-                                  src={m.image}
-                                  alt={m.name}
-                                  className="w-full h-full object-cover"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                              </div>
+            <div className="absolute left-0 right-0 mt-2 bg-[var(--bg-primary)] border border-[var(--border)] rounded-[12px] shadow-[var(--shadow)] overflow-hidden max-h-[380px] overflow-y-auto z-30 p-2 space-y-3 custom-scrollbar">
+              {mapGroups.map(group => {
+                if (!group.maps || group.maps.length === 0) return null;
+                const GroupIcon = group.icon;
+                return (
+                  <div key={group.title} className="space-y-1">
+                    <div className="px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] bg-[var(--bg-deep)] border border-[var(--border)] rounded-[6px] flex items-center gap-2 select-none">
+                      <GroupIcon className="w-3.5 h-3.5 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                      <span>{group.title}</span>
+                    </div>
+                    <div className="space-y-1">
+                      {group.maps.map(m => {
+                        const isSelected = mapName === m.serverArg;
+                        return (
+                          <button
+                            key={m.serverArg}
+                            type="button"
+                            onClick={() => {
+                              setIsCustomMode(false);
+                              handleMapChange(m.serverArg);
+                              setIsMapOpen(false);
+                            }}
+                            className={cn(
+                              'w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-left text-xs transition-colors duration-150 ease-unslop border gap-3 cursor-pointer',
+                              isSelected
+                                ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--text-primary)] font-medium'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)]'
                             )}
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                                <span className="text-base flex-shrink-0">{m.icon || '⚙️'}</span>
-                                <span className="truncate">{m.name}</span>
-                              </div>
-                              <div className="text-[10px] text-slate-450 truncate mt-0.5 flex items-center gap-1.5">
-                                <span>{m.size || 'Unknown Size'}</span>
-                                {m.author && (
-                                  <>
-                                    <span className="w-1 h-1 rounded-full bg-slate-650" />
-                                    <span className="text-amber-500 font-semibold">By {m.author}</span>
-                                  </>
-                                )}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {m.image && (
+                                <div className="w-12 h-8 rounded-[6px] overflow-hidden relative border border-[var(--border)] shrink-0 bg-[var(--bg-deep)]">
+                                  <img
+                                    src={m.image}
+                                    alt={m.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                                  {m.name}
+                                </div>
+                                <div className="text-xs text-[var(--text-muted)] truncate mt-0.5 flex items-center gap-1.5 tabular-nums">
+                                  <span>{m.size || 'Unknown size'}</span>
+                                  {group.showAuthor && m.author && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="text-[var(--game-accent-ink)] font-medium">By {m.author}</span>
+                                    </>
+                                  )}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            {m.dlcType && (
-                              <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-355">
-                                {m.dlcType}
-                              </span>
-                            )}
-                            {isSelected && <Check className="w-4 h-4 text-amber-500" />}
-                          </div>
-                        </button>
-                      );
-                    })}
+                            <div className="flex items-center gap-2 shrink-0">
+                              {m.dlcType && (
+                                <span className="hidden sm:inline-block text-xs px-2 py-0.5 rounded-[4px] font-medium bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)]">
+                                  {m.dlcType}
+                                </span>
+                              )}
+                              {isSelected && <Check className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })}
 
               {/* Custom Selector */}
-              <div className="border-t border-slate-800/60 pt-2">
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCustomMode(true);
-                      if (!isCustomValue) {
-                        handleMapChange('');
-                      }
-                      setIsMapOpen(false);
-                    }}
-                    className={cn(
-                      "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                      dropdownValue === '__CUSTOM__'
-                        ? "bg-amber-500/15 border-amber-500/50 text-amber-400 font-medium shadow-[0_0_12px_rgba(245,158,11,0.15)]"
-                        : "text-slate-355 hover:bg-slate-800/40 border-transparent hover:text-white hover:border-slate-700/50"
-                    )}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-14 h-9 rounded-md border border-slate-700/40 flex-shrink-0 bg-slate-950 flex items-center justify-center text-slate-500">
-                        <span className="text-base">✏️</span>
+              <div className="border-t border-[var(--border)] pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCustomMode(true);
+                    if (!isCustomValue) {
+                      handleMapChange('');
+                    }
+                    setIsMapOpen(false);
+                  }}
+                  className={cn(
+                    'w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-left text-xs transition-colors duration-150 ease-unslop border gap-3 cursor-pointer',
+                    dropdownValue === '__CUSTOM__'
+                      ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-8 rounded-[6px] border border-[var(--border)] shrink-0 bg-[var(--bg-deep)] flex items-center justify-center text-[var(--text-muted)]">
+                      <Pencil className="w-4 h-4" strokeWidth={1.5} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {t('ase.configEditor.customMapModId', 'Custom Map / Mod ID')}
                       </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-100 truncate">{t('ase.configEditor.customMapModId', 'Custom Map / Mod ID')}</div>
-                        <div className="text-[10px] text-slate-450 mt-0.5">{t('ase.configEditor.customMapDesc', 'Specify custom identifier launch arguments')}</div>
+                      <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                        {t('ase.configEditor.customMapDesc', 'Specify custom identifier launch arguments')}
                       </div>
                     </div>
-                    {dropdownValue === '__CUSTOM__' && <Check className="w-4 h-4 text-amber-500" />}
-                  </button>
-                </div>
+                  </div>
+                  {dropdownValue === '__CUSTOM__' && <Check className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />}
+                </button>
               </div>
             </div>
           )}
@@ -1283,82 +1270,106 @@ export default function ASEConfigEditor() {
 
         {/* Custom Map Input Field */}
         {dropdownValue === '__CUSTOM__' && (
-          <div className="space-y-2 relative z-10 animate-fadeIn">
-            <label className="text-xs font-semibold text-amber-400/90 uppercase tracking-wider">{t('ase.configEditor.customMapName', 'Custom Map Name / Server Argument')}</label>
+          <div className="space-y-2 relative z-10">
+            <label className="text-xs font-medium text-[var(--text-secondary)] block">
+              {t('ase.configEditor.customMapName', 'Custom Map Name / Server Argument')}
+            </label>
             <input
               type="text"
               value={mapName}
               onChange={(e) => handleMapChange(e.target.value)}
               placeholder={t('ase.configEditor.customMapPlaceholder', 'e.g. TheIslandReforged')}
-              className="w-full bg-slate-950/40 border border-slate-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500 focus:shadow-[0_0_15px_rgba(245,158,11,0.15)] font-mono text-sm transition-all placeholder-slate-650"
+              className={aseFieldClass}
             />
           </div>
         )}
 
-        {/* Thematic Premium Map Preview Card */}
-        <div className="relative rounded-2xl overflow-hidden border border-white/5 bg-slate-950 group/card min-h-[190px] flex flex-col justify-end transition-all duration-300 hover:border-amber-500/30 hover:shadow-[0_0_20px_rgba(245,158,11,0.1)] select-none">
+        {/* Map Preview Card */}
+        <div className="relative rounded-[10px] overflow-hidden border border-[var(--border)] bg-[var(--bg-deep)] min-h-[180px] flex flex-col justify-end select-none">
           {selectedMapMeta ? (
             <>
               {selectedMapMeta.image && (
                 <img
                   src={selectedMapMeta.image}
                   alt={selectedMapMeta.name}
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover/card:scale-105"
+                  className="absolute inset-0 w-full h-full object-cover"
                 />
               )}
-              {/* overlay */}
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />
+              {/* Photo legibility scrim */}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/15" />
 
               {/* Badges */}
-              <div className="absolute top-3 right-3 flex gap-1.5 items-center z-10">
-                <span className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider bg-slate-950/80 border border-white/5 text-slate-300 backdrop-blur-md">
+              <div className="absolute top-3 right-3 flex gap-2 items-center z-10">
+                <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium bg-zinc-950/85 border border-white/10 text-zinc-200 tabular-nums">
                   {selectedMapMeta.size}
                 </span>
-                <span
-                  className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider text-slate-950 backdrop-blur-md font-black bg-amber-500"
-                >
+                <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium text-zinc-950 bg-[var(--game-accent)]">
                   {selectedMapMeta.dlcType}
                 </span>
               </div>
 
               {/* Card Contents */}
               <div className="relative p-4 z-10">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-lg">{selectedMapMeta.icon || '🏝️'}</span>
-                  <h4 className="font-black text-white text-base leading-tight drop-shadow-md">{selectedMapMeta.name}</h4>
-                </div>
+                <h4 className="font-medium text-white text-base leading-tight mb-1">{selectedMapMeta.name}</h4>
                 {selectedMapMeta.author && (
-                  <div className="text-[10px] text-amber-400 font-bold mb-1">
+                  <div className="text-xs text-amber-300 font-medium mb-1">
                     {t('ase.installWizard.byAuthor', { defaultValue: 'By {{author}}', author: selectedMapMeta.author })}
                   </div>
                 )}
-                <p className="text-xs text-slate-300 leading-normal drop-shadow-sm line-clamp-2">{selectedMapMeta.isModded ? selectedMapMeta.description : t(`ase.maps.desc.${selectedMapMeta.serverArg}`, selectedMapMeta.description)}</p>
+                <p className="text-xs text-zinc-200 leading-5 line-clamp-2">
+                  {selectedMapMeta.isModded
+                    ? selectedMapMeta.description
+                    : t(`ase.maps.desc.${selectedMapMeta.serverArg}`, selectedMapMeta.description)}
+                </p>
                 {selectedMapMeta.mapModId && (
-                  <div className="mt-2 text-[10px] text-slate-400 font-mono">
-                    {t('ase.configEditor.modId', 'Mod ID:')} <span className="text-slate-200">{selectedMapMeta.mapModId}</span>
+                  <div className="mt-2 text-xs text-zinc-300 font-mono tabular-nums">
+                    {t('ase.configEditor.modId', 'Mod ID').replace(/:$/, '')}{' '}
+                    <span className="text-white">{selectedMapMeta.mapModId}</span>
                   </div>
                 )}
               </div>
             </>
           ) : (
-            <div className="relative p-6 z-10 flex flex-col justify-center items-center h-full text-slate-500 bg-slate-950">
-              <span className="text-4xl mb-2">🗺️</span>
-              <div className="font-bold text-slate-350">{t('ase.configEditor.customModdedSelected', 'Custom Modded Map Selected')}</div>
-              <div className="text-xs text-slate-500 mt-1">{t('ase.configEditor.customModdedDesc', 'Specify custom identifier launch arguments as needed.')}</div>
+            <div className="relative p-6 z-10 flex flex-col justify-center items-center h-full text-[var(--text-muted)] bg-[var(--bg-deep)]">
+              <Map className="w-8 h-8 mb-2 stroke-[1.5]" />
+              <div className="text-sm font-medium text-[var(--text-primary)]">
+                {t('ase.configEditor.customModdedSelected', 'Custom Modded Map Selected')}
+              </div>
+              <div className="text-xs text-[var(--text-secondary)] mt-1">
+                {t('ase.configEditor.customModdedDesc', 'Specify custom identifier launch arguments as needed')}
+              </div>
             </div>
           )}
         </div>
 
         {/* Total Conversion and Mods */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.totalConversion', 'Total Conversion ID')}</label>
-            <input type="text" value={adminState.totalConversionId} onChange={e => { setAdminState({ ...adminState, totalConversionId: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950/40 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" placeholder={t('ase.configEditor.modIdPlaceholder', 'Mod ID (e.g. 111111111)')} />
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
+              {t('ase.configEditor.totalConversion', 'Total Conversion ID')}
+            </label>
+            <input
+              type="text"
+              value={adminState.totalConversionId}
+              onChange={e => { setAdminState({ ...adminState, totalConversionId: e.target.value }); setIsDirty(true); }}
+              className={aseFieldClass}
+              placeholder={t('ase.configEditor.modIdPlaceholder', 'Mod ID (e.g. 111111111)')}
+            />
           </div>
           <div className="flex flex-col gap-1.5 md:col-span-2">
-            <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.activeMods', 'Active Mod IDs')}</label>
-            <input type="text" value={adminState.activeMods} onChange={e => { setAdminState({ ...adminState, activeMods: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950/40 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" placeholder={t('ase.configEditor.activeModsPlaceholder', 'Comma separated list (e.g. 123456, 789012)')} />
-            <p className="text-[10px] text-slate-500">{t('ase.configEditor.activeModsDesc', 'List of workshop Mod IDs loaded on server startup. Multiple entries must be comma separated.')}</p>
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
+              {t('ase.configEditor.activeMods', 'Active Mod IDs')}
+            </label>
+            <input
+              type="text"
+              value={adminState.activeMods}
+              onChange={e => { setAdminState({ ...adminState, activeMods: e.target.value }); setIsDirty(true); }}
+              className={aseFieldClass}
+              placeholder={t('ase.configEditor.activeModsPlaceholder', 'Comma separated list (e.g. 123456, 789012)')}
+            />
+            <p className="text-xs text-[var(--text-muted)]">
+              {t('ase.configEditor.activeModsDesc', 'List of workshop Mod IDs loaded on server startup (comma separated)')}
+            </p>
           </div>
         </div>
       </div>
@@ -1420,20 +1431,13 @@ export default function ASEConfigEditor() {
     if (importedCount > 0) {
       setConfig(newConfig as AseGameConfig);
       setIsDirty(true);
-      toast.success(t('ase.configEditor.importedSettings', { defaultValue: 'Imported {{count}} settings from INI', count: importedCount }), { style: { background: '#10b981', color: '#fff' } });
+      toast.success(t('ase.configEditor.importedSettings', { defaultValue: 'Imported {{count}} settings from INI', count: importedCount }));
 
       // Warn user to check the map setting
       setTimeout(() => {
-        toast('Please verify your Map setting. It may not sync perfectly from INI imports and might need to be set manually.', {
-          icon: '⚠️',
+        toast(t('ase.configEditor.verifyMapImport', 'Verify your Map setting manually if needed — INI imports do not include launch map arguments'), {
+          icon: <Info className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />,
           duration: 6000,
-          style: {
-            background: '#0f172a', // slate-900
-            color: '#fbbf24', // amber-400
-            border: '1px solid rgba(245,158,11,0.3)',
-            fontSize: '14px',
-            maxWidth: '500px'
-          }
         });
       }, 500);
     } else {
@@ -1455,22 +1459,22 @@ export default function ASEConfigEditor() {
   }
 
   const tabs: { id: TabType; label: string; icon: React.ReactNode }[] = useMemo(() => ([
-    { id: 'general', label: 'General', icon: <Settings2 className="w-4 h-4" /> },
-    { id: 'server_options', label: 'Server Options', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'rates', label: 'Rates & Multipliers', icon: <Flame className="w-4 h-4" /> },
-    { id: 'stats', label: 'Stat Multipliers', icon: <Sliders className="w-4 h-4" /> },
-    { id: 'levels', label: 'Level Generator', icon: <Flame className="w-4 h-4" /> },
-    { id: 'player', label: 'Player & Dino', icon: <Users className="w-4 h-4" /> },
-    { id: 'dino_control', label: 'Dino Spawn Control', icon: <Flame className="w-4 h-4" /> },
-    { id: 'breeding', label: 'Breeding', icon: <CheckSquare className="w-4 h-4" /> },
-    { id: 'structures', label: 'Structures', icon: <Hammer className="w-4 h-4" /> },
-    { id: 'pvp', label: 'PvP Rules', icon: <Shield className="w-4 h-4" /> },
-    { id: 'tribe', label: 'Tribe & Alliances', icon: <Users className="w-4 h-4" /> },
-    { id: 'transfer', label: 'Tribute & Transfer', icon: <Globe className="w-4 h-4" /> },
-    { id: 'environment', label: 'Environment', icon: <Map className="w-4 h-4" /> },
-    { id: 'engrams', label: 'Engrams & Crafting', icon: <Hammer className="w-4 h-4" /> },
-    { id: 'admin', label: 'Server Rules', icon: <MonitorPlay className="w-4 h-4" /> },
-    { id: 'advanced', label: 'Advanced', icon: <Cpu className="w-4 h-4" /> },
+    { id: 'general', label: 'General', icon: <Settings2 className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'server_options', label: 'Server Options', icon: <Cpu className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'rates', label: 'Rates & Multipliers', icon: <Flame className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'stats', label: 'Stat Multipliers', icon: <Sliders className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'levels', label: 'Level Generator', icon: <GraduationCap className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'player', label: 'Player & Dino', icon: <Users className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'dino_control', label: 'Dino Spawn Control', icon: <Compass className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'breeding', label: 'Breeding', icon: <CheckSquare className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'structures', label: 'Structures', icon: <Hammer className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'pvp', label: 'PvP Rules', icon: <Shield className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'tribe', label: 'Tribe & Alliances', icon: <Users className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'transfer', label: 'Tribute & Transfer', icon: <Globe className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'environment', label: 'Environment', icon: <Map className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'engrams', label: 'Engrams & Crafting', icon: <Hammer className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'admin', label: 'Server Rules', icon: <MonitorPlay className="w-4 h-4" strokeWidth={1.5} /> },
+    { id: 'advanced', label: 'Advanced', icon: <Cpu className="w-4 h-4" strokeWidth={1.5} /> },
   ] as { id: TabType; label: string; icon: React.ReactNode }[]).map(tab => ({ ...tab, label: t(`ase.configEditor.tabs.${tab.id}`, tab.label) })), [t]);
 
   // eslint-disable-next-line react-hooks/preserve-manual-memoization
@@ -1937,8 +1941,8 @@ export default function ASEConfigEditor() {
       t.id === 'levels' ||
       t.id === 'dino_control'
     );
-    list.push({ id: 'diagnostics', label: t('ase.configEditor.tabs.diagnostics', 'Diagnostics'), icon: <Database className="w-4 h-4" /> });
-    list.push({ id: 'players', label: t('ase.configEditor.tabs.players', 'Player Management'), icon: <Users className="w-4 h-4" /> });
+    list.push({ id: 'diagnostics', label: t('ase.configEditor.tabs.diagnostics', 'Diagnostics'), icon: <Database className="w-4 h-4" strokeWidth={1.5} /> });
+    list.push({ id: 'players', label: t('ase.configEditor.tabs.players', 'Player Management'), icon: <Users className="w-4 h-4" strokeWidth={1.5} /> });
     return list;
   }, [schema, tabs]);
 
@@ -2009,28 +2013,33 @@ export default function ASEConfigEditor() {
         />
       );
     }
+    const renderWideCard = (wikiKey: string, content: React.ReactNode) => (
+      <FieldWrapper
+        key={field.key}
+        label={field.label}
+        description={field.desc}
+        file={field.file}
+        configKey={wikiKey}
+        className="col-span-1 md:col-span-2"
+      >
+        {content}
+      </FieldWrapper>
+    );
+
     if (field.type === 'array') {
-      const arrayVal = config[field.key as keyof AseGameConfig] as string[] || [];
-      return (
-        <div className="col-span-1 md:col-span-2 p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left" key={field.key}>
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1 text-sm">
-            {field.label}
-            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); window.open(`https://ark.wiki.gg/wiki/Server_configuration#${field.key}`, '_blank'); }} className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800" title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: field.key })}>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <ArrayEditor
-            label=""
-            value={arrayVal.join(',')}
-            onChange={v => {
-              const items = v.match(/\(([^)]+)\)/g) || [];
-              update(field.key as keyof AseGameConfig, items);
-            }}
-            template={field.template || {}}
-            fieldKey={field.key}
-          />
-          {field.desc && <div className="text-xs text-slate-400 leading-relaxed font-medium px-1 italic">{field.desc}</div>}
-        </div>
+      const arrayVal = (config[field.key as keyof AseGameConfig] as string[]) || [];
+      return renderWideCard(
+        field.key,
+        <ArrayEditor
+          label=""
+          value={arrayVal.join(',')}
+          onChange={v => {
+            const items = v.match(/\(([^)]+)\)/g) || [];
+            update(field.key as keyof AseGameConfig, items);
+          }}
+          template={field.template || {}}
+          fieldKey={field.key}
+        />
       );
     }
     if (field.type === 'number') {
@@ -2043,90 +2052,70 @@ export default function ASEConfigEditor() {
       return <SelectInput key={field.key} configKey={field.key} file={field.file} label={field.label!} value={config[field.key as keyof AseGameConfig] as string} onChange={v => update(field.key as keyof AseGameConfig, v)} desc={field.desc} options={field.options || []} />;
     }
     if (field.type === 'loot_crates') {
-      const arrayVal = config[field.key as keyof AseGameConfig] as string[] || [];
-      return (
-        <div className="col-span-1 md:col-span-2 p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left" key={field.key}>
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1 text-sm">
-            {field.label}
-            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); window.open(`https://ark.wiki.gg/wiki/Server_configuration#${field.key}`, '_blank'); }} className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800" title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: field.key })}>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <LootCrateEditor
-            value={arrayVal.join('\n')}
-            onChange={v => {
-              update(field.key as keyof AseGameConfig, v.split('\n'));
-            }}
-          />
-          {field.desc && <div className="text-xs text-slate-400 leading-relaxed font-medium px-1 italic">{field.desc}</div>}
-        </div>
+      const arrayVal = (config[field.key as keyof AseGameConfig] as string[]) || [];
+      return renderWideCard(
+        field.key,
+        <LootCrateEditor
+          value={arrayVal.join('\n')}
+          onChange={v => {
+            update(field.key as keyof AseGameConfig, v.split('\n'));
+          }}
+        />
       );
     }
     if (field.type === 'dino_spawns') {
-      const arrayVal = config[field.key as keyof AseGameConfig] as string[] || [];
-      return (
-        <div className="col-span-1 md:col-span-2 p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left" key={field.key}>
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1 text-sm">
-            {field.label}
-            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); window.open(`https://ark.wiki.gg/wiki/Server_configuration#${field.key}`, '_blank'); }} className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800" title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: field.key })}>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <DinoSpawnEditor
-            value={arrayVal.join('\n')}
-            onChange={v => {
-              update(field.key as keyof AseGameConfig, v.split('\n'));
-            }}
-          />
-          {field.desc && <div className="text-xs text-slate-400 leading-relaxed font-medium px-1 italic">{field.desc}</div>}
-        </div>
+      const arrayVal = (config[field.key as keyof AseGameConfig] as string[]) || [];
+      return renderWideCard(
+        field.key,
+        <DinoSpawnEditor
+          value={arrayVal.join('\n')}
+          onChange={v => {
+            update(field.key as keyof AseGameConfig, v.split('\n'));
+          }}
+        />
       );
     }
     if (field.type === 'engram_entries') {
-      return (
-        <div className="col-span-1 md:col-span-2 p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left" key={field.key}>
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1 text-sm">
-            {field.label}
-            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); window.open(`https://ark.wiki.gg/wiki/Server_configuration#OverrideNamedEngramEntries`, '_blank'); }} className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800" title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: 'OverrideNamedEngramEntries' })}>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <EngramOverridesEditor value={config.overrideNamedEngramEntries} onChange={(v: string) => update('overrideNamedEngramEntries', v)} />
-        </div>
+      return renderWideCard(
+        'OverrideNamedEngramEntries',
+        <EngramOverridesEditor value={config.overrideNamedEngramEntries} onChange={(v: string) => update('overrideNamedEngramEntries', v)} />
       );
     }
     if (field.type === 'crafting_costs') {
-      return (
-        <div className="col-span-1 md:col-span-2 p-5 rounded-2xl border border-slate-800/80 bg-slate-950/20 hover:bg-slate-950/40 transition-all duration-300 hover:border-amber-500/35 hover:shadow-[0_4px_25px_rgba(245,158,11,0.05)] flex flex-col gap-4 text-left" key={field.key}>
-          <div className="text-slate-200 font-bold tracking-wide flex items-center gap-2 mb-1 text-sm">
-            {field.label}
-            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); window.open(`https://ark.wiki.gg/wiki/Server_configuration#ConfigOverrideItemCraftingCosts`, '_blank'); }} className="text-slate-500 hover:text-amber-400 transition-colors p-1 rounded hover:bg-slate-800" title={t('ase.configEditor.searchWiki', { defaultValue: 'Search Wiki for {{key}}', key: 'ConfigOverrideItemCraftingCosts' })}>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <CraftingCostEditor value={config.configOverrideItemCraftingCosts} onChange={(v: string) => update('configOverrideItemCraftingCosts', v)} />
-        </div>
+      return renderWideCard(
+        'ConfigOverrideItemCraftingCosts',
+        <CraftingCostEditor value={config.configOverrideItemCraftingCosts} onChange={(v: string) => update('configOverrideItemCraftingCosts', v)} />
       );
     }
     return null;
   };
 
+  const viewModeTabs = [
+    { id: 'visual', label: t('ase.configEditor.viewModes.visual', 'Visual Editor'), icon: Sliders },
+    { id: 'raw-gus', label: 'Raw GameUserSettings.ini', icon: FileText },
+    { id: 'raw-game', label: 'Raw Game.ini', icon: FileText },
+    { id: 'levels', label: t('ase.configEditor.tabs.levels', 'Level Generator'), icon: GraduationCap },
+    { id: 'stats', label: t('ase.configEditor.tabs.stats', 'Stat Multipliers'), icon: BarChart3 },
+    { id: 'diagnostics', label: t('ase.configEditor.tabs.diagnostics', 'Diagnostics'), icon: Database },
+  ] as const;
+
+  const sectionCardClass = 'bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-5';
+  const checkboxRowClass = 'flex items-center gap-3 h-10 px-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] cursor-pointer transition-colors duration-150 ease-unslop';
+
   return (
-    <div className="h-full flex flex-col bg-[#0d0d1a] rounded-2xl overflow-hidden border border-[#1e1e3a] shadow-2xl">
+    <div className="theme-ase h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] rounded-[12px] overflow-hidden border border-[var(--border)]">
       {/* Header */}
-      <div className="p-6 border-b border-[#1e1e3a]/80 flex flex-col gap-5 bg-[#12121f]">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-5 flex-1">
-            <h2 className="text-2xl font-bold text-white flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl border border-amber-500/30 shadow-lg shadow-amber-500/10 flex items-center justify-center bg-slate-950">
-                <img src={aseLogo} alt="ARK Survival Evolved" className="w-full h-full object-cover scale-110" />
+      <div className="px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-[8px] border border-[var(--border)] flex items-center justify-center bg-[var(--surface)] overflow-hidden shrink-0">
+                <img src={aseLogo} alt="ARK Survival Evolved" className="w-full h-full object-cover" />
               </div>
-              <span className="bg-gradient-to-r from-white via-amber-200 to-orange-200 bg-clip-text text-transparent">
+              <h2 className="text-lg font-medium tracking-tight text-[var(--text-primary)] truncate">
                 {t('ase.configEditor.title', 'ASE Configuration')}
-              </span>
-            </h2>
-
-
+              </h2>
+            </div>
 
             <PresetSelector
               onApplyPreset={handleApplyPreset}
@@ -2135,101 +2124,75 @@ export default function ASEConfigEditor() {
             />
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             <input type="file" accept=".ini" className="hidden" ref={fileInputRef} onChange={handleImportIni} />
-            <button onClick={() => fileInputRef.current?.click()} className="px-3 py-2 bg-[#1a1a2e] border-2 border-[#2d2d44] rounded-xl text-slate-400 hover:text-white hover:border-amber-500/50 text-sm flex items-center gap-2 transition-all hover:shadow-[0_0_15px_rgba(245,158,11,0.15)]" title={t('ase.configEditor.importIni', 'Import INI')}>
-              <Download className="w-4 h-4" />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-9 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 ease-unslop cursor-pointer"
+              title={t('ase.configEditor.importIni', 'Import INI')}
+              aria-label={t('ase.configEditor.importIni', 'Import INI')}
+            >
+              <Download className="w-4 h-4" strokeWidth={1.5} />
             </button>
-            <button onClick={() => setConfig(defaultConfig)} className="px-3 py-2 bg-[#1a1a2e] border-2 border-[#2d2d44] rounded-xl text-slate-400 hover:text-white hover:border-amber-500/50 text-sm flex items-center gap-2 transition-all hover:shadow-[0_0_15px_rgba(245,158,11,0.15)]" title={t('ase.configEditor.resetDefault', 'Reset Default')}>
-              <RotateCcw className="w-4 h-4" />
+            <button
+              type="button"
+              onClick={() => setConfig(defaultConfig)}
+              className="w-9 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 ease-unslop cursor-pointer"
+              title={t('ase.configEditor.resetDefault', 'Reset Default')}
+              aria-label={t('ase.configEditor.resetDefault', 'Reset Default')}
+            >
+              <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
             </button>
             <a
               href="https://ark.wiki.gg/wiki/Server_configuration"
               target="_blank"
               rel="noreferrer"
-              className="px-4 py-2 bg-[#1a1a2e] border-2 border-[#2d2d44] rounded-xl text-slate-400 hover:text-white hover:border-amber-500/50 text-sm flex items-center gap-2 transition-all hover:shadow-[0_0_15px_rgba(245,158,11,0.15)]"
+              className="h-9 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium flex items-center gap-2 transition-colors duration-150 ease-unslop"
             >
-              <ExternalLink className="w-4 h-4" /> {t('configEditor.buttons.wiki', 'Wiki')}
+              <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+              <span>{t('configEditor.buttons.wiki', 'Wiki')}</span>
             </a>
             <button
+              type="button"
               onClick={handleSave}
               disabled={isLoading}
-              className="flex items-center gap-2 px-6 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold rounded-xl shadow-lg shadow-amber-500/20 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
+              className="h-9 px-4 flex items-center gap-2 bg-[var(--game-accent)] hover:opacity-90 text-zinc-950 text-xs font-medium rounded-[8px] transition-[opacity,background-color] duration-150 ease-unslop disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {t('configEditor.buttons.save', 'Save Changes')}
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Save className="w-4 h-4" strokeWidth={1.5} />}
+              <span>{t('configEditor.buttons.save', 'Save Changes')}</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation Tabs - Modern Pill Style */}
-        <div className="flex items-center gap-2 bg-[#0d0d1a] p-2 rounded-2xl self-start border border-[#1e1e3a] max-w-full overflow-x-auto scrollbar-thin">
-          <button
-            onClick={() => handleSwitchViewMode('visual')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'visual'
-                ? "bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-lg shadow-amber-500/20"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <Sliders className="w-4 h-4" /> Visual Editor
-          </button>
-          <button
-            onClick={() => handleSwitchViewMode('raw-gus')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'raw-gus'
-                ? "bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-lg shadow-blue-500/30"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <FileText className="w-4 h-4" /> Raw GameUserSettings.ini
-          </button>
-          <button
-            onClick={() => handleSwitchViewMode('raw-game')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'raw-game'
-                ? "bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-lg shadow-amber-500/30"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <FileText className="w-4 h-4" /> Raw Game.ini
-          </button>
-          <button
-            onClick={() => handleSwitchViewMode('levels')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'levels'
-                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/30"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <GraduationCap className="w-4 h-4" /> Level Generator
-          </button>
-          <button
-            onClick={() => handleSwitchViewMode('stats')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'stats'
-                ? "bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-lg shadow-amber-500/30"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <BarChart3 className="w-4 h-4" /> Stat Multipliers
-          </button>
-          <button
-            onClick={() => handleSwitchViewMode('diagnostics')}
-            className={cn(
-              "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0",
-              viewMode === 'diagnostics'
-                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/30"
-                : "text-slate-400 hover:text-white hover:bg-[#1a1a2e]"
-            )}
-          >
-            <Database className="w-4 h-4" /> Diagnostics
-          </button>
+        {/* Navigation Tabs */}
+        <div
+          role="tablist"
+          aria-label={t('ase.configEditor.title', 'ASE Configuration')}
+          className="flex items-center gap-1 bg-[var(--bg-primary)] p-1 rounded-[10px] self-start border border-[var(--border)] max-w-full overflow-x-auto scrollbar-thin"
+        >
+          {viewModeTabs.map(tab => {
+            const Icon = tab.icon;
+            const isTabActive = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isTabActive}
+                onClick={() => handleSwitchViewMode(tab.id)}
+                className={cn(
+                  'h-8 px-3 rounded-[6px] text-xs font-medium transition-colors duration-150 ease-unslop flex items-center gap-2 shrink-0 border cursor-pointer',
+                  isTabActive
+                    ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--game-accent-ink)]'
+                    : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                )}
+              >
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -2240,25 +2203,25 @@ export default function ASEConfigEditor() {
             {/* Sidebar */}
             <div
               className={cn(
-                "bg-[#12121f] border-r-2 border-[#1e1e3a] overflow-hidden relative transition-all duration-300 flex flex-col gap-6 p-4 pr-3 custom-scrollbar",
-                isSidebarCollapsed && "w-0 p-0 border-r-0"
+                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-hidden relative transition-[width,padding] duration-200 ease-unslop flex flex-col gap-5 p-4 pr-3',
+                isSidebarCollapsed && 'w-0 p-0 border-r-0'
               )}
               style={{ width: isSidebarCollapsed ? 0 : `${sidebarWidth}px` }}
             >
               {!isSidebarCollapsed && (
                 <>
-                  <div className="relative group px-1">
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-amber-500 transition-colors z-10 pointer-events-none" />
+                  <div className="relative group">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] group-focus-within:text-[var(--game-accent-ink)] transition-colors duration-150 ease-unslop pointer-events-none" strokeWidth={1.5} />
                     <input
                       type="text"
-                      placeholder={t('configEditor.placeholders.searchSettings', 'Search settings...')}
+                      placeholder={t('configEditor.placeholders.searchSettings', 'Search settings')}
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
-                      className="w-full pl-11 pr-4 py-3 bg-slate-950/80 border border-white/10 rounded-2xl text-xs font-semibold text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 transition-all duration-300 shadow-inner"
+                      className="w-full h-9 pl-9 pr-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors duration-150 ease-unslop"
                     />
                   </div>
 
-                  <div className="space-y-6 overflow-y-auto flex-1 pr-1 custom-scrollbar">
+                  <div className="space-y-5 overflow-y-auto flex-1 pr-1 custom-scrollbar">
                     {[
                       {
                         title: t('ase.configEditor.groupGus', 'GameUserSettings.ini (GUS)'),
@@ -2287,8 +2250,8 @@ export default function ASEConfigEditor() {
                       });
                       if (groupTabs.length === 0) return null;
                       return (
-                        <div key={group.title} className="flex flex-col gap-1.5 text-left animate-fadeIn">
-                          <h3 className="text-[10px] font-black text-slate-550 uppercase tracking-widest px-3 mb-1">{group.title}</h3>
+                        <div key={group.title} className="flex flex-col gap-1 text-left">
+                          <h3 className="text-xs font-medium text-[var(--text-muted)] px-3 mb-1">{group.title}</h3>
                           {groupTabs.map(tab => {
                             const isTabActive = activeTab === tab.id;
                             const isActive = isTabActive && (
@@ -2300,6 +2263,7 @@ export default function ASEConfigEditor() {
                             return (
                               <button
                                 key={tab.id}
+                                type="button"
                                 onClick={() => {
                                   if (tab.id === 'levels' || tab.id === 'stats' || tab.id === 'diagnostics') {
                                     handleSwitchViewMode(tab.id);
@@ -2316,32 +2280,32 @@ export default function ASEConfigEditor() {
                                   }
                                 }}
                                 className={cn(
-                                  "flex items-center justify-between w-full px-4 py-2.5 rounded-xl text-xs font-bold transition-all duration-300 border group text-left",
+                                  'flex items-center justify-between w-full px-3 h-9 rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop border text-left cursor-pointer',
                                   isActive
-                                    ? "bg-amber-500/10 border-amber-500/30 text-amber-400 shadow-[inset_3px_0_0_0_#fbbf24]"
-                                    : "bg-transparent border-transparent text-slate-400 hover:bg-slate-800/40 hover:text-slate-200"
+                                    ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--game-accent-ink)]'
+                                    : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                                 )}
                               >
-                                <span className="flex items-center gap-3">
-                                  {React.cloneElement(tab.icon as React.ReactElement<{ className?: string }>, {
-                                    className: cn("w-5 h-5 transition-transform duration-300", isActive ? "scale-110" : "group-hover:scale-110 opacity-70")
-                                  })}
-                                  {tab.label}
+                                <span className="flex items-center gap-2.5 min-w-0 truncate">
+                                  <span className={cn('shrink-0', isActive ? 'text-[var(--game-accent-ink)]' : 'text-[var(--text-muted)]')}>
+                                    {tab.icon}
+                                  </span>
+                                  <span className="truncate">{tab.label}</span>
                                 </span>
                                 {searchQuery && matchCount > 0 && (
                                   <span className={cn(
-                                    "px-2 py-0.5 text-[10px] font-black rounded-lg transition-colors",
-                                    isActive ? "bg-amber-500/25 text-amber-400" : "bg-slate-800 text-slate-450 group-hover:text-slate-350"
+                                    'px-1.5 py-0.5 text-xs font-mono tabular-nums rounded-[4px] shrink-0',
+                                    isActive ? 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)]' : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border)]'
                                   )}>
                                     {matchCount}
                                   </span>
                                 )}
                                 {tab.id === 'diagnostics' && validationResult && validationResult.issues.length > 0 && (
                                   <span className={cn(
-                                    "px-2 py-0.5 text-[10px] font-black rounded-lg transition-all border shrink-0",
+                                    'px-1.5 py-0.5 text-xs font-mono tabular-nums rounded-[4px] border shrink-0',
                                     validationResult.issues.some(i => i.severity === 'Error')
-                                      ? "bg-rose-500/10 text-rose-400 border-rose-500/20 animate-pulse"
-                                      : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                      ? 'bg-red-500/10 text-[var(--danger)] border-red-500/25'
+                                      : 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border-[var(--game-accent-border)]'
                                   )}>
                                     {validationResult.issues.length}
                                   </span>
@@ -2357,8 +2321,8 @@ export default function ASEConfigEditor() {
                   {/* Resize Handle */}
                   <div
                     className={cn(
-                      "absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-amber-500/50 transition-colors z-10",
-                      isResizing && "bg-amber-500"
+                      'absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[var(--game-accent)]/50 transition-colors duration-150 ease-unslop z-10',
+                      isResizing && 'bg-[var(--game-accent)]'
                     )}
                     onMouseDown={startResizing}
                   />
@@ -2368,84 +2332,94 @@ export default function ASEConfigEditor() {
 
             {/* Collapse/Expand Button */}
             <button
+              type="button"
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              className="absolute top-20 left-0 z-20 w-7 h-10 bg-[#1a1a2e] border-2 border-[#2d2d44] text-slate-400 hover:bg-amber-600 hover:border-amber-500 hover:text-white transition-all shadow-lg flex items-center justify-center rounded-r-xl"
+              className="absolute top-16 left-0 z-20 w-6 h-9 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors duration-150 ease-unslop flex items-center justify-center rounded-r-[8px] cursor-pointer"
               style={{ marginLeft: isSidebarCollapsed ? '0px' : `${sidebarWidth}px` }}
+              aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              {isSidebarCollapsed ? '›' : '‹'}
+              {isSidebarCollapsed ? (
+                <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+              ) : (
+                <ChevronLeft className="w-4 h-4" strokeWidth={1.5} />
+              )}
             </button>
           </>
         )}
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto bg-[#0d0d1a] py-6 pr-6 pl-12 scrollbar-thin scrollbar-thumb-[#2d2d44] scrollbar-track-transparent">
+        <div className="flex-1 overflow-y-auto bg-[var(--bg-primary)] py-6 pr-6 pl-10 scrollbar-thin">
           <AnimatePresence mode="wait">
             {isLoading && !config.sessionName ? (
               <motion.div
                 key="loading"
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18, ease: UNSLOP_EASE }}
                 className="flex items-center justify-center h-full min-h-[300px]"
               >
-                <div className="flex flex-col items-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/30 animate-pulse">
-                    <Loader2 className="w-6 h-6 text-white animate-spin" />
+                <div className="flex flex-col items-center gap-3">
+                  <div className="w-10 h-10 rounded-[10px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--game-accent-ink)]">
+                    <Loader2 className="w-5 h-5 animate-spin" strokeWidth={1.5} />
                   </div>
-                  <span className="text-slate-400 text-sm font-medium">{t('configEditor.loading', 'Loading Settings...')}</span>
+                  <span className="text-[var(--text-secondary)] text-sm font-medium">{t('configEditor.loading', 'Loading settings')}</span>
                 </div>
               </motion.div>
             ) : (
               <motion.div
                 key={viewMode + (viewMode === 'visual' ? activeTab : '') + searchQuery}
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18, ease: UNSLOP_EASE }}
                 className="h-full"
               >
                 {viewMode === 'raw-gus' || viewMode === 'raw-game' ? (
                   <div className="flex flex-col h-full gap-4 min-h-[450px]">
-                    <div className="flex items-center justify-between border-b border-white/5 pb-3">
+                    <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
                       <div>
-                        <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                          <FileText className="w-4 h-4 text-amber-500" />
-                          {t('ase.configEditor.rawEditor', { defaultValue: 'Raw {{file}} Editor', file: activeFile })}
+                        <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                          <FileText className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                          <span>{t('ase.configEditor.rawEditor', { defaultValue: 'Raw {{file}} Editor', file: activeFile })}</span>
                         </h3>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          {t('ase.configEditor.rawDesc', 'Directly edit the raw INI configuration lines. Make sure to follow correct INI key=value syntax.')}
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          {t('ase.configEditor.rawDesc', 'Edit raw INI configuration lines directly using standard Key=Value syntax')}
                         </p>
                       </div>
                       <button
+                        type="button"
                         onClick={() => copyToClipboard(rawIniContent)}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-[#252526] hover:bg-[#333] text-slate-300 rounded-md border border-[#3e3e3e] shadow-sm transition-all text-sm font-medium"
+                        className="flex items-center gap-2 h-9 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop text-xs font-medium cursor-pointer"
                       >
-                        {copied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
-                        {t('configEditor.buttons.copy', 'Copy')}
+                        {copied ? <Check className="w-4 h-4 text-[var(--success)]" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
+                        <span>{t('configEditor.buttons.copy', 'Copy')}</span>
                       </button>
                     </div>
                     <div className="flex-1 h-full min-h-[350px]">
                       <CodeEditor
                         value={rawIniContent}
                         onChange={handleRawChange}
-                        className="h-full border-white/5 bg-slate-950/60 rounded-xl"
+                        className="h-full border border-[var(--border)] bg-[var(--input-background)] rounded-[10px]"
                       />
                     </div>
                   </div>
                 ) : viewMode === 'diagnostics' ? (
-                  <div className="space-y-6 animate-fadeIn">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/40 pb-4">
+                  <div className="space-y-6">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border)] pb-4">
                       <div>
-                        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                          <Database className="w-5 h-5 text-amber-500" />
-                          {t('ase.configEditor.diagTitle', 'Configuration Diagnostics & Cache')}
+                        <h2 className="text-base font-medium text-[var(--text-primary)] flex items-center gap-2">
+                          <Database className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                          <span>{t('ase.configEditor.diagTitle', 'Configuration Diagnostics & Cache')}</span>
                         </h2>
-                        <p className="text-xs text-slate-455 mt-1">{t('ase.configEditor.diagDesc', 'Verify profile integrity, parse status, and sync state parameters.')}</p>
+                        <p className="text-xs text-[var(--text-secondary)] mt-1">
+                          {t('ase.configEditor.diagDesc', 'Verify profile integrity, parse status, and sync state parameters')}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
                         <button
+                          type="button"
                           onClick={async () => {
                             if (!selectedServer) return;
                             setIsLoading(true);
@@ -2453,22 +2427,21 @@ export default function ASEConfigEditor() {
                               await syncAseServerFromIni(selectedServer);
                               await loadConfig(selectedServer);
                               await loadDiagnostics(selectedServer);
-                              toast.success(t('ase.configEditor.reloaded', 'Configuration successfully reloaded from disk!'), {
-                                style: { background: '#10b981', color: '#fff', borderRadius: '12px' }
-                              });
+                              toast.success(t('ase.configEditor.reloaded', 'Configuration reloaded from disk'));
                             } catch (e) {
                               toast.error(t('ase.configEditor.reloadFailed', { defaultValue: 'Reload failed: {{error}}', error: String(e) }));
                             } finally {
                               setIsLoading(false);
                             }
                           }}
-                          className="px-4 py-2 bg-[#1a1a2e] hover:bg-slate-800 text-slate-200 border border-slate-700/50 rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow transition-all duration-300"
+                          className="h-9 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium flex items-center gap-2 transition-colors duration-150 ease-unslop cursor-pointer"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          {t('ase.configEditor.reload', 'Reload Configuration')}
+                          <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                          <span>{t('ase.configEditor.reload', 'Reload Configuration')}</span>
                         </button>
 
                         <button
+                          type="button"
                           onClick={async () => {
                             if (!selectedServer) return;
                             setIsLoading(true);
@@ -2476,84 +2449,82 @@ export default function ASEConfigEditor() {
                               await syncAseServerFromIni(selectedServer);
                               await loadConfig(selectedServer);
                               await loadDiagnostics(selectedServer);
-                              toast.success(t('ase.configEditor.rebuilt', 'Server profile completely rebuilt from raw configuration!'), {
-                                style: { background: '#10b981', color: '#fff', borderRadius: '12px' }
-                              });
+                              toast.success(t('ase.configEditor.rebuilt', 'Server profile rebuilt from raw configuration'));
                             } catch (e) {
                               toast.error(t('ase.configEditor.rebuildFailed', { defaultValue: 'Rebuild failed: {{error}}', error: String(e) }));
                             } finally {
                               setIsLoading(false);
                             }
                           }}
-                          className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-amber-500/10 transition-all duration-300"
+                          className="h-9 px-3 bg-[var(--game-accent)] hover:opacity-90 text-zinc-950 rounded-[8px] text-xs font-medium flex items-center gap-2 transition-opacity duration-150 ease-unslop cursor-pointer"
                         >
-                          <Cpu className="w-3.5 h-3.5" />
-                          {t('ase.configEditor.rebuild', 'Force Rebuild Profile')}
+                          <Cpu className="w-4 h-4" strokeWidth={1.5} />
+                          <span>{t('ase.configEditor.rebuild', 'Force Rebuild Profile')}</span>
                         </button>
                       </div>
                     </div>
 
                     {/* Info grid */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div className="bg-slate-950/40 p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[100px]">
-                        <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{t('ase.configEditor.cacheStatus', 'Cache Status')}</span>
+                      <div className="bg-[var(--surface)] p-4 rounded-[12px] border border-[var(--border)] flex flex-col justify-between min-h-[100px]">
+                        <span className="text-xs font-medium text-[var(--text-muted)]">{t('ase.configEditor.cacheStatus', 'Cache Status')}</span>
                         <div className="mt-2 flex items-center gap-2">
                           {diagnostics?.cacheStatus.toLowerCase().includes('fresh') ? (
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-bold flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            <span className="px-2.5 py-1 rounded-[6px] bg-emerald-500/10 border border-emerald-500/25 text-[var(--success)] text-xs font-medium flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                               {t('ase.configEditor.fresh', 'Fresh (Synced)')}
                             </span>
                           ) : (
-                            <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-bold flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            <span className="px-2.5 py-1 rounded-[6px] bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] text-[var(--game-accent-ink)] text-xs font-medium flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--game-accent)]" />
                               {t('ase.configEditor.stale', 'Stale (External edits)')}
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-500 mt-2 font-medium">{t('ase.configEditor.cacheDesc', 'Compares files vs active SQLite db records')}</span>
+                        <span className="text-xs text-[var(--text-muted)] mt-2">{t('ase.configEditor.cacheDesc', 'Compares files vs active SQLite db records')}</span>
                       </div>
 
-                      <div className="bg-slate-950/40 p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[100px]">
-                        <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{t('ase.configEditor.hash', 'Configuration Hash')}</span>
-                        <div className="mt-2 text-xs font-mono font-bold text-slate-200 truncate" title={diagnostics?.configHash || 'N/A'}>
-                          {diagnostics?.configHash ? diagnostics.configHash.substring(0, 16) + '...' : 'Unknown'}
+                      <div className="bg-[var(--surface)] p-4 rounded-[12px] border border-[var(--border)] flex flex-col justify-between min-h-[100px]">
+                        <span className="text-xs font-medium text-[var(--text-muted)]">{t('ase.configEditor.hash', 'Configuration Hash')}</span>
+                        <div className="mt-2 text-xs font-mono font-medium text-[var(--text-primary)] truncate tabular-nums" title={diagnostics?.configHash || 'N/A'}>
+                          {diagnostics?.configHash ? `${diagnostics.configHash.substring(0, 16)}...` : 'Unknown'}
                         </div>
-                        <span className="text-[10px] text-slate-500 mt-2 font-medium">{t('ase.configEditor.hashDesc', 'Combined SHA-256 profile integrity check')}</span>
+                        <span className="text-xs text-[var(--text-muted)] mt-2">{t('ase.configEditor.hashDesc', 'Combined SHA-256 profile integrity check')}</span>
                       </div>
 
-                      <div className="bg-slate-950/40 p-4 rounded-2xl border border-white/5 flex flex-col justify-between min-h-[100px]">
-                        <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{t('ase.configEditor.lastSync', 'Last Sync Execution')}</span>
-                        <div className="mt-2 text-xs font-mono font-bold text-slate-200">
+                      <div className="bg-[var(--surface)] p-4 rounded-[12px] border border-[var(--border)] flex flex-col justify-between min-h-[100px]">
+                        <span className="text-xs font-medium text-[var(--text-muted)]">{t('ase.configEditor.lastSync', 'Last Sync Execution')}</span>
+                        <div className="mt-2 text-xs font-mono font-medium text-[var(--text-primary)] tabular-nums">
                           {diagnostics?.lastParsed ? new Date(diagnostics.lastParsed).toLocaleString() : 'Never'}
                         </div>
-                        <span className="text-[10px] text-slate-500 mt-2 font-medium">{t('ase.configEditor.lastSyncDesc', 'Timestamp of database parity parse')}</span>
+                        <span className="text-xs text-[var(--text-muted)] mt-2">{t('ase.configEditor.lastSyncDesc', 'Timestamp of database parity parse')}</span>
                       </div>
                     </div>
 
                     {/* Configuration Validation Panel */}
-                    <div className="bg-slate-900/35 border border-white/5 p-5 rounded-2xl space-y-4 text-left">
-                      <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest border-b border-white/5 pb-2 flex items-center gap-2">
-                        <Shield className="w-4 h-4 text-amber-500" />
-                        {t('ase.configEditor.integrity', 'Configuration Integrity Check')}
+                    <div className={cn(sectionCardClass, 'space-y-4 text-left')}>
+                      <h3 className="text-sm font-medium text-[var(--text-primary)] border-b border-[var(--border)] pb-3 flex items-center gap-2">
+                        <Shield className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                        <span>{t('ase.configEditor.integrity', 'Configuration Integrity Check')}</span>
                       </h3>
                       {isValidating ? (
-                        <div className="flex items-center gap-2 text-slate-400 text-xs py-2">
-                          <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
-                          {t('ase.configEditor.analyzing', 'Analyzing configuration files...')}
+                        <div className="flex items-center gap-2 text-[var(--text-secondary)] text-xs py-2">
+                          <Loader2 className="w-4 h-4 animate-spin text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                          <span>{t('ase.configEditor.analyzing', 'Analyzing configuration files')}</span>
                         </div>
                       ) : validationResult ? (
                         validationResult.issues.length === 0 ? (
-                          <div className="flex items-center gap-3 bg-emerald-500/5 border border-emerald-500/10 p-4 rounded-xl text-emerald-450 text-xs">
-                            <Check className="w-5 h-5 text-emerald-500 shrink-0" />
+                          <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-[8px] text-xs">
+                            <Check className="w-4 h-4 text-[var(--success)] shrink-0" strokeWidth={1.5} />
                             <div>
-                              <div className="font-bold text-slate-200">{t('ase.configEditor.allPassed', 'All Checks Passed!')}</div>
-                              <div className="mt-0.5">{t('ase.configEditor.allPassedDesc', 'No structural syntax errors, unbalanced parentheses, or misplaced keys were found in your INI files.')}</div>
+                              <div className="font-medium text-[var(--text-primary)]">{t('ase.configEditor.allPassed', 'All checks passed')}</div>
+                              <div className="mt-0.5 text-[var(--text-secondary)]">{t('ase.configEditor.allPassedDesc', 'No structural syntax errors, unbalanced parentheses, or misplaced keys were found')}</div>
                             </div>
                           </div>
                         ) : (
                           <div className="space-y-3">
-                            <div className="text-[11px] font-semibold text-slate-400">
-                              {t('ase.configEditor.issuesFound', { defaultValue: 'Found {{count}} issue(s) in configuration files:', count: validationResult.issues.length })}
+                            <div className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                              {t('ase.configEditor.issuesFound', { defaultValue: 'Found {{count}} issue(s) in configuration files', count: validationResult.issues.length })}
                             </div>
                             <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
                               {validationResult.issues.map((issue, idx) => {
@@ -2562,32 +2533,38 @@ export default function ASEConfigEditor() {
                                   <div
                                     key={idx}
                                     className={cn(
-                                      "flex items-start gap-3 p-3.5 rounded-xl border text-xs leading-normal",
+                                      'flex items-start gap-3 p-3.5 rounded-[8px] border text-xs leading-5',
                                       isError
-                                        ? "bg-rose-500/5 border-rose-500/20 text-rose-200"
-                                        : "bg-amber-500/5 border-amber-500/20 text-amber-200"
+                                        ? 'bg-red-500/10 border-red-500/25 text-[var(--text-primary)]'
+                                        : 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--text-primary)]'
                                     )}
                                   >
-                                    <AlertTriangle className={cn("w-4.5 h-4.5 shrink-0 mt-0.5", isError ? "text-rose-500" : "text-amber-500")} />
+                                    <AlertTriangle className={cn('w-4 h-4 shrink-0 mt-0.5', isError ? 'text-[var(--danger)]' : 'text-[var(--game-accent-ink)]')} strokeWidth={1.5} />
                                     <div className="flex-1 space-y-1">
-                                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                        <span className={cn("px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider", isError ? "bg-rose-500/20 text-rose-400 border border-rose-500/30" : "bg-amber-500/20 text-amber-400 border border-amber-500/30")}>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className={cn('px-2 py-0.5 rounded-[4px] text-xs font-medium', isError ? 'bg-red-500/15 text-[var(--danger)] border border-red-500/30' : 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border border-[var(--game-accent-border)]')}>
                                           {issue.severity}
                                         </span>
-                                        <span className="font-bold text-slate-200 font-mono text-[10px] bg-slate-950/45 px-1.5 py-0.5 rounded border border-white/5">
+                                        <span className="font-medium text-[var(--text-primary)] font-mono text-xs bg-[var(--bg-deep)] px-2 py-0.5 rounded-[4px] border border-[var(--border)]">
                                           {issue.file}
                                         </span>
                                         {issue.lineNumber && (
-                                          <span className="text-slate-400 text-[10px] font-mono">
+                                          <span className="text-[var(--text-muted)] text-xs font-mono tabular-nums">
                                             {t('ase.configEditor.lineN', { defaultValue: 'Line {{line}}', line: issue.lineNumber })}
                                           </span>
                                         )}
                                       </div>
-                                      <div className="text-[10px] text-slate-400 font-mono">
-                                        {t('ase.configEditor.section', 'Section:')} <span className="text-slate-300">[{issue.section}]</span>
-                                        {issue.key && <> • {t('ase.configEditor.key', 'Key:')} <span className="text-slate-300">{issue.key}</span></>}
+                                      <div className="text-xs text-[var(--text-secondary)] font-mono">
+                                        {t('ase.configEditor.section', 'Section').replace(/:$/, '')}{' '}
+                                        <span className="text-[var(--text-primary)]">[{issue.section}]</span>
+                                        {issue.key && (
+                                          <>
+                                            {' '}· {t('ase.configEditor.key', 'Key').replace(/:$/, '')}{' '}
+                                            <span className="text-[var(--text-primary)]">{issue.key}</span>
+                                          </>
+                                        )}
                                       </div>
-                                      <p className="text-slate-300 mt-1">{issue.message}</p>
+                                      <p className="text-[var(--text-secondary)] mt-1">{issue.message}</p>
                                     </div>
                                   </div>
                                 );
@@ -2596,155 +2573,146 @@ export default function ASEConfigEditor() {
                           </div>
                         )
                       ) : (
-                        <div className="text-slate-500 text-xs py-2 italic">{t('ase.configEditor.noValidation', 'No validation results loaded.')}</div>
+                        <div className="text-[var(--text-muted)] text-xs py-2">{t('ase.configEditor.noValidation', 'No validation results loaded')}</div>
                       )}
                     </div>
 
                     {/* File details panel */}
-                    <div className="bg-slate-900/35 border border-white/5 p-5 rounded-2xl space-y-4">
-                      <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest border-b border-white/5 pb-2">
+                    <div className={cn(sectionCardClass, 'space-y-4')}>
+                      <h3 className="text-sm font-medium text-[var(--text-primary)] border-b border-[var(--border)] pb-3">
                         {t('ase.configEditor.trackedFiles', 'Tracked Source Configuration Files')}
                       </h3>
-                      <div className="space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-slate-950/40 p-3 rounded-xl border border-slate-900">
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-[var(--bg-deep)] p-3.5 rounded-[8px] border border-[var(--border)]">
                           <div>
-                            <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                              {diagnostics?.gusExists ? (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              ) : (
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                              )}
-                              GameUserSettings.ini
+                            <div className="font-mono font-medium text-[var(--text-primary)] flex items-center gap-2">
+                              <span className={cn('w-2 h-2 rounded-full', diagnostics?.gusExists ? 'bg-emerald-500' : 'bg-red-500')} />
+                              <span>GameUserSettings.ini</span>
                             </div>
-                            <span className="text-[10px] text-slate-500 mt-0.5 block">{t('ase.configEditor.gusDesc', 'Stores general identity, rates, administration, and launcher parameters')}</span>
+                            <span className="text-xs text-[var(--text-muted)] mt-1 block">{t('ase.configEditor.gusDesc', 'Stores general identity, rates, administration, and launcher parameters')}</span>
                           </div>
-                          <div className="text-right sm:text-right flex flex-row sm:flex-col justify-between sm:justify-start gap-4 sm:gap-1 text-[11px] font-mono">
-                            <span className="text-slate-400">{t('ase.configEditor.size', 'Size:')} <b className="text-slate-200">{diagnostics?.gusSize ? (diagnostics.gusSize / 1024).toFixed(2) : '0.00'} KB</b></span>
-                            <span className="text-slate-400">{t('ase.configEditor.modified', 'Modified:')} <b className="text-slate-200">{diagnostics?.gusModified ? new Date(diagnostics.gusModified).toLocaleString() : t('ase.configEditor.na', 'N/A')}</b></span>
+                          <div className="text-right flex flex-row sm:flex-col justify-between sm:justify-start gap-4 sm:gap-1 text-xs font-mono tabular-nums">
+                            <span className="text-[var(--text-secondary)]">
+                              {t('ase.configEditor.size', 'Size').replace(/:$/, '')}{' '}
+                              <span className="text-[var(--text-primary)] font-medium">{diagnostics?.gusSize ? (diagnostics.gusSize / 1024).toFixed(2) : '0.00'} KB</span>
+                            </span>
+                            <span className="text-[var(--text-secondary)]">
+                              {t('ase.configEditor.modified', 'Modified').replace(/:$/, '')}{' '}
+                              <span className="text-[var(--text-primary)] font-medium">{diagnostics?.gusModified ? new Date(diagnostics.gusModified).toLocaleString() : t('ase.configEditor.na', 'N/A')}</span>
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-slate-950/40 p-3 rounded-xl border border-slate-900">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-[var(--bg-deep)] p-3.5 rounded-[8px] border border-[var(--border)]">
                           <div>
-                            <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                              {diagnostics?.gameIniExists ? (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              ) : (
-                                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                              )}
-                              Game.ini
+                            <div className="font-mono font-medium text-[var(--text-primary)] flex items-center gap-2">
+                              <span className={cn('w-2 h-2 rounded-full', diagnostics?.gameIniExists ? 'bg-emerald-500' : 'bg-[var(--text-muted)]')} />
+                              <span>Game.ini</span>
                             </div>
-                            <span className="text-[10px] text-slate-500 mt-0.5 block">{t('ase.configEditor.gameDesc', 'Stores gameplay multipliers, breeding settings, engrams, and crafting overrides')}</span>
+                            <span className="text-xs text-[var(--text-muted)] mt-1 block">{t('ase.configEditor.gameDesc', 'Stores gameplay multipliers, breeding settings, engrams, and crafting overrides')}</span>
                           </div>
-                          <div className="text-right sm:text-right flex flex-row sm:flex-col justify-between sm:justify-start gap-4 sm:gap-1 text-[11px] font-mono">
-                            <span className="text-slate-400">{t('ase.configEditor.size', 'Size:')} <b className="text-slate-200">{diagnostics?.gameIniSize ? (diagnostics.gameIniSize / 1024).toFixed(2) : '0.00'} KB</b></span>
-                            <span className="text-slate-400">{t('ase.configEditor.modified', 'Modified:')} <b className="text-slate-200">{diagnostics?.gameIniModified ? new Date(diagnostics.gameIniModified).toLocaleString() : t('ase.configEditor.na', 'N/A')}</b></span>
+                          <div className="text-right flex flex-row sm:flex-col justify-between sm:justify-start gap-4 sm:gap-1 text-xs font-mono tabular-nums">
+                            <span className="text-[var(--text-secondary)]">
+                              {t('ase.configEditor.size', 'Size').replace(/:$/, '')}{' '}
+                              <span className="text-[var(--text-primary)] font-medium">{diagnostics?.gameIniSize ? (diagnostics.gameIniSize / 1024).toFixed(2) : '0.00'} KB</span>
+                            </span>
+                            <span className="text-[var(--text-secondary)]">
+                              {t('ase.configEditor.modified', 'Modified').replace(/:$/, '')}{' '}
+                              <span className="text-[var(--text-primary)] font-medium">{diagnostics?.gameIniModified ? new Date(diagnostics.gameIniModified).toLocaleString() : t('ase.configEditor.na', 'N/A')}</span>
+                            </span>
                           </div>
                         </div>
                       </div>
                     </div>
 
                     {/* Live launch preview */}
-                    <div className="bg-slate-900/35 border border-white/5 p-5 rounded-2xl space-y-3">
-                      <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest border-b border-white/5 pb-2 flex items-center gap-1.5">
-                        <Cpu className="w-4 h-4" /> Live Boot Launch Parameters
+                    <div className={cn(sectionCardClass, 'space-y-3')}>
+                      <h3 className="text-sm font-medium text-[var(--text-primary)] border-b border-[var(--border)] pb-3 flex items-center gap-2">
+                        <Cpu className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                        <span>Live Boot Launch Parameters</span>
                       </h3>
-                      <p className="text-xs text-slate-400 leading-relaxed font-medium">
-                        {t('ase.configEditor.cmdLineDesc', 'These command line arguments are generated on startup by mapping custom settings variables:')}
+                      <p className="text-xs text-[var(--text-secondary)] leading-5">
+                        {t('ase.configEditor.cmdLineDesc', 'Command line arguments generated on startup from current server parameters')}
                       </p>
-                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-355 break-all select-all leading-normal relative">
-                        <span className="text-amber-500 select-none mr-2">ShooterGameServer.exe</span>
+                      <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] p-4 font-mono text-xs text-[var(--text-primary)] break-all select-all leading-relaxed">
+                        <span className="text-[var(--game-accent-ink)] select-none mr-2">ShooterGameServer.exe</span>
                         {diagnostics?.activeLaunchArgs && diagnostics.activeLaunchArgs.length > 0
                           ? diagnostics.activeLaunchArgs.join(' ')
-                          : t('ase.configEditor.noArgs', 'No arguments detected. Verify directory settings.')}
+                          : t('ase.configEditor.noArgs', 'No arguments detected')}
                       </div>
                     </div>
 
                     {/* Server Readiness Pre-flight Checks */}
-                    <div className="bg-slate-900/35 border border-white/5 p-5 rounded-2xl space-y-3">
-                      <h3 className="text-xs font-bold text-amber-400 uppercase tracking-widest border-b border-white/5 pb-2 flex items-center gap-1.5">
-                        <Shield className="w-4 h-4" /> Server Launch Readiness
+                    <div className={cn(sectionCardClass, 'space-y-3')}>
+                      <h3 className="text-sm font-medium text-[var(--text-primary)] border-b border-[var(--border)] pb-3 flex items-center gap-2">
+                        <Shield className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                        <span>Server Launch Readiness</span>
                       </h3>
-                      <p className="text-xs text-slate-400 leading-relaxed font-medium">
-                        {t('ase.configEditor.preflightDesc', 'Pre-flight checks to verify the server is ready to launch. Resolve any issues before starting.')}
+                      <p className="text-xs text-[var(--text-secondary)] leading-5">
+                        {t('ase.configEditor.preflightDesc', 'Pre-flight checks to verify the server is ready to launch')}
                       </p>
                       <div className="space-y-2">
                         {/* Executable check */}
-                        <div className="flex items-center gap-3 bg-slate-950/40 p-3 rounded-xl border border-slate-900">
-                          {diagnostics?.gusExists !== undefined ? (
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                          )}
-                          <div className="flex-1">
-                            <div className="text-xs font-semibold text-slate-200">{t('ase.configEditor.serverExe', 'Server Executable')}</div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">ShooterGame/Binaries/Win64/ShooterGameServer.exe</div>
+                        <div className="flex items-center gap-3 bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)]">
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', diagnostics?.gusExists !== undefined ? 'bg-emerald-500' : 'bg-red-500')} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.serverExe', 'Server Executable')}</div>
+                            <div className="text-xs font-mono text-[var(--text-muted)] mt-0.5 truncate">ShooterGame/Binaries/Win64/ShooterGameServer.exe</div>
                           </div>
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">
+                          <span className="text-xs font-medium text-[var(--text-secondary)] shrink-0">
                             {diagnostics?.gusExists !== undefined ? 'Found' : 'Unknown'}
                           </span>
                         </div>
 
                         {/* GameUserSettings.ini check */}
-                        <div className="flex items-center gap-3 bg-slate-950/40 p-3 rounded-xl border border-slate-900">
-                          {diagnostics?.gusExists ? (
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                          )}
-                          <div className="flex-1">
-                            <div className="text-xs font-semibold text-slate-200">GameUserSettings.ini</div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">{t('ase.configEditor.gusCheckDesc', 'Core server identity, rates, and admin config')}</div>
+                        <div className="flex items-center gap-3 bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)]">
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', diagnostics?.gusExists ? 'bg-emerald-500' : 'bg-red-500')} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-mono font-medium text-[var(--text-primary)]">GameUserSettings.ini</div>
+                            <div className="text-xs text-[var(--text-muted)] mt-0.5">{t('ase.configEditor.gusCheckDesc', 'Core server identity, rates, and admin config')}</div>
                           </div>
-                          <span className={`text-[10px] font-bold uppercase ${diagnostics?.gusExists ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          <span className={cn('text-xs font-medium shrink-0', diagnostics?.gusExists ? 'text-[var(--success)]' : 'text-[var(--danger)]')}>
                             {diagnostics?.gusExists ? 'Present' : 'Missing'}
                           </span>
                         </div>
 
                         {/* Game.ini check */}
-                        <div className="flex items-center gap-3 bg-slate-950/40 p-3 rounded-xl border border-slate-900">
-                          {diagnostics?.gameIniExists ? (
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                          )}
-                          <div className="flex-1">
-                            <div className="text-xs font-semibold text-slate-200">Game.ini</div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">{t('ase.configEditor.gameCheckDesc', 'Breeding, engrams, and gameplay overrides')}</div>
+                        <div className="flex items-center gap-3 bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)]">
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', diagnostics?.gameIniExists ? 'bg-emerald-500' : 'bg-[var(--game-accent)]')} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-mono font-medium text-[var(--text-primary)]">Game.ini</div>
+                            <div className="text-xs text-[var(--text-muted)] mt-0.5">{t('ase.configEditor.gameCheckDesc', 'Breeding, engrams, and gameplay overrides')}</div>
                           </div>
-                          <span className={`text-[10px] font-bold uppercase ${diagnostics?.gameIniExists ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          <span className={cn('text-xs font-medium shrink-0', diagnostics?.gameIniExists ? 'text-[var(--success)]' : 'text-[var(--game-accent-ink)]')}>
                             {diagnostics?.gameIniExists ? t('ase.configEditor.present', 'Present') : t('ase.configEditor.createdOnSave', 'Will be created on save')}
                           </span>
                         </div>
 
                         {/* Map validation */}
-                        <div className="flex items-center gap-3 bg-slate-950/40 p-3 rounded-xl border border-slate-900">
-                          {mapName && mapName.trim().length > 0 ? (
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                          )}
-                          <div className="flex-1">
-                            <div className="text-xs font-semibold text-slate-200">{t('ase.configEditor.mapConfig', 'Map Configuration')}</div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">
+                        <div className="flex items-center gap-3 bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)]">
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', mapName && mapName.trim().length > 0 ? 'bg-emerald-500' : 'bg-red-500')} />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.mapConfig', 'Map Configuration')}</div>
+                            <div className="text-xs text-[var(--text-muted)] mt-0.5">
                               {mapName && mapName.trim().length > 0
                                 ? t('ase.configEditor.activeMap', { defaultValue: 'Active map: {{map}}', map: mapName })
                                 : t('ase.configEditor.noMap', 'No map selected — server will fail to start')}
                             </div>
                           </div>
-                          <span className={`text-[10px] font-bold uppercase ${mapName && mapName.trim().length > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          <span className={cn('text-xs font-medium shrink-0', mapName && mapName.trim().length > 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]')}>
                             {mapName && mapName.trim().length > 0 ? 'Valid' : 'Invalid'}
                           </span>
                         </div>
                       </div>
 
                       {/* Crash hint */}
-                      <div className="mt-3 p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl">
-                        <div className="flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                          <div className="text-[11px] text-slate-400 leading-relaxed">
-                            <span className="font-bold text-amber-400">{t('ase.configEditor.code0Title', 'Server crashes with Code 0?')}</span> {t('ase.configEditor.code0Desc1', 'This usually means the server files are incomplete or corrupt.')}{' '}
-                            {t('ase.configEditor.code0Desc2', 'Try updating the server via SteamCMD (use the Update button on the dashboard), or verify that the install path contains a complete ARK server installation.')}
+                      <div className="mt-3 p-3 bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] rounded-[8px]">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0 mt-0.5" strokeWidth={1.5} />
+                          <div className="text-xs text-[var(--text-secondary)] leading-5">
+                            <span className="font-medium text-[var(--game-accent-ink)]">{t('ase.configEditor.code0Title', 'Server crashes with Code 0?')}</span>{' '}
+                            {t('ase.configEditor.code0Desc1', 'This usually means the server files are incomplete or corrupt.')}{' '}
+                            {t('ase.configEditor.code0Desc2', 'Try updating the server via SteamCMD on the dashboard or verify the ARK server installation path.')}
                           </div>
                         </div>
                       </div>
@@ -2809,10 +2777,12 @@ export default function ASEConfigEditor() {
 
                         if (searchQuery && filteredFields.length === 0) {
                           return (
-                            <div className="flex flex-col items-center justify-center py-16 px-6 bg-slate-900/20 border border-white/5 rounded-3xl text-center">
-                              <Search className="w-10 h-10 text-amber-500/30 mb-3" />
-                              <h3 className="text-base font-bold text-white">No matches in "{tabs.find(t => t.id === activeTab)?.label}"</h3>
-                              <p className="text-xs text-slate-400 mt-1 max-w-sm">{t('ase.configEditor.noMatchHere', 'No settings match your search in this category. However, matches were found in these sections:')}</p>
+                            <div className="flex flex-col items-center justify-center py-16 px-6 bg-[var(--surface)] border border-[var(--border)] rounded-[12px] text-center">
+                              <Search className="w-8 h-8 text-[var(--text-muted)] mb-3" strokeWidth={1.5} />
+                              <h3 className="text-base font-medium text-[var(--text-primary)]">No matches in "{tabs.find(t => t.id === activeTab)?.label}"</h3>
+                              <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-sm">
+                                {t('ase.configEditor.noMatchHere', 'No settings match in this category. Matches found in other sections')}
+                              </p>
                               <div className="flex flex-wrap justify-center gap-2 mt-4">
                                 {Object.entries(tabMatchCounts).map(([key, count]) => {
                                   const [tabId, file] = key.split('::');
@@ -2833,10 +2803,10 @@ export default function ASEConfigEditor() {
                                           }
                                         }
                                       }}
-                                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/50 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5"
+                                      className="h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop flex items-center gap-2 cursor-pointer"
                                     >
-                                      {targetTab.label}
-                                      <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-400 text-[10px] font-black rounded">
+                                      <span>{targetTab.label}</span>
+                                      <span className="px-1.5 py-0.5 bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] text-xs font-mono tabular-nums rounded-[4px]">
                                         {count}
                                       </span>
                                     </button>
@@ -2848,83 +2818,84 @@ export default function ASEConfigEditor() {
                         }
 
                         return (
-                          <div className="max-w-5xl mx-auto space-y-8">
-                            <div className="space-y-4 text-left animate-fadeIn">
-                              <div className="flex items-center gap-3 pb-2 border-b border-white/5 relative">
-                                <div className={cn(
-                                  "absolute bottom-0 left-0 w-16 h-px",
-                                  activeFile === 'GameUserSettings.ini' ? "bg-amber-500" : "bg-orange-500"
-                                )}></div>
-                                <h3 className={cn(
-                                  "text-xs font-black uppercase tracking-widest",
-                                  activeFile === 'GameUserSettings.ini' ? "text-amber-550" : "text-orange-500"
-                                )}>
-                                  {activeFile} Settings
+                          <div className="max-w-5xl mx-auto space-y-6">
+                            <div className="space-y-4 text-left">
+                              <div className="flex items-center gap-3 pb-3 border-b border-[var(--border)] relative">
+                                <span className="w-1.5 h-4 rounded-full bg-[var(--game-accent)]" />
+                                <h3 className="text-sm font-mono font-medium text-[var(--text-primary)]">
+                                  {activeFile}
                                 </h3>
                               </div>
 
                               {activeTab === 'general' && activeFile === 'GameUserSettings.ini' && !searchQuery && (
                                 <>
-                                  <div className="space-y-8 mb-8 animate-fadeIn">
+                                  <div className="space-y-6 mb-6">
                                     {/* Name and Passwords */}
-                                    <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                      <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                        <Settings2 className="w-4 h-4" /> Name and Passwords
+                                    <div className={sectionCardClass}>
+                                      <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                        <Settings2 className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                        <span>Name and Passwords</span>
                                       </h3>
                                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.fields.SessionName.label', 'Session Name')}</label>
-                                          <input type="text" value={config.sessionName || ''} onChange={e => { setConfig({ ...config, sessionName: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.fields.SessionName.label', 'Session Name')}</label>
+                                          <input type="text" value={config.sessionName || ''} onChange={e => { setConfig({ ...config, sessionName: e.target.value }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.fields.ServerPassword.label', 'Server Password')}</label>
-                                          <input type="text" value={config.serverPassword || ''} onChange={e => { setConfig({ ...config, serverPassword: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" placeholder={t('ase.configEditor.leaveBlank', 'Leave blank for public')} />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.fields.ServerPassword.label', 'Server Password')}</label>
+                                          <input type="text" value={config.serverPassword || ''} onChange={e => { setConfig({ ...config, serverPassword: e.target.value }); setIsDirty(true); }} className={aseFieldClass} placeholder={t('ase.configEditor.leaveBlank', 'Leave blank for public')} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.adminPassword', 'Admin Password')}</label>
-                                          <input type="text" value={config.serverAdminPassword || ''} onChange={e => { setConfig({ ...config, serverAdminPassword: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.adminPassword', 'Admin Password')}</label>
+                                          <input type="text" value={config.serverAdminPassword || ''} onChange={e => { setConfig({ ...config, serverAdminPassword: e.target.value }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.spectatorPassword', 'Spectator Password')}</label>
-                                          <input type="text" value={config.SpectatorPassword || ''} onChange={e => { setConfig({ ...config, SpectatorPassword: e.target.value }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.spectatorPassword', 'Spectator Password')}</label>
+                                          <input type="text" value={config.SpectatorPassword || ''} onChange={e => { setConfig({ ...config, SpectatorPassword: e.target.value }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                       </div>
                                     </div>
 
                                     {/* Networking */}
-                                    <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                      <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-amber-500 font-bold uppercase tracking-wider text-sm flex items-center gap-2">
-                                          <Globe className="w-4 h-4" /> Networking
+                                    <div className={sectionCardClass}>
+                                      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                                        <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                                          <Globe className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                          <span>Networking</span>
                                         </h3>
                                         <button
+                                          type="button"
                                           onClick={addFirewallRules}
-                                          className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-amber-500 border border-slate-700 hover:border-amber-500/50 rounded-lg text-xs font-semibold transition-colors"
+                                          className="flex items-center gap-2 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--game-accent-ink)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
                                         >
-                                          <Shield className="w-3 h-3" /> Add Firewall Exception
+                                          <Shield className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                          <span>Add Firewall Exception</span>
                                         </button>
                                       </div>
                                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
                                         <div className="flex flex-col gap-1.5 lg:col-span-2">
-                                          <label className="text-xs font-bold text-slate-300">{t('settings.portValidator.localIp', 'Local IP')}</label>
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('settings.portValidator.localIp', 'Local IP')}</label>
                                           <div className="flex items-center gap-2">
-                                            <input type="text" value={adminState.localIp} onChange={e => { setAdminState({ ...adminState, localIp: e.target.value }); setIsDirty(true); }} className="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" placeholder="e.g. 192.168.1.100" />
-                                            <button title={t('ase.configEditor.detectIp', 'Detect Local IP')} onClick={fetchLocalIp} className="p-2.5 bg-slate-950 hover:bg-amber-500/20 text-slate-400 hover:text-amber-500 rounded-xl border border-slate-800 transition-colors flex-shrink-0">
-                                              <RefreshCw className="w-4 h-4" />
+                                            <input type="text" value={adminState.localIp} onChange={e => { setAdminState({ ...adminState, localIp: e.target.value }); setIsDirty(true); }} className={aseFieldClass} placeholder="e.g. 192.168.1.100" />
+                                            <button
+                                              type="button"
+                                              title={t('ase.configEditor.detectIp', 'Detect Local IP')}
+                                              onClick={fetchLocalIp}
+                                              className="w-9 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--game-accent-ink)] rounded-[8px] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop flex items-center justify-center shrink-0 cursor-pointer"
+                                            >
+                                              <RefreshCw className="w-4 h-4" strokeWidth={1.5} />
                                             </button>
                                           </div>
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.serverPort', 'Server Port')}</label>
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.serverPort', 'Server Port')}</label>
                                           <NumberInput integer min={0} max={65535} value={adminState.port} onValueChange={newPort => {
                                             setAdminState({ ...adminState, port: newPort, peerPort: isPeerPortLocked ? (newPort ? newPort + 1 : adminState.peerPort) : adminState.peerPort });
                                             setIsDirty(true);
-                                          }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          }} className={aseFieldClass} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <div className="flex items-center justify-between">
-                                            <label className="text-xs font-bold text-slate-300">{t('settings.firewallAutomation.headers.peerPort', 'Peer Port')}</label>
-                                          </div>
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('settings.firewallAutomation.headers.peerPort', 'Peer Port')}</label>
                                           <div className="relative">
                                             <NumberInput
                                               integer
@@ -2933,34 +2904,42 @@ export default function ASEConfigEditor() {
                                               disabled={isPeerPortLocked}
                                               value={adminState.peerPort}
                                               onValueChange={n => { setAdminState({ ...adminState, peerPort: n }); setIsDirty(true); }}
-                                              className="w-full px-4 py-2.5 pr-10 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                              className={cn(aseFieldClass, 'pr-9 disabled:opacity-50 disabled:cursor-not-allowed')}
                                             />
                                             <button
                                               type="button"
                                               onClick={() => setIsPeerPortLocked(!isPeerPortLocked)}
                                               title={isPeerPortLocked ? t('ase.configEditor.lockPeer', 'Unlock to edit manually') : t('ase.configEditor.autoPeer', 'Lock to auto-calculate')}
-                                              className={`absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors ${isPeerPortLocked ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-800' : 'text-amber-500 bg-amber-500/10 hover:bg-amber-500/20'}`}
+                                              className={cn(
+                                                'absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-[6px] transition-colors duration-150 ease-unslop cursor-pointer',
+                                                isPeerPortLocked
+                                                  ? 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                                                  : 'text-[var(--game-accent-ink)] bg-[var(--game-accent-soft)]'
+                                              )}
                                             >
-                                              {isPeerPortLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                                              {isPeerPortLocked ? <Lock className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Unlock className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                             </button>
                                           </div>
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.fields.QueryPort.label', 'Query Port')}</label>
-                                          <NumberInput integer min={0} max={65535} value={adminState.queryPort} onValueChange={n => { setAdminState({ ...adminState, queryPort: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.fields.QueryPort.label', 'Query Port')}</label>
+                                          <NumberInput integer min={0} max={65535} value={adminState.queryPort} onValueChange={n => { setAdminState({ ...adminState, queryPort: n }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.fields.MaxPlayers.label', 'Max Players')}</label>
-                                          <NumberInput integer min={1} value={config.maxPlayers ?? 70} onValueChange={n => { setConfig({ ...config, maxPlayers: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.fields.MaxPlayers.label', 'Max Players')}</label>
+                                          <NumberInput integer min={1} value={config.maxPlayers ?? 70} onValueChange={n => { setConfig({ ...config, maxPlayers: n }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                       </div>
 
                                       {adminState.localIp && (
-                                        <div className="mt-4 p-3 bg-amber-500/5 border border-amber-500/10 rounded-xl">
-                                          <div className="flex items-start gap-2">
-                                            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                                            <div className="text-[11px] text-slate-400 leading-relaxed">
-                                              <span className="font-bold text-amber-400">{t('ase.configEditor.warning', 'Warning:')}</span> {t('ase.configEditor.localIpWarn1', 'Specifying a Local IP forces the server to bind strictly to that address')} (<code className="text-slate-200 bg-slate-950 px-1 py-0.5 rounded font-mono text-[10px]">-MultiHome</code>). {t('ase.configEditor.localIpWarn2', 'This is required for LAN play or complex multi-homing setups, but **prevents the server from registering with the Steam Master Server**, making it invisible on the public internet server list. **Leave this field blank** if you want your server to be visible on the public web.')}
+                                        <div className="mt-4 p-3 bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] rounded-[8px]">
+                                          <div className="flex items-start gap-2.5">
+                                            <AlertTriangle className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0 mt-0.5" strokeWidth={1.5} />
+                                            <div className="text-xs text-[var(--text-secondary)] leading-5">
+                                              <span className="font-medium text-[var(--game-accent-ink)]">{t('ase.configEditor.warning', 'Warning').replace(/:$/, '')}</span>{' '}
+                                              {t('ase.configEditor.localIpWarn1', 'Specifying a Local IP binds strictly to that address')}{' '}
+                                              (<code className="text-[var(--text-primary)] bg-[var(--bg-deep)] px-1.5 py-0.5 rounded-[4px] font-mono text-xs">-MultiHome</code>).{' '}
+                                              {t('ase.configEditor.localIpWarn2', 'Required for LAN or multi-homing setups, but prevents Steam Master Server registration. Leave blank for public listing.')}
                                             </div>
                                           </div>
                                         </div>
@@ -2968,30 +2947,33 @@ export default function ASEConfigEditor() {
                                     </div>
 
                                     {/* RCON */}
-                                    <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                      <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                        <MonitorPlay className="w-4 h-4" /> RCON
+                                    <div className={sectionCardClass}>
+                                      <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                        <MonitorPlay className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                        <span>RCON</span>
                                       </h3>
                                       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-                                        <label className="flex items-center gap-3 p-3 h-[42px] bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                          <input type="checkbox" checked={adminState.rconPort > 0} onChange={e => { setAdminState({ ...adminState, rconPort: e.target.checked ? 27020 : 0 }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                          <span className="text-sm font-semibold text-slate-200">{t('rconHelp.enableRcon', 'Enable RCON')}</span>
+                                        <label className={checkboxRowClass}>
+                                          <input type="checkbox" checked={adminState.rconPort > 0} onChange={e => { setAdminState({ ...adminState, rconPort: e.target.checked ? 27020 : 0 }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                          <span className="text-xs font-medium text-[var(--text-primary)]">{t('rconHelp.enableRcon', 'Enable RCON')}</span>
                                         </label>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('configEditor.fields.RCONPort.label', 'RCON Port')}</label>
-                                          <NumberInput integer min={1} max={65535} disabled={adminState.rconPort === 0} value={adminState.rconPort > 0 ? adminState.rconPort : 27020} onValueChange={n => { setAdminState({ ...adminState, rconPort: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors disabled:opacity-50" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.fields.RCONPort.label', 'RCON Port')}</label>
+                                          <NumberInput integer min={1} max={65535} disabled={adminState.rconPort === 0} value={adminState.rconPort > 0 ? adminState.rconPort : 27020} onValueChange={n => { setAdminState({ ...adminState, rconPort: n }); setIsDirty(true); }} className={cn(aseFieldClass, 'disabled:opacity-50')} />
                                         </div>
                                         <div className="flex flex-col gap-1.5">
-                                          <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.logBuffer', 'Server Log Buffer')}</label>
-                                          <NumberInput integer min={0} value={config.RCONServerLogBuffer ?? 600} onValueChange={n => { setConfig({ ...config, RCONServerLogBuffer: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                          <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.logBuffer', 'Server Log Buffer')}</label>
+                                          <NumberInput integer min={0} value={config.RCONServerLogBuffer ?? 600} onValueChange={n => { setConfig({ ...config, RCONServerLogBuffer: n }); setIsDirty(true); }} className={aseFieldClass} />
                                         </div>
                                         <div className="flex flex-col">
                                           <button
+                                            type="button"
                                             onClick={() => navigate('/ase/rcon', { state: { serverId: selectedServer } })}
                                             disabled={adminState.rconPort === 0}
-                                            className="flex items-center justify-center gap-2 px-4 py-2.5 h-[42px] bg-amber-500/10 text-amber-500 border border-amber-500/30 hover:bg-amber-500 hover:text-slate-900 transition-all rounded-xl w-full font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                                            className="flex items-center justify-center gap-2 px-4 h-10 bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border border-[var(--game-accent-border)] hover:bg-[var(--game-accent)] hover:text-zinc-950 transition-colors duration-150 ease-unslop rounded-[8px] w-full text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                           >
-                                            <TerminalSquare className="w-4 h-4" /> Open RCON
+                                            <TerminalSquare className="w-4 h-4" strokeWidth={1.5} />
+                                            <span>Open RCON</span>
                                           </button>
                                         </div>
                                       </div>
@@ -2999,39 +2981,41 @@ export default function ASEConfigEditor() {
 
                                     {/* Saves & Official Settings */}
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                      <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                        <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                          <Save className="w-4 h-4" /> Saves
+                                      <div className={sectionCardClass}>
+                                        <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                          <Save className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                          <span>Saves</span>
                                         </h3>
                                         <div className="space-y-4">
                                           <div className="flex flex-col gap-1.5">
-                                            <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.autoSave', 'Auto Save Period (Mins)')}</label>
-                                            <NumberInput min={0} value={config.autoSavePeriodMinutes ?? 15} onValueChange={n => { setConfig({ ...config, autoSavePeriodMinutes: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                            <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.autoSave', 'Auto Save Period (Mins)')}</label>
+                                            <NumberInput min={0} value={config.autoSavePeriodMinutes ?? 15} onValueChange={n => { setConfig({ ...config, autoSavePeriodMinutes: n }); setIsDirty(true); }} className={aseFieldClass} />
                                           </div>
                                           <div className="flex flex-col gap-1.5">
-                                            <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.backupQty', 'Backup Quantity')}</label>
-                                            <NumberInput integer min={0} value={config.backupQuantity ?? 0} onValueChange={n => { setConfig({ ...config, backupQuantity: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
-                                            <p className="text-[10px] text-slate-500">{t('ase.configEditor.backupQtyDesc', 'Number of backup archives to keep. Oldest will be pruned.')}</p>
+                                            <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.backupQty', 'Backup Quantity')}</label>
+                                            <NumberInput integer min={0} value={config.backupQuantity ?? 0} onValueChange={n => { setConfig({ ...config, backupQuantity: n }); setIsDirty(true); }} className={aseFieldClass} />
+                                            <p className="text-xs text-[var(--text-muted)]">{t('ase.configEditor.backupQtyDesc', 'Number of backup archives to retain before pruning oldest files')}</p>
                                           </div>
                                         </div>
                                       </div>
 
-                                      <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                        <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                          <Database className="w-4 h-4" /> Official Save Settings
+                                      <div className={sectionCardClass}>
+                                        <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                          <Database className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                          <span>Official Save Settings</span>
                                         </h3>
                                         <div className="space-y-3">
-                                          <label className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                            <input type="checkbox" checked={!!config.newSaveGameFormat} onChange={e => { setConfig({ ...config, newSaveGameFormat: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                            <span className="text-sm font-semibold text-slate-200">{t('ase.configEditor.newSaveFormat', 'New Save Game Format')}</span>
+                                          <label className={checkboxRowClass}>
+                                            <input type="checkbox" checked={!!config.newSaveGameFormat} onChange={e => { setConfig({ ...config, newSaveGameFormat: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.newSaveFormat', 'New Save Game Format')}</span>
                                           </label>
-                                          <label className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                            <input type="checkbox" checked={!!config.useStore} onChange={e => { setConfig({ ...config, useStore: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                            <span className="text-sm font-semibold text-slate-200">{t('ase.configEditor.useStore', 'Use Store')}</span>
+                                          <label className={checkboxRowClass}>
+                                            <input type="checkbox" checked={!!config.useStore} onChange={e => { setConfig({ ...config, useStore: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.useStore', 'Use Store')}</span>
                                           </label>
-                                          <label className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                            <input type="checkbox" checked={!!config.backupTransferPlayerDatas} onChange={e => { setConfig({ ...config, backupTransferPlayerDatas: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                            <span className="text-sm font-semibold text-slate-200">{t('ase.configEditor.backupTransfer', 'Backup Transfer Player Datas')}</span>
+                                          <label className={checkboxRowClass}>
+                                            <input type="checkbox" checked={!!config.backupTransferPlayerDatas} onChange={e => { setConfig({ ...config, backupTransferPlayerDatas: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.backupTransfer', 'Backup Transfer Player Datas')}</span>
                                           </label>
                                         </div>
                                       </div>
@@ -3039,43 +3023,36 @@ export default function ASEConfigEditor() {
 
                                     {/* MOTD and Extinction */}
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                      <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                        <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                          <FileText className="w-4 h-4" /> Message of the Day
+                                      <div className={sectionCardClass}>
+                                        <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                          <FileText className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                          <span>Message of the Day</span>
                                         </h3>
                                         <div className="space-y-4">
                                           <div className="w-full flex flex-col">
                                             {/* Toolbar */}
-                                            <div className="flex flex-wrap items-center gap-2 bg-slate-950 p-2.5 rounded-t-xl border border-slate-800 border-b-0">
-                                              <span className="text-[10px] uppercase font-bold text-slate-500 select-none mr-1">{t('ase.configEditor.motdColors', 'MOTD Colors:')}</span>
-                                              {[
-                                                { name: 'Red', color: '1,0,0,1', bg: 'bg-red-500' },
-                                                { name: 'Green', color: '0,1,0,1', bg: 'bg-emerald-500' },
-                                                { name: 'Blue', color: '0,0.5,1,1', bg: 'bg-blue-500' },
-                                                { name: 'Yellow', color: '1,1,0,1', bg: 'bg-amber-400' },
-                                                { name: 'Orange', color: '1,0.65,0,1', bg: 'bg-orange-500' },
-                                                { name: 'Cyan', color: '0,1,1,1', bg: 'bg-cyan-400' },
-                                                { name: 'White', color: '1,1,1,1', bg: 'bg-white' },
-                                              ].map(c => (
+                                            <div className="flex flex-wrap items-center gap-2 bg-[var(--bg-deep)] px-3 py-2 rounded-t-[8px] border border-[var(--input-border)] border-b-0">
+                                              <span className="text-xs font-medium text-[var(--text-muted)] select-none mr-1">
+                                                {t('ase.configEditor.motdColors', 'MOTD Colors').replace(/:$/, '')}
+                                              </span>
+                                              {MOTD_SWATCHES.map(c => (
                                                 <button
                                                   key={c.name}
                                                   type="button"
                                                   onClick={() => insertMotdColorTag(c.color)}
-                                                  className={cn(
-                                                    "w-5 h-5 rounded-full border border-white/10 hover:scale-110 active:scale-95 transition-all shadow-sm",
-                                                    c.bg
-                                                  )}
+                                                  className="w-5 h-5 rounded-full border border-[var(--border-hover)] cursor-pointer shrink-0"
+                                                  style={{ backgroundColor: c.hex }}
                                                   title={t('ase.configEditor.formatTo', { defaultValue: 'Format selection to {{color}}', color: t(`ase.configEditor.colors.${c.name}`, c.name) })}
                                                 />
                                               ))}
-                                              <div className="h-4 w-px bg-slate-800 mx-1" />
+                                              <div className="h-4 w-px bg-[var(--border)] mx-1" />
                                               <button
                                                 type="button"
                                                 onClick={insertMotdNewline}
-                                                className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/80 text-[10px] font-bold transition-colors"
+                                                className="px-2.5 py-1 rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-mono transition-colors duration-150 ease-unslop cursor-pointer"
                                                 title={t('configEditor.motd.insertNewlineTitle', 'Insert literal newline \\n tag')}
                                               >
-                                                + New Line (\n)
+                                                + \n
                                               </button>
                                             </div>
 
@@ -3084,58 +3061,61 @@ export default function ASEConfigEditor() {
                                               id="motd-textarea"
                                               value={config.motd || ''}
                                               onChange={e => { setConfig({ ...config, motd: e.target.value }); setIsDirty(true); }}
-                                              placeholder={t('ase.configEditor.motdPlaceholder', 'Enter server welcome message... Use \\n for line breaks, or color presets above.')}
+                                              placeholder={t('ase.configEditor.motdPlaceholder', 'Enter server welcome message using \\n for line breaks')}
                                               rows={4}
-                                              className="w-full bg-slate-950/60 border border-slate-800 hover:border-slate-700 focus:border-amber-500/50 focus:ring-4 focus:ring-amber-500/10 rounded-b-xl px-4 py-3 text-slate-200 focus:outline-none font-mono transition-all text-sm placeholder-slate-600 shadow-inner resize-y min-h-[90px]"
+                                              className="w-full bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-b-[8px] px-3 py-2.5 text-[var(--text-primary)] focus:outline-none font-mono transition-colors duration-150 ease-unslop text-xs placeholder:text-[var(--text-muted)] resize-y min-h-[92px]"
                                             />
 
                                             {/* Real-time Game Preview */}
-                                            <div className="mt-2.5 flex flex-col gap-1.5 bg-slate-950/40 border border-white/5 rounded-2xl p-4">
-                                              <div className="text-[10px] uppercase font-black text-slate-500 tracking-wider flex items-center justify-between">
-                                                <span>{t('configEditor.motd.broadcastPreview', 'In-Game Broadcast Preview')}</span>
-                                                <span className="text-[8px] bg-amber-500/10 border border-amber-500/20 text-amber-400 font-bold px-1.5 py-0.5 rounded">{t('configEditor.motd.realTime', 'Real-Time')}</span>
+                                            <div className="mt-3 flex flex-col gap-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] p-3">
+                                              <div className="text-xs text-[var(--text-muted)] flex items-center justify-between">
+                                                <span className="font-medium">{t('configEditor.motd.broadcastPreview', 'In-Game Broadcast Preview')}</span>
+                                                <span className="font-mono text-xs bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] text-[var(--game-accent-ink)] px-2 py-0.5 rounded-[4px]">
+                                                  {t('configEditor.motd.realTime', 'Real-Time')}
+                                                </span>
                                               </div>
-                                              <div className="text-sm font-semibold tracking-wide leading-relaxed p-2.5 rounded-xl bg-black/30 border border-slate-900/60 font-sans break-words select-none max-h-[150px] overflow-y-auto custom-scrollbar text-left">
+                                              <div className="text-sm font-medium leading-6 p-3 rounded-[6px] bg-[var(--bg-primary)] border border-[var(--border)] font-sans break-words select-none max-h-[150px] overflow-y-auto custom-scrollbar text-left">
                                                 {renderMotdPreview(config.motd || '')}
                                               </div>
                                             </div>
                                           </div>
                                           <div className="grid grid-cols-2 gap-4">
                                             <div className="flex flex-col gap-1.5">
-                                              <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.duration', 'Duration')}</label>
-                                              <NumberInput min={0} value={config.motdDuration ?? 0} onValueChange={n => { setConfig({ ...config, motdDuration: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors" />
+                                              <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.duration', 'Duration')}</label>
+                                              <NumberInput min={0} value={config.motdDuration ?? 0} onValueChange={n => { setConfig({ ...config, motdDuration: n }); setIsDirty(true); }} className={aseFieldClass} />
                                             </div>
                                             <div className="flex flex-col gap-1.5">
-                                              <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.intervalMins', 'Interval (Mins)')}</label>
-                                              <NumberInput min={0} disabled={!config.motdIntervalEnabled} value={config.motdInterval ?? 0} onValueChange={n => { setConfig({ ...config, motdInterval: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors disabled:opacity-50" />
+                                              <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.intervalMins', 'Interval (Mins)')}</label>
+                                              <NumberInput min={0} disabled={!config.motdIntervalEnabled} value={config.motdInterval ?? 0} onValueChange={n => { setConfig({ ...config, motdInterval: n }); setIsDirty(true); }} className={cn(aseFieldClass, 'disabled:opacity-50')} />
                                             </div>
                                           </div>
-                                          <label className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                            <input type="checkbox" checked={!!config.motdIntervalEnabled} onChange={e => { setConfig({ ...config, motdIntervalEnabled: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                            <span className="text-sm font-semibold text-slate-200">{t('ase.configEditor.periodicMotd', 'Enable Periodic MOTD')}</span>
+                                          <label className={checkboxRowClass}>
+                                            <input type="checkbox" checked={!!config.motdIntervalEnabled} onChange={e => { setConfig({ ...config, motdIntervalEnabled: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.periodicMotd', 'Enable Periodic MOTD')}</span>
                                           </label>
                                         </div>
                                       </div>
 
-                                      <div className="bg-slate-900/50 border border-white/5 rounded-3xl p-6">
-                                        <h3 className="text-amber-500 font-bold mb-4 uppercase tracking-wider text-sm flex items-center gap-2">
-                                          <AlertTriangle className="w-4 h-4" /> Extinction Event
+                                      <div className={sectionCardClass}>
+                                        <h3 className="text-sm font-medium text-[var(--text-primary)] mb-4 flex items-center gap-2">
+                                          <AlertTriangle className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                                          <span>Extinction Event</span>
                                         </h3>
                                         <div className="space-y-4">
-                                          <label className="flex items-center gap-3 p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer hover:border-amber-500/30 transition-colors">
-                                            <input type="checkbox" checked={!!config.enableExtinctionEvent} onChange={e => { setConfig({ ...config, enableExtinctionEvent: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500/20 bg-slate-900 border-slate-700" />
-                                            <span className="text-sm font-semibold text-slate-200">{t('ase.configEditor.extinction', 'Enable Extinction Event')}</span>
+                                          <label className={checkboxRowClass}>
+                                            <input type="checkbox" checked={!!config.enableExtinctionEvent} onChange={e => { setConfig({ ...config, enableExtinctionEvent: e.target.checked }); setIsDirty(true); }} className="w-4 h-4 rounded border-[var(--input-border)] bg-[var(--input-background)] text-[var(--game-accent)] focus:ring-0" />
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.configEditor.extinction', 'Enable Extinction Event')}</span>
                                           </label>
                                           <div className="flex flex-col gap-1.5">
-                                            <label className="text-xs font-bold text-slate-300">{t('ase.configEditor.extinctionInterval', 'Extinction Interval (Days)')}</label>
-                                            <NumberInput min={0} disabled={!config.enableExtinctionEvent} value={config.extinctionEventTimeInterval ?? 0} onValueChange={n => { setConfig({ ...config, extinctionEventTimeInterval: n }); setIsDirty(true); }} className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm focus:border-amber-500/50 focus:outline-none transition-colors disabled:opacity-50" />
+                                            <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.configEditor.extinctionInterval', 'Extinction Interval (Days)')}</label>
+                                            <NumberInput min={0} disabled={!config.enableExtinctionEvent} value={config.extinctionEventTimeInterval ?? 0} onValueChange={n => { setConfig({ ...config, extinctionEventTimeInterval: n }); setIsDirty(true); }} className={cn(aseFieldClass, 'disabled:opacity-50')} />
                                           </div>
                                         </div>
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="mb-8">
+                                  <div className="mb-6">
                                     {renderMapSelector()}
                                   </div>
                                 </>
@@ -3152,21 +3132,22 @@ export default function ASEConfigEditor() {
                       })()
                     )}
                     {activeTab === 'server_options' && (
-                      <div className="mt-8 p-6 bg-slate-950/70 border border-amber-500/20 rounded-3xl relative overflow-hidden group">
-                        <div className="absolute top-0 right-0 w-64 h-64 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
-                        <div className="flex items-center gap-2 mb-3 text-amber-400 font-bold text-sm uppercase tracking-wider">
-                          <Cpu className="w-4 h-4" /> Real-time Launch Preview
+                      <div className="mt-6 p-5 bg-[var(--surface)] border border-[var(--border)] rounded-[12px]">
+                        <div className="flex items-center gap-2 mb-2 text-sm font-medium text-[var(--text-primary)]">
+                          <Cpu className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                          <span>Real-time Launch Preview</span>
                         </div>
-                        <p className="text-xs text-slate-450 mb-4 leading-relaxed font-medium">
-                          {t('ase.configEditor.liveCmd', 'This live command line is automatically compiled on server boot based on your settings:')}
+                        <p className="text-xs text-[var(--text-secondary)] mb-4 leading-5">
+                          {t('ase.configEditor.liveCmd', 'Live command line compiled on server boot from active settings')}
                         </p>
-                        <div className="bg-slate-900 border border-white/5 rounded-2xl p-4 font-mono text-xs text-slate-300 break-all select-all leading-normal relative">
-                          <span className="text-amber-500 select-none mr-2">ShooterGameServer.exe</span>
+                        <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] p-4 font-mono text-xs text-[var(--text-primary)] break-all select-all leading-relaxed">
+                          <span className="text-[var(--game-accent-ink)] select-none mr-2">ShooterGameServer.exe</span>
                           {launchArgs.join(' ')}
                         </div>
                         {config.enablePublicIpForEpic && (
-                          <div className="mt-3 inline-flex items-center gap-2 text-[10px] bg-amber-500/10 border border-amber-500/20 px-3 py-1.5 rounded-xl text-amber-400 font-semibold">
-                            <Globe className="w-3.5 h-3.5" /> Note: EGS Crossplay is enabled. Public IP will resolve dynamically on boot to prevent server time-outs.
+                          <div className="mt-3 inline-flex items-center gap-2 text-xs bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] px-3 py-1.5 rounded-[8px] text-[var(--game-accent-ink)] font-medium">
+                            <Globe className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                            <span>EGS Crossplay enabled: public IP resolves dynamically on boot to prevent client timeouts</span>
                           </div>
                         )}
                       </div>
@@ -3183,35 +3164,37 @@ export default function ASEConfigEditor() {
       <AnimatePresence>
         {isDirty && (
           <motion.div
-            initial={{ opacity: 0, y: 40 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 40 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 px-6 py-3 bg-slate-900/95 backdrop-blur-xl border border-amber-500/30 rounded-2xl shadow-2xl shadow-black/40"
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 bg-[var(--bg-deep)] border border-[var(--game-accent-border)] rounded-[12px] shadow-[var(--shadow)]"
           >
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 bg-amber-500 rounded-full animate-pulse" />
-              <span className="text-sm font-semibold text-slate-200">{t('settings.unsaved.title', 'Unsaved changes')}</span>
-              <span className="text-xs text-slate-500 hidden sm:inline">{t('ase.configEditor.saveHint', '(Ctrl+S to save)')}</span>
+              <span className="w-2 h-2 bg-[var(--game-accent)] rounded-full shrink-0" />
+              <span className="text-xs font-medium text-[var(--text-primary)]">{t('settings.unsaved.title', 'Unsaved changes')}</span>
+              <span className="text-xs text-[var(--text-muted)] font-mono hidden sm:inline">{t('ase.configEditor.saveHint', '(Ctrl+S)')}</span>
             </div>
-            <div className="h-5 w-px bg-slate-700" />
+            <div className="h-4 w-px bg-[var(--border)]" />
             <button
+              type="button"
               onClick={() => {
                 if (selectedServer) {
                   loadConfig(selectedServer);
                 }
               }}
-              className="px-4 py-1.5 text-xs font-semibold text-slate-400 hover:text-white bg-slate-850 hover:bg-slate-700 border border-slate-700/50 rounded-xl transition-all"
+              className="h-8 px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] transition-colors duration-150 ease-unslop cursor-pointer"
             >
               {t('advanced.discard', 'Discard')}
             </button>
             <button
+              type="button"
               onClick={handleSave}
               disabled={isLoading}
-              className="px-5 py-1.5 text-sm font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-xl transition-all shadow-lg shadow-amber-500/20 flex items-center gap-2"
+              className="h-8 px-3.5 text-xs font-medium text-zinc-950 bg-[var(--game-accent)] hover:opacity-90 disabled:opacity-50 rounded-[8px] transition-opacity duration-150 ease-unslop flex items-center gap-2 cursor-pointer"
             >
-              <Save className="w-4 h-4" />
-              {isLoading ? t('advanced.saving', 'Saving...') : t('configEditor.buttons.save', 'Save Changes')}
+              <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>{isLoading ? t('advanced.saving', 'Saving') : t('configEditor.buttons.save', 'Save Changes')}</span>
             </button>
           </motion.div>
         )}
@@ -3224,50 +3207,62 @@ export default function ASEConfigEditor() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+            transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
             onClick={cancelServerSwitch}
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-              className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-md w-full mx-4 shadow-2xl"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+              className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-[16px] p-6 max-w-md w-full shadow-[0_16px_48px_rgba(0,0,0,0.45)]"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-start gap-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5 text-amber-500" />
+              <div className="flex items-start gap-3 mb-5">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">{t('advanced.unsavedChanges', 'Unsaved Changes')}</h3>
-                  <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-                    {t('ase.configEditor.switchWarn', 'You have unsaved configuration changes. Switching servers will discard them.')}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-medium text-[var(--text-primary)]">{t('advanced.unsavedChanges', 'Unsaved Changes')}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-5">
+                    {t('ase.configEditor.switchWarn', 'You have unsaved configuration changes. Switching servers will discard them')}
                   </p>
                 </div>
-                <button onClick={cancelServerSwitch} className="p-1 text-slate-500 hover:text-white transition-colors shrink-0 ml-auto">
-                  <X className="w-4 h-4" />
+                <button
+                  type="button"
+                  onClick={cancelServerSwitch}
+                  className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[6px] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop shrink-0 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" strokeWidth={1.5} />
                 </button>
               </div>
-              <div className="flex items-center gap-3 justify-end">
+              <div className="flex flex-wrap items-center gap-2 justify-end">
                 <button
+                  type="button"
                   onClick={cancelServerSwitch}
-                  className="px-4 py-2 text-sm font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700/50 rounded-xl transition-all whitespace-nowrap"
+                  className="h-9 px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] transition-colors duration-150 ease-unslop whitespace-nowrap cursor-pointer"
                 >
                   {t('ase.configEditor.stayHere', 'Stay Here')}
                 </button>
                 <button
+                  type="button"
                   onClick={async () => {
                     await handleSave();
                     confirmServerSwitch();
                   }}
-                  className="px-4 py-2 text-sm font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl transition-all shadow-lg shadow-amber-500/20 flex items-center gap-1.5 whitespace-nowrap"
+                  className="h-9 px-3.5 text-xs font-medium text-zinc-950 bg-[var(--game-accent)] hover:opacity-90 rounded-[8px] transition-opacity duration-150 ease-unslop flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Save className="w-3.5 h-3.5" /> Save & Switch
+                  <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>Save & Switch</span>
                 </button>
                 <button
+                  type="button"
                   onClick={confirmServerSwitch}
-                  className="px-4 py-2 text-sm font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-xl transition-all whitespace-nowrap"
+                  className="h-9 px-3 text-xs font-medium text-[var(--danger)] bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 rounded-[8px] transition-colors duration-150 ease-unslop whitespace-nowrap cursor-pointer"
                 >
                   {t('ase.configEditor.discardSwitch', 'Discard & Switch')}
                 </button>

@@ -207,7 +207,6 @@
     "autoSaves": "自動儲存",
     "aiAssistant": "人工智慧助手",
     "tribeLogs": "部落日誌",
-    "upnp": "UPnP 連接埠轉送",
     "serverOrganization": "伺服器組織",
     "wiki": "維基指南",
     "boostManager": "活動倍率管理",
@@ -3491,20 +3490,6 @@
     "searchPlaceholder": "搜尋部落日誌關鍵字...",
     "noEntries": "目前伺服器未找到任何部落日誌紀錄。",
     "noEntriesDesc": "當遊戲內發生馴服、玩家陣亡或建築損毀等事件後，日誌將自動呈現於此處"
-  },
-  "upnp": {
-    "title": "UPnP 路由器連接埠自動對應",
-    "subtitle": "自動設定路由器通訊埠轉發規則，無需手動登入路由器後台",
-    "gateway": "UPnP IGD 閘道狀態",
-    "gatewayAddr": "路由器閘道區域網路位址",
-    "externalIp": "外部公用 IP",
-    "status": "UPnP IGD 服務狀態",
-    "available": "支援 IGD 連接埠自動對應",
-    "clickDiscover": "點擊「探索路由器閘道」向區域網路廣播並監聽 UPnP 路由器回應。",
-    "results": "連接埠對應結果",
-    "forwarded": "已對應",
-    "portForward": "通訊埠轉發",
-    "remove": "移除規則"
   },
   "exportProfile": {
     "noSelection": "請至少選取一個需要匯出的伺服器設定。",

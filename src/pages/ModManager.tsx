@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
-import { Search, Download, Check, X, Loader2, Package, ExternalLink, Save, BookOpen, AlertTriangle, FileText, Terminal, Copy, Info, ListChecks, Square, CheckSquare, ArrowUp, ArrowDown, Trash2, Power, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Code, Shield, Upload, PackagePlus, ScanSearch, ShieldCheck, GripVertical, Key, MessageSquare, FolderArchive, Image as ImageIcon, GitFork, Sparkles, CheckCircle, MapPin, RefreshCw } from 'lucide-react';
+import { Search, Download, Check, X, Loader2, Package, ExternalLink, Save, BookOpen, AlertTriangle, FileText, Terminal, Copy, Info, ListChecks, Square, CheckSquare, ArrowUp, ArrowDown, Trash2, Power, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Code, Shield, Upload, PackagePlus, ScanSearch, ShieldCheck, GripVertical, Key, MessageSquare, FolderArchive, Image as ImageIcon, GitFork, Layers, CheckCircle, MapPin, RefreshCw } from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { searchMods, installMod, generateModConfig, applyModsToServer, getModInstallInstructions, getInstalledMods, updateModOrder, uninstallMod, toggleMod, toggleAllMods, getModDescription, getModScreenshots, copyModsToServer, type ModConfigPreview, getModCategories, type CurseForgeCategory, checkModConflicts, exportModpack, importModpack, type ModConflict, type ModpackImportResult, updateServerSettings, checkServerModUpdates, type ServerModUpdateReport, type ModUpdateInfo } from '../utils/tauri';
 import { ModInfo } from '../types';
@@ -84,123 +84,128 @@ const ModCard = memo(({
     const fallbackThumbnail = 'https://steamuserimages-a.akamaihd.net/ugc/2264810787321528659/6A0D53664A9BBA50D5174540C52292A138A731F2/';
 
     return (
-        <div 
-            onClick={() => onSelectDetail(mod)} 
+        <div
+            onClick={() => onSelectDetail(mod)}
             className={cn(
-                "group relative rounded-3xl overflow-hidden bg-slate-900/70 border backdrop-blur-xl transition-all duration-300 flex flex-col cursor-pointer hover:-translate-y-1.5 shadow-xl hover:shadow-2xl hover:shadow-sky-500/15",
-                isSelected 
-                    ? "border-sky-500 ring-2 ring-sky-500/30 bg-sky-950/20 shadow-sky-500/20" 
-                    : "border-white/10 hover:border-sky-400/50"
+                "group relative rounded-2xl overflow-hidden bg-[var(--surface)] border transition-[border-color,background-color] duration-150 flex flex-col cursor-pointer",
+                isSelected
+                    ? "border-[var(--game-accent)] ring-2 ring-sky-500/25"
+                    : "border-[var(--border)] hover:border-[var(--border-hover)]"
             )}
         >
             {/* Header Thumbnail Banner */}
-            <div className="relative aspect-[16/9] overflow-hidden bg-slate-950">
-                <img 
-                    src={(!imgFailed && mod.thumbnailUrl) ? mod.thumbnailUrl : fallbackThumbnail} 
-                    alt={mod.name} 
+            <div className="relative aspect-[16/9] overflow-hidden bg-[var(--bg-deep)] border-b border-[var(--border)]">
+                <img
+                    src={(!imgFailed && mod.thumbnailUrl) ? mod.thumbnailUrl : fallbackThumbnail}
+                    alt={mod.name}
                     onError={() => setImgFailed(true)}
-                    loading="lazy" 
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out" 
+                    loading="lazy"
+                    className="w-full h-full object-cover"
                 />
-                
-                {/* Dark Gradient Overlay */}
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent z-10" />
+
+                {/* Neutral Scrim Overlay for Thumbnail Legibility */}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent z-10" />
 
                 {/* Top-Left Selection Checkbox */}
-                <div 
-                    onClick={(e: React.MouseEvent) => { e.stopPropagation(); onToggleSelect(mod.id); }} 
-                    className="absolute top-3 left-3 z-30 p-2 rounded-xl bg-slate-900/80 hover:bg-slate-900 backdrop-blur-md border border-white/10 transition-all cursor-pointer shadow-lg"
-                    title="Select Mod"
+                <div
+                    onClick={(e: React.MouseEvent) => { e.stopPropagation(); onToggleSelect(mod.id); }}
+                    className="absolute top-3 left-3 z-30 p-1.5 rounded-lg bg-black/70 hover:bg-black/85 border border-white/15 transition-colors cursor-pointer"
+                    title={t('modManager.selectMod', 'Select mod')}
                 >
                     {isSelected ? (
-                        <CheckSquare className="w-5 h-5 text-sky-400" />
+                        <CheckSquare className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
                     ) : (
-                        <Square className="w-5 h-5 text-slate-400 hover:text-white" />
+                        <Square className="w-4 h-4 text-slate-300 hover:text-white keep-white" strokeWidth={1.5} />
                     )}
                 </div>
 
                 {/* Top-Right Metrics Badges */}
-                <div className="absolute top-3 right-3 z-30 flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
-                        <Download className="w-3 h-3" />
+                <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5">
+                    <span className="px-2 py-1 rounded-md bg-black/70 border border-white/15 text-emerald-300 font-mono text-[11px] font-medium tabular-nums flex items-center gap-1.5 keep-white">
+                        <Download className="w-3 h-3" strokeWidth={1.5} />
                         <span>{formattedDownloads}</span>
                     </span>
                     <button
+                        type="button"
                         onClick={handleCopyId}
-                        className="px-2.5 py-1 rounded-xl bg-slate-900/80 hover:bg-slate-800 backdrop-blur-md border border-sky-500/30 text-sky-300 font-mono text-[11px] font-bold flex items-center gap-1 transition-all shadow-lg"
+                        className="px-2 py-1 rounded-md bg-black/70 hover:bg-black/85 border border-white/15 text-sky-300 font-mono text-[11px] font-medium tabular-nums flex items-center gap-1 transition-colors cursor-pointer keep-white"
                         title={t('modManager.clickToCopyModId', 'Click to copy Mod ID')}
                     >
-                        {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copied ? <Check className="w-3 h-3 text-emerald-400" strokeWidth={1.5} /> : <Copy className="w-3 h-3" strokeWidth={1.5} />}
                         <span>#{mod.id}</span>
                     </button>
                 </div>
 
                 {/* Bottom Overlay Title & Author */}
                 <div className="absolute bottom-3 left-4 right-4 z-20">
-                    <div className="flex items-center gap-2 mb-1">
-                        <span className="px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-bold uppercase tracking-wider">
+                    <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-black/65 text-sky-300 border border-white/15 text-[11px] font-medium keep-white">
                             {t('modManager.asaCrossplay', 'ASA Crossplay')}
                         </span>
                         {isModLikelyMap(mod) && (
-                            <span className="px-2 py-0.5 rounded-md bg-amber-500/25 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 shadow-sm">
-                                🗺️ {t('modManager.mapBadge', 'Map')}
+                            <span className="px-2 py-0.5 rounded-md bg-black/65 text-amber-300 border border-amber-400/30 text-[11px] font-medium flex items-center gap-1 keep-white">
+                                <MapPin className="w-3 h-3" strokeWidth={1.5} />
+                                {t('modManager.mapBadge', 'Map')}
                             </span>
                         )}
                         {mod.enabled && (
-                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1">
-                                <CheckCircle className="w-3 h-3" /> {t('modManager.installedBadge', 'Installed')}
+                            <span className="px-2 py-0.5 rounded-md bg-black/65 text-emerald-300 border border-emerald-400/30 text-[11px] font-medium flex items-center gap-1 keep-white">
+                                <CheckCircle className="w-3 h-3" strokeWidth={1.5} />
+                                {t('modManager.installedBadge', 'Installed')}
                             </span>
                         )}
                     </div>
-                    <h3 className="text-base sm:text-lg font-extrabold text-white leading-snug drop-shadow-md group-hover:text-sky-300 transition-colors line-clamp-1">
+                    <h3 className="text-base font-semibold text-white keep-white leading-snug line-clamp-1">
                         {mod.name}
                     </h3>
-                    <p className="text-xs text-slate-300/90 font-medium drop-shadow-sm flex items-center gap-1 mt-0.5">
-                        <span className="text-slate-400">{t('modManager.by', 'by')}</span>
-                        <span className="text-sky-200 font-semibold">{mod.author || t('modManager.unknownCreator', 'Unknown Creator')}</span>
+                    <p className="text-xs text-slate-300 keep-white flex items-center gap-1 mt-0.5">
+                        <span className="opacity-75">{t('modManager.by', 'by')}</span>
+                        <span className="font-medium text-sky-200 keep-white truncate">{mod.author || t('modManager.unknownCreator', 'Unknown Creator')}</span>
                     </p>
                 </div>
             </div>
 
             {/* Card Body & Description */}
-            <div className="p-5 flex-1 flex flex-col justify-between">
-                <p className="text-slate-300 text-xs sm:text-sm line-clamp-2 leading-relaxed mb-4 opacity-90">
+            <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                <p className="text-[var(--text-secondary)] text-xs sm:text-sm line-clamp-2 leading-relaxed">
                     {cleanSummary}
                 </p>
 
                 {/* Interactive Multi-Action Bottom Toolbar */}
-                <div className="pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 mt-auto">
+                <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 mt-auto">
                     <div onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                         <ModCategorySelector modId={mod.id} modName={mod.name} modDescription={cleanSummary} />
                     </div>
 
                     <div className="flex items-center gap-2">
                         <button
+                            type="button"
                             onClick={(e: React.MouseEvent) => { e.stopPropagation(); onSelectDetail(mod); }}
-                            className="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-white/10 text-xs font-bold transition-all flex items-center gap-1.5"
+                            className="px-3 h-8 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
                         >
-                            <ScanSearch className="w-3.5 h-3.5 text-sky-400" />
+                            <ScanSearch className="w-3.5 h-3.5 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                             <span>{t('modManager.inspect', 'Inspect')}</span>
                         </button>
 
                         <button
+                            type="button"
                             onClick={(e: React.MouseEvent) => { e.stopPropagation(); onInstall(mod); }}
                             disabled={mod.id === '0'}
                             className={cn(
-                                "px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md active:scale-95",
+                                "px-3.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer",
                                 mod.id === '0'
-                                    ? "bg-red-500/20 text-red-400 border border-red-500/30 cursor-not-allowed"
-                                    : "bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white shadow-sky-500/20 hover:shadow-sky-500/40"
+                                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25 cursor-not-allowed"
+                                    : "bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)]"
                             )}
                         >
                             {mod.id === '0' ? (
                                 <>
-                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                    <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     <span>{t('modManager.checkVersion')}</span>
                                 </>
                             ) : (
                                 <>
-                                    <Download className="w-3.5 h-3.5" />
+                                    <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     <span>{t('common.install')}</span>
                                 </>
                             )}
@@ -218,8 +223,8 @@ const InstalledModImage = memo(({ url, name }: { url: string | undefined, name: 
 
     if (!url || imgError) {
         return (
-            <div className="w-full h-full flex items-center justify-center bg-slate-800/50 rounded-xl relative overflow-hidden">
-                <Package className="w-5 h-5 text-slate-500" />
+            <div className="w-full h-full flex items-center justify-center bg-[var(--bg-deep)] rounded-lg relative overflow-hidden">
+                <Package className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             </div>
         );
     }
@@ -230,7 +235,7 @@ const InstalledModImage = memo(({ url, name }: { url: string | undefined, name: 
             alt={name}
             onError={() => setImgError(true)}
             loading="lazy"
-            className="w-full h-full object-cover animate-in fade-in duration-300"
+            className="w-full h-full object-cover"
         />
     );
 });
@@ -288,31 +293,32 @@ const GalleryLightboxModal = memo(({
     if (!isOpen) return null;
 
     return createPortal(
-        <div 
-            className="fixed inset-0 z-[10000] flex flex-col items-center justify-between bg-black/95 backdrop-blur-2xl p-4 sm:p-6 animate-in fade-in duration-200 select-none"
+        <div
+            className="fixed inset-0 z-[10000] flex flex-col items-center justify-between bg-black/95 p-4 sm:p-6 select-none"
             onClick={onClose}
         >
             {/* Top Navigation Bar: Counter & Shortcuts */}
             <div className="w-full flex items-center justify-between z-50 pt-2 px-4" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center gap-3">
-                    <span className="px-3.5 py-1.5 rounded-2xl bg-slate-900/90 text-sky-300 border border-sky-500/30 text-xs font-mono font-bold shadow-xl backdrop-blur-md">
+                    <span className="px-3 py-1.5 rounded-lg bg-[#19191b] text-[#ededed] border border-white/15 text-xs font-mono font-medium tabular-nums keep-white">
                         {t('modManager.imageCounter', { current: currentIndex + 1, total: images.length, defaultValue: `Image ${currentIndex + 1} of ${images.length}` })}
                     </span>
-                    <span className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-900/70 text-slate-400 border border-white/10 text-xs font-medium backdrop-blur-md">
-                        <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-white/20 font-mono text-[10px] text-sky-300">←</kbd>
-                        <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-white/20 font-mono text-[10px] text-sky-300">→</kbd>
+                    <span className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#19191b] text-[#a1a1a6] border border-white/10 text-xs keep-white">
+                        <kbd className="px-1.5 py-0.5 bg-[#232325] rounded border border-white/15 font-mono text-[11px] text-[#ededed]">←</kbd>
+                        <kbd className="px-1.5 py-0.5 bg-[#232325] rounded border border-white/15 font-mono text-[11px] text-[#ededed]">→</kbd>
                         <span>{t('modManager.useArrowKeys', 'Use arrow keys to navigate')}</span>
                     </span>
                 </div>
 
-                <button 
+                <button
+                    type="button"
                     onClick={onClose}
-                    className="flex items-center gap-2 px-4 py-2 bg-slate-900/90 hover:bg-slate-800 border border-white/20 rounded-2xl text-white transition-all shadow-2xl backdrop-blur-md hover:scale-105 active:scale-95 text-xs font-bold"
+                    className="flex items-center gap-2 px-3.5 h-9 bg-[#19191b] hover:bg-[#232325] border border-white/15 rounded-lg text-[#ededed] transition-colors text-xs font-medium cursor-pointer keep-white"
                     title={t('modManager.closeLightbox', 'Close Lightbox (Esc)')}
                 >
                     <span>{t('common.close', 'Close')}</span>
-                    <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono text-[10px]">Esc</kbd>
-                    <X className="w-4 h-4 text-slate-300" />
+                    <kbd className="px-1.5 py-0.5 bg-white/10 rounded font-mono text-[11px]">Esc</kbd>
+                    <X className="w-4 h-4 text-[#a1a1a6]" strokeWidth={1.5} />
                 </button>
             </div>
 
@@ -321,50 +327,53 @@ const GalleryLightboxModal = memo(({
                 {/* Left Move Button */}
                 {images.length > 1 && (
                     <button
+                        type="button"
                         onClick={handlePrev}
-                        className="absolute left-2 sm:left-6 z-50 p-4 bg-slate-900/80 hover:bg-sky-600 border border-white/20 text-white rounded-2xl transition-all shadow-2xl backdrop-blur-md hover:scale-110 active:scale-95 group"
+                        className="absolute left-2 sm:left-6 z-50 p-3 bg-[#19191b] hover:bg-[#232325] border border-white/15 text-[#ededed] rounded-xl transition-colors cursor-pointer keep-white"
                         title="Previous Image (Left Arrow Key)"
                     >
-                        <ChevronLeft className="w-6 h-6 group-hover:-translate-x-0.5 transition-transform" />
+                        <ChevronLeft className="w-5 h-5" strokeWidth={1.5} />
                     </button>
                 )}
 
                 {/* Active Screenshot Display */}
-                <div className="relative max-w-full max-h-[75vh] rounded-3xl overflow-hidden border border-white/10 shadow-2xl bg-slate-950/80 flex items-center justify-center">
-                    <img 
-                        src={images[currentIndex]} 
-                        alt={t('modManager.galleryPreview', { index: currentIndex + 1, defaultValue: `Gallery preview ${currentIndex + 1}` })} 
-                        className="max-w-full max-h-[75vh] object-contain rounded-3xl"
+                <div className="relative max-w-full max-h-[75vh] rounded-2xl overflow-hidden border border-white/15 bg-[#0f0f10] flex items-center justify-center">
+                    <img
+                        src={images[currentIndex]}
+                        alt={t('modManager.galleryPreview', { index: currentIndex + 1, defaultValue: `Gallery preview ${currentIndex + 1}` })}
+                        className="max-w-full max-h-[75vh] object-contain"
                     />
                 </div>
 
                 {/* Right Move Button */}
                 {images.length > 1 && (
                     <button
+                        type="button"
                         onClick={handleNext}
-                        className="absolute right-2 sm:right-6 z-50 p-4 bg-slate-900/80 hover:bg-sky-600 border border-white/20 text-white rounded-2xl transition-all shadow-2xl backdrop-blur-md hover:scale-110 active:scale-95 group"
+                        className="absolute right-2 sm:right-6 z-50 p-3 bg-[#19191b] hover:bg-[#232325] border border-white/15 text-[#ededed] rounded-xl transition-colors cursor-pointer keep-white"
                         title="Next Image (Right Arrow Key)"
                     >
-                        <ChevronRight className="w-6 h-6 group-hover:translate-x-0.5 transition-transform" />
+                        <ChevronRight className="w-5 h-5" strokeWidth={1.5} />
                     </button>
                 )}
             </div>
 
             {/* Bottom Thumbnail Strip Carousel */}
             {images.length > 1 && (
-                <div 
-                    className="w-full max-w-4xl flex items-center justify-center gap-3 overflow-x-auto p-2 scrollbar-none z-50"
+                <div
+                    className="w-full max-w-4xl flex items-center justify-center gap-2.5 overflow-x-auto p-2 scrollbar-none z-50"
                     onClick={(e) => e.stopPropagation()}
                 >
                     {images.map((img, idx) => (
                         <button
+                            type="button"
                             key={idx}
                             onClick={() => onSelectImage(img)}
                             className={cn(
-                                "relative w-16 h-12 sm:w-20 sm:h-14 rounded-xl overflow-hidden border transition-all shrink-0 cursor-pointer shadow-md",
-                                idx === currentIndex 
-                                    ? "border-sky-400 ring-2 ring-sky-500/50 scale-105 opacity-100" 
-                                    : "border-white/10 opacity-50 hover:opacity-100 hover:border-sky-400/40"
+                                "relative w-16 h-12 sm:w-20 sm:h-14 rounded-lg overflow-hidden border transition-opacity shrink-0 cursor-pointer",
+                                idx === currentIndex
+                                    ? "border-sky-400 ring-2 ring-sky-500/40 opacity-100"
+                                    : "border-white/15 opacity-55 hover:opacity-100"
                             )}
                         >
                             <img src={img} alt={t('modManager.thumb', { index: idx + 1, defaultValue: `Thumb ${idx + 1}` })} className="w-full h-full object-cover" />
@@ -401,19 +410,19 @@ const GalleryImageItem = memo(({ imgUrl, idx, onExpand }: { imgUrl: string; idx:
     };
 
     return (
-        <div 
+        <div
             onClick={() => onExpand(currentSrc)}
-            className="rounded-2xl overflow-hidden border border-white/10 hover:border-sky-400/50 group relative aspect-video bg-slate-950 cursor-pointer shadow-lg transition-all hover:scale-[1.02]"
+            className="rounded-xl overflow-hidden border border-[var(--border)] hover:border-[var(--border-hover)] group relative aspect-video bg-[var(--bg-deep)] cursor-pointer transition-colors"
         >
-            <img 
-                src={currentSrc} 
+            <img
+                src={currentSrc}
                 alt={t('modManager.galleryPreview', { index: idx + 1, defaultValue: `Gallery preview ${idx + 1}` })}
                 onError={handleError}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" 
+                className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                <span className="px-3 py-1.5 bg-slate-900/90 text-sky-300 border border-sky-500/40 rounded-xl text-xs font-bold flex items-center gap-1.5 backdrop-blur-md shadow-xl">
-                    <ScanSearch className="w-4 h-4" /> {t('modManager.expand', 'Expand')}
+            <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <span className="px-3 py-1.5 bg-[#19191b] text-[#ededed] border border-white/15 rounded-lg text-xs font-medium flex items-center gap-1.5 keep-white">
+                    <ScanSearch className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('modManager.expand', 'Expand')}
                 </span>
             </div>
         </div>
@@ -430,18 +439,18 @@ function formatModDescriptionContent(rawHtmlOrText: string): string {
     content = content.replace(/<a\s+[^>]*href=["']([^"']*(?:discord\.gg|discord\.com\/invite)[^"']*)["'][^>]*>[\s\S]*?<\/a>/gi, (_, url) => {
         const fullUrl = url.startsWith('http') ? url : `https://${url}`;
         return `
-            <div class="my-5 p-4 rounded-2xl bg-gradient-to-r from-[#5865F2]/20 via-[#5865F2]/10 to-slate-900 border border-[#5865F2]/40 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div class="my-5 p-4 rounded-xl bg-[var(--bg-deep)] border border-[var(--border)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div class="flex items-center gap-3">
-                    <div class="p-2.5 bg-[#5865F2]/30 rounded-xl text-[#5865F2] shrink-0">
-                        <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515a.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0a12.64 12.64 0 0 0-.617-1.25a.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057a19.9 19.9 0 0 0 5.993 3.03a.078.078 0 0 0 .084-.028a14.09 14.09 0 0 0 1.226-1.994a.076.076 0 0 0-.041-.106a13.107 13.107 0 0 1-1.872-.892a.077.077 0 0 1-.008-.128a10.2 10.2 0 0 0 .372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127a12.299 12.299 0 0 1-1.873.892a.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028a19.839 19.839 0 0 0 6.002-3.03a.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.956-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.955-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.946 2.418-2.157 2.418z"/></svg>
+                    <div class="p-2.5 bg-[#5865F2]/15 rounded-lg text-[#5865F2] shrink-0">
+                        <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515a.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0a12.64 12.64 0 0 0-.617-1.25a.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057a19.9 19.9 0 0 0 5.993 3.03a.078.078 0 0 0 .084-.028a14.09 14.09 0 0 0 1.226-1.994a.076.076 0 0 0-.041-.106a13.107 13.107 0 0 1-1.872-.892a.077.077 0 0 1-.008-.128a10.2 10.2 0 0 0 .372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127a12.299 12.299 0 0 1-1.873.892a.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028a19.839 19.839 0 0 0 6.002-3.03a.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.956-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.955-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.946 2.418-2.157 2.418z"/></svg>
                     </div>
                     <div>
-                        <div class="font-bold text-white text-sm">${i18n.t('modManager.joinCreatorDiscord', "Join Creator's Official Discord")}</div>
-                        <div class="text-xs text-indigo-300/80">${i18n.t('modManager.joinCreatorDiscordDesc', 'Get direct mod updates, community help & configuration guides')}</div>
+                        <div class="font-semibold text-[var(--text-primary)] text-sm">${i18n.t('modManager.joinCreatorDiscord', "Join Creator's Official Discord")}</div>
+                        <div class="text-xs text-[var(--text-secondary)]">${i18n.t('modManager.joinCreatorDiscordDesc', 'Get direct mod updates, community help and configuration guides')}</div>
                     </div>
                 </div>
-                <a href="${fullUrl}" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 bg-[#5865F2] hover:bg-[#4752C4] text-white font-bold text-xs rounded-xl transition-all shadow-md shrink-0 flex items-center gap-1.5 no-underline">
-                    <span>${i18n.t('modManager.joinDiscord', 'Join Discord')}</span> ↗
+                <a href="${fullUrl}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 bg-[#5865F2] hover:bg-[#4752C4] text-white keep-white font-semibold text-xs rounded-lg transition-colors shrink-0 flex items-center gap-1.5 no-underline">
+                    <span>${i18n.t('modManager.joinDiscord', 'Join Discord')}</span>
                 </a>
             </div>
         `;
@@ -450,23 +459,20 @@ function formatModDescriptionContent(rawHtmlOrText: string): string {
     // 2. Check if content is HTML vs Plain Text
     const isHtml = /<[a-z][\s\S]*>/i.test(content);
     if (!isHtml) {
-        // Convert plain text double newlines into clean paragraph blocks
         const paragraphs = content.split(/\n\s*\n/);
         content = paragraphs.map(p => {
             const trimmed = p.trim();
             if (!trimmed) return '';
-            
-            // Check if paragraph is a standalone section header
+
             if (/^(Features|Requirements|Configuration|Commands|Overview|Notes|GameUserSettings\.ini):?$/i.test(trimmed)) {
-                return `<h3 class="text-lg font-extrabold text-white mt-6 mb-3 flex items-center gap-2 border-b border-white/10 pb-2">${trimmed}</h3>`;
+                return `<h3 class="text-base font-semibold text-[var(--text-primary)] mt-6 mb-3 border-b border-[var(--border)] pb-2">${trimmed}</h3>`;
             }
-            
-            // Check if lines start with bold key-value items (e.g. "Dynamic Display: Dinoballs showcase...")
+
             const lines = trimmed.split('\n');
             const processedLines = lines.map(line => {
                 const kvMatch = line.match(/^([A-Za-z0-9\s\-_]+:)\s*(.*)$/);
                 if (kvMatch) {
-                    return `<div class="p-4 my-3 bg-slate-950/70 border border-white/5 hover:border-sky-500/30 rounded-xl transition-all"><strong class="text-sky-300 font-bold block mb-1 text-sm">${kvMatch[1]}</strong><span class="text-slate-300 text-sm leading-relaxed">${kvMatch[2]}</span></div>`;
+                    return `<div class="p-4 my-3 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl"><strong class="text-[var(--game-accent-ink)] font-semibold block mb-1 text-sm">${kvMatch[1]}</strong><span class="text-[var(--text-secondary)] text-sm leading-relaxed">${kvMatch[2]}</span></div>`;
                 }
                 return line;
             }).join('<br/>');
@@ -474,17 +480,15 @@ function formatModDescriptionContent(rawHtmlOrText: string): string {
             return `<p class="mb-4 leading-relaxed">${processedLines}</p>`;
         }).join('');
     } else {
-        // Enhance HTML formatting
         content = content
-            .replace(/<strong>(Features|Requirements|Configuration|Commands|Overview|Notes|GameUserSettings\.ini):?<\/strong>/gi, '<h3 class="text-lg font-extrabold text-white mt-6 mb-3 flex items-center gap-2 border-b border-white/10 pb-2">$1</h3>')
-            .replace(/<p>\s*<strong>([A-Za-z0-9\s\-_]+:)\s*<\/strong>\s*(.*?)<\/p>/gi, '<div class="p-4 my-3 bg-slate-950/70 border border-white/5 hover:border-sky-500/30 rounded-xl transition-all"><strong class="text-sky-300 font-bold block mb-1 text-sm">$1</strong><span class="text-slate-300 text-sm leading-relaxed">$2</span></div>');
+            .replace(/<strong>(Features|Requirements|Configuration|Commands|Overview|Notes|GameUserSettings\.ini):?<\/strong>/gi, '<h3 class="text-base font-semibold text-[var(--text-primary)] mt-6 mb-3 border-b border-[var(--border)] pb-2">$1</h3>')
+            .replace(/<p>\s*<strong>([A-Za-z0-9\s\-_]+:)\s*<\/strong>\s*(.*?)<\/p>/gi, '<div class="p-4 my-3 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl"><strong class="text-[var(--game-accent-ink)] font-semibold block mb-1 text-sm">$1</strong><span class="text-[var(--text-secondary)] text-sm leading-relaxed">$2</span></div>');
     }
 
     // 3. Wrap any HTML <table> in a responsive scroll container
     content = content.replace(/(<table[\s\S]*?<\/table>)/gi, (match) => {
-        // Only wrap if not already wrapped in overflow-x-auto
         if (content.includes('overflow-x-auto') && content.includes(match)) return match;
-        return `<div class="overflow-x-auto my-6 rounded-2xl border border-white/10 shadow-2xl bg-slate-950/80">${match}</div>`;
+        return `<div class="overflow-x-auto my-6 rounded-xl border border-[var(--border)] bg-[var(--bg-deep)]">${match}</div>`;
     });
 
     return content;
@@ -771,7 +775,7 @@ export default function ModManager() {
             const modIds = installedMods.map(m => m.id);
             await updateModOrder(selectedServerId, modIds);
             await applyModsToServer(selectedServerId);
-            toast.success(t('modManager.syncedActiveMods', { count: activeMods.length, defaultValue: `Successfully synced and saved ${activeMods.length} active mod(s) to server configuration!` }));
+            toast.success(t('modManager.syncedActiveMods', { count: activeMods.length, defaultValue: `Synced and saved ${activeMods.length} active mod(s) to server configuration` }));
         } catch (err) {
             console.error('Failed to sync mods to server:', err);
             toast.error(t('modManager.syncFailed', { error: String(err), defaultValue: `Sync failed: ${err}` }));
@@ -797,14 +801,13 @@ export default function ModManager() {
                 toast.success(
                     t('modManager.updatesFoundNotice', {
                         count: report.updatesAvailable,
-                        defaultValue: `Found ${report.updatesAvailable} mod update(s) available!`
+                        defaultValue: `Found ${report.updatesAvailable} mod update(s) available`
                     }),
                     { duration: 5000 }
                 );
             } else {
                 toast.success(
-                    t('modManager.allModsUpToDate', 'All installed mods are up to date!'),
-                    { icon: '✨' }
+                    t('modManager.allModsUpToDate', 'All installed mods are up to date')
                 );
             }
         } catch (err: unknown) {
@@ -1175,9 +1178,9 @@ export default function ModManager() {
             setConflicts(result);
             setShowConflicts(true);
             if (result.length === 0) {
-                toast.success(t('modManager.noConflicts', 'No conflicts detected!'));
+                toast.success(t('modManager.noConflicts', 'No conflicts detected'));
             } else {
-                toast.error(t('modManager.conflictsFound', { count: result.length, defaultValue: `${result.length} conflict(s) found!` }));
+                toast.error(t('modManager.conflictsFound', { count: result.length, defaultValue: `${result.length} conflict(s) found` }));
             }
         } catch (error) {
             toast.error(t('modManager.conflictScanFailed', { error: String(error), defaultValue: `Conflict scan failed: ${error}` }));
@@ -1193,7 +1196,7 @@ export default function ModManager() {
         try {
             const json = await exportModpack(selectedServerId, modpackName.trim());
             await navigator.clipboard.writeText(json);
-            toast.success(t('modManager.modpackExported', 'Modpack copied to clipboard!'));
+            toast.success(t('modManager.modpackExported', 'Modpack copied to clipboard'));
             setShowModpackExport(false);
             setModpackName('');
         } catch (error) {
@@ -1210,7 +1213,7 @@ export default function ModManager() {
         try {
             const result: ModpackImportResult = await importModpack(selectedServerId, modpackJson.trim());
             toast.success(
-                t('modManager.modpackImported', { name: result.modpack_name, installed: result.installed_count, skipped: result.skipped_count, defaultValue: `Modpack "${result.modpack_name}" imported! ${result.installed_count} installed, ${result.skipped_count} skipped.` })
+                t('modManager.modpackImported', { name: result.modpack_name, installed: result.installed_count, skipped: result.skipped_count, defaultValue: `Modpack "${result.modpack_name}" imported (${result.installed_count} installed, ${result.skipped_count} skipped)` })
             );
             setShowModpackImport(false);
             setModpackJson('');
@@ -1268,7 +1271,7 @@ export default function ModManager() {
         } else if (failCount > 0) {
             toast.error(t('modManager.bulkInstallPartial', { success: successCount, failed: failCount, defaultValue: `Installed ${successCount} mod(s), ${failCount} failed.` }));
         } else {
-            toast.success(t('modManager.bulkInstallSuccess', { count: successCount, defaultValue: `Successfully installed ${successCount} mod(s)!` }));
+            toast.success(t('modManager.bulkInstallSuccess', { count: successCount, defaultValue: `Installed ${successCount} mod(s)` }));
         }
 
         // Refresh installed mods if on that tab
@@ -1279,273 +1282,338 @@ export default function ModManager() {
 
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 relative pb-20">
+        <div className="space-y-6 relative pb-20">
             {/* Header */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-white/5 pb-6">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-[var(--border)] pb-5">
                 <div>
-                    <h1 className="text-3xl sm:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-blue-400 to-violet-400 tracking-tight">
+                    <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight">
                         {t('modManager.title')}
                     </h1>
-                    <p className="text-slate-400 mt-1 text-sm sm:text-base font-medium">{t('modManager.subtitle')}</p>
+                    <p className="text-[var(--text-secondary)] mt-1 text-sm">{t('modManager.subtitle')}</p>
                 </div>
 
                 {/* Header Action Toolbar */}
-                <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                     {/* CurseForge API Key Button */}
                     <button
+                        type="button"
                         onClick={() => setShowKeyModal(true)}
-                        className="h-11 flex items-center gap-2 px-4 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 hover:text-amber-300 border border-amber-500/30 rounded-xl transition-all font-bold text-xs whitespace-nowrap shadow-sm active:scale-95 shrink-0"
+                        className="h-9 flex items-center gap-2 px-3.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 rounded-lg transition-colors font-medium text-xs whitespace-nowrap shrink-0 cursor-pointer"
                         title={t('modManager.configureApiKeyTooltip', 'Configure CurseForge API Key in Settings')}
                     >
-                        <Key className="w-4 h-4 text-amber-500 shrink-0" />
+                        <Key className="w-4 h-4 text-amber-500 shrink-0" strokeWidth={1.5} />
                         <span>{t('modManager.apiKeySetting', 'CurseForge API Key')}</span>
                     </button>
 
                     {/* Add Mod by ID Button */}
                     <button
+                        type="button"
                         onClick={() => setShowAdvancedMode(true)}
                         disabled={!selectedServerId}
-                        className="h-11 flex items-center gap-2 px-4 bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 border border-sky-500/30 rounded-xl transition-all font-bold text-xs whitespace-nowrap disabled:opacity-50 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+                        className="h-9 flex items-center gap-2 px-3.5 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--game-accent-ink)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-lg transition-colors font-medium text-xs whitespace-nowrap disabled:opacity-50 shrink-0 cursor-pointer"
                         title={t('modManager.addModByIdTooltip', 'Install Mod directly by Mod ID (No API Key Required)')}
                     >
-                        <PackagePlus className="w-4 h-4 text-sky-500 shrink-0" />
+                        <PackagePlus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                         <span>{t('modManager.addModById', 'Add Mod by ID')}</span>
                     </button>
 
                     {/* Grouped Icon Utility Toolbar */}
-                    <div className="h-11 bg-[var(--surface-hover)] border border-[var(--border)] rounded-xl p-1 flex items-center gap-1 backdrop-blur-md shrink-0 shadow-inner">
-                        {/* Export Modpack */}
+                    <div className="h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg p-1 flex items-center gap-1 shrink-0">
                         <button
+                            type="button"
                             onClick={() => setShowModpackExport(true)}
                             disabled={!selectedServerId}
-                            className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-all disabled:opacity-40 cursor-pointer"
+                            className="h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-40 cursor-pointer"
                             title={t('modManager.exportModpack', 'Export Modpack')}
                         >
-                            <Upload className="w-4 h-4" />
+                            <Upload className="w-4 h-4" strokeWidth={1.5} />
                         </button>
 
-                        {/* Import Modpack */}
                         <button
+                            type="button"
                             onClick={() => setShowModpackImport(true)}
                             disabled={!selectedServerId}
-                            className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-all disabled:opacity-40 cursor-pointer"
+                            className="h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-40 cursor-pointer"
                             title={t('modManager.importModpack', 'Import Modpack')}
                         >
-                            <PackagePlus className="w-4 h-4" />
+                            <PackagePlus className="w-4 h-4" strokeWidth={1.5} />
                         </button>
 
-                        {/* Conflict Scanner */}
                         <button
+                            type="button"
                             onClick={handleScanConflicts}
                             disabled={!selectedServerId || isScanning}
-                            className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-all disabled:opacity-40 cursor-pointer"
+                            className="h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-40 cursor-pointer"
                             title={t('modManager.scanConflicts', 'Scan for Conflicts')}
                         >
-                            {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-sky-500" /> : <ScanSearch className="w-4 h-4" />}
+                            {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-[var(--game-accent-ink)]" strokeWidth={1.5} /> : <ScanSearch className="w-4 h-4" strokeWidth={1.5} />}
                         </button>
 
-                        {/* Transfer Mods */}
                         <button
+                            type="button"
                             onClick={() => setShowTransferDialog(true)}
                             disabled={!selectedServerId}
-                            className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-all disabled:opacity-40 cursor-pointer"
+                            className="h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-40 cursor-pointer"
                             title={t('modManager.transferModsTooltip', 'Transfer Mods to another server')}
                         >
-                            <ArrowUp className="w-4 h-4" />
+                            <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
                         </button>
                     </div>
 
                     {/* Primary Action Button: Apply Changes */}
                     <button
+                        type="button"
                         onClick={handlePreviewConfig}
                         disabled={!selectedServerId || isGenerating}
-                        className="h-11 flex items-center gap-2 px-5 bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50 shadow-lg shadow-sky-500/20 active:scale-95 shrink-0 whitespace-nowrap cursor-pointer"
+                        className="h-9 flex items-center gap-2 px-4 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg font-semibold text-xs transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap cursor-pointer"
                     >
-                        {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                        {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Save className="w-4 h-4" strokeWidth={1.5} />}
                         <span>{t('modManager.applyChanges', 'Apply Changes')}</span>
                     </button>
                 </div>
             </div>
 
             {/* Batch Install Floating & Progress */}
-            <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-4 w-full max-w-xl pointer-events-none px-4">
+            <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-3 w-full max-w-xl pointer-events-none px-4">
                 {/* Progress Bar */}
                 {isBatchInstalling && (
-                    <div className="w-full bg-[var(--surface-active)] backdrop-blur-xl border border-[var(--border)] rounded-2xl p-4 shadow-2xl pointer-events-auto">
-                        <div className="flex justify-between text-sm mb-2">
-                            <span className="text-sky-600 dark:text-sky-400 font-bold animate-pulse">{t('modManager.installing', { name: batchProgress.currentModName })}</span>
-                            <span className="text-[var(--text-secondary)] font-mono">{batchProgress.current} / {batchProgress.total}</span>
+                    <div className="w-full bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl p-4 shadow-xl pointer-events-auto">
+                        <div className="flex justify-between text-xs mb-2">
+                            <span className="text-[var(--text-primary)] font-medium">{t('modManager.installing', { name: batchProgress.currentModName })}</span>
+                            <span className="text-[var(--text-secondary)] font-mono tabular-nums">{batchProgress.current} / {batchProgress.total}</span>
                         </div>
-                        <div className="h-2 bg-[var(--surface-hover)] rounded-full overflow-hidden border border-[var(--border)]">
-                            <div className="h-full bg-gradient-to-r from-sky-500 to-violet-500 transition-all duration-300 ease-out shadow-[0_0_8px_rgba(56,189,248,0.5)]" style={{ width: `${(batchProgress.current / batchProgress.total) * 100}%` }} />
+                        <div className="h-2 bg-[var(--bg-deep)] rounded-full overflow-hidden border border-[var(--border)]">
+                            <div className="h-full bg-[var(--game-accent)] transition-[width] duration-200 ease-out" style={{ width: `${(batchProgress.current / batchProgress.total) * 100}%` }} />
                         </div>
                     </div>
                 )}
 
                 {/* Batch Action Bar */}
                 {selectedModIds.size > 0 && !isBatchInstalling && activeTab === 'available' && (
-                    <div className="bg-[var(--surface-active)] backdrop-blur-xl border border-[var(--border)] rounded-full px-5 py-2.5 shadow-2xl flex items-center gap-4 sm:gap-6 animate-in slide-in-from-bottom-5 pointer-events-auto">
-                        <span className="text-[var(--text-primary)] font-bold pl-1 text-sm sm:text-base whitespace-nowrap shrink-0">
+                    <div className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl px-4 py-2.5 shadow-xl flex items-center gap-4 pointer-events-auto">
+                        <span className="text-[var(--text-primary)] font-medium text-xs sm:text-sm whitespace-nowrap tabular-nums">
                             {t('modManager.selectedCount', '{{count}} mods selected', { count: selectedModIds.size })}
                         </span>
-                        <div className="h-6 w-px bg-[var(--border)] shrink-0" />
-                        <button 
-                            onClick={() => setSelectedModIds(new Set())} 
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                        <div className="h-5 w-px bg-[var(--border)] shrink-0" />
+                        <button
+                            type="button"
+                            onClick={() => setSelectedModIds(new Set())}
+                            className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
                         >
                             {t('modManager.clearSelection', 'Clear Selection')}
                         </button>
-                        <button 
-                            onClick={handleBatchInstall} 
-                            disabled={!selectedServerId} 
-                            className="flex items-center space-x-2 px-4 py-1.5 sm:px-5 sm:py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:shadow-none text-white rounded-full font-bold transition-all shadow-lg shadow-sky-500/20 whitespace-nowrap shrink-0 cursor-pointer"
+                        <button
+                            type="button"
+                            onClick={handleBatchInstall}
+                            disabled={!selectedServerId}
+                            className="flex items-center gap-1.5 px-3.5 h-8 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] disabled:opacity-40 text-[var(--button-primary-text)] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                            <Download className="w-4 h-4 shrink-0" /> 
-                            <span className="text-sm sm:text-base">{t('modManager.installSelected', 'Install Selected')}</span>
+                            <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                            <span>{t('modManager.installSelected', 'Install Selected')}</span>
                         </button>
                     </div>
                 )}
             </div>
 
             {/* Mod Transfer Dialog */}
-            {
-                showTransferDialog && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-                        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-                            <div className="p-6 border-b border-[var(--border)]">
-                                <h2 className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-                                    <ArrowUp className="w-5 h-5 text-sky-500" /> {t('modManager.transferMods')}
+            {showTransferDialog && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+                        <div className="p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <ArrowUp className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                {t('modManager.transferMods')}
+                            </h2>
+                            <p className="text-[var(--text-secondary)] text-xs mt-1">{t('modManager.transferModsTooltip')}</p>
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('modManager.selectServer')}</label>
+                                <ServerSelect
+                                    value={transferTargetId}
+                                    onChange={(id: number | null) => setTransferTargetId(id)}
+                                    servers={servers.filter(s => s.id !== selectedServerId)}
+                                    accentColor="sky"
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-3.5">
+                                <p className="text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2 leading-relaxed">
+                                    <Info className="w-4 h-4 mt-0.5 shrink-0 text-amber-500" strokeWidth={1.5} />
+                                    <span>{t('modManager.transferModsInfo')}</span>
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowTransferDialog(false)}
+                                className="px-4 h-9 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                            >
+                                {t('common.cancel')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleTransferMods}
+                                disabled={!transferTargetId || isTransferring}
+                                className="px-4 h-9 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] font-semibold text-xs rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                            >
+                                {isTransferring ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <ArrowUp className="w-4 h-4" strokeWidth={1.5} />}
+                                <span>{t('modManager.transferMods')}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Config Preview Modal */}
+            {showPreview && configPreview && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+                        {/* Header */}
+                        <div className="p-5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--bg-deep)]">
+                            <div>
+                                <h2 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                    <BookOpen className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                    {t('modManager.configTitle')}
                                 </h2>
-                                <p className="text-[var(--text-secondary)] text-sm mt-1">{t('modManager.transferModsTooltip')}</p>
+                                <p className="text-[var(--text-secondary)] text-xs mt-0.5">{t('modManager.configSubtitle')}</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowPreview(false)}
+                                className="p-2 hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                                aria-label={t('common.close', 'Close')}
+                            >
+                                <X className="w-5 h-5" strokeWidth={1.5} />
+                            </button>
+                        </div>
+                        {/* Content */}
+                        <div className="p-5 overflow-y-auto space-y-6 custom-scrollbar">
+                            {configPreview.validation_errors.length > 0 && (
+                                <div className="bg-rose-500/10 border border-rose-500/25 rounded-xl p-4">
+                                    <h3 className="text-rose-600 dark:text-rose-400 font-semibold text-sm flex items-center gap-2 mb-2">
+                                        <AlertTriangle className="w-4 h-4" strokeWidth={1.5} />
+                                        {t('modManager.validationIssues')}
+                                    </h3>
+                                    <ul className="list-disc list-inside text-rose-700 dark:text-rose-300/80 text-xs space-y-1">
+                                        {configPreview.validation_errors.map((err, i) => <li key={i}>{err}</li>)}
+                                    </ul>
+                                </div>
+                            )}
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                                        <FileText className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                        {t('modManager.gusIni')}
+                                    </h3>
+                                    <span className="text-xs text-[var(--text-muted)]">{t('common.autoGenerated')}</span>
+                                </div>
+                                <div className="relative">
+                                    <pre className="bg-[var(--bg-deep)] rounded-xl p-4 text-xs text-emerald-600 dark:text-emerald-300 font-mono overflow-x-auto border border-[var(--border)] select-text">{configPreview.ini_section}</pre>
+                                </div>
+                            </div>
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+                                        <Terminal className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                        {t('modManager.startupCommand')}
+                                    </h3>
+                                </div>
+                                <div className="relative group">
+                                    <pre className="bg-[var(--bg-deep)] rounded-xl p-4 pr-12 text-xs text-[var(--text-primary)] font-mono overflow-x-auto border border-[var(--border)] whitespace-pre-wrap break-all select-text">{configPreview.startup_command}</pre>
+                                    <button
+                                        type="button"
+                                        onClick={() => copyToClipboard(configPreview.startup_command)}
+                                        className="absolute top-2.5 right-2.5 p-2 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-lg opacity-80 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                        title={t('common.copy', 'Copy')}
+                                    >
+                                        <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    </button>
+                                </div>
                             </div>
 
-                            <div className="p-6 space-y-4">
-                                <div className="space-y-2">
-                                    <label className="text-sm font-semibold text-[var(--text-secondary)]">{t('modManager.selectServer')}</label>
-                                    <ServerSelect 
-                                        value={transferTargetId} 
-                                        onChange={(id: number | null) => setTransferTargetId(id)} 
-                                        servers={servers.filter(s => s.id !== selectedServerId)}
-                                        accentColor="sky" 
-                                        className="w-full"
-                                    />
+                            {/* Instructions */}
+                            <div className="bg-[var(--bg-deep)] rounded-xl p-5 border border-[var(--border)]">
+                                <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-3">{t('modManager.installInstructions')}</h3>
+                                <div className="space-y-2.5">
+                                    {instructions.map((line, i) => (
+                                        <p key={i} className={`text-xs leading-relaxed ${line.startsWith('⚠️') ? 'text-amber-600 dark:text-amber-400 font-medium mt-3' :
+                                            line.startsWith('•') ? 'text-[var(--text-muted)] ml-4' :
+                                                'text-[var(--text-secondary)]'
+                                            }`}>
+                                            {line}
+                                        </p>
+                                    ))}
                                 </div>
-
-                                <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-4">
-                                    <p className="text-amber-800 dark:text-amber-200 text-sm flex items-start gap-2">
-                                        <Info className="w-4 h-4 mt-0.5 shrink-0 text-amber-500" />
-                                        <span>{t('modManager.transferModsInfo')}</span>
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="p-6 border-t border-slate-800 bg-slate-800/50 flex justify-end gap-3">
-                                <button
-                                    onClick={() => setShowTransferDialog(false)}
-                                    className="px-4 py-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700 transition-colors"
-                                >
-                                    {t('common.cancel')}
-                                </button>
-                                <button
-                                    onClick={handleTransferMods}
-                                    disabled={!transferTargetId || isTransferring}
-                                    className="px-6 py-2 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-lg shadow-lg shadow-sky-500/20 transition-all disabled:opacity-50 flex items-center gap-2"
-                                >
-                                    {isTransferring ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
-                                    <span>{t('modManager.transferMods')}</span>
-                                </button>
                             </div>
                         </div>
-                    </div>
-                )
-            }
-
-            {/* Config Preview Modal - No Changes Here */}
-            {
-                showPreview && configPreview && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
-                        <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl shadow-sky-900/20">
-                            {/* Header */}
-                            <div className="p-6 border-b border-slate-800 flex items-center justify-between bg-slate-800/50">
-                                <div><h2 className="text-2xl font-bold text-white flex items-center gap-2"><BookOpen className="text-sky-400" /> {t('modManager.configTitle')}</h2><p className="text-slate-400 text-sm mt-1">{t('modManager.configSubtitle')}</p></div>
-                                <button onClick={() => setShowPreview(false)} className="p-2 hover:bg-slate-700 rounded-full transition-colors"><X className="w-6 h-6 text-slate-400" /></button>
-                            </div>
-                            {/* Content */}
-                            <div className="p-6 overflow-y-auto space-y-8 custom-scrollbar">
-                                {configPreview.validation_errors.length > 0 && (
-                                    <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4">
-                                        <h3 className="text-red-400 font-bold flex items-center gap-2 mb-2"><AlertTriangle className="w-5 h-5" /> {t('modManager.validationIssues')}</h3>
-                                        <ul className="list-disc list-inside text-red-300/80 text-sm">{configPreview.validation_errors.map((err, i) => <li key={i}>{err}</li>)}</ul>
-                                    </div>
-                                )}
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between"><h3 className="text-white font-medium flex items-center gap-2"><FileText className="w-4 h-4 text-sky-400" /> {t('modManager.gusIni')}</h3><span className="text-xs text-slate-500 uppercase tracking-wider">{t('common.autoGenerated')}</span></div>
-                                    <div className="relative group"><pre className="bg-slate-950 rounded-xl p-4 text-sm text-green-300 font-mono overflow-x-auto border border-slate-800">{configPreview.ini_section}</pre></div>
-                                </div>
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between"><h3 className="text-white font-medium flex items-center gap-2"><Terminal className="w-4 h-4 text-violet-400" /> {t('modManager.startupCommand')}</h3></div>
-                                    <div className="relative group"><pre className="bg-slate-950 rounded-xl p-4 text-sm text-violet-300 font-mono overflow-x-auto border border-slate-800 whitespace-pre-wrap break-all">{configPreview.startup_command}</pre><button onClick={() => copyToClipboard(configPreview.startup_command)} className="absolute top-2 right-2 p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"><Copy className="w-4 h-4" /></button></div>
-                                </div>
-
-                                {/* Instructions */}
-                                <div className="bg-slate-800/30 rounded-xl p-6 border border-slate-700/50">
-                                    <h3 className="text-white font-bold mb-4">{t('modManager.installInstructions')}</h3>
-                                    <div className="space-y-3">
-                                        {instructions.map((line, i) => (
-                                            <p key={i} className={`text-sm ${line.startsWith('⚠️') ? 'text-amber-400 font-medium mt-4' :
-                                                line.startsWith('•') ? 'text-slate-400 ml-4' :
-                                                    'text-slate-300'
-                                                }`}>
-                                                {line}
-                                            </p>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-                            {/* Footer */}
-                            <div className="p-6 border-t border-slate-800 bg-slate-800/50 flex justify-end gap-3"><button onClick={() => setShowPreview(false)} className="px-6 py-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-700 transition-colors">{t('common.close')}</button><button onClick={() => { handleApplyConfig(); setShowPreview(false); }} className="px-8 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold rounded-xl shadow-lg shadow-sky-500/20 transition-all flex items-center gap-2"><Save className="w-4 h-4" /> {t('modManager.applyChanges')}</button></div>
+                        {/* Footer */}
+                        <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowPreview(false)}
+                                className="px-4 h-9 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                            >
+                                {t('common.close')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { handleApplyConfig(); setShowPreview(false); }}
+                                className="px-5 h-9 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                            >
+                                <Save className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('modManager.applyChanges')}</span>
+                            </button>
                         </div>
                     </div>
-                )
-            }
+                </div>
+            )}
 
             {/* Conflict Scanner Results Banner */}
             {showConflicts && conflicts.length > 0 && (
-                <div className="bg-red-500/10 border border-red-500/20 rounded-2xl p-6 animate-in slide-in-from-top-3 duration-300">
+                <div className="bg-rose-500/10 border border-rose-500/25 rounded-2xl p-5">
                     <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-red-400 font-bold flex items-center gap-2 text-lg">
-                            <Shield className="w-5 h-5" />
+                        <h3 className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-2 text-base">
+                            <Shield className="w-4 h-4" strokeWidth={1.5} />
                             {t('modManager.conflictsDetected', { count: conflicts.length, defaultValue: `${conflicts.length} Mod Conflict(s) Detected` })}
                         </h3>
-                        <button onClick={() => setShowConflicts(false)} className="p-1 hover:bg-red-500/20 rounded-lg transition-colors">
-                            <X className="w-5 h-5 text-red-400" />
+                        <button
+                            type="button"
+                            onClick={() => setShowConflicts(false)}
+                            className="p-1.5 hover:bg-rose-500/15 rounded-lg transition-colors cursor-pointer"
+                        >
+                            <X className="w-4 h-4 text-rose-500" strokeWidth={1.5} />
                         </button>
                     </div>
-                    <div className="space-y-3">
+                    <div className="space-y-2.5">
                         {conflicts.map((conflict, i) => (
                             <div key={i} className={cn(
-                                "p-4 rounded-xl border flex items-start gap-4",
-                                conflict.severity === 'critical' ? 'bg-red-900/20 border-red-500/30' :
-                                conflict.severity === 'warning' ? 'bg-amber-900/20 border-amber-500/30' :
-                                'bg-blue-900/20 border-blue-500/30'
+                                "p-4 rounded-xl border flex items-start gap-3.5",
+                                conflict.severity === 'critical' ? 'bg-rose-500/10 border-rose-500/30' :
+                                conflict.severity === 'warning' ? 'bg-amber-500/10 border-amber-500/30' :
+                                'bg-sky-500/10 border-sky-500/30'
                             )}>
                                 <AlertTriangle className={cn(
-                                    "w-5 h-5 mt-0.5 shrink-0",
-                                    conflict.severity === 'critical' ? 'text-red-400' :
-                                    conflict.severity === 'warning' ? 'text-amber-400' : 'text-blue-400'
-                                )} />
+                                    "w-4 h-4 mt-0.5 shrink-0",
+                                    conflict.severity === 'critical' ? 'text-rose-500' :
+                                    conflict.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'
+                                )} strokeWidth={1.5} />
                                 <div className="flex-1">
-                                    <p className="text-white font-medium">
-                                        <span className="text-sky-400">{conflict.mod_a_name}</span>
-                                        <span className="text-slate-500 mx-2">×</span>
-                                        <span className="text-sky-400">{conflict.mod_b_name}</span>
+                                    <p className="text-[var(--text-primary)] font-medium text-sm">
+                                        <span className="text-[var(--game-accent-ink)]">{conflict.mod_a_name}</span>
+                                        <span className="text-[var(--text-muted)] mx-2">×</span>
+                                        <span className="text-[var(--game-accent-ink)]">{conflict.mod_b_name}</span>
                                     </p>
-                                    <p className="text-slate-400 text-sm mt-1">{conflict.reason}</p>
+                                    <p className="text-[var(--text-secondary)] text-xs mt-1">{conflict.reason}</p>
                                     <span className={cn(
-                                        "inline-block mt-2 px-2 py-0.5 text-xs font-bold uppercase rounded",
-                                        conflict.severity === 'critical' ? 'bg-red-500/20 text-red-300' :
-                                        conflict.severity === 'warning' ? 'bg-amber-500/20 text-amber-300' :
-                                        'bg-blue-500/20 text-blue-300'
+                                        "inline-block mt-2 px-2 py-0.5 text-[11px] font-medium rounded-md border",
+                                        conflict.severity === 'critical' ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/25' :
+                                        conflict.severity === 'warning' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25' :
+                                        'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25'
                                     )}>{t(`modManager.severity.${conflict.severity}`, conflict.severity)}</span>
                                 </div>
                             </div>
@@ -1556,35 +1624,42 @@ export default function ModManager() {
 
             {/* Modpack Export Modal */}
             {showModpackExport && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
-                    <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl shadow-sky-900/20">
-                        <div className="p-6 border-b border-slate-800">
-                            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                                <Upload className="w-5 h-5 text-sky-400" />
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+                        <div className="p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <Upload className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                                 {t('modManager.exportModpack', 'Export Modpack')}
                             </h2>
-                            <p className="text-slate-400 text-sm mt-1">{t('modManager.exportDesc', 'Generate a shareable JSON of your installed mods')}</p>
+                            <p className="text-[var(--text-secondary)] text-xs mt-0.5">{t('modManager.exportDesc', 'Generate a shareable JSON of your installed mods')}</p>
                         </div>
-                        <div className="p-6 space-y-4">
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium text-slate-300">{t('modManager.modpackName', 'Modpack Name')}</label>
+                        <div className="p-5 space-y-4">
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('modManager.modpackName', 'Modpack Name')}</label>
                                 <input
                                     type="text"
                                     value={modpackName}
                                     onChange={(e) => setModpackName(e.target.value)}
                                     placeholder={t('modManager.modpackNamePlaceholder', 'My ARK Modpack')}
-                                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                                    className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--game-accent)]"
                                 />
                             </div>
                         </div>
-                        <div className="p-6 border-t border-slate-800 bg-slate-800/50 flex justify-end gap-3">
-                            <button onClick={() => setShowModpackExport(false)} className="px-4 py-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700 transition-colors">{t('common.cancel')}</button>
+                        <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end gap-2.5">
                             <button
+                                type="button"
+                                onClick={() => setShowModpackExport(false)}
+                                className="px-4 h-9 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                            >
+                                {t('common.cancel')}
+                            </button>
+                            <button
+                                type="button"
                                 onClick={handleExportModpack}
                                 disabled={!modpackName.trim() || isExporting}
-                                className="px-6 py-2 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-lg shadow-lg shadow-sky-500/20 transition-all disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 h-9 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] font-semibold text-xs rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                             >
-                                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
+                                {isExporting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
                                 <span>{t('modManager.exportToClipboard', 'Copy to Clipboard')}</span>
                             </button>
                         </div>
@@ -1594,41 +1669,48 @@ export default function ModManager() {
 
             {/* Modpack Import Modal */}
             {showModpackImport && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
-                    <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl shadow-sky-900/20">
-                        <div className="p-6 border-b border-slate-800">
-                            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                                <PackagePlus className="w-5 h-5 text-green-400" />
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+                        <div className="p-5 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <PackagePlus className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />
                                 {t('modManager.importModpack', 'Import Modpack')}
                             </h2>
-                            <p className="text-slate-400 text-sm mt-1">{t('modManager.importDesc', 'Paste a modpack JSON to install mods')}</p>
+                            <p className="text-[var(--text-secondary)] text-xs mt-0.5">{t('modManager.importDesc', 'Paste a modpack JSON to install mods')}</p>
                         </div>
-                        <div className="p-6 space-y-4">
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium text-slate-300">{t('modManager.modpackJson', 'Modpack JSON')}</label>
+                        <div className="p-5 space-y-4">
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('modManager.modpackJson', 'Modpack JSON')}</label>
                                 <textarea
                                     value={modpackJson}
                                     onChange={(e) => setModpackJson(e.target.value)}
                                     placeholder='{"name": "...", "mods": [...]}'
                                     rows={8}
-                                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2.5 text-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 resize-none"
+                                    className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3.5 py-2.5 text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--game-accent)] resize-none"
                                 />
                             </div>
-                            <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4">
-                                <p className="text-amber-200/80 text-sm flex items-start gap-2">
-                                    <Info className="w-4 h-4 mt-0.5 shrink-0" />
+                            <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-3.5">
+                                <p className="text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2 leading-relaxed">
+                                    <Info className="w-4 h-4 mt-0.5 shrink-0 text-amber-500" strokeWidth={1.5} />
                                     <span>{t('modManager.importWarning', 'Existing mods with the same ID will be skipped. Server restart is required.')}</span>
                                 </p>
                             </div>
                         </div>
-                        <div className="p-6 border-t border-slate-800 bg-slate-800/50 flex justify-end gap-3">
-                            <button onClick={() => setShowModpackImport(false)} className="px-4 py-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-700 transition-colors">{t('common.cancel')}</button>
+                        <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end gap-2.5">
                             <button
+                                type="button"
+                                onClick={() => setShowModpackImport(false)}
+                                className="px-4 h-9 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                            >
+                                {t('common.cancel')}
+                            </button>
+                            <button
+                                type="button"
                                 onClick={handleImportModpack}
                                 disabled={!modpackJson.trim() || isImporting}
-                                className="px-6 py-2 bg-green-600 hover:bg-green-500 text-white font-bold rounded-lg shadow-lg shadow-green-500/20 transition-all disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 h-9 bg-emerald-600 hover:bg-emerald-500 text-white keep-white font-semibold text-xs rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                             >
-                                {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                                {isImporting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Download className="w-4 h-4" strokeWidth={1.5} />}
                                 <span>{t('modManager.importMods', 'Import Mods')}</span>
                             </button>
                         </div>
@@ -1636,282 +1718,290 @@ export default function ModManager() {
                 </div>
             )}
 
-            {/* Reworked Mod Details Modal with Right Side Panel & CurseForge Navigation Tabs */}
-            {
-                selectedModDetail && createPortal(
-                    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-xl animate-in fade-in duration-200" onClick={() => setSelectedModDetail(null)}>
-                        <div className="relative bg-[#0B101D] border border-white/10 rounded-3xl w-full max-w-6xl h-[90vh] overflow-hidden flex flex-col shadow-2xl shadow-sky-950/60" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
-                            
-                            {/* Hero Header Banner */}
-                            <div className="relative h-48 sm:h-64 md:h-72 shrink-0">
-                                <div className="absolute inset-0 bg-gradient-to-t from-[#0B101D] via-[#0B101D]/50 to-black/30 z-10" />
-                                <img 
-                                    src={selectedModDetail.thumbnailUrl || 'https://steamuserimages-a.akamaihd.net/ugc/267224193367683679/61585257560F4500732813583643376510100000/'} 
-                                    alt={selectedModDetail.name} 
-                                    className="w-full h-full object-cover filter brightness-95" 
-                                />
-                                
-                                {/* Badges Overlay */}
-                                <div className="absolute top-4 left-6 z-20 flex items-center gap-2">
-                                    <span className="px-3 py-1 bg-sky-500/20 border border-sky-500/40 backdrop-blur-md rounded-full text-sky-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-lg">
-                                        <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                                        ARK: Survival Ascended
+            {/* Mod Details Modal */}
+            {selectedModDetail && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 bg-black/75" onClick={() => setSelectedModDetail(null)}>
+                    <div className="relative bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-6xl h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
+
+                        {/* Hero Header Banner */}
+                        <div className="relative h-48 sm:h-60 shrink-0 bg-[var(--bg-deep)]">
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/25 z-10" />
+                            <img
+                                src={selectedModDetail.thumbnailUrl || 'https://steamuserimages-a.akamaihd.net/ugc/267224193367683679/61585257560F4500732813583643376510100000/'}
+                                alt={selectedModDetail.name}
+                                className="w-full h-full object-cover"
+                            />
+
+                            {/* Badges Overlay */}
+                            <div className="absolute top-4 left-6 z-20 flex items-center gap-2">
+                                <span className="px-2.5 py-1 bg-black/70 border border-white/15 rounded-md text-sky-300 text-xs font-medium flex items-center gap-1.5 keep-white">
+                                    <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    ARK: Survival Ascended
+                                </span>
+                                {selectedModDetail.compatible && (
+                                    <span className="px-2.5 py-1 bg-black/70 border border-emerald-400/30 rounded-md text-emerald-300 text-xs font-medium flex items-center gap-1 keep-white">
+                                        <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        {t('modManager.verified', 'Verified')}
                                     </span>
-                                    {selectedModDetail.compatible && (
-                                        <span className="px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 backdrop-blur-md rounded-full text-emerald-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1 shadow-lg">
-                                            <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                                            {t('modManager.verified', 'Verified')}
-                                        </span>
-                                    )}
-                                </div>
-
-                                {/* Close Button */}
-                                <button 
-                                    onClick={() => setSelectedModDetail(null)} 
-                                    className="absolute top-4 right-4 z-50 p-2.5 bg-slate-950/80 hover:bg-slate-800 border border-white/10 rounded-full text-slate-300 hover:text-white transition-all duration-200 shadow-xl backdrop-blur-md hover:scale-105 active:scale-95"
-                                    title={t('modManager.closeModal', 'Close Modal (Esc)')}
-                                >
-                                    <X className="w-5 h-5" />
-                                </button>
-
-                                {/* Mod Title & Author */}
-                                <div className="absolute bottom-4 left-6 md:left-8 z-20 pr-6">
-                                    <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-white shadow-black drop-shadow-xl leading-tight tracking-tight">
-                                        {selectedModDetail.name}
-                                    </h2>
-                                    <p className="text-slate-300 text-xs sm:text-sm md:text-base mt-1 font-semibold flex items-center gap-2 drop-shadow-md">
-                                        <span>{t('modManager.by', 'by')} <strong className="text-sky-300">{selectedModDetail.author || t('modManager.curseforgeCreator', 'CurseForge Creator')}</strong></span>
-                                        <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
-                                        <span className="text-slate-400 font-mono">{t('common.modId', 'Mod ID')}: {selectedModDetail.id}</span>
-                                    </p>
-                                </div>
+                                )}
                             </div>
 
-                            {/* CurseForge Style Sub-Navigation Bar */}
-                            <div className="bg-slate-950/80 border-y border-white/10 px-4 sm:px-8 flex items-center gap-2 overflow-x-auto scrollbar-none shrink-0 z-20">
-                                <button
-                                    onClick={() => setDetailTab('description')}
-                                    className={cn(
-                                        "flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-all whitespace-nowrap",
-                                        detailTab === 'description'
-                                            ? "border-sky-400 text-sky-300 bg-sky-500/10"
-                                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-                                    )}
-                                >
-                                    <FileText className="w-4 h-4" />
-                                    <span>{t('common.description', 'Description')}</span>
-                                </button>
+                            {/* Close Button */}
+                            <button
+                                type="button"
+                                onClick={() => setSelectedModDetail(null)}
+                                className="absolute top-4 right-4 z-50 p-2 bg-black/70 hover:bg-black/85 border border-white/15 rounded-lg text-slate-300 hover:text-white keep-white transition-colors cursor-pointer"
+                                title={t('modManager.closeModal', 'Close Modal (Esc)')}
+                            >
+                                <X className="w-4 h-4" strokeWidth={1.5} />
+                            </button>
 
-                                <button
-                                    onClick={() => setDetailTab('comments')}
-                                    className={cn(
-                                        "flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-all whitespace-nowrap",
-                                        detailTab === 'comments'
-                                            ? "border-sky-400 text-sky-300 bg-sky-500/10"
-                                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-                                    )}
-                                >
-                                    <MessageSquare className="w-4 h-4" />
-                                    <span>{t('modManager.tabComments', 'Comments')}</span>
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] text-slate-300">{adminNotes.length}</span>
-                                </button>
-
-                                <button
-                                    onClick={() => setDetailTab('files')}
-                                    className={cn(
-                                        "flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-all whitespace-nowrap",
-                                        detailTab === 'files'
-                                            ? "border-sky-400 text-sky-300 bg-sky-500/10"
-                                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-                                    )}
-                                >
-                                    <FolderArchive className="w-4 h-4" />
-                                    <span>{t('modManager.tabFiles', 'Files')}</span>
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] text-slate-300">{fileReleases.length}</span>
-                                </button>
-
-                                <button
-                                    onClick={() => setDetailTab('gallery')}
-                                    className={cn(
-                                        "flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-all whitespace-nowrap",
-                                        detailTab === 'gallery'
-                                            ? "border-sky-400 text-sky-300 bg-sky-500/10"
-                                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-                                    )}
-                                >
-                                    <ImageIcon className="w-4 h-4" />
-                                    <span>{t('modManager.tabGallery', 'Gallery')}</span>
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] text-slate-300">{galleryImages.length}</span>
-                                </button>
-
-                                <button
-                                    onClick={() => setDetailTab('relations')}
-                                    className={cn(
-                                        "flex items-center gap-2 px-5 py-3.5 text-xs sm:text-sm font-bold border-b-2 transition-all whitespace-nowrap",
-                                        detailTab === 'relations'
-                                            ? "border-sky-400 text-sky-300 bg-sky-500/10"
-                                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
-                                    )}
-                                >
-                                    <GitFork className="w-4 h-4" />
-                                    <span>{t('modManager.tabRelations', 'Relations')}</span>
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] text-slate-300">{modRelations.length}</span>
-                                </button>
+                            {/* Mod Title & Author */}
+                            <div className="absolute bottom-4 left-6 md:left-8 z-20 pr-6">
+                                <h2 className="text-2xl sm:text-3xl font-semibold text-white keep-white leading-tight tracking-tight">
+                                    {selectedModDetail.name}
+                                </h2>
+                                <p className="text-slate-300 keep-white text-xs sm:text-sm mt-1 flex items-center gap-2">
+                                    <span>{t('modManager.by', 'by')} <strong className="text-sky-300 font-medium">{selectedModDetail.author || t('modManager.curseforgeCreator', 'CurseForge Creator')}</strong></span>
+                                    <span className="w-1 h-1 rounded-full bg-slate-400" />
+                                    <span className="text-slate-300 font-mono tabular-nums">{t('common.modId', 'Mod ID')} {selectedModDetail.id}</span>
+                                </p>
                             </div>
+                        </div>
 
-                            {/* Main Split Grid: Left Content (col-span-8) vs Right Side Panel (col-span-4) */}
-                            <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 custom-scrollbar">
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 md:gap-8">
-                                    
-                                    {/* ── LEFT MAIN SECTION (8 Columns) ── */}
-                                    <div className="lg:col-span-8 space-y-6">
+                        {/* Sub-Navigation Bar */}
+                        <div className="bg-[var(--bg-deep)] border-y border-[var(--border)] px-4 sm:px-6 flex items-center gap-1 overflow-x-auto scrollbar-none shrink-0 z-20">
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('description')}
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer",
+                                    detailTab === 'description'
+                                        ? "border-[var(--game-accent)] text-[var(--text-primary)]"
+                                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                )}
+                            >
+                                <FileText className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('common.description', 'Description')}</span>
+                            </button>
 
-                                        {/* Tab 1: Description */}
-                                        {detailTab === 'description' && (
-                                            <div className="animate-in fade-in duration-200 space-y-6">
-                                                <h3 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-                                                    <FileText className="w-5 h-5 text-sky-400" />
-                                                    <span>{t('modManager.overviewTitle', 'Mod Overview & Description')}</span>
-                                                </h3>
-                                                
-                                                <div className="mod-description-formatted bg-slate-900/50 border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4">
-                                                    {isLoadingDescription && !fullDescription ? (
-                                                        <div className="flex flex-col items-center justify-center py-16 space-y-4">
-                                                            <Loader2 className="w-8 h-8 text-sky-500 animate-spin" />
-                                                            <p className="text-slate-400 text-sm">{t('common.loading', 'Loading CurseForge description…')}</p>
-                                                        </div>
-                                                    ) : (
-                                                        <div dangerouslySetInnerHTML={{ __html: formatModDescriptionContent(fullDescription || selectedModDetail.description || t('common.noDescription', 'No description provided for this mod.')) }} />
-                                                    )}
-                                                </div>
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('comments')}
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer",
+                                    detailTab === 'comments'
+                                        ? "border-[var(--game-accent)] text-[var(--text-primary)]"
+                                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                )}
+                            >
+                                <MessageSquare className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('modManager.tabComments', 'Comments')}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">{adminNotes.length}</span>
+                            </button>
 
-                                                {/* Server Command Cheat Note */}
-                                                <div className="p-5 bg-sky-950/40 border border-sky-500/20 rounded-2xl space-y-2">
-                                                    <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-2">
-                                                        <Terminal className="w-4 h-4 text-sky-400" />
-                                                        <span>{t('modManager.adminSpawnCommand', 'Admin Spawn Command / Quick Reference')}</span>
-                                                    </h4>
-                                                    <code className="block p-3 bg-slate-950 rounded-xl text-sky-300 font-mono text-xs select-all border border-white/10">
-                                                        cheat summon {selectedModDetail.name.replace(/\s+/g, '')}Manager
-                                                    </code>
-                                                </div>
-                                            </div>
-                                        )}
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('files')}
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer",
+                                    detailTab === 'files'
+                                        ? "border-[var(--game-accent)] text-[var(--text-primary)]"
+                                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                )}
+                            >
+                                <FolderArchive className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('modManager.tabFiles', 'Files')}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">{fileReleases.length}</span>
+                            </button>
 
-                                        {/* Tab 2: Comments */}
-                                        {detailTab === 'comments' && (
-                                            <div className="animate-in fade-in duration-200 space-y-6">
-                                                <h3 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-                                                    <MessageSquare className="w-5 h-5 text-sky-400" />
-                                                    <span>{t('modManager.commentsTitle', 'Community Comments & Server Admin Notes')}</span>
-                                                </h3>
-                                                
-                                                {/* Comment Input Box */}
-                                                <div className="bg-slate-900/50 border border-white/10 rounded-3xl p-6 space-y-4 shadow-xl">
-                                                    <textarea 
-                                                        value={newNoteText}
-                                                        onChange={(e) => setNewNoteText(e.target.value)}
-                                                        placeholder={t('modManager.notePlaceholder', 'Add an internal note or admin comment about this mod setup...')}
-                                                        className="w-full bg-slate-950/80 border border-slate-700/80 rounded-2xl p-4 text-white text-sm focus:outline-none focus:border-sky-500/50 focus:ring-2 focus:ring-sky-500/20 resize-none transition-all"
-                                                        rows={3}
-                                                    />
-                                                    <div className="flex items-center justify-between">
-                                                        <span className="text-xs text-slate-400">{t('modManager.notesSavedLocally', 'Notes are saved locally for this mod instance.')}</span>
-                                                        <button 
-                                                            onClick={handleAddNote}
-                                                            disabled={!newNoteText.trim()}
-                                                            className="px-5 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-sky-500/20 disabled:opacity-50 flex items-center gap-2"
-                                                        >
-                                                            <MessageSquare className="w-3.5 h-3.5" />
-                                                            <span>{t('modManager.postNote', 'Post Comment / Note')}</span>
-                                                        </button>
-                                                    </div>
-                                                </div>
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('gallery')}
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer",
+                                    detailTab === 'gallery'
+                                        ? "border-[var(--game-accent)] text-[var(--text-primary)]"
+                                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                )}
+                            >
+                                <ImageIcon className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('modManager.tabGallery', 'Gallery')}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">{galleryImages.length}</span>
+                            </button>
 
-                                                {/* Comment List */}
-                                                <div className="space-y-3">
-                                                    {adminNotes.length === 0 ? (
-                                                        <div className="p-8 text-center bg-slate-900/30 border border-white/5 rounded-3xl space-y-2">
-                                                            <MessageSquare className="w-8 h-8 text-slate-500 mx-auto" />
-                                                            <p className="text-slate-400 text-sm">{t('modManager.noComments', 'No comments yet. Write the first note for this mod!')}</p>
-                                                        </div>
-                                                    ) : (
-                                                        adminNotes.map((note) => (
-                                                            <div key={note.id} className="p-5 bg-slate-900/50 border border-white/10 hover:border-sky-500/30 rounded-2xl space-y-3 transition-all shadow-md group">
-                                                                <div className="flex items-center justify-between text-xs">
-                                                                    <div className="flex items-center gap-2.5">
-                                                                        <span className="font-bold text-white text-sm">{note.author}</span>
-                                                                        <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-500/30 text-sky-300 font-bold text-[10px]">
-                                                                            {note.role}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div className="flex items-center gap-3">
-                                                                        <span className="text-slate-400 text-[11px]">{note.date}</span>
-                                                                        <button 
-                                                                            onClick={() => handleDeleteNote(note.id)}
-                                                                            className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-400 transition-all"
-                                                                            title={t('modManager.deleteNote', 'Delete note')}
-                                                                        >
-                                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-normal">
-                                                                    {note.text}
-                                                                </p>
-                                                            </div>
-                                                        ))
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
+                            <button
+                                type="button"
+                                onClick={() => setDetailTab('relations')}
+                                className={cn(
+                                    "flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer",
+                                    detailTab === 'relations'
+                                        ? "border-[var(--game-accent)] text-[var(--text-primary)]"
+                                        : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                )}
+                            >
+                                <GitFork className="w-4 h-4" strokeWidth={1.5} />
+                                <span>{t('modManager.tabRelations', 'Relations')}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">{modRelations.length}</span>
+                            </button>
+                        </div>
 
-                                        {/* Tab 3: Files */}
-                                        {detailTab === 'files' && (
-                                            <div className="animate-in fade-in duration-200 space-y-6">
-                                                <h3 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-                                                    <FolderArchive className="w-5 h-5 text-sky-400" />
-                                                    <span>{t('modManager.filesTitle', 'Mod Release Files History')}</span>
-                                                </h3>
+                        {/* Main Split Grid */}
+                        <div className="flex-1 overflow-y-auto p-5 sm:p-6 custom-scrollbar bg-[var(--bg-primary)]">
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
-                                                {fileReleases.length === 0 ? (
-                                                    <div className="p-8 text-center bg-slate-900/30 border border-white/5 rounded-3xl space-y-2">
-                                                        <FolderArchive className="w-8 h-8 text-slate-500 mx-auto" />
-                                                        <p className="text-slate-400 text-sm">{t('modManager.noFileReleases', 'File release history is not available for this mod.')}</p>
+                                {/* Left Main Section (8 Columns) */}
+                                <div className="lg:col-span-8 space-y-5">
+
+                                    {/* Tab 1: Description */}
+                                    {detailTab === 'description' && (
+                                        <div className="space-y-5">
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                                <FileText className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.overviewTitle', 'Mod Overview & Description')}</span>
+                                            </h3>
+
+                                            <div className="mod-description-formatted bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
+                                                {isLoadingDescription && !fullDescription ? (
+                                                    <div className="flex flex-col items-center justify-center py-12 space-y-3">
+                                                        <Loader2 className="w-6 h-6 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} />
+                                                        <p className="text-[var(--text-muted)] text-xs">{t('common.loading', 'Loading CurseForge description…')}</p>
                                                     </div>
                                                 ) : (
-                                                <div className="bg-slate-900/50 border border-white/10 rounded-3xl overflow-hidden shadow-2xl">
-                                                    <div className="p-4 border-b border-white/10 grid grid-cols-12 gap-4 bg-slate-950/80 text-xs font-bold text-slate-400 uppercase tracking-wider">
+                                                    <div dangerouslySetInnerHTML={{ __html: formatModDescriptionContent(fullDescription || selectedModDetail.description || t('common.noDescription', 'No description provided for this mod.')) }} />
+                                                )}
+                                            </div>
+
+                                            {/* Server Command Cheat Note */}
+                                            <div className="p-4 bg-[var(--surface)] border border-[var(--border)] rounded-xl space-y-2">
+                                                <h4 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-2">
+                                                    <Terminal className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                    <span>{t('modManager.adminSpawnCommand', 'Admin Spawn Command / Quick Reference')}</span>
+                                                </h4>
+                                                <code className="block p-3 bg-[var(--bg-deep)] rounded-lg text-[var(--game-accent-ink)] font-mono text-xs select-all border border-[var(--border)]">
+                                                    cheat summon {selectedModDetail.name.replace(/\s+/g, '')}Manager
+                                                </code>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Tab 2: Comments */}
+                                    {detailTab === 'comments' && (
+                                        <div className="space-y-5">
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                                <MessageSquare className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.commentsTitle', 'Community Comments & Server Admin Notes')}</span>
+                                            </h3>
+
+                                            {/* Comment Input Box */}
+                                            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 space-y-3.5">
+                                                <textarea
+                                                    value={newNoteText}
+                                                    onChange={(e) => setNewNoteText(e.target.value)}
+                                                    placeholder={t('modManager.notePlaceholder', 'Add an internal note or admin comment about this mod setup...')}
+                                                    className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl p-3.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] text-sm focus:outline-none focus:border-[var(--game-accent)] resize-none transition-colors"
+                                                    rows={3}
+                                                />
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <span className="text-xs text-[var(--text-muted)]">{t('modManager.notesSavedLocally', 'Notes are saved locally for this mod instance.')}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleAddNote}
+                                                        disabled={!newNoteText.trim()}
+                                                        className="px-4 h-9 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                                                    >
+                                                        <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                        <span>{t('modManager.postNote', 'Post Comment / Note')}</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {/* Comment List */}
+                                            <div className="space-y-3">
+                                                {adminNotes.length === 0 ? (
+                                                    <div className="p-8 text-center bg-[var(--surface)] border border-[var(--border)] rounded-2xl space-y-2">
+                                                        <MessageSquare className="w-7 h-7 text-[var(--text-muted)] mx-auto" strokeWidth={1.5} />
+                                                        <p className="text-[var(--text-secondary)] text-sm">{t('modManager.noComments', 'No comments yet. Write the first note for this mod')}</p>
+                                                    </div>
+                                                ) : (
+                                                    adminNotes.map((note) => (
+                                                        <div key={note.id} className="p-4 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl space-y-2.5 transition-colors group">
+                                                            <div className="flex items-center justify-between text-xs">
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="font-semibold text-[var(--text-primary)] text-sm">{note.author}</span>
+                                                                    <span className="px-2 py-0.5 rounded-md bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-secondary)] font-medium text-[11px]">
+                                                                        {note.role}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex items-center gap-2.5">
+                                                                    <span className="text-[var(--text-muted)] text-xs">{note.date}</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDeleteNote(note.id)}
+                                                                        className="opacity-0 group-hover:opacity-100 p-1 text-[var(--text-muted)] hover:text-rose-500 transition-colors cursor-pointer"
+                                                                        title={t('modManager.deleteNote', 'Delete note')}
+                                                                    >
+                                                                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                                                                {note.text}
+                                                            </p>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Tab 3: Files */}
+                                    {detailTab === 'files' && (
+                                        <div className="space-y-5">
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                                <FolderArchive className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.filesTitle', 'Mod Release Files History')}</span>
+                                            </h3>
+
+                                            {fileReleases.length === 0 ? (
+                                                <div className="p-8 text-center bg-[var(--surface)] border border-[var(--border)] rounded-2xl space-y-2">
+                                                    <FolderArchive className="w-7 h-7 text-[var(--text-muted)] mx-auto" strokeWidth={1.5} />
+                                                    <p className="text-[var(--text-secondary)] text-sm">{t('modManager.noFileReleases', 'File release history is not available for this mod.')}</p>
+                                                </div>
+                                            ) : (
+                                                <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden">
+                                                    <div className="p-3.5 border-b border-[var(--border)] grid grid-cols-12 gap-4 bg-[var(--bg-deep)] text-xs font-medium text-[var(--text-muted)]">
                                                         <span className="col-span-5 sm:col-span-4">{t('modManager.fileVersion', 'File Version')}</span>
                                                         <span className="col-span-3 sm:col-span-3">{t('modManager.targetSize', 'Target & Size')}</span>
                                                         <span className="hidden sm:block sm:col-span-3">{t('modManager.uploaded', 'Uploaded')}</span>
                                                         <span className="col-span-4 sm:col-span-2 text-right">{t('modManager.action', 'Action')}</span>
                                                     </div>
-                                                    <div className="divide-y divide-white/5 text-xs text-slate-300">
+                                                    <div className="divide-y divide-[var(--border)] text-xs text-[var(--text-secondary)]">
                                                         {fileReleases.map((file: any, idx: number) => (
-                                                            <div key={idx} className="p-4 grid grid-cols-12 gap-4 items-center hover:bg-white/5 transition-colors">
+                                                            <div key={idx} className="p-3.5 grid grid-cols-12 gap-4 items-center hover:bg-[var(--surface-hover)] transition-colors">
                                                                 <div className="col-span-5 sm:col-span-4 flex items-center gap-3">
-                                                                    <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-lg font-mono font-bold shrink-0">
+                                                                    <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-md font-mono tabular-nums font-medium shrink-0">
                                                                         {file.version.split(' ')[0]}
                                                                     </span>
                                                                     <div>
-                                                                        <div className="font-bold text-white text-xs sm:text-sm">{file.type}</div>
-                                                                        <div className="text-[11px] text-slate-400">{file.downloads}</div>
+                                                                        <div className="font-medium text-[var(--text-primary)] text-xs sm:text-sm">{file.type}</div>
+                                                                        <div className="text-xs text-[var(--text-muted)] tabular-nums">{file.downloads}</div>
                                                                     </div>
                                                                 </div>
                                                                 <div className="col-span-3 sm:col-span-3">
-                                                                    <div className="font-medium text-sky-300 text-xs">{file.target}</div>
-                                                                    <div className="font-mono text-[11px] text-slate-400">{file.size}</div>
+                                                                    <div className="font-medium text-[var(--game-accent-ink)] text-xs">{file.target}</div>
+                                                                    <div className="font-mono text-xs text-[var(--text-muted)] tabular-nums">{file.size}</div>
                                                                 </div>
-                                                                <div className="hidden sm:block sm:col-span-3 text-slate-400 text-xs">
+                                                                <div className="hidden sm:block sm:col-span-3 text-[var(--text-muted)] text-xs">
                                                                     {file.releaseDate}
                                                                 </div>
                                                                 <div className="col-span-4 sm:col-span-2 flex justify-end">
-                                                                    <button 
+                                                                    <button
+                                                                        type="button"
                                                                         onClick={() => { handleInstallMod(selectedModDetail); setSelectedModDetail(null); }}
-                                                                        className="px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-md"
+                                                                        className="px-3 h-8 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                                                                     >
-                                                                        <Download className="w-3.5 h-3.5" />
+                                                                        <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                         <span>{t('common.install', 'Install')}</span>
                                                                     </button>
                                                                 </div>
@@ -1919,276 +2009,278 @@ export default function ModManager() {
                                                         ))}
                                                     </div>
                                                 </div>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {/* Tab 4: Gallery */}
-                                        {detailTab === 'gallery' && (
-                                            <div className="animate-in fade-in duration-200 space-y-6">
-                                                <div className="flex items-center justify-between">
-                                                    <h3 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-                                                        <ImageIcon className="w-5 h-5 text-sky-400" />
-                                                        <span>{t('modManager.galleryTitle', 'Screenshots & Media Gallery')}</span>
-                                                    </h3>
-                                                    <span className="text-xs text-slate-400">{t('modManager.galleryHint', 'Click any image to view in high resolution')}</span>
-                                                </div>
-
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                                                    {galleryImages.map((imgUrl: string, idx: number) => (
-                                                        <GalleryImageItem 
-                                                            key={idx} 
-                                                            imgUrl={imgUrl} 
-                                                            idx={idx} 
-                                                            onExpand={setActiveLightboxImage} 
-                                                        />
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Tab 5: Relations */}
-                                        {detailTab === 'relations' && (
-                                            <div className="animate-in fade-in duration-200 space-y-6">
-                                                <h3 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
-                                                    <GitFork className="w-5 h-5 text-sky-400" />
-                                                    <span>{t('modManager.relationsTitle', 'Mod Dependencies & Prerequisites')}</span>
-                                                </h3>
-
-                                                <div className="space-y-3">
-                                                    {modRelations.length === 0 && (
-                                                        <div className="p-8 text-center bg-slate-900/30 border border-white/5 rounded-3xl space-y-2">
-                                                            <GitFork className="w-8 h-8 text-slate-500 mx-auto" />
-                                                            <p className="text-slate-400 text-sm">{t('modManager.noModRelations', 'Dependency information is not available for this mod.')}</p>
-                                                        </div>
-                                                    )}
-                                                    {modRelations.map((rel: any) => (
-                                                        <div key={rel.id} className="p-5 bg-slate-900/50 border border-white/10 hover:border-sky-500/30 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all shadow-md">
-                                                            <div className="flex items-start sm:items-center gap-3">
-                                                                <div className="p-3 bg-sky-500/20 text-sky-400 rounded-2xl border border-sky-500/30 shrink-0">
-                                                                    <Shield className="w-5 h-5" />
-                                                                </div>
-                                                                <div>
-                                                                    <div className="flex items-center gap-2">
-                                                                        <h4 className="font-bold text-white text-sm sm:text-base">{rel.name}</h4>
-                                                                        <span className="font-mono text-slate-400 text-xs">ID: {rel.id}</span>
-                                                                    </div>
-                                                                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">{rel.description}</p>
-                                                                </div>
-                                                            </div>
-                                                            <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
-                                                                <span className={cn("px-3 py-1 rounded-full text-xs font-bold border", rel.badgeColor)}>
-                                                                    {rel.badge}
-                                                                </span>
-                                                                <button 
-                                                                    onClick={() => { handleInstallMod({ id: rel.id, name: rel.name, enabled: true, loadOrder: 0 }); }}
-                                                                    className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md"
-                                                                >
-                                                                    <Download className="w-3.5 h-3.5" />
-                                                                    <span>{t('common.install', 'Install')}</span>
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-
-                                    </div>
-
-                                    {/* ── RIGHT SIDE PANEL: MOD INFORMATION (4 Columns) ── */}
-                                    <div className="lg:col-span-4 space-y-6">
-                                        <div className="backdrop-blur-xl bg-slate-900/60 border border-white/10 rounded-3xl p-6 shadow-2xl space-y-6 relative overflow-hidden">
-                                            
-                                            {/* Glow Accent */}
-                                            <div className="absolute top-0 right-0 p-24 bg-sky-500/5 rounded-full blur-3xl -z-10" />
-
-                                            {/* Panel Title */}
-                                            <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                                                <div className="flex items-center gap-2 text-white font-bold text-lg">
-                                                    <div className="p-2 bg-sky-500/20 rounded-xl border border-sky-500/30 text-sky-400">
-                                                        <Info className="w-4 h-4" />
-                                                    </div>
-                                                    <span>{t('modManager.modInfo', 'Mod Information')}</span>
-                                                </div>
-                                                {selectedServerId && (
-                                                    <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[10px] text-slate-400 font-bold">
-                                                        {t('modManager.serverNumber', { id: selectedServerId, defaultValue: `Server #${selectedServerId}` })}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            {/* Primary Action Buttons */}
-                                            <div className="space-y-3">
-                                                {installedMods.some(m => m.id === selectedModDetail.id) ? (
-                                                    <>
-                                                        <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-emerald-300 shadow-inner">
-                                                            <CheckCircle className="w-4 h-4 text-emerald-400" />
-                                                            <span>{t('modManager.installedActive', 'Mod Installed & Active')}</span>
-                                                        </div>
-
-                                                        <button
-                                                            onClick={() => {
-                                                                handleUninstallMod(selectedModDetail);
-                                                                setSelectedModDetail(null);
-                                                            }}
-                                                            className="w-full py-3.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 active:scale-[0.98] text-white rounded-xl text-center font-bold transition-all shadow-lg shadow-red-500/20 flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                            <span>{t('common.uninstall', 'Uninstall Mod')}</span>
-                                                        </button>
-                                                    </>
-                                                ) : (
-                                                    <button
-                                                        onClick={() => {
-                                                            handleInstallMod(selectedModDetail);
-                                                            setSelectedModDetail(null);
-                                                        }}
-                                                        className="w-full py-3.5 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 active:scale-[0.98] text-white rounded-xl text-center font-bold transition-all shadow-xl shadow-sky-500/25 flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
-                                                    >
-                                                        <Download className="w-4 h-4" />
-                                                        <span>{t('common.install', 'Install Mod')}</span>
-                                                    </button>
-                                                )}
-
-                                                {/* Set as Server Map 1-Click Action for Map Mods */}
-                                                {isModLikelyMap(selectedModDetail) && (
-                                                    <button
-                                                        onClick={async () => {
-                                                            if (!selectedServerId) {
-                                                                toast.error(t('modManager.selectServerFirst', 'Please select a server first'));
-                                                                return;
-                                                            }
-                                                            const mapArg = detectMapArgumentFromMod(selectedModDetail);
-                                                            const isInstalled = installedMods.some(m => m.id === selectedModDetail.id);
-                                                            try {
-                                                                if (!isInstalled) {
-                                                                    toast.loading(t('modManager.installingAsMap', { name: selectedModDetail.name, defaultValue: `Installing and configuring ${selectedModDetail.name} as server map...` }), { id: `map-${selectedModDetail.id}` });
-                                                                    await installMod(selectedServerId, selectedModDetail);
-                                                                } else {
-                                                                    toast.loading(t('modManager.settingMap', { map: mapArg, defaultValue: `Setting ${mapArg} as active server map...` }), { id: `map-${selectedModDetail.id}` });
-                                                                }
-                                                                await updateServerSettings({
-                                                                    serverId: selectedServerId,
-                                                                    mapName: mapArg
-                                                                });
-                                                                await useServerStore.getState().refreshServers();
-                                                                toast.success(t('modManager.mapSet', { map: mapArg, defaultValue: `Server map successfully set to ${mapArg}!` }), { id: `map-${selectedModDetail.id}` });
-                                                                await fetchInstalled();
-                                                            } catch (err: any) {
-                                                                toast.error(t('modManager.mapSetFailed', { error: String(err?.message || err), defaultValue: `Failed to set server map: ${err?.message || err}` }), { id: `map-${selectedModDetail.id}` });
-                                                            }
-                                                        }}
-                                                        className="w-full py-3.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-500 hover:from-emerald-500 hover:to-teal-400 active:scale-[0.98] text-white rounded-xl text-center font-bold transition-all shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2 text-xs uppercase tracking-wider cursor-pointer border border-emerald-400/30"
-                                                    >
-                                                        <MapPin className="w-4 h-4 text-emerald-200 animate-pulse" />
-                                                        <span>🗺️ {t('modManager.setAsActiveMap', 'Set as Active Server Map')} ({detectMapArgumentFromMod(selectedModDetail)})</span>
-                                                    </button>
-                                                )}
-
-                                                <a 
-                                                    href={selectedModDetail.curseforge_url || selectedModDetail.workshopUrl} 
-                                                    target="_blank" 
-                                                    rel="noopener noreferrer" 
-                                                    className="w-full py-3 bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white rounded-xl text-center font-semibold transition-all border border-white/10 flex items-center justify-center gap-2 text-xs shadow-md"
-                                                >
-                                                    <ExternalLink className="w-3.5 h-3.5 text-sky-400" /> 
-                                                    <span>{t('modManager.viewOnCurseForge', 'View on CurseForge')}</span>
-                                                </a>
-                                            </div>
-
-                                            {/* Details Key-Value List */}
-                                            <div className="space-y-3.5 text-xs">
-                                                <div className="flex items-center justify-between p-3 bg-slate-950/70 rounded-xl border border-white/5">
-                                                    <span className="text-slate-400 font-medium">{t('common.modId', 'Mod ID')}</span>
-                                                    <div className="flex items-center gap-2">
-                                                        <code className="text-sky-300 font-mono font-bold select-all bg-slate-900 px-2 py-0.5 rounded border border-white/10">
-                                                            {selectedModDetail.id}
-                                                        </code>
-                                                        <button
-                                                            onClick={() => {
-                                                                copyToClipboard(selectedModDetail.id);
-                                                                setCopiedModId(true);
-                                                                setTimeout(() => setCopiedModId(false), 2000);
-                                                            }}
-                                                            className="p-1 text-slate-400 hover:text-white rounded transition-colors"
-                                                            title={t('modManager.copyModId', 'Copy Mod ID')}
-                                                        >
-                                                            {copiedModId ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center justify-between p-3 bg-slate-950/70 rounded-xl border border-white/5">
-                                                    <span className="text-slate-400 font-medium">{t('common.statusLabel', 'Status')}</span>
-                                                    {selectedModDetail.compatible ? (
-                                                        <span className="text-emerald-400 font-bold flex items-center gap-1 bg-emerald-500/15 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
-                                                            <CheckCircle className="w-3.5 h-3.5" /> 
-                                                            {t('modManager.compatible', 'Compatible')}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-amber-400 font-bold flex items-center gap-1 bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-500/30">
-                                                            <AlertTriangle className="w-3.5 h-3.5" /> 
-                                                            {t('modManager.checkVersion', 'Check Version')}
-                                                        </span>
-                                                    )}
-                                                </div>
-
-                                                <div className="flex items-center justify-between p-3 bg-slate-950/70 rounded-xl border border-white/5">
-                                                    <span className="text-slate-400 font-medium">{t('modManager.downloads', 'Downloads')}</span>
-                                                    <span className="text-white font-mono font-bold flex items-center gap-1.5">
-                                                        <Download className="w-3.5 h-3.5 text-sky-400" />
-                                                        {selectedModDetail.downloads || '1,420,500+'}
-                                                    </span>
-                                                </div>
-
-                                                <div className="flex items-center justify-between p-3 bg-slate-950/70 rounded-xl border border-white/5">
-                                                    <span className="text-slate-400 font-medium">{t('modManager.gameCompatibility', 'Game Compatibility')}</span>
-                                                    <span className="text-slate-200 font-bold">ARK: Ascended (ASA)</span>
-                                                </div>
-
-                                                <div className="flex items-center justify-between p-3 bg-slate-950/70 rounded-xl border border-white/5">
-                                                    <span className="text-slate-400 font-medium">{t('modManager.author', 'Author')}</span>
-                                                    <span className="text-sky-300 font-bold">{selectedModDetail.author || t('modManager.curseforgeCreator', 'CurseForge Creator')}</span>
-                                                </div>
-                                            </div>
-
-                                            {/* Launch Argument Snippet for Server Admins */}
-                                            <div className="p-4 bg-slate-950/80 rounded-2xl border border-white/10 space-y-2">
-                                                <div className="flex items-center justify-between">
-                                                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{t('modManager.commandLineArg', 'Server Command Line Arg')}</span>
-                                                    <button
-                                                        onClick={() => copyToClipboard(`-Mods=${selectedModDetail.id}`)}
-                                                        className="text-[10px] text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1"
-                                                    >
-                                                        <Copy className="w-3 h-3" /> {t('common.copy', 'Copy')}
-                                                    </button>
-                                                </div>
-                                                <code className="block p-2.5 bg-slate-900 rounded-lg text-emerald-300 font-mono text-[11px] select-all border border-white/5">
-                                                    -Mods={selectedModDetail.id}
-                                                </code>
-                                            </div>
-
+                                            )}
                                         </div>
-                                    </div>
+                                    )}
+
+                                    {/* Tab 4: Gallery */}
+                                    {detailTab === 'gallery' && (
+                                        <div className="space-y-5">
+                                            <div className="flex items-center justify-between">
+                                                <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                                    <ImageIcon className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                    <span>{t('modManager.galleryTitle', 'Screenshots & Media Gallery')}</span>
+                                                </h3>
+                                                <span className="text-xs text-[var(--text-muted)]">{t('modManager.galleryHint', 'Click any image to view in high resolution')}</span>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                                                {galleryImages.map((imgUrl: string, idx: number) => (
+                                                    <GalleryImageItem
+                                                        key={idx}
+                                                        imgUrl={imgUrl}
+                                                        idx={idx}
+                                                        onExpand={setActiveLightboxImage}
+                                                    />
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Tab 5: Relations */}
+                                    {detailTab === 'relations' && (
+                                        <div className="space-y-5">
+                                            <h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                                <GitFork className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.relationsTitle', 'Mod Dependencies & Prerequisites')}</span>
+                                            </h3>
+
+                                            <div className="space-y-3">
+                                                {modRelations.length === 0 && (
+                                                    <div className="p-8 text-center bg-[var(--surface)] border border-[var(--border)] rounded-2xl space-y-2">
+                                                        <GitFork className="w-7 h-7 text-[var(--text-muted)] mx-auto" strokeWidth={1.5} />
+                                                        <p className="text-[var(--text-secondary)] text-sm">{t('modManager.noModRelations', 'Dependency information is not available for this mod.')}</p>
+                                                    </div>
+                                                )}
+                                                {modRelations.map((rel: any) => (
+                                                    <div key={rel.id} className="p-4 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors">
+                                                        <div className="flex items-start sm:items-center gap-3">
+                                                            <div className="p-2.5 bg-[var(--bg-deep)] text-[var(--game-accent-ink)] rounded-lg border border-[var(--border)] shrink-0">
+                                                                <Shield className="w-4 h-4" strokeWidth={1.5} />
+                                                            </div>
+                                                            <div>
+                                                                <div className="flex items-center gap-2">
+                                                                    <h4 className="font-semibold text-[var(--text-primary)] text-sm">{rel.name}</h4>
+                                                                    <span className="font-mono text-[var(--text-muted)] text-xs tabular-nums">ID {rel.id}</span>
+                                                                </div>
+                                                                <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">{rel.description}</p>
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
+                                                            <span className={cn("px-2.5 py-0.5 rounded-md text-xs font-medium border", rel.badgeColor)}>
+                                                                {rel.badge}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => { handleInstallMod({ id: rel.id, name: rel.name, enabled: true, loadOrder: 0 }); }}
+                                                                className="px-3 h-8 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                                                            >
+                                                                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                <span>{t('common.install', 'Install')}</span>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
 
                                 </div>
+
+                                {/* Right Side Panel: Mod Information (4 Columns) */}
+                                <div className="lg:col-span-4 space-y-5">
+                                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 space-y-5">
+
+                                        {/* Panel Title */}
+                                        <div className="flex items-center justify-between border-b border-[var(--border)] pb-3.5">
+                                            <div className="flex items-center gap-2 text-[var(--text-primary)] font-semibold text-base">
+                                                <div className="p-2 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] text-[var(--game-accent-ink)]">
+                                                    <Info className="w-4 h-4" strokeWidth={1.5} />
+                                                </div>
+                                                <span>{t('modManager.modInfo', 'Mod Information')}</span>
+                                            </div>
+                                            {selectedServerId && (
+                                                <span className="px-2 py-0.5 rounded-md bg-[var(--bg-deep)] border border-[var(--border)] text-xs text-[var(--text-muted)] font-mono tabular-nums">
+                                                    {t('modManager.serverNumber', { id: selectedServerId, defaultValue: `Server #${selectedServerId}` })}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {/* Primary Action Buttons */}
+                                        <div className="space-y-2.5">
+                                            {installedMods.some(m => m.id === selectedModDetail.id) ? (
+                                                <>
+                                                    <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/25 rounded-lg flex items-center justify-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                                                        <CheckCircle className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />
+                                                        <span>{t('modManager.installedActive', 'Mod Installed & Active')}</span>
+                                                    </div>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            handleUninstallMod(selectedModDetail);
+                                                            setSelectedModDetail(null);
+                                                        }}
+                                                        className="w-full h-10 bg-rose-600 hover:bg-rose-500 text-white keep-white rounded-lg text-center font-semibold transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
+                                                    >
+                                                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                                        <span>{t('common.uninstall', 'Uninstall Mod')}</span>
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        handleInstallMod(selectedModDetail);
+                                                        setSelectedModDetail(null);
+                                                    }}
+                                                    className="w-full h-10 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg text-center font-semibold transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
+                                                >
+                                                    <Download className="w-4 h-4" strokeWidth={1.5} />
+                                                    <span>{t('common.install', 'Install Mod')}</span>
+                                                </button>
+                                            )}
+
+                                            {/* Set as Server Map 1-Click Action for Map Mods */}
+                                            {isModLikelyMap(selectedModDetail) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        if (!selectedServerId) {
+                                                            toast.error(t('modManager.selectServerFirst', 'Please select a server first'));
+                                                            return;
+                                                        }
+                                                        const mapArg = detectMapArgumentFromMod(selectedModDetail);
+                                                        const isInstalled = installedMods.some(m => m.id === selectedModDetail.id);
+                                                        try {
+                                                            if (!isInstalled) {
+                                                                toast.loading(t('modManager.installingAsMap', { name: selectedModDetail.name, defaultValue: `Installing and configuring ${selectedModDetail.name} as server map...` }), { id: `map-${selectedModDetail.id}` });
+                                                                await installMod(selectedServerId, selectedModDetail);
+                                                            } else {
+                                                                toast.loading(t('modManager.settingMap', { map: mapArg, defaultValue: `Setting ${mapArg} as active server map...` }), { id: `map-${selectedModDetail.id}` });
+                                                            }
+                                                            await updateServerSettings({
+                                                                serverId: selectedServerId,
+                                                                mapName: mapArg
+                                                            });
+                                                            await useServerStore.getState().refreshServers();
+                                                            toast.success(t('modManager.mapSet', { map: mapArg, defaultValue: `Server map set to ${mapArg}` }), { id: `map-${selectedModDetail.id}` });
+                                                            await fetchInstalled();
+                                                        } catch (err: any) {
+                                                            toast.error(t('modManager.mapSetFailed', { error: String(err?.message || err), defaultValue: `Failed to set server map: ${err?.message || err}` }), { id: `map-${selectedModDetail.id}` });
+                                                        }
+                                                    }}
+                                                    className="w-full h-10 bg-emerald-600 hover:bg-emerald-500 text-white keep-white rounded-lg text-center font-semibold transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
+                                                >
+                                                    <MapPin className="w-4 h-4" strokeWidth={1.5} />
+                                                    <span>{t('modManager.setAsActiveMap', 'Set as Active Server Map')} ({detectMapArgumentFromMod(selectedModDetail)})</span>
+                                                </button>
+                                            )}
+
+                                            <a
+                                                href={selectedModDetail.curseforge_url || selectedModDetail.workshopUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="w-full h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-center font-medium transition-colors border border-[var(--border)] flex items-center justify-center gap-2 text-xs"
+                                            >
+                                                <ExternalLink className="w-3.5 h-3.5 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.viewOnCurseForge', 'View on CurseForge')}</span>
+                                            </a>
+                                        </div>
+
+                                        {/* Details Key-Value List */}
+                                        <div className="space-y-2 text-xs">
+                                            <div className="flex items-center justify-between p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)]">
+                                                <span className="text-[var(--text-muted)]">{t('common.modId', 'Mod ID')}</span>
+                                                <div className="flex items-center gap-2">
+                                                    <code className="text-[var(--game-accent-ink)] font-mono font-medium tabular-nums select-all bg-[var(--surface)] px-2 py-0.5 rounded border border-[var(--border)]">
+                                                        {selectedModDetail.id}
+                                                    </code>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            copyToClipboard(selectedModDetail.id);
+                                                            setCopiedModId(true);
+                                                            setTimeout(() => setCopiedModId(false), 2000);
+                                                        }}
+                                                        className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded transition-colors cursor-pointer"
+                                                        title={t('modManager.copyModId', 'Copy Mod ID')}
+                                                    >
+                                                        {copiedModId ? <Check className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)]">
+                                                <span className="text-[var(--text-muted)]">{t('common.statusLabel', 'Status')}</span>
+                                                {selectedModDetail.compatible ? (
+                                                    <span className="text-emerald-700 dark:text-emerald-400 font-medium flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/25">
+                                                        <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                        {t('modManager.compatible', 'Compatible')}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-amber-700 dark:text-amber-400 font-medium flex items-center gap-1 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/25">
+                                                        <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                        {t('modManager.checkVersion', 'Check Version')}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center justify-between p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)]">
+                                                <span className="text-[var(--text-muted)]">{t('modManager.downloads', 'Downloads')}</span>
+                                                <span className="text-[var(--text-primary)] font-mono font-medium tabular-nums flex items-center gap-1.5">
+                                                    <Download className="w-3.5 h-3.5 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                    {selectedModDetail.downloads || '1,420,500+'}
+                                                </span>
+                                            </div>
+
+                                            <div className="flex items-center justify-between p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)]">
+                                                <span className="text-[var(--text-muted)]">{t('modManager.gameCompatibility', 'Game Compatibility')}</span>
+                                                <span className="text-[var(--text-primary)] font-medium">ARK: Ascended (ASA)</span>
+                                            </div>
+
+                                            <div className="flex items-center justify-between p-2.5 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)]">
+                                                <span className="text-[var(--text-muted)]">{t('modManager.author', 'Author')}</span>
+                                                <span className="text-[var(--game-accent-ink)] font-medium truncate ml-2">{selectedModDetail.author || t('modManager.curseforgeCreator', 'CurseForge Creator')}</span>
+                                            </div>
+                                        </div>
+
+                                        {/* Launch Argument Snippet for Server Admins */}
+                                        <div className="p-3.5 bg-[var(--bg-deep)] rounded-xl border border-[var(--border)] space-y-2">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-medium text-[var(--text-muted)]">{t('modManager.commandLineArg', 'Server Command Line Arg')}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => copyToClipboard(`-Mods=${selectedModDetail.id}`)}
+                                                    className="text-xs text-[var(--game-accent-ink)] font-medium flex items-center gap-1 cursor-pointer"
+                                                >
+                                                    <Copy className="w-3 h-3" strokeWidth={1.5} /> {t('common.copy', 'Copy')}
+                                                </button>
+                                            </div>
+                                            <code className="block p-2.5 bg-[var(--surface)] rounded-lg text-emerald-700 dark:text-emerald-300 font-mono text-xs select-all border border-[var(--border)]">
+                                                -Mods={selectedModDetail.id}
+                                            </code>
+                                        </div>
+
+                                    </div>
+                                </div>
+
                             </div>
                         </div>
-                    </div>,
-                    document.body
-                )
-            }
+                    </div>
+                </div>,
+                document.body
+            )}
 
             {/* Custom Mod Category Organization Bar */}
-            <ModOrganizationBar modCountMap={modCountMap} className="mb-4" />
+            <ModOrganizationBar modCountMap={modCountMap} />
 
             {/* Filters Section (Available Mods Only) */}
             {activeTab === 'available' && (
-                <div className="mb-6 flex flex-wrap items-center gap-4 glass-panel p-4 rounded-2xl border border-[var(--border)] backdrop-blur-xl shadow-lg">
-                    <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
-                        <ListChecks className="w-4 h-4 text-sky-400" />
-                        <span className="font-semibold">{t('modManager.filters')}:</span>
+                <div className="flex flex-wrap items-center gap-3 bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)]">
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <ListChecks className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                        <span className="font-medium">{t('modManager.filters')}</span>
                     </div>
 
                     {/* Category Select */}
@@ -2196,17 +2288,17 @@ export default function ModManager() {
                         <select
                             value={selectedCategory || ''}
                             onChange={(e) => setSelectedCategory(e.target.value ? Number(e.target.value) : undefined)}
-                            className="appearance-none bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] text-sm rounded-xl focus:outline-none focus:border-sky-500/50 backdrop-blur-xl transition-all shadow-sm px-4 py-2.5 pr-10 min-w-[180px] cursor-pointer hover:border-[var(--border-hover)]"
+                            className="appearance-none bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] text-xs rounded-lg focus:outline-none focus:border-[var(--game-accent)] transition-colors px-3.5 h-9 pr-9 min-w-[172px] cursor-pointer hover:border-[var(--border-hover)]"
                         >
-                            <option value="" className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.allCategories')}</option>
+                            <option value="">{t('modManager.allCategories')}</option>
                             {categories.map((cat) => (
-                                <option key={cat.id} value={cat.id} className="bg-[var(--surface)] text-[var(--text-primary)]">
+                                <option key={cat.id} value={cat.id}>
                                     {cat.name}
                                 </option>
                             ))}
                         </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-[var(--text-muted)]">
-                            <ChevronDown className="w-4 h-4" />
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-[var(--text-muted)]">
+                            <ChevronDown className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                     </div>
 
@@ -2215,46 +2307,50 @@ export default function ModManager() {
                         <select
                             value={sortField}
                             onChange={(e) => setSortField(Number(e.target.value))}
-                            className="appearance-none bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] text-sm rounded-xl focus:outline-none focus:border-sky-500/50 backdrop-blur-xl transition-all shadow-sm px-4 py-2.5 pr-10 min-w-[160px] cursor-pointer hover:border-[var(--border-hover)]"
+                            className="appearance-none bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] text-xs rounded-lg focus:outline-none focus:border-[var(--game-accent)] transition-colors px-3.5 h-9 pr-9 min-w-[152px] cursor-pointer hover:border-[var(--border-hover)]"
                         >
-                            <option value={1} className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.sort.featured')}</option>
-                            <option value={2} className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.sort.popularity')}</option>
-                            <option value={3} className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.sort.lastUpdated')}</option>
-                            <option value={4} className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.sort.name')}</option>
-                            <option value={6} className="bg-[var(--surface)] text-[var(--text-primary)]">{t('modManager.sort.totalDownloads')}</option>
+                            <option value={1}>{t('modManager.sort.featured')}</option>
+                            <option value={2}>{t('modManager.sort.popularity')}</option>
+                            <option value={3}>{t('modManager.sort.lastUpdated')}</option>
+                            <option value={4}>{t('modManager.sort.name')}</option>
+                            <option value={6}>{t('modManager.sort.totalDownloads')}</option>
                         </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-[var(--text-muted)]">
-                            <ChevronDown className="w-4 h-4" />
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-[var(--text-muted)]">
+                            <ChevronDown className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                     </div>
 
                     {/* Sort Order */}
                     <button
+                        type="button"
                         onClick={() => setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')}
-                        className="p-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-sky-500/40 backdrop-blur-xl transition-all shadow-sm hover:scale-[1.03] active:scale-[0.97]"
+                        className="h-9 w-9 flex items-center justify-center bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] transition-colors cursor-pointer"
                         title={sortOrder === 'asc' ? t('common.ascending') : t('common.descending')}
                     >
-                        {sortOrder === 'asc' ? <ArrowUp className="w-4 h-4 text-sky-400" /> : <ArrowDown className="w-4 h-4 text-sky-400" />}
+                        {sortOrder === 'asc' ? <ArrowUp className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} /> : <ArrowDown className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />}
                     </button>
 
                     {/* Maps Only Quick Toggle Filter */}
                     <button
+                        type="button"
                         onClick={() => setMapsOnlyFilter(prev => !prev)}
                         className={cn(
-                            "px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95",
+                            "h-9 px-3.5 rounded-lg text-xs font-medium transition-colors border flex items-center gap-1.5 cursor-pointer",
                             mapsOnlyFilter
-                                ? "bg-amber-500/25 border-amber-500 text-amber-300 shadow-amber-500/20"
-                                : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-amber-500/40"
+                                ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300"
+                                : "bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)]"
                         )}
                         title={t('modManager.mapsOnlyTooltip', 'Filter and show only ARK custom & modded map packages')}
                     >
-                        <span>🗺️ {t('modManager.mapsOnly', 'Maps Only')}</span>
-                        {mapsOnlyFilter && <Check className="w-3.5 h-3.5 text-amber-400" />}
+                        <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>{t('modManager.mapsOnly', 'Maps Only')}</span>
+                        {mapsOnlyFilter && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
                     </button>
 
                     {/* Clear Filters */}
                     {(selectedCategory || sortField !== 2 || sortOrder !== 'desc' || mapsOnlyFilter) && (
                         <button
+                            type="button"
                             onClick={() => {
                                 setSelectedCategory(undefined);
                                 setSortField(2);
@@ -2262,38 +2358,39 @@ export default function ModManager() {
                                 setMapsOnlyFilter(false);
                                 setSearchQuery('');
                             }}
-                            className="ml-auto text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1.5 font-medium px-3 py-2 bg-sky-500/10 rounded-lg hover:bg-sky-500/20 border border-sky-500/20 transition-all cursor-pointer"
+                            className="ml-auto h-9 text-xs text-[var(--game-accent-ink)] flex items-center gap-1.5 font-medium px-3 bg-[var(--surface-hover)] rounded-lg border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer"
                         >
-                            <X className="w-3 h-3" /> {t('modManager.clearFilters')}
+                            <X className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('modManager.clearFilters')}
                         </button>
                     )}
                 </div>
             )}
 
             {/* Advanced Mode - Bulk Mod ID Import */}
-            <div className="glass-panel rounded-xl border border-[var(--border)] overflow-hidden">
+            <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] overflow-hidden">
                 <button
+                    type="button"
                     onClick={() => setShowAdvancedMode(!showAdvancedMode)}
-                    className="w-full p-4 flex items-center justify-between text-left hover:bg-[var(--surface-hover)] transition-colors"
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                 >
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-orange-500/10 rounded-lg">
-                            <Code className="w-5 h-5 text-orange-400" />
+                        <div className="p-2 bg-amber-500/10 rounded-lg text-amber-500">
+                            <Code className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                         <div>
-                            <span className="text-[var(--text-primary)] font-medium">{t('modManager.advancedMode')}</span>
-                            <p className="text-[var(--text-muted)] text-sm">{t('modManager.advancedModeSubtitle')}</p>
+                            <span className="text-[var(--text-primary)] text-sm font-medium">{t('modManager.advancedMode')}</span>
+                            <p className="text-[var(--text-muted)] text-xs mt-0.5">{t('modManager.advancedModeSubtitle')}</p>
                         </div>
                     </div>
                     {showAdvancedMode ? (
-                        <ChevronUp className="w-5 h-5 text-[var(--text-muted)]" />
+                        <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                     ) : (
-                        <ChevronDown className="w-5 h-5 text-[var(--text-muted)]" />
+                        <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                     )}
                 </button>
 
                 {showAdvancedMode && (
-                    <div className="p-6 border-t border-[var(--border)] bg-[var(--surface-hover)]">
+                    <div className="p-5 border-t border-[var(--border)] bg-[var(--bg-deep)]">
                         <AdvancedModInput
                             onImport={handleBulkImportMods}
                             isLoading={isBulkImporting}
@@ -2304,72 +2401,77 @@ export default function ModManager() {
 
 
             {/* Search and Tabs */}
-            <div className="flex flex-col md:flex-row gap-6 justify-between items-center">
+            <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
                 <div className="relative w-full md:w-96">
                     <input
                         type="text"
                         value={searchQuery}
                         onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-                        placeholder={activeTab === 'available' ? t('modManager.searchMods') : t('modManager.searchMods')}
-                        className="w-full pl-12 pr-10 py-3 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-sky-500/50 focus:ring-2 focus:ring-sky-500/10 transition-all backdrop-blur-xl shadow-sm"
+                        placeholder={t('modManager.searchMods')}
+                        className="w-full h-10 pl-10 pr-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--game-accent)] transition-colors"
                     />
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[var(--text-muted)] pointer-events-none z-10" />
+                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none z-10" strokeWidth={1.5} />
                     {searchQuery && (
                         <button
+                            type="button"
                             onClick={() => setSearchQuery('')}
-                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors z-10"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors z-10 cursor-pointer"
                         >
-                            <X className="w-4 h-4" />
+                            <X className="w-4 h-4" strokeWidth={1.5} />
                         </button>
                     )}
                 </div>
 
-                <div className="flex gap-4 items-center">
+                <div className="flex gap-3 items-center flex-wrap">
                     {activeTab === 'available' && (
-                        <button 
-                            onClick={handleSelectAll} 
-                            className="flex items-center space-x-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)] backdrop-blur-xl transition-all shadow-sm active:scale-95"
+                        <button
+                            type="button"
+                            onClick={handleSelectAll}
+                            className="flex items-center gap-2 px-3.5 h-10 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer"
                         >
-                            <ListChecks className="w-4 h-4 text-sky-400" /> 
+                            <ListChecks className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                             <span>{selectedModIds.size === availableMods.length ? t('common.deselectAll') : t('common.selectAll')}</span>
                         </button>
                     )}
 
-                    {/* Modern Glassmorphic Tabs */}
-                    <div className="flex p-1.5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] backdrop-blur-md w-max shadow-inner gap-1 flex-wrap">
-                        <button 
-                            onClick={() => setActiveTab('available')} 
+                    {/* Segmented View Tabs */}
+                    <div className="flex p-1 rounded-xl bg-[var(--surface)] border border-[var(--border)] w-max gap-1 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('available')}
                             className={cn(
-                                "flex items-center gap-2.5 px-6 py-2.5 rounded-xl text-sm font-medium transition-all duration-300 relative overflow-hidden",
-                                activeTab === 'available' 
-                                    ? "text-sky-400 bg-[var(--surface-active)] shadow-sm border border-[var(--border)]" 
-                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                "flex items-center gap-2 px-4 h-8 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                                activeTab === 'available'
+                                    ? "bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]"
+                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <span className="relative z-10">{t('modManager.availableMods', 'Available')}</span>
+                            <span>{t('modManager.availableMods', 'Available')}</span>
                         </button>
-                        <button 
-                            onClick={() => setActiveTab('installed')} 
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('installed')}
                             className={cn(
-                                "flex items-center gap-2.5 px-6 py-2.5 rounded-xl text-sm font-medium transition-all duration-300 relative overflow-hidden",
-                                activeTab === 'installed' 
-                                    ? "text-emerald-400 bg-[var(--surface-active)] shadow-sm border border-[var(--border)]" 
-                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                "flex items-center gap-2 px-4 h-8 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                                activeTab === 'installed'
+                                    ? "bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]"
+                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <span className="relative z-10">{t('modManager.installedMods', 'Installed')}</span>
+                            <span>{t('modManager.installedMods', 'Installed')}</span>
                         </button>
-                        <button 
-                            onClick={() => setActiveTab('watchdog')} 
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('watchdog')}
                             className={cn(
-                                "flex items-center gap-2.5 px-6 py-2.5 rounded-xl text-sm font-medium transition-all duration-300 relative overflow-hidden",
-                                activeTab === 'watchdog' 
-                                    ? "text-violet-400 bg-[var(--surface-active)] shadow-sm border border-[var(--border)]" 
-                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                                "flex items-center gap-1.5 px-4 h-8 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                                activeTab === 'watchdog'
+                                    ? "bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]"
+                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             )}
                         >
-                            <ShieldCheck className="w-4 h-4" />
-                            <span className="relative z-10">{t('modManager.watchdog', 'Watchdog')}</span>
+                            <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>{t('modManager.watchdog', 'Watchdog')}</span>
                         </button>
                     </div>
                 </div>
@@ -2381,240 +2483,250 @@ export default function ModManager() {
                     <ModWatchdogDashboard serverId={selectedServerId} />
                 ) : activeTab === 'available' ? (
                     /* Available Mods Grid */
-                    <div className="space-y-8">
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {isLoading ? (
-                            <div className="col-span-full flex justify-center py-20"><Loader2 className="w-10 h-10 text-sky-500 animate-spin" /></div>
-                        ) : availableMods.length === 0 ? (
-                            <div className="col-span-full text-center py-20 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                                <Package className="w-16 h-16 text-slate-600 mx-auto mb-4" />
-                                <h3 className="text-xl font-semibold text-slate-300">{t('modManager.noModsFound')}</h3>
-                            </div>
-                        ) : availableMods.length === 1 && availableMods[0].id === '0' ? (
-                            <div className="col-span-full p-8 glass-panel rounded-2xl border border-amber-500/30 bg-slate-900/90 shadow-2xl">
-                                <div className="max-w-2xl mx-auto space-y-5 text-center">
-                                    <div className="p-4 bg-amber-500/10 rounded-2xl border border-amber-500/20 w-fit mx-auto">
-                                        <Key className="w-10 h-10 text-amber-400" />
-                                    </div>
-                                    <h3 className="text-2xl font-bold text-white">{t('modManager.curseforgeKeyTitle', 'CurseForge API Key Config')}</h3>
-                                    <p className="text-slate-300 text-sm leading-relaxed">
-                                        {availableMods[0].description}
-                                    </p>
-
-                                    <div className="p-4 bg-slate-800/80 border border-amber-500/20 rounded-xl text-left text-xs space-y-2 text-slate-300">
-                                        <div className="flex items-center gap-2 text-amber-400 font-semibold">
-                                            <Info className="w-4 h-4" />
-                                            <span>{t('modManager.howToGetApiKey', 'How to get your free CurseForge API Key:')}</span>
+                    <div className="space-y-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                            {isLoading ? (
+                                <div className="col-span-full flex justify-center py-20"><Loader2 className="w-8 h-8 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} /></div>
+                            ) : availableMods.length === 0 ? (
+                                <div className="col-span-full text-center py-20 bg-[var(--surface)] rounded-2xl border border-dashed border-[var(--border-hover)]">
+                                    <Package className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                                    <h3 className="text-base font-medium text-[var(--text-primary)]">{t('modManager.noModsFound')}</h3>
+                                </div>
+                            ) : availableMods.length === 1 && availableMods[0].id === '0' ? (
+                                <div className="col-span-full p-8 bg-[var(--surface)] rounded-2xl border border-amber-500/30">
+                                    <div className="max-w-2xl mx-auto space-y-5 text-center">
+                                        <div className="p-3.5 bg-amber-500/10 rounded-xl border border-amber-500/25 w-fit mx-auto">
+                                            <Key className="w-7 h-7 text-amber-500" strokeWidth={1.5} />
                                         </div>
-                                        <ol className="list-decimal list-inside space-y-1 text-slate-400 ml-1">
-                                            <li>{t('modManager.step1Key', 'Go to console.curseforge.com and sign in with your account.')}</li>
-                                            <li>{t('modManager.step2Key', 'Create an Organization and generate a free API Key under API Keys section.')}</li>
-                                            <li>{t('modManager.step3Key', 'Click "Configure CurseForge API Key" below to save it in Manager Settings.')}</li>
-                                        </ol>
-                                    </div>
+                                        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t('modManager.curseforgeKeyTitle', 'CurseForge API Key Config')}</h3>
+                                        <p className="text-[var(--text-secondary)] text-sm leading-relaxed">
+                                            {availableMods[0].description}
+                                        </p>
 
-                                    <div className="pt-2 flex flex-wrap justify-center gap-3">
-                                        <button
-                                            onClick={() => setShowKeyModal(true)}
-                                            className="px-6 py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white rounded-xl font-bold transition-all shadow-lg shadow-amber-500/20 inline-flex items-center gap-2 text-sm"
-                                        >
-                                            <Key className="w-4 h-4" />
-                                            <span>{t('modManager.configureApiKey', 'Configure CurseForge API Key')}</span>
-                                        </button>
-                                        <a
-                                            href="https://console.curseforge.com/"
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl font-semibold transition-all inline-flex items-center gap-2 text-sm"
-                                        >
-                                            <ExternalLink className="w-4 h-4 text-amber-400" />
-                                            <span>{t('modManager.getFreeApiKey', 'Get API Key (console.curseforge.com)')}</span>
-                                        </a>
-                                        <button
-                                            onClick={() => setShowAdvancedMode(true)}
-                                            disabled={!selectedServerId}
-                                            className="px-5 py-3 bg-sky-600 hover:bg-sky-500 text-white rounded-xl font-bold transition-all shadow-lg shadow-sky-500/20 inline-flex items-center gap-2 text-sm disabled:opacity-50"
-                                        >
-                                            <PackagePlus className="w-4 h-4" />
-                                            <span>{t('modManager.addModById', 'Add Mod by ID (No Key Required)')}</span>
-                                        </button>
+                                        <div className="p-4 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl text-left text-xs space-y-2 text-[var(--text-secondary)]">
+                                            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-medium">
+                                                <Info className="w-4 h-4" strokeWidth={1.5} />
+                                                <span>{t('modManager.howToGetApiKey', 'How to get your free CurseForge API Key')}</span>
+                                            </div>
+                                            <ol className="list-decimal list-inside space-y-1 text-[var(--text-muted)] ml-1">
+                                                <li>{t('modManager.step1Key', 'Go to console.curseforge.com and sign in with your account.')}</li>
+                                                <li>{t('modManager.step2Key', 'Create an Organization and generate a free API Key under API Keys section.')}</li>
+                                                <li>{t('modManager.step3Key', 'Click "Configure CurseForge API Key" below to save it in Manager Settings.')}</li>
+                                            </ol>
+                                        </div>
+
+                                        <div className="pt-2 flex flex-wrap justify-center gap-2.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowKeyModal(true)}
+                                                className="px-4 h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg font-semibold transition-colors inline-flex items-center gap-2 text-xs cursor-pointer"
+                                            >
+                                                <Key className="w-4 h-4" strokeWidth={1.5} />
+                                                <span>{t('modManager.configureApiKey', 'Configure CurseForge API Key')}</span>
+                                            </button>
+                                            <a
+                                                href="https://console.curseforge.com/"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="px-4 h-10 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] rounded-lg font-medium transition-colors inline-flex items-center gap-2 text-xs"
+                                            >
+                                                <ExternalLink className="w-4 h-4 text-amber-500" strokeWidth={1.5} />
+                                                <span>{t('modManager.getFreeApiKey', 'Get API Key (console.curseforge.com)')}</span>
+                                            </a>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowAdvancedMode(true)}
+                                                disabled={!selectedServerId}
+                                                className="px-4 h-10 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg font-semibold transition-colors inline-flex items-center gap-2 text-xs disabled:opacity-50 cursor-pointer"
+                                            >
+                                                <PackagePlus className="w-4 h-4" strokeWidth={1.5} />
+                                                <span>{t('modManager.addModById', 'Add Mod by ID (No Key Required)')}</span>
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        ) : filteredAvailableMods.length === 0 ? (
-                            <div className="col-span-full text-center py-16 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                                <Package className="w-14 h-14 text-slate-600 mx-auto mb-3" />
-                                <h3 className="text-lg font-semibold text-slate-300">{t('modManager.noModsInCategory', 'No mods in active category filter')}</h3>
-                                <p className="text-xs text-slate-500 mt-1">{t('modManager.noModsInCategoryDesc', 'Assign mods to this category or select "All Mods" to view all results.')}</p>
-                            </div>
-                        ) : (
-                            filteredAvailableMods.map((mod) => (
-                                <ModCard
-                                    key={mod.id}
-                                    mod={mod}
-                                    isSelected={selectedModIds.has(mod.id)}
-                                    onToggleSelect={handleToggleSelect}
-                                    onSelectDetail={setSelectedModDetail}
-                                    onInstall={handleInstallMod}
-                                />
-                            ))
-                        )}
-                    </div>
-
-                    {/* Load More Button Section */}
-                    {availableMods.length > 0 && availableMods[0].id !== '0' && !isLoading && (
-                        <div className="flex flex-col items-center justify-center pt-8 pb-10 space-y-3">
-                            {hasMore ? (
-                                <button
-                                    onClick={handleLoadMore}
-                                    disabled={isLoadingMore}
-                                    className="flex items-center space-x-3 px-8 py-4 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white rounded-2xl font-bold text-base transition-all shadow-xl shadow-sky-500/25 hover:shadow-sky-500/40 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed border border-sky-400/30 ring-1 ring-white/10"
-                                >
-                                    {isLoadingMore ? (
-                                        <>
-                                            <Loader2 className="w-5 h-5 animate-spin text-white" />
-                                            <span>{t('modManager.loadingMore', 'Loading More Mods...')}</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <ChevronDown className="w-5 h-5 animate-bounce text-sky-200" />
-                                            <span>{t('modManager.loadMore', 'Load More Mods')}</span>
-                                        </>
-                                    )}
-                                </button>
+                            ) : filteredAvailableMods.length === 0 ? (
+                                <div className="col-span-full text-center py-16 bg-[var(--surface)] rounded-2xl border border-dashed border-[var(--border-hover)]">
+                                    <Package className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                                    <h3 className="text-base font-medium text-[var(--text-primary)]">{t('modManager.noModsInCategory', 'No mods in active category filter')}</h3>
+                                    <p className="text-xs text-[var(--text-muted)] mt-1">{t('modManager.noModsInCategoryDesc', 'Assign mods to this category or select "All Mods" to view all results.')}</p>
+                                </div>
                             ) : (
-                                <div className="px-6 py-2.5 rounded-full bg-slate-900/60 border border-slate-800 text-slate-400 text-xs font-semibold flex items-center gap-2">
-                                    <Check className="w-4 h-4 text-emerald-400" />
-                                    <span>{t('modManager.allModsLoaded', 'All available mods loaded')} ({availableMods.length})</span>
-                                </div>
+                                filteredAvailableMods.map((mod) => (
+                                    <ModCard
+                                        key={mod.id}
+                                        mod={mod}
+                                        isSelected={selectedModIds.has(mod.id)}
+                                        onToggleSelect={handleToggleSelect}
+                                        onSelectDetail={setSelectedModDetail}
+                                        onInstall={handleInstallMod}
+                                    />
+                                ))
                             )}
                         </div>
-                    )}
-                </div>
+
+                        {/* Load More Button Section */}
+                        {availableMods.length > 0 && availableMods[0].id !== '0' && !isLoading && (
+                            <div className="flex flex-col items-center justify-center pt-4 pb-8">
+                                {hasMore ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleLoadMore}
+                                        disabled={isLoadingMore}
+                                        className="flex items-center gap-2 px-6 h-10 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-xl font-medium text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                                    >
+                                        {isLoadingMore ? (
+                                            <>
+                                                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+                                                <span>{t('modManager.loadingMore', 'Loading more mods')}</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <ChevronDown className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+                                                <span>{t('modManager.loadMore', 'Load More Mods')}</span>
+                                            </>
+                                        )}
+                                    </button>
+                                ) : (
+                                    <div className="px-4 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)] text-xs font-medium flex items-center gap-2 tabular-nums">
+                                        <Check className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} />
+                                        <span>{t('modManager.allModsLoaded', 'All available mods loaded')} ({availableMods.length})</span>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 ) : (
                     /* Installed Mods List */
-                    <div className="space-y-6">
+                    <div className="space-y-5">
                         {/* Server Sync Header Banner */}
-                        <div className="p-5 rounded-3xl bg-slate-900/80 border border-sky-500/30 backdrop-blur-xl shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                            <div className="flex items-center gap-4">
-                                <div className="p-3 bg-sky-500/20 text-sky-400 rounded-2xl border border-sky-500/30 shrink-0">
-                                    <Sparkles className="w-6 h-6" />
+                        <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3.5">
+                                <div className="p-2.5 bg-[var(--bg-deep)] text-[var(--game-accent-ink)] rounded-xl border border-[var(--border)] shrink-0">
+                                    <Layers className="w-5 h-5" strokeWidth={1.5} />
                                 </div>
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <h3 className="font-extrabold text-white text-base sm:text-lg">{t('modManager.installedConfigTitle', 'Installed Server Mods Configuration')}</h3>
-                                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-mono font-bold">
+                                        <h3 className="font-semibold text-[var(--text-primary)] text-base">{t('modManager.installedConfigTitle', 'Installed Server Mods Configuration')}</h3>
+                                        <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-xs font-mono tabular-nums font-medium">
                                             {t('modManager.activeTotal', { active: installedMods.filter(m => m.enabled).length, total: installedMods.length, defaultValue: '{{active}} Active / {{total}} Total' })}
                                         </span>
                                         {updateReport && updateReport.updatesAvailable > 0 && (
-                                            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-mono font-bold animate-pulse flex items-center gap-1">
-                                                <RefreshCw className="w-3 h-3 text-amber-400" />
+                                            <span className="px-2.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-mono tabular-nums font-medium flex items-center gap-1">
+                                                <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
                                                 {t('modManager.updatesReady', { count: updateReport.updatesAvailable, defaultValue: `${updateReport.updatesAvailable} Update(s) Ready` })}
                                             </span>
                                         )}
                                     </div>
-                                    <p className="text-xs text-slate-300 mt-1">
-                                        {t('modManager.installedConfigDesc', 'Drag & drop or use arrow keys to reorder load sequence. Click any mod to view description, files & notes.')}
+                                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                                        {t('modManager.installedConfigDesc', 'Drag and drop or use arrow controls to reorder load sequence. Click any mod for details.')}
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2.5 shrink-0 self-end md:self-center flex-wrap">
+                            <div className="flex items-center gap-2 shrink-0 self-end md:self-center flex-wrap">
                                 <button
+                                    type="button"
                                     onClick={handleCheckForUpdates}
                                     disabled={isCheckingUpdates || !selectedServerId || installedMods.length === 0}
-                                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-white border border-sky-500/30 rounded-2xl font-bold text-xs flex items-center gap-2 transition-all shadow-md active:scale-95 disabled:opacity-50"
+                                    className="px-3.5 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--game-accent-ink)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-lg font-medium text-xs flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
                                     title={t('modManager.checkUpdatesTooltip', 'Check CurseForge for latest mod updates across installed packages')}
                                 >
-                                    <RefreshCw className={cn("w-4 h-4 text-sky-400", isCheckingUpdates && "animate-spin")} />
-                                    <span>{isCheckingUpdates ? t('modManager.checkingUpdates', 'Checking Updates...') : t('modManager.checkUpdates', 'Check Updates')}</span>
+                                    <RefreshCw className={cn("w-3.5 h-3.5", isCheckingUpdates && "animate-spin")} strokeWidth={1.5} />
+                                    <span>{isCheckingUpdates ? t('modManager.checkingUpdates', 'Checking updates') : t('modManager.checkUpdates', 'Check Updates')}</span>
                                 </button>
 
                                 {updateReport && updateReport.updatesAvailable > 0 && (
                                     <button
+                                        type="button"
                                         onClick={handleOpenPushAll}
-                                        className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white rounded-2xl font-extrabold text-xs flex items-center gap-2 transition-all shadow-lg shadow-amber-500/25 active:scale-95 animate-pulse"
+                                        className="px-3.5 h-9 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg font-semibold text-xs flex items-center gap-2 transition-colors cursor-pointer tabular-nums"
                                     >
-                                        <Upload className="w-4 h-4" />
+                                        <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
                                         <span>{t('modManager.pushAllUpdates', 'Push All Updates')} ({updateReport.updatesAvailable})</span>
                                     </button>
                                 )}
 
                                 <button
+                                    type="button"
                                     onClick={handleSyncModsToServer}
                                     disabled={isSyncing || !selectedServerId || installedMods.length === 0}
-                                    className="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white rounded-2xl font-bold text-xs flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/20 active:scale-95 disabled:opacity-50 shrink-0"
+                                    className="px-4 h-9 bg-emerald-600 hover:bg-emerald-500 text-white keep-white rounded-lg font-semibold text-xs flex items-center gap-2 transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
                                 >
-                                    {isSyncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                                    {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Save className="w-3.5 h-3.5" strokeWidth={1.5} />}
                                     <span>{t('modManager.syncApply', 'Sync & Apply to Server')}</span>
                                 </button>
                             </div>
                         </div>
 
                         {/* Filter Status Pills & Bulk Controls */}
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                             {/* Filter Status Tabs */}
-                            <div className="flex items-center p-1 rounded-2xl bg-slate-900/60 border border-white/10 gap-1 text-xs font-bold">
+                            <div className="flex items-center p-1 rounded-xl bg-[var(--surface)] border border-[var(--border)] gap-1 text-xs font-medium flex-wrap">
                                 <button
+                                    type="button"
                                     onClick={() => setInstalledFilter('all')}
                                     className={cn(
-                                        "px-4 py-1.5 rounded-xl transition-all",
+                                        "px-3 h-7 rounded-lg transition-colors cursor-pointer tabular-nums",
                                         installedFilter === 'all'
-                                            ? "bg-sky-500 text-white shadow-md font-extrabold"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]"
+                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                     )}
                                 >
                                     {t('common.all', 'All')} ({installedMods.length})
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setInstalledFilter('enabled')}
                                     className={cn(
-                                        "px-4 py-1.5 rounded-xl transition-all",
+                                        "px-3 h-7 rounded-lg transition-colors cursor-pointer tabular-nums",
                                         installedFilter === 'enabled'
-                                            ? "bg-emerald-600 text-white shadow-md font-extrabold"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-emerald-600 text-white keep-white"
+                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                     )}
                                 >
                                     {t('modManager.filterEnabled', 'Enabled')} ({installedMods.filter(m => m.enabled).length})
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setInstalledFilter('disabled')}
                                     className={cn(
-                                        "px-4 py-1.5 rounded-xl transition-all",
+                                        "px-3 h-7 rounded-lg transition-colors cursor-pointer tabular-nums",
                                         installedFilter === 'disabled'
-                                            ? "bg-rose-600 text-white shadow-md font-extrabold"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-rose-600 text-white keep-white"
+                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                     )}
                                 >
                                     {t('modManager.filterDisabled', 'Disabled')} ({installedMods.filter(m => !m.enabled).length})
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => setInstalledFilter('maps')}
                                     className={cn(
-                                        "px-4 py-1.5 rounded-xl transition-all flex items-center gap-1.5",
+                                        "px-3 h-7 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer tabular-nums",
                                         installedFilter === 'maps'
-                                            ? "bg-amber-600 text-white shadow-md font-extrabold"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-amber-500 text-slate-950 font-semibold"
+                                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                     )}
                                 >
-                                    <span>🗺️ {t('modManager.maps', 'Maps')}</span>
+                                    <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <span>{t('modManager.maps', 'Maps')}</span>
                                     <span>({installedMods.filter(isModLikelyMap).length})</span>
                                 </button>
                                 {updateReport && updateReport.updatesAvailable > 0 && (
                                     <button
+                                        type="button"
                                         onClick={() => setInstalledFilter('updates')}
                                         className={cn(
-                                            "px-4 py-1.5 rounded-xl transition-all flex items-center gap-1.5",
+                                            "px-3 h-7 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer tabular-nums",
                                             installedFilter === 'updates'
-                                                ? "bg-amber-500 text-white shadow-md font-extrabold"
-                                                : "text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10"
+                                                ? "bg-amber-500 text-slate-950 font-semibold"
+                                                : "text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
                                         )}
                                     >
-                                        <RefreshCw className="w-3 h-3 text-amber-300" />
+                                        <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
                                         <span>{t('modManager.updates', 'Updates')}</span>
-                                        <span className="px-1.5 py-0.2 rounded-full bg-amber-600/50 text-[10px] text-white">
-                                            {updateReport.updatesAvailable}
-                                        </span>
+                                        <span className="font-mono text-[11px]">({updateReport.updatesAvailable})</span>
                                     </button>
                                 )}
                             </div>
@@ -2622,31 +2734,39 @@ export default function ModManager() {
                             {/* Bulk Enable / Disable Action Buttons */}
                             <div className="flex items-center gap-2 self-end sm:self-center">
                                 <button
+                                    type="button"
                                     onClick={() => handleToggleAll(true)}
                                     disabled={isBulkUpdating || installedMods.every(m => m.enabled)}
-                                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold transition-all disabled:opacity-40"
+                                    className="flex items-center gap-1.5 px-3 h-8 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-lg text-xs font-medium transition-colors disabled:opacity-40 cursor-pointer"
                                 >
-                                    <Power className="w-3.5 h-3.5" />
+                                    <Power className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     <span>{t('modManager.enableAll', 'Enable All')}</span>
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={() => handleToggleAll(false)}
                                     disabled={isBulkUpdating || installedMods.every(m => !m.enabled)}
-                                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold transition-all disabled:opacity-40"
+                                    className="flex items-center gap-1.5 px-3 h-8 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/25 rounded-lg text-xs font-medium transition-colors disabled:opacity-40 cursor-pointer"
                                 >
-                                    <Power className="w-3.5 h-3.5" />
+                                    <Power className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     <span>{t('modManager.disableAll', 'Disable All')}</span>
                                 </button>
                             </div>
                         </div>
 
                         {isLoading ? (
-                            <div className="flex justify-center py-20"><Loader2 className="w-10 h-10 text-sky-500 animate-spin" /></div>
+                            <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} /></div>
                         ) : installedMods.length === 0 ? (
-                            <div className="text-center py-20 glass-panel rounded-2xl border-dashed border-2 border-slate-700/50">
-                                <Package className="w-16 h-16 text-slate-600 mx-auto mb-4" />
-                                <h3 className="text-xl font-semibold text-slate-300">{t('modManager.noModsInstalled')}</h3>
-                                <button onClick={() => setActiveTab('available')} className="mt-4 px-6 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition-colors">{t('modManager.browse')}</button>
+                            <div className="text-center py-20 bg-[var(--surface)] rounded-2xl border border-dashed border-[var(--border-hover)]">
+                                <Package className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+                                <h3 className="text-base font-medium text-[var(--text-primary)]">{t('modManager.noModsInstalled')}</h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('available')}
+                                    className="mt-4 px-5 h-9 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                                >
+                                    {t('modManager.browse')}
+                                </button>
                             </div>
                         ) : (
                             <DragDropContext onDragEnd={handleDragEnd}>
@@ -2655,7 +2775,7 @@ export default function ModManager() {
                                         <div
                                             {...provided.droppableProps}
                                             ref={provided.innerRef}
-                                            className="space-y-3"
+                                            className="space-y-2.5"
                                         >
                                             {installedMods
                                                 .filter(mod => {
@@ -2683,91 +2803,94 @@ export default function ModManager() {
                                                                     style={{ ...provided.draggableProps.style, zIndex: snapshot.isDragging ? 50 : 'auto' }}
                                                                     onClick={() => setSelectedModDetail(mod)}
                                                                     className={cn(
-                                                                        "group relative p-4 rounded-2xl bg-slate-900/80 border backdrop-blur-xl transition-all duration-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 cursor-pointer hover:border-sky-400/50 shadow-lg hover:shadow-xl",
-                                                                        !mod.enabled ? "opacity-65 border-white/5" : "border-white/10",
-                                                                        snapshot.isDragging ? "border-sky-500 bg-slate-900 shadow-2xl scale-[1.01]" : ""
+                                                                        "group relative p-3.5 rounded-xl bg-[var(--surface)] border transition-[border-color,background-color,opacity] duration-150 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 cursor-pointer",
+                                                                        !mod.enabled ? "opacity-65 border-[var(--border)]" : "border-[var(--border)] hover:border-[var(--border-hover)]",
+                                                                        snapshot.isDragging ? "border-[var(--game-accent)] bg-[var(--surface-active)] shadow-xl" : ""
                                                                     )}
                                                                 >
-                                                                    <div className="flex items-center gap-4 min-w-0 flex-1">
+                                                                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
                                                                         {/* Drag Handle */}
                                                                         <div
                                                                             {...provided.dragHandleProps}
                                                                             onClick={(e) => e.stopPropagation()}
                                                                             className={cn(
-                                                                                "p-2 rounded-xl transition-all shrink-0",
+                                                                                "p-1.5 rounded-lg transition-colors shrink-0",
                                                                                 searchQuery.length > 0 || installedFilter !== 'all'
-                                                                                    ? "text-slate-700 cursor-not-allowed opacity-30"
-                                                                                    : "cursor-grab active:cursor-grabbing text-slate-500 hover:text-sky-400 hover:bg-slate-800"
+                                                                                    ? "text-[var(--text-muted)] cursor-not-allowed opacity-30"
+                                                                                    : "cursor-grab active:cursor-grabbing text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                                                                             )}
                                                                             title={t('modManager.dragToReorder', 'Drag to reorder load position')}
                                                                         >
-                                                                            <GripVertical className="w-5 h-5" />
+                                                                            <GripVertical className="w-4 h-4" strokeWidth={1.5} />
                                                                         </div>
 
                                                                         {/* Load Order Index & Up/Down Arrows */}
                                                                         <div className="flex flex-col items-center justify-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                                                                             <button
+                                                                                type="button"
                                                                                 onClick={() => handleMoveMod(originalIndex, 'up')}
                                                                                 disabled={originalIndex === 0 || searchQuery.length > 0 || installedFilter !== 'all'}
-                                                                                className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-sky-300 disabled:opacity-20 transition-colors"
+                                                                                className="p-0.5 hover:bg-[var(--surface-hover)] rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-20 transition-colors cursor-pointer"
                                                                                 title="Move Up"
                                                                             >
-                                                                                <ChevronUp className="w-3.5 h-3.5" />
+                                                                                <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                             </button>
-                                                                            <span className="text-[10px] font-bold font-mono text-slate-500">#{originalIndex + 1}</span>
+                                                                            <span className="text-[11px] font-medium font-mono tabular-nums text-[var(--text-muted)]">#{originalIndex + 1}</span>
                                                                             <button
+                                                                                type="button"
                                                                                 onClick={() => handleMoveMod(originalIndex, 'down')}
                                                                                 disabled={originalIndex === installedMods.length - 1 || searchQuery.length > 0 || installedFilter !== 'all'}
-                                                                                className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-sky-300 disabled:opacity-20 transition-colors"
+                                                                                className="p-0.5 hover:bg-[var(--surface-hover)] rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-20 transition-colors cursor-pointer"
                                                                                 title="Move Down"
                                                                             >
-                                                                                <ChevronDown className="w-3.5 h-3.5" />
+                                                                                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                             </button>
                                                                         </div>
 
                                                                         {/* Mod Thumbnail */}
-                                                                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-950 shrink-0 border border-white/10">
+                                                                        <div className="w-11 h-11 rounded-lg overflow-hidden bg-[var(--bg-deep)] shrink-0 border border-[var(--border)]">
                                                                             <InstalledModImage url={mod.thumbnailUrl} name={mod.name} />
                                                                         </div>
 
                                                                         {/* Mod Metadata & Title */}
                                                                         <div className="min-w-0 flex-1">
                                                                             <div className="flex flex-wrap items-center gap-2">
-                                                                                <h4 className="font-bold text-white text-base group-hover:text-sky-300 transition-colors truncate">
+                                                                                <h4 className="font-semibold text-[var(--text-primary)] text-sm group-hover:text-[var(--game-accent-ink)] transition-colors truncate">
                                                                                     {mod.name}
                                                                                 </h4>
                                                                                 <button
+                                                                                    type="button"
                                                                                     onClick={(e) => {
                                                                                         e.stopPropagation();
                                                                                         navigator.clipboard.writeText(mod.id);
                                                                                         toast.success(t('modManager.copiedModId', { id: mod.id, defaultValue: `Copied Mod ID: ${mod.id}` }));
                                                                                     }}
-                                                                                    className="px-2 py-0.5 bg-slate-950 hover:bg-slate-800 text-slate-300 rounded-lg text-[11px] font-mono border border-white/10 hover:border-sky-500/40 transition-all"
+                                                                                    className="px-2 py-0.5 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] rounded-md text-[11px] font-mono tabular-nums border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors cursor-pointer"
                                                                                     title={t('modManager.clickToCopyId', 'Click to copy ID')}
                                                                                 >
                                                                                     #{mod.id}
                                                                                 </button>
 
                                                                                 {isModLikelyMap(mod) && (
-                                                                                    <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold rounded-md flex items-center gap-1">
-                                                                                        <MapPin className="w-3 h-3" />
+                                                                                    <span className="px-2 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-[11px] font-medium rounded-md flex items-center gap-1">
+                                                                                        <MapPin className="w-3 h-3" strokeWidth={1.5} />
                                                                                         {t('modManager.mapBadge', 'Map')}: {detectMapArgumentFromMod(mod)}
                                                                                     </span>
                                                                                 )}
 
                                                                                 {updateInfo && updateInfo.hasUpdate && (
-                                                                                    <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold rounded-md flex items-center gap-1 shadow-sm animate-pulse">
-                                                                                        <RefreshCw className="w-3 h-3 text-amber-400" />
+                                                                                    <span className="px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[11px] font-medium rounded-md flex items-center gap-1">
+                                                                                        <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
                                                                                         {t('modManager.updateReady', 'Update Ready')} {updateInfo.latestVersion ? `(v${updateInfo.latestVersion})` : ''}
                                                                                     </span>
                                                                                 )}
 
                                                                                 {mod.enabled ? (
-                                                                                    <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold rounded-md flex items-center gap-1">
-                                                                                        <CheckCircle className="w-3 h-3" /> {t('modManager.activeIndex', { index: originalIndex + 1, defaultValue: `Active #${originalIndex + 1}` })}
+                                                                                    <span className="px-2 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[11px] font-medium rounded-md flex items-center gap-1 tabular-nums">
+                                                                                        <CheckCircle className="w-3 h-3" strokeWidth={1.5} /> {t('modManager.activeIndex', { index: originalIndex + 1, defaultValue: `Active #${originalIndex + 1}` })}
                                                                                     </span>
                                                                                 ) : (
-                                                                                    <span className="px-2 py-0.5 bg-rose-500/10 text-rose-300 border border-rose-500/20 text-[10px] font-bold rounded-md">
+                                                                                    <span className="px-2 py-0.5 bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 text-[11px] font-medium rounded-md">
                                                                                         {t('modManager.filterDisabled', 'Disabled')}
                                                                                     </span>
                                                                                 )}
@@ -2777,13 +2900,13 @@ export default function ModManager() {
                                                                                 </div>
                                                                             </div>
 
-                                                                            <p className="text-xs text-slate-300/80 mt-1 line-clamp-1 leading-relaxed">
+                                                                            <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-1 leading-relaxed">
                                                                                 {stripHtmlTags(mod.description) || t('modManager.defaultInstalledDesc', 'Installed server modification package.')}
                                                                             </p>
 
                                                                             {mod.isLocal && (
-                                                                                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-lg w-fit">
-                                                                                    <AlertTriangle className="w-3 h-3" />
+                                                                                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-md w-fit">
+                                                                                    <AlertTriangle className="w-3 h-3" strokeWidth={1.5} />
                                                                                     <span>{t('modManager.usingCachedPackage', 'Using cached local package')}</span>
                                                                                 </div>
                                                                             )}
@@ -2794,12 +2917,13 @@ export default function ModManager() {
                                                                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center" onClick={(e) => e.stopPropagation()}>
                                                                         {isModLikelyMap(mod) && (
                                                                             activeServer?.config?.mapName?.toLowerCase() === detectMapArgumentFromMod(mod).toLowerCase() ? (
-                                                                                <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-extrabold flex items-center gap-1.5 shadow-sm">
-                                                                                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                                                                                <span className="px-3 h-8 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-xs font-medium flex items-center gap-1.5">
+                                                                                    <CheckCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                                     <span>{t('modManager.activeMap', 'Active Map')}</span>
                                                                                 </span>
                                                                             ) : (
                                                                                 <button
+                                                                                    type="button"
                                                                                     onClick={async () => {
                                                                                         if (!selectedServerId) {
                                                                                             toast.error(t('modManager.selectServerFirst'));
@@ -2812,16 +2936,16 @@ export default function ModManager() {
                                                                                                 mapName: mapArg
                                                                                             });
                                                                                             await useServerStore.getState().refreshServers();
-                                                                                            toast.success(t('modManager.mapUpdatedTo', { name: mod.name, map: mapArg, defaultValue: `Server map updated to ${mod.name} (${mapArg})!` }));
+                                                                                            toast.success(t('modManager.mapUpdatedTo', { name: mod.name, map: mapArg, defaultValue: `Server map updated to ${mod.name} (${mapArg})` }));
                                                                                         } catch (err) {
                                                                                             console.error("Failed to set active server map:", err);
                                                                                             toast.error(t('modManager.setActiveMapFailed', 'Failed to set active server map'));
                                                                                         }
                                                                                     }}
-                                                                                    className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm hover:shadow-amber-500/20 hover:border-amber-400"
+                                                                                    className="px-3 h-8 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
                                                                                     title={t('modManager.setActiveMapTooltip', { map: detectMapArgumentFromMod(mod), defaultValue: `Set server active map to ${detectMapArgumentFromMod(mod)}` })}
                                                                                 >
-                                                                                    <MapPin className="w-3.5 h-3.5 text-amber-400" />
+                                                                                    <MapPin className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                                     <span>{t('modManager.setAsMap', 'Set as Map')}</span>
                                                                                 </button>
                                                                             )
@@ -2829,43 +2953,47 @@ export default function ModManager() {
 
                                                                         {updateInfo && updateInfo.hasUpdate && (
                                                                             <button
+                                                                                type="button"
                                                                                 onClick={() => handleOpenPushSingle(updateInfo)}
-                                                                                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white border border-amber-400/40 text-xs font-extrabold transition-all flex items-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95"
+                                                                                className="px-3 h-8 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                                                                                 title={t('modManager.pushUpdateTooltip', { version: updateInfo.latestVersion || t('modManager.latest', 'latest'), defaultValue: `Push update to latest version (${updateInfo.latestVersion || 'latest'})` })}
                                                                             >
-                                                                                <RefreshCw className="w-3.5 h-3.5" />
+                                                                                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                                                 <span>{t('modManager.pushUpdate', 'Push Update')}</span>
                                                                             </button>
                                                                         )}
 
                                                                         <button
+                                                                            type="button"
                                                                             onClick={() => setSelectedModDetail(mod)}
-                                                                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 text-xs font-bold transition-all flex items-center gap-1.5"
+                                                                            className="px-3 h-8 rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
                                                                             title={t('modManager.inspectDetails', 'Inspect Mod Details')}
                                                                         >
-                                                                            <ScanSearch className="w-3.5 h-3.5 text-sky-400" />
+                                                                            <ScanSearch className="w-3.5 h-3.5 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                                                                             <span>{t('modManager.inspect', 'Inspect')}</span>
                                                                         </button>
 
                                                                         <button
+                                                                            type="button"
                                                                             onClick={() => handleToggleMod(mod)}
                                                                             className={cn(
-                                                                                "p-2 rounded-xl border transition-all shadow-sm",
+                                                                                "h-8 w-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer",
                                                                                 mod.enabled
-                                                                                    ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/30"
-                                                                                    : "bg-slate-800 text-slate-400 border-white/10 hover:text-white"
+                                                                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                                                                                    : "bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]"
                                                                             )}
                                                                             title={mod.enabled ? t('modManager.disableMod', 'Disable Mod') : t('modManager.enableMod', 'Enable Mod')}
                                                                         >
-                                                                            <Power className="w-4 h-4" />
+                                                                            <Power className="w-4 h-4" strokeWidth={1.5} />
                                                                         </button>
 
                                                                         <button
+                                                                            type="button"
                                                                             onClick={() => handleUninstallMod(mod)}
-                                                                            className="p-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 rounded-xl transition-all shadow-sm hover:text-rose-300"
+                                                                            className="h-8 w-8 flex items-center justify-center bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 rounded-lg transition-colors cursor-pointer"
                                                                             title={t('modManager.uninstallMod', 'Uninstall Mod')}
                                                                         >
-                                                                            <Trash2 className="w-4 h-4" />
+                                                                            <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                                                         </button>
                                                                     </div>
                                                                 </div>
@@ -2885,21 +3013,22 @@ export default function ModManager() {
 
             {/* Advanced Mod ID Import Modal (No API Key Required) */}
             {showAdvancedMode && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200">
-                    <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl shadow-sky-900/20">
-                        <div className="p-6 border-b border-slate-800 flex items-center justify-between">
-                            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                                <PackagePlus className="w-5 h-5 text-sky-400" />
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+                    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl">
+                        <div className="p-5 border-b border-[var(--border)] bg-[var(--bg-deep)] flex items-center justify-between">
+                            <h2 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                                <PackagePlus className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                                 {t('modManager.addModByIdTitle', 'Install Mods by Mod ID (No API Key Required)')}
                             </h2>
                             <button
+                                type="button"
                                 onClick={() => setShowAdvancedMode(false)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                                className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
                             >
-                                <X className="w-5 h-5" />
+                                <X className="w-4 h-4" strokeWidth={1.5} />
                             </button>
                         </div>
-                        <div className="p-6">
+                        <div className="p-5">
                             <AdvancedModInput
                                 onImport={(modIds) => {
                                     setShowAdvancedMode(false);

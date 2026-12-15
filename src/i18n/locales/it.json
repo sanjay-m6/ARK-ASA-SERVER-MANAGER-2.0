@@ -207,7 +207,6 @@
     "autoSaves": "Salvataggi automatici",
     "aiAssistant": "Assistente IA",
     "tribeLogs": "Log di tribù",
-    "upnp": "Mappatura porte UPnP",
     "serverOrganization": "Raggruppa e Ordina",
     "wiki": "Guida utente",
     "boostManager": "Gestore potenziamento",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "Cerca nei registri della tribù...",
     "noEntries": "Nessuna voce del registro tribù trovata per questo server.",
     "noEntriesDesc": "I registri delle tribù appariranno qui dopo che si verificano eventi nel gioco"
-  },
-  "upnp": {
-    "title": "ASE UPnP Port Forwarding",
-    "subtitle": "Configura automaticamente il tuo router per l'accesso al server",
-    "gateway": "Stato del gateway IGD UPnP",
-    "gatewayAddr": "Indirizzo locale del gateway",
-    "externalIp": "IP pubblico esterno",
-    "status": "Stato IGD UPnP",
-    "available": "Mappature IGD disponibili",
-    "clickDiscover": "Fare clic su \"Scopri Gateway\" per trasmettere e ascoltare gli annunci del router UPnP.",
-    "results": "Inoltro risultati",
-    "forwarded": "Inoltrato",
-    "portForward": "Inoltro porta",
-    "remove": "Rimuovi"
   },
   "exportProfile": {
     "noSelection": "Seleziona almeno un profilo server da esportare.",

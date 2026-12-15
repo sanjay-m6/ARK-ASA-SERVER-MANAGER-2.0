@@ -24,7 +24,7 @@ Documentation for each user interface module:
 - [🔗 Cluster Manager](./pages/ClusterManager.md) - Multi-server cluster configurations.
 - [📟 RCON & Logs](./pages/RconLogs.md) - Command execution and log monitoring.
 - [🤖 AI Assistant](./pages/AIAssistant.md) - Intelligent log analysis and troubleshooting.
-- [🔌 Tools & Plugins](./pages/Tools.md) - Discord bot, Plugin manager, and UPnP.
+- [🔌 Tools & Plugins](./pages/Tools.md) - Discord bot and Plugin manager.
 
 ### 3. Backend Services (`/src-tauri/src/services`)
 Technical deep-dives into the Rust logic:

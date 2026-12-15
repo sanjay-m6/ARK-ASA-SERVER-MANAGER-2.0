@@ -207,7 +207,6 @@
     "autoSaves": "Guardado automático",
     "aiAssistant": "Asistente de IA",
     "tribeLogs": "Registros de la tribu",
-    "upnp": "Reenvío de puertos UPnP",
     "serverOrganization": "Organización del servidor",
     "wiki": "Guía Wiki",
     "boostManager": "Administrador de impulso",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "Buscar registros de tribu...",
     "noEntries": "No se encontraron entradas de registro de tribu para este servidor.",
     "noEntriesDesc": "Los registros de la tribu aparecerán aquí después de que ocurran eventos en el juego"
-  },
-  "upnp": {
-    "title": "Reenvío de puertos UPnP de ASE",
-    "subtitle": "Configure automáticamente su enrutador para acceder al servidor",
-    "gateway": "Estado de la puerta de enlace UPnP IGD",
-    "gatewayAddr": "Dirección local de puerta de enlace",
-    "externalIp": "IP pública externa",
-    "status": "Estado de IGD UPnP",
-    "available": "Mapeos IGD disponibles",
-    "clickDiscover": "Haga clic en \"Descubrir puerta de enlace\" para transmitir y escuchar los anuncios del enrutador UPnP.",
-    "results": "Resultados de reenvío",
-    "forwarded": "Reenviado",
-    "portForward": "Reenvío de puertos",
-    "remove": "Eliminar"
   },
   "exportProfile": {
     "noSelection": "Seleccione al menos un perfil de servidor para exportar.",

@@ -621,38 +621,6 @@ export async function getTribeLogs(serverId: number, limit?: number): Promise<Tr
     return await invoke('get_tribe_logs', { serverId, limit: limit || null });
 }
 
-// UPnP Port Forwarding
-export interface UPnPGatewayInfo {
-    gateway_address: string;
-    external_ip: string;
-    available: boolean;
-}
-
-export interface PortMappingResult {
-    port: number;
-    protocol: string;
-    success: boolean;
-    error: string | null;
-}
-
-export interface UPnPForwardResult {
-    gateway: UPnPGatewayInfo;
-    mappings: PortMappingResult[];
-    all_success: boolean;
-}
-
-export async function discoverUpnpGateway(): Promise<UPnPGatewayInfo> {
-    return await invoke('discover_upnp_gateway');
-}
-
-export async function forwardServerPorts(serverId: number, leaseDuration?: number): Promise<UPnPForwardResult> {
-    return await invoke('forward_server_ports', { serverId, leaseDuration: leaseDuration || null });
-}
-
-export async function removeServerPortForwards(serverId: number): Promise<PortMappingResult[]> {
-    return await invoke('remove_server_port_forwards', { serverId });
-}
-
 // ============================================================================
 // Community Commands
 // ============================================================================

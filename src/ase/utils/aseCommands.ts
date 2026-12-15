@@ -270,25 +270,6 @@ export interface AseTribeLogResult {
     totalLines: number;
 }
 
-export interface AseUPnPGatewayInfo {
-    gatewayAddress: string;
-    externalIp: string;
-    available: boolean;
-}
-
-export interface AsePortMappingResult {
-    port: number;
-    protocol: string;
-    success: boolean;
-    error?: string;
-}
-
-export interface AseUPnPForwardResult {
-    gateway: AseUPnPGatewayInfo;
-    mappings: AsePortMappingResult[];
-    allSuccess: boolean;
-}
-
 export async function checkAseApiInstalled(serverId: number): Promise<boolean> {
     return invoke('check_ase_api_installed', { serverId });
 }
@@ -299,18 +280,6 @@ export async function getInstalledAsePlugins(serverId: number): Promise<AsePlugi
 
 export async function getAseTribeLogs(serverId: number, limit?: number): Promise<AseTribeLogResult> {
     return invoke('get_ase_tribe_logs', { serverId, limit });
-}
-
-export async function discoverAseUPnPGateway(): Promise<AseUPnPGatewayInfo> {
-    return invoke('discover_ase_upnp_gateway');
-}
-
-export async function forwardAseServerPorts(serverId: number, leaseDuration?: number): Promise<AseUPnPForwardResult> {
-    return invoke('forward_ase_server_ports', { serverId, leaseDuration });
-}
-
-export async function removeAseServerPortForwards(serverId: number): Promise<AsePortMappingResult[]> {
-    return invoke('remove_ase_server_port_forwards', { serverId });
 }
 
 // ─── Mod Recovery Commands ──────────────────────────────────────────

@@ -207,7 +207,6 @@
     "autoSaves": "Automatische Speicherung",
     "aiAssistant": "KI-Assistent",
     "tribeLogs": "Stammesprotokolle",
-    "upnp": "UPnP-Portweiterleitung",
     "serverOrganization": "Serverorganisation",
     "wiki": "Wiki-Guide",
     "boostManager": "Boost-Manager",
@@ -3539,20 +3538,6 @@
     "searchPlaceholder": "Stammesprotokolle durchsuchen...",
     "noEntries": "Für diesen Server wurden keine Stammesprotokolleinträge gefunden.",
     "noEntriesDesc": "Stammesprotokolle werden hier angezeigt, nachdem Ereignisse im Spiel aufgetreten sind"
-  },
-  "upnp": {
-    "title": "ASE UPnP-Portweiterleitung",
-    "subtitle": "Konfigurieren Sie Ihren Router automatisch für den Serverzugriff",
-    "gateway": "UPnP-IGD-Gateway-Status",
-    "gatewayAddr": "Lokale Gateway-Adresse",
-    "externalIp": "Externe öffentliche IP",
-    "status": "UPnP IGD-Status",
-    "available": "IGD-Zuordnungen verfügbar",
-    "clickDiscover": "Klicken Sie auf „Gateway erkennen“, um UPnP-Router-Ankündigungen zu senden und abzuhören.",
-    "results": "Ergebnisse weiterleiten",
-    "forwarded": "Weitergeleitet",
-    "portForward": "Portweiterleitung",
-    "remove": "Entfernen Sie"
   },
   "exportProfile": {
     "noSelection": "Bitte wählen Sie mindestens ein Serverprofil zum Exportieren aus.",

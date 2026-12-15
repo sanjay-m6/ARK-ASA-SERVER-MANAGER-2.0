@@ -24,7 +24,6 @@ Full control over the server process:
 ### 3. Port Management
 A critical system that ensures server reachability:
 - **Conflict Detection**: Automatically scans for open ports (Game, Query, RCON) and warns if another process is using them.
-- **UPnP Integration**: Option to automatically map ports on compatible routers via the backend UPnP service.
 
 ### 4. Bulk Operations
 For users running multiple servers (clusters):

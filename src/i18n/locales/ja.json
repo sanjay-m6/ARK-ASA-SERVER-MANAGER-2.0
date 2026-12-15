@@ -207,7 +207,6 @@
     "autoSaves": "自動保存履歴",
     "aiAssistant": "AIアシスタント",
     "tribeLogs": "トライブログ",
-    "upnp": "UPnPポートマッピング",
     "serverOrganization": "サーバーの整理＆並び替え",
     "wiki": "ユーザーガイド",
     "boostManager": "ブーストマネージャー",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "部族のログを検索...",
     "noEntries": "このサーバーの部族ログ エントリは見つかりませんでした。",
     "noEntriesDesc": "ゲーム内でイベントが発生した後、部族のログがここに表示されます"
-  },
-  "upnp": {
-    "title": "ASE UPnP ポート転送",
-    "subtitle": "サーバー アクセス用にルーターを自動的に構成する",
-    "gateway": "UPnP IGD ゲートウェイのステータス",
-    "gatewayAddr": "ゲートウェイ ローカル アドレス",
-    "externalIp": "外部パブリック IP",
-    "status": "UPnP IGD ステータス",
-    "available": "IGD マッピングが利用可能",
-    "clickDiscover": "[ゲートウェイの検出] をクリックしてブロードキャストし、UPnP ルーターのアナウンスを聞きます。",
-    "results": "転送結果",
-    "forwarded": "転送されました",
-    "portForward": "ポートフォワーディング",
-    "remove": "削除"
   },
   "exportProfile": {
     "noSelection": "エクスポートするサーバー プロファイルを少なくとも 1 つ選択してください。",

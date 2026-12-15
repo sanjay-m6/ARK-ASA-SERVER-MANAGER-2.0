@@ -48,7 +48,7 @@ export function ModWatchdogDashboard({ serverId }: ModWatchdogDashboardProps) {
         setIsSaving(true);
         try {
             await invoke('set_watchdog_config', { serverId, config: nextConfig });
-            toast.success(t('modWatchdog.saved', 'Watchdog settings saved successfully!'));
+            toast.success(t('modWatchdog.saved', 'Watchdog settings saved'));
             return true;
         } catch (error) {
             console.error('Failed to save watchdog config:', error);
@@ -96,14 +96,14 @@ export function ModWatchdogDashboard({ serverId }: ModWatchdogDashboardProps) {
         <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-6">
                 <div className="flex items-center gap-3.5">
-                    <div className={`p-3 rounded-xl border ${config.enabled ? 'bg-rose-500/10 text-rose-400 border-rose-500/25' : 'bg-[var(--surface-hover)] text-[var(--text-muted)] border-[var(--border)]'}`}>
-                        <ShieldCheck className="w-6 h-6" strokeWidth={1.5} />
+                    <div className={`p-3 rounded-xl border ${config.enabled ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25' : 'bg-[var(--surface-hover)] text-[var(--text-muted)] border-[var(--border)]'}`}>
+                        <ShieldCheck className="w-5 h-5" strokeWidth={1.5} />
                     </div>
                     <div>
                         <h2 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">
                             {t('modWatchdog.title', 'Mod Update Watchdog')}
                             {config.enabled && (
-                                <span className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/25 text-xs font-medium">
+                                <span className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-300 border border-rose-500/25 text-xs font-medium">
                                     {t('common.active', 'Active')}
                                 </span>
                             )}

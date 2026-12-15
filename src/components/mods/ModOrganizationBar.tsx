@@ -86,7 +86,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
     }
     navigator.clipboard.writeText(modIdsString).then(() => {
       setCopiedModIds(true);
-      toast.success(t('modOrganization.idsCopied', 'Mod IDs copied to clipboard!'));
+      toast.success(t('modOrganization.idsCopied', 'Mod IDs copied to clipboard'));
       setTimeout(() => setCopiedModIds(false), 2500);
     }).catch(() => {
       toast.error(t('modOrganization.clipboardDenied', 'Clipboard access denied.'));
@@ -108,7 +108,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
         color: newCatColor,
         description: newCatDesc.trim() || undefined,
       });
-      toast.success(t('modOrganization.categoryUpdated', { name: newCatName, defaultValue: `Category "${newCatName}" updated!` }));
+      toast.success(t('modOrganization.categoryUpdated', { name: newCatName, defaultValue: `Category "${newCatName}" updated` }));
       setEditingCategory(null);
     } else {
       const created = addCategory({
@@ -116,7 +116,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
         color: newCatColor,
         description: newCatDesc.trim() || undefined,
       });
-      toast.success(t('modOrganization.categoryCreated', { name: created.name, defaultValue: `Category "${created.name}" created!` }));
+      toast.success(t('modOrganization.categoryCreated', { name: created.name, defaultValue: `Category "${created.name}" created` }));
     }
 
     setNewCatName('');
@@ -148,7 +148,7 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
 
     try {
       const res = importCategoriesJson(importJsonText.trim());
-      toast.success(t('modOrganization.imported', { added: res.addedCategoriesCount, mapped: res.mappedModsCount, defaultValue: `Imported ${res.addedCategoriesCount} new categories & updated ${res.mappedModsCount} mod mappings!` }));
+      toast.success(t('modOrganization.imported', { added: res.addedCategoriesCount, mapped: res.mappedModsCount, defaultValue: `Imported ${res.addedCategoriesCount} new categories and updated ${res.mappedModsCount} mod mappings` }));
       setImportJsonText('');
       setShowImportModal(false);
     } catch (err: any) {
@@ -488,14 +488,14 @@ export default function ModOrganizationBar({ modCountMap = {}, className = '' }:
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-1">
+                <div className="flex items-center justify-end gap-3 pt-1">
                 <button
                   onClick={handleCopyModIds}
                   disabled={!modIdsString}
-                  className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {copiedModIds ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
-                  <span>{copiedModIds ? t('modOrganization.copiedIds', 'Copied Mod IDs!') : t('modOrganization.copyIds', 'Copy Mod IDs')}</span>
+                  {copiedModIds ? <Check className="w-4 h-4" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
+                  <span>{copiedModIds ? t('modOrganization.copiedIds', 'Copied Mod IDs') : t('modOrganization.copyIds', 'Copy Mod IDs')}</span>
                 </button>
               </div>
             </div>

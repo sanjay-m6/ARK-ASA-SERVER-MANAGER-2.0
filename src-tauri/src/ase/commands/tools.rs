@@ -2,9 +2,6 @@ use crate::AppState;
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
-use igd_next::aio::tokio::search_gateway;
-use igd_next::PortMappingProtocol;
-use std::net::SocketAddrV4;
 
 // =============================================================================
 // ASE ADVANCED TOOLS BACKEND MODULE
@@ -38,31 +35,6 @@ pub struct AseTribeLogResult {
     pub entries: Vec<AseTribeLogEntry>,
     pub total_parsed: usize,
     pub total_lines: usize,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AseUPnPGatewayInfo {
-    pub gateway_address: String,
-    pub external_ip: String,
-    pub available: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AsePortMappingResult {
-    pub port: u16,
-    pub protocol: String,
-    pub success: bool,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AseUPnPForwardResult {
-    pub gateway: AseUPnPGatewayInfo,
-    pub mappings: Vec<AsePortMappingResult>,
-    pub all_success: bool,
 }
 
 // Helper to get local IP address (best guess)
@@ -408,175 +380,6 @@ pub async fn get_ase_tribe_logs(
         total_parsed,
         total_lines,
     })
-}
-
-/// Discover the UPnP gateway for port mapping
-#[tauri::command]
-pub async fn discover_ase_upnp_gateway() -> Result<AseUPnPGatewayInfo, String> {
-    let gateway = search_gateway(Default::default())
-        .await
-        .map_err(|e| format!("No UPnP gateway found on network: {}", e))?;
-
-    let external_ip = gateway
-        .get_external_ip()
-        .await
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|_| "Unknown".to_string());
-
-    Ok(AseUPnPGatewayInfo {
-        gateway_address: gateway.addr.to_string(),
-        external_ip,
-        available: true,
-    })
-}
-
-/// Forward ports for an ASE server via UPnP
-#[tauri::command]
-pub async fn forward_ase_server_ports(
-    state: State<'_, AppState>,
-    server_id: i64,
-    lease_duration: Option<u32>,
-) -> Result<AseUPnPForwardResult, String> {
-    println!("🔌 [ASE] Forwarding ports for server {} via UPnP", server_id);
-
-    let (game_port, query_port, rcon_port, server_name): (i64, i64, i64, String) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        conn.query_row(
-            "SELECT port, query_port, rcon_port, session_name FROM ase_servers WHERE id = ?1",
-            [server_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .map_err(|e| format!("Server not found: {}", e))?
-    };
-
-    let gateway = search_gateway(Default::default())
-        .await
-        .map_err(|e| format!("UPnP gateway not found: {}", e))?;
-
-    let external_ip = gateway
-        .get_external_ip()
-        .await
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|_| "Unknown".to_string());
-
-    let local_ip = get_local_ip_internal();
-    let lease = lease_duration.unwrap_or(86400);
-
-    let ports_to_forward = vec![
-        (game_port as u16, "UDP", format!("ASM-ASE - {} Game", server_name)),
-        ((game_port + 1) as u16, "UDP", format!("ASM-ASE - {} Raw", server_name)),
-        (query_port as u16, "UDP", format!("ASM-ASE - {} Query", server_name)),
-        (rcon_port as u16, "TCP", format!("ASM-ASE - {} RCON", server_name)),
-    ];
-
-    let mut mappings = Vec::new();
-    let mut all_success = true;
-
-    for (port, proto, desc) in &ports_to_forward {
-        let protocol = match *proto {
-            "TCP" => PortMappingProtocol::TCP,
-            _ => PortMappingProtocol::UDP,
-        };
-
-        let local_addr = std::net::SocketAddr::V4(SocketAddrV4::new(local_ip, *port));
-        let result = gateway
-            .add_port(protocol, *port, local_addr, lease, desc)
-            .await;
-
-        match result {
-            Ok(()) => {
-                mappings.push(AsePortMappingResult {
-                    port: *port,
-                    protocol: proto.to_string(),
-                    success: true,
-                    error: None,
-                });
-            }
-            Err(e) => {
-                all_success = false;
-                mappings.push(AsePortMappingResult {
-                    port: *port,
-                    protocol: proto.to_string(),
-                    success: false,
-                    error: Some(format!("{}", e)),
-                });
-            }
-        }
-    }
-
-    Ok(AseUPnPForwardResult {
-        gateway: AseUPnPGatewayInfo {
-            gateway_address: gateway.addr.to_string(),
-            external_ip,
-            available: true,
-        },
-        mappings,
-        all_success,
-    })
-}
-
-/// Remove UPnP port mappings for an ASE server
-#[tauri::command]
-pub async fn remove_ase_server_port_forwards(
-    state: State<'_, AppState>,
-    server_id: i64,
-) -> Result<Vec<AsePortMappingResult>, String> {
-    println!("🔌 [ASE] Removing UPnP port forwards for server {}", server_id);
-
-    let (game_port, query_port, rcon_port): (i64, i64, i64) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        conn.query_row(
-            "SELECT port, query_port, rcon_port FROM ase_servers WHERE id = ?1",
-            [server_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .map_err(|e| format!("Server not found: {}", e))?
-    };
-
-    let gateway = search_gateway(Default::default())
-        .await
-        .map_err(|e| format!("UPnP gateway not found: {}", e))?;
-
-    let ports_to_remove = vec![
-        (game_port as u16, "UDP"),
-        ((game_port + 1) as u16, "UDP"),
-        (query_port as u16, "UDP"),
-        (rcon_port as u16, "TCP"),
-    ];
-
-    let mut results = Vec::new();
-
-    for (port, proto) in &ports_to_remove {
-        let protocol = match *proto {
-            "TCP" => PortMappingProtocol::TCP,
-            _ => PortMappingProtocol::UDP,
-        };
-
-        match gateway.remove_port(protocol, *port).await {
-            Ok(()) => {
-                results.push(AsePortMappingResult {
-                    port: *port,
-                    protocol: proto.to_string(),
-                    success: true,
-                    error: None,
-                });
-            }
-            Err(e) => {
-                results.push(AsePortMappingResult {
-                    port: *port,
-                    protocol: proto.to_string(),
-                    success: false,
-                    error: Some(format!("{}", e)),
-                });
-            }
-        }
-    }
-
-    Ok(results)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -928,28 +731,5 @@ mod tests {
         assert!(logs_json.contains("\"serverName\":\"Alpha\""));
         assert!(logs_json.contains("\"totalParsed\":1"));
         assert!(logs_json.contains("\"totalLines\":1"));
-
-        let gw = AseUPnPGatewayInfo {
-            gateway_address: "192.168.1.1".to_string(),
-            external_ip: "1.2.3.4".to_string(),
-            available: true,
-        };
-        let gw_json = serde_json::to_string(&gw).unwrap();
-        assert!(gw_json.contains("\"gatewayAddress\":\"192.168.1.1\""));
-        assert!(gw_json.contains("\"externalIp\":\"1.2.3.4\""));
-
-        let mapping = AsePortMappingResult {
-            port: 7777,
-            protocol: "UDP".to_string(),
-            success: true,
-            error: None,
-        };
-        let fwd = AseUPnPForwardResult {
-            gateway: gw,
-            mappings: vec![mapping],
-            all_success: true,
-        };
-        let fwd_json = serde_json::to_string(&fwd).unwrap();
-        assert!(fwd_json.contains("\"allSuccess\":true"));
     }
 }

@@ -20,7 +20,6 @@ import {
   ChevronRight,
   Folder,
   Bot,
-  Wifi,
   FileText,
   RefreshCw,
   Search,
@@ -96,7 +95,6 @@ export default function Sidebar() {
         { name: t('sidebar.chatTranslator', 'Chat Translator'), path: '/tools/chat-translator', icon: Languages },
         { name: t('sidebar.fileManager', 'File Manager'), path: '/tools/files', icon: Folder },
         { name: t('sidebar.tribeLogs', 'Tribe Logs'), path: '/tools/tribe-logs', icon: ScrollText },
-        { name: t('sidebar.upnp', 'UPnP Ports'), path: '/tools/upnp', icon: Wifi },
         { name: t('sidebar.serverOrganization', 'Server Organization'), path: '/tools/organization', icon: Folder },
       ]
     },
@@ -128,7 +126,6 @@ export default function Sidebar() {
         { name: t('sidebar.plugins', 'Plugins Manager'), path: '/ase/tools/plugins', icon: Plug },
         { name: t('sidebar.chatTranslator', 'Chat Translator'), path: '/ase/tools/chat-translator', icon: Languages },
         { name: t('sidebar.tribeLogs', 'Tribe Logs'), path: '/ase/tools/tribe-logs', icon: ScrollText },
-        { name: t('sidebar.upnp', 'UPnP Ports'), path: '/ase/tools/upnp', icon: Wifi },
         { name: t('sidebar.serverOrganization', 'Server Organization'), path: '/ase/tools/organization', icon: Folder },
       ]
     },

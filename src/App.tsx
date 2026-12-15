@@ -34,7 +34,6 @@ const ChatTranslator = lazy(() => import('./pages/tools/ChatTranslator'));
 const FileManager = lazy(() => import('./pages/FileManager'));
 const AIAssistant = lazy(() => import('./pages/AIAssistant'));
 const TribeLogViewer = lazy(() => import('./pages/tools/TribeLogViewer'));
-const UPnPPanel = lazy(() => import('./pages/tools/UPnPPanel'));
 const ServerOrganization = lazy(() => import('./pages/tools/ServerOrganization'));
 const Hardware = lazy(() => import('./pages/Hardware'));
 const Wiki = lazy(() => import('./pages/Wiki'));
@@ -58,7 +57,6 @@ const ASEAIAssistant = lazy(() => import('./ase/pages/ASEAIAssistant'));
 const ASEAdvancedPage = lazy(() => import('./ase/pages/ASEAdvancedPage'));
 const ASEPluginManager = lazy(() => import('./ase/pages/ASEPluginManager'));
 const ASETribeLogViewer = lazy(() => import('./ase/pages/ASETribeLogViewer'));
-const ASEUPnPPanel = lazy(() => import('./ase/pages/ASEUPnPPanel'));
 const ASEServerOrganization = lazy(() => import('./ase/pages/tools/ASEServerOrganization'));
 
 // Loading component for Suspense
@@ -113,7 +111,6 @@ const router = createBrowserRouter(
             <Route path="tools/files" element={<FileManager />} />
             <Route path="tools/ai" element={<AIAssistant />} />
             <Route path="tools/tribe-logs" element={<TribeLogViewer />} />
-            <Route path="tools/upnp" element={<UPnPPanel />} />
             <Route path="tools/organization" element={<ServerOrganization />} />
             <Route path="hardware" element={<Hardware />} />
             <Route path="wiki" element={<Wiki />} />
@@ -139,12 +136,13 @@ const router = createBrowserRouter(
             <Route path="ase/tools/advanced" element={<ASEAdvancedPage />} />
             <Route path="ase/tools/plugins" element={<ASEPluginManager />} />
             <Route path="ase/tools/tribe-logs" element={<ASETribeLogViewer />} />
-            <Route path="ase/tools/upnp" element={<ASEUPnPPanel />} />
             <Route path="ase/tools/organization" element={<ASEServerOrganization />} />
             <Route path="ase/tools/chat-translator" element={<ChatTranslator />} />
         </Route>
     )
 );
+
+let standardUserNoticeShown = false;
 
 function App() {
     // Skip the game picker when the user asked to remember their ASA/ASE choice
@@ -152,7 +150,6 @@ function App() {
         useGameStore.getState().rememberGame ? 'app' : 'welcome'
     );
 
-    // Check admin status on mount - just for warning, not blocking
     useEffect(() => {
         // Initialize global theme
         useThemeStore.getState().initTheme();
@@ -167,22 +164,37 @@ function App() {
         // Initialize global Tauri installation event listeners
         initializeInstallListeners();
         initializeAseModListeners();
+    }, []);
+
+    // Check admin status once after entering app - warning only, never blocking
+    useEffect(() => {
+        if (appState !== 'app' || standardUserNoticeShown) return;
+
+        let cancelled = false;
+        let timerId: ReturnType<typeof setTimeout> | undefined;
 
         checkIsAdmin()
             .then(isAdmin => {
-                if (!isAdmin) {
-                    console.warn('[App] Running without Administrator privileges. Some features may not work.');
-                    setTimeout(() => {
-                        toast('Running as standard user; elevated actions may prompt for permissions', {
-                            duration: 5000,
-                        });
-                    }, 4000);
-                }
+                if (cancelled || isAdmin || standardUserNoticeShown) return;
+                console.warn('[App] Running without Administrator privileges. Some features may not work.');
+                timerId = setTimeout(() => {
+                    if (cancelled || standardUserNoticeShown) return;
+                    standardUserNoticeShown = true;
+                    toast('Running as standard user; elevated actions may prompt for permissions', {
+                        id: 'standard-user-notice',
+                        duration: 5000,
+                    });
+                }, 1500);
             })
             .catch(err => {
                 console.warn('[App] Could not check admin status:', err);
             });
-    }, []);
+
+        return () => {
+            cancelled = true;
+            if (timerId) clearTimeout(timerId);
+        };
+    }, [appState]);
 
     if (appState === 'welcome') {
         return <WelcomeOverlay onComplete={() => setAppState('app')} />;

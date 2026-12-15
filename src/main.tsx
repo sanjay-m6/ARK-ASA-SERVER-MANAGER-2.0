@@ -9,7 +9,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import './styles/globals.css';
 
 // Block right-click context menu and developer shortcuts in production
-if ((import.meta as any).env?.PROD) {
+if (import.meta.env?.PROD) {
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('keydown', (e) => {
         if (e.key === 'F12') {
@@ -97,20 +97,19 @@ try {
             <Toaster
                 position="top-right"
                 containerStyle={{
-                    top: 64,
-                    right: 20,
+                    top: 116,
+                    right: 24,
                 }}
                 toastOptions={{
                     duration: 4000,
                     style: {
-                        background: 'rgba(15, 20, 32, 0.95)',
-                        backdropFilter: 'blur(16px)',
-                        WebkitBackdropFilter: 'blur(16px)',
-                        color: '#f8fafc',
-                        border: '1px solid rgba(255, 255, 255, 0.1)',
-                        borderRadius: '0.875rem',
-                        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-                        padding: '10px 14px',
+                        background: 'var(--surface)',
+                        color: 'var(--text-primary)',
+                        border: '1px solid var(--border-hover)',
+                        borderRadius: '12px',
+                        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.22), 0 4px 10px -4px rgba(0, 0, 0, 0.12)',
+                        padding: '12px 14px',
+                        maxWidth: '420px',
                     },
                 }}
             >
@@ -119,64 +118,52 @@ try {
                         toast={t}
                         style={{
                             ...t.style,
-                            border: t.type === 'success' 
-                                ? '1px solid rgba(16, 185, 129, 0.35)' 
-                                : t.type === 'error' 
-                                ? '1px solid rgba(244, 63, 94, 0.35)' 
-                                : t.type === 'loading'
-                                ? '1px solid rgba(14, 165, 233, 0.35)'
-                                : '1px solid rgba(255, 255, 255, 0.12)',
-                            background: 'rgba(15, 20, 32, 0.95)',
-                            backdropFilter: 'blur(16px)',
-                            WebkitBackdropFilter: 'blur(16px)',
-                            boxShadow: t.type === 'success'
-                                ? '0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 0 15px rgba(16, 185, 129, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
-                                : t.type === 'error'
-                                ? '0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 0 15px rgba(244, 63, 94, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
-                                : '0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+                            background: 'var(--surface)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border-hover)',
+                            borderRadius: '12px',
+                            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.22), 0 4px 10px -4px rgba(0, 0, 0, 0.12)',
+                            padding: '12px 14px',
                         }}
                     >
                         {({ message }) => {
+                            const iconColor =
+                                t.type === 'success'
+                                    ? 'var(--success)'
+                                    : t.type === 'error'
+                                    ? 'var(--danger)'
+                                    : 'var(--info)';
+
                             const renderIcon = () => {
                                 switch (t.type) {
                                     case 'success':
-                                        return (
-                                            <div className="flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.3)] shrink-0">
-                                                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                                            </div>
-                                        );
+                                        return <Check className="w-4 h-4" strokeWidth={1.5} />;
                                     case 'error':
-                                        return (
-                                            <div className="flex items-center justify-center w-6 h-6 rounded-lg bg-rose-500/20 border border-rose-400/35 text-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.3)] shrink-0">
-                                                <AlertCircle className="w-3.5 h-3.5 stroke-[2.5]" />
-                                            </div>
-                                        );
+                                        return <AlertCircle className="w-4 h-4" strokeWidth={1.5} />;
                                     case 'loading':
-                                        return (
-                                            <div className="flex items-center justify-center w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-400 shadow-[0_0_12px_rgba(14,165,233,0.3)] shrink-0">
-                                                <Loader2 className="w-3.5 h-3.5 animate-spin stroke-[2.5]" />
-                                            </div>
-                                        );
+                                        return <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />;
                                     default:
-                                        return (
-                                            <div className="flex items-center justify-center w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-400 shadow-[0_0_12px_rgba(14,165,233,0.3)] shrink-0">
-                                                <Info className="w-3.5 h-3.5 stroke-[2.5]" />
-                                            </div>
-                                        );
+                                        return <Info className="w-4 h-4" strokeWidth={1.5} />;
                                 }
                             };
 
                             return (
-                                <div className="flex items-center gap-3 text-xs font-semibold text-slate-100 tracking-wide">
-                                    {renderIcon()}
-                                    <div className="flex-1 px-0.5 select-none leading-relaxed">{message}</div>
+                                <div className="flex items-center gap-3 text-[13px] font-medium text-[var(--text-primary)] leading-snug">
+                                    <div
+                                        className="flex items-center justify-center w-7 h-7 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)] shrink-0"
+                                        style={{ color: iconColor }}
+                                    >
+                                        {renderIcon()}
+                                    </div>
+                                    <div className="flex-1 min-w-0 select-none break-words">{message}</div>
                                     {t.type !== 'loading' && (
                                         <button
+                                            type="button"
                                             onClick={() => toast.dismiss(t.id)}
-                                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all duration-150 ml-1.5 focus:outline-none shrink-0"
+                                            className="w-6 h-6 flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors duration-150 focus:outline-none shrink-0 cursor-pointer"
                                             aria-label="Close notification"
                                         >
-                                            <X className="w-3.5 h-3.5" />
+                                            <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                                         </button>
                                     )}
                                 </div>

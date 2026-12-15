@@ -210,7 +210,6 @@
     "autoSaves": "រក្សាទុកដោយស្វ័យប្រវត្តិ",
     "aiAssistant": "ជំនួយការ AI",
     "tribeLogs": "កំណត់ហេតុកុលសម្ព័ន្ធ",
-    "upnp": "UPnP ច្រកបញ្ជូនបន្ត",
     "serverOrganization": "ការរៀបចំម៉ាស៊ីនមេ",
     "wiki": "មគ្គុទ្ទេសក៍វីគី",
     "boostManager": "កម្មវិធីគ្រប់គ្រងការជំរុញ",
@@ -5358,35 +5357,6 @@
     },
     "failedLoad": "បរាជ័យក្នុងការផ្ទុកកំណត់ហេតុកុលសម្ព័ន្ធ៖ {{error}}"
   },
-  "upnp": {
-    "title": "UPnP ច្រកបញ្ជូនបន្ត",
-    "subtitle": "កំណត់រចនាសម្ព័ន្ធរ៉ោតទ័ររបស់អ្នកដោយស្វ័យប្រវត្តិសម្រាប់ការចូលប្រើម៉ាស៊ីនមេ",
-    "gateway": "UPnP IGD Gateway ស្ថានភាព",
-    "gatewayAddr": "Gateway អាសយដ្ឋានក្នុងស្រុក",
-    "externalIp": "IP សាធារណៈខាងក្រៅ",
-    "status": "UPnP IGD ស្ថានភាព",
-    "available": "ផែនទី IGD មាន",
-    "clickDiscover": "ចុច \"Discover Gateway\" ដើម្បីផ្សាយ និងស្តាប់ការប្រកាសរបស់ UPnP Router ។",
-    "results": "លទ្ធផលបញ្ជូនបន្ត",
-    "forwarded": "បញ្ជូនបន្ត",
-    "portForward": "ច្រកបញ្ជូនបន្ត",
-    "remove": "ដកចេញ",
-    "discoverFailed": "Gateway discovery failed: {{error}}",
-    "discoverGateway": "Discover Gateway",
-    "discoverSuccess": "UPnP gateway បានរកឃើញដោយជោគជ័យ",
-    "forwardAll": "បញ្ជូនបន្តច្រកទាំងអស់",
-    "forwardAllSuccess": "ច្រកទាំងអស់បញ្ជូនបន្តដោយជោគជ័យ!",
-    "forwardFailed": "ការបញ្ជូនបន្តច្រកបរាជ័យ៖ {{error}}",
-    "forwardSomeFailed": "ច្រកមួយចំនួនបរាជ័យក្នុងការបញ្ជូនបន្ត",
-    "forwarding": "បញ្ជូនបន្ត...",
-    "gamePort": "ច្រកហ្គេម",
-    "queryPort": "ច្រកសំណួរ",
-    "rconPort": "ច្រក RCON",
-    "removeFailed": "បរាជ័យក្នុងការដកចេញទៅមុខ: {{error}}",
-    "removeSuccess": "ច្រកបញ្ជូនបន្តត្រូវបានដកចេញ",
-    "safetyNote": "ផែនទី UPnP មានការជួល 24 ម៉ោងតាមលំនាំដើម។ រ៉ោតទ័ររបស់អ្នកត្រូវតែគាំទ្រ UPnP/IGD ដើម្បីឱ្យវាដំណើរការ។ ច្រកបញ្ជូនបន្តត្រូវបានដកចេញនៅពេលដែលការជួលផុតកំណត់ ឬដកចេញដោយដៃ។",
-    "scanning": "ស្កេន..."
-  },
   "exportProfile": {
     "noSelection": "សូមជ្រើសរើសទម្រង់ម៉ាស៊ីនមេយ៉ាងហោចណាស់មួយដើម្បីនាំចេញ។",
     "saveSuccess": "នាំចេញទម្រង់ {{count}} ដោយជោគជ័យ!",
@@ -5900,8 +5870,7 @@
       "ServerManager": "អ្នកគ្រប់គ្រង និងត្រួតពិនិត្យម៉ាស៊ីនមេ",
       "Servers": "ទិដ្ឋភាពទូទៅនៃម៉ាស៊ីនមេ",
       "Settings": "ការកំណត់អ្នកគ្រប់គ្រង",
-      "TribeLogViewer": "កម្មវិធីមើលកំណត់ហេតុកុលសម្ព័ន្ធ",
-      "UPnPPanel": "UPnP ច្រកបញ្ជូនបន្ត"
+      "TribeLogViewer": "កម្មវិធីមើលកំណត់ហេតុកុលសម្ព័ន្ធ"
     },
     "errorTitle": "កំហុស",
     "loadContentFailed": "បរាជ័យក្នុងការផ្ទុកមាតិកាឯកសារ។"
@@ -7889,15 +7858,6 @@
           "s1": "បង្ហាញស្ថិតិការចូលរួម PvP",
           "s2": "តាមដានព្រឹត្តិការណ៍",
           "s3": "ស្វែងរកសកម្មភាពគួរឱ្យសង្ស័យ"
-        }
-      },
-      "upnp": {
-        "name": "បណ្តាញ Copilot",
-        "suggestions": {
-          "s0": "តើ UPnP ដំណើរការទេ?",
-          "s1": "ជួសជុលការបញ្ជូនបន្តច្រក",
-          "s2": "ហេតុអ្វីបានជាអ្នកលេងមិនអាចភ្ជាប់?",
-          "s3": "ពិនិត្យផែនទីច្រកទាំងអស់"
         }
       }
     },
@@ -11056,28 +11016,6 @@
       "refresh": "ផ្ទុកកំណត់ហេតុឡើងវិញ",
       "structuresDestroyed": "រចនាសម្ព័ន្ធត្រូវបានបំផ្លាញ",
       "subtitle": "ញែក និងតាមដានកំណត់ហេតុកុលសម្ព័ន្ធពី Ark របស់អ្នក: Survival Evolved servers ។"
-    },
-    "upnp": {
-      "discoverFailed": "Gateway discovery failed: {{error}}",
-      "discoverGateway": "Discover Gateway",
-      "discoverSuccess": "UPnP gateway បានរកឃើញដោយជោគជ័យ",
-      "forwardAll": "បញ្ចូលច្រកឆ្ពោះទៅមុខ",
-      "forwardAllSuccess": "ច្រក ASE ទាំងអស់ត្រូវបានបញ្ជូនបន្តដោយជោគជ័យ!",
-      "forwardFailed": "ការបញ្ជូនបន្តច្រកបរាជ័យ៖ {{error}}",
-      "forwardSomeFailed": "ច្រក ASE មួយចំនួនបានបរាជ័យក្នុងការបញ្ជូនបន្ត",
-      "forwarding": "ចាក់បញ្ចូលច្រកទៅមុខ...",
-      "gamePort": "ច្រកហ្គេម",
-      "portRedirections": "ការបញ្ជូនបន្តច្រកដោយស្វ័យប្រវត្តិ",
-      "queryPort": "ច្រកសំណួរ",
-      "rconPort": "ច្រកពាក្យបញ្ជា RCON",
-      "removalStatus": "ស្ថានភាពការគូសផែនទីដកចេញ",
-      "removeFailed": "បរាជ័យក្នុងការដកចេញទៅមុខ: {{error}}",
-      "removeMapping": "លុបការគូសផែនទីច្រកចេញ",
-      "removeSuccess": "ច្រក ASE ត្រូវបានដកចេញ",
-      "safetyNote": "ការជួលថាមវន្ត IGD ស្នើសុំការកក់ទុក 24 ម៉ោងដោយស្វ័យប្រវត្តិ។ ត្រូវប្រាកដថា UPnP ត្រូវបានបើកនៅក្នុងចំណុចប្រទាក់កំណត់រចនាសម្ព័ន្ធរ៉ោតទ័ររបស់អ្នក។",
-      "scanning": "ស្កេន IGD...",
-      "subtitle": "ផែនទីសំណួរ និងច្រកហ្គេមដោយស្វ័យប្រវត្តិនៅលើរ៉ោតទ័រផ្ទះរបស់អ្នកសម្រាប់ការមើលឃើញម៉ាស៊ីនមេ។",
-      "unmapped": "មិនបានជោគជ័យ"
     }
   },
   "itemStackEditor": {

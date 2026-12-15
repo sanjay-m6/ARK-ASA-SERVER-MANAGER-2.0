@@ -1323,11 +1323,6 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
              // Tribe Log Commands
               commands::tribe_log::get_tribe_logs,
 
-              // UPnP Commands
-              commands::upnp::discover_upnp_gateway,
-              commands::upnp::forward_server_ports,
-              commands::upnp::remove_server_port_forwards,
-
               // Community Commands
               commands::community::get_support_tickets,
               commands::community::update_ticket_status,
@@ -1494,9 +1489,6 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
               ase::commands::tools::check_ase_api_installed,
               ase::commands::tools::get_installed_ase_plugins,
               ase::commands::tools::get_ase_tribe_logs,
-              ase::commands::tools::discover_ase_upnp_gateway,
-              ase::commands::tools::forward_ase_server_ports,
-              ase::commands::tools::remove_ase_server_port_forwards,
               ase::commands::tools::get_local_ip,
               ase::commands::tools::generate_diagnostics_report,
               // Boost Profile commands (ASA & ASE)

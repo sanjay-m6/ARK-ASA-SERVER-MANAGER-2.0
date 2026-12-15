@@ -5,6 +5,36 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] — 2026-12-15
+
+### Major UI Rework & Smoothness Overhaul
+- **Unified Graphite Design System & Engine-Keyed Accents (`globals.css`, `gameTheme.ts`)**:
+  - Replaced heavy multi-hue gradients, glowing blobs, glassmorphism blurs, neon shadows, emojis, and bouncy scale/pulse animations with crisp Graphite neutrals (`--bg-deep`, `--bg-primary`, `--surface`, `--surface-hover`, `--surface-active`), hairline borders, and engine-keyed accents (ASA Sky `#0ea5e9` / `#0284c7`, ASE Amber `#f59e0b` / `#d97706`).
+  - Standardized reusable primitives (`PageHeader`, `FilterTabs`, `StatTile`, `StatusBadge`, `BottomBar`) with full Dark & Arctic Light theme parity, `tabular-nums` alignment, and unified `cubic-bezier(0.22, 1, 0.36, 1)` transitions for smooth navigation across all workspaces.
+- **ASA & ASE Config Editors Rework**:
+  - Overhauled `ConfigEditor.tsx`, `ASEConfigEditor.tsx`, `ASEEnvironmentManager.tsx`, `ServerPresetModal.tsx`, and all ASA/ASE config editors (`ArrayEditor`, `CraftingCostEditor`, `DinoSpawnEditor`, `EngramOverridesEditor`, `EngramPointsPerLevelEditor`, `ItemStackEditor`, `LootCrateEditor`, `PlatformSelector`, `PresetSelector`, `StatMultiplierEditor`, `ASEDinoSpawnControl`, `AseLevelGenerator`, `AseStatMultiplierEditor`, `ConfigBackupManager`, `IniVisualEditor`, `RawIniEditor`).
+- **ASA & ASE Mod Managers Rework**:
+  - Rebuilt `ModManager.tsx`, `ASEModManager.tsx`, `AdvancedModInput.tsx`, `ModOrganizationBar.tsx`, `ModWatchdogDashboard.tsx`, `PushModUpdatesModal.tsx`, and `CurseForgeKeyModal.tsx` with clean mod cards, theme-safe photo scrims (`.keep-white`), consistent light/dark modals, lightbox navigation, and smooth drag-and-drop load order drawers.
+- **Server Manager & Telemetry Bottom Bar**:
+  - Redesigned `ServerManager.tsx` and `ServerOrganizationBar.tsx`, plus Dashboard, Backups, Clusters, RCON Console, Hardware, Logs, Scheduler, Discord Hub, Settings, and Copilot views.
+  - Added persistent `BottomBar.tsx` with live CPU, RAM, disk telemetry, manual memory trim, UAC elevation status indicator, and quick workspace links.
+
+### New Management Features
+- **Cloud Backup Engine (`CloudBackupPanel.tsx`, `cloud_backup.rs`)**: Multi-provider cloud backup configuration, connection testing, upload, browsing, and restore powered by OpenDAL (`S3`, `Google Drive`, `Dropbox`, `Backblaze B2`, and `FTP`).
+- **Save Inspector (`SaveInspectorPanel.tsx`, `save_inspector.rs`)**: Inspect `.arkprofile` player saves, Steam IDs, character names, tribe names, file sizes, and timestamps directly inside server save directories and backups.
+- **Rates Boost Profiles (`boost.rs`)**: Manage and toggle ASA & ASE multiplier profiles (`XP`, `Taming`, `Harvest`, `Mating`, `Hatch`, `Mature`) stored per server in SQLite.
+- **Remote Web Panel (`WebPanelSettings.tsx`, `web_panel.rs`)**: Lightweight local/LAN web companion server with API token authentication, start/stop controls, and mobile/browser server monitoring.
+- **Single-Instance Window Lock & Windows Elevation (`single_instance.rs`, `app.manifest`, `platform/mod.rs`)**: TCP IPC single-instance guard focuses the active window instead of spawning duplicate instances, paired with `requireAdministrator` Windows manifest alignment.
+
+### Bug Fixes & Removals
+- **Fixed Light-Theme Toast Readability, Header Overlap & Duplicate Notifications**:
+  - Updated `Toaster` and `ToastBar` in `src/main.tsx` to use theme CSS variables instead of hardcoded dark slate backgrounds, fixing invisible dark-on-dark toast text in `arctic-light` mode.
+  - Repositioned toasts (`top: 116, right: 24`) to clear `TitleBar` + `TopBar` controls and added StrictMode cleanup + toast ID deduplication in `src/App.tsx` so standard-user elevation notices never stack twice.
+- **Fixed React Hook & ESLint Issues**: Resolved `set-state-in-effect`, `exhaustive-deps`, `prefer-const`, and `no-explicit-any` errors across `ServerPresetModal.tsx`, `ASEConfigEditor` subcomponents, `main.tsx`, and `App.tsx`.
+- **Removed UPnP Port Forwarding**: Removed legacy UPnP router discovery/forwarding (`UPnPPanel`, `ASEUPnPPanel`, frontend routes, sidebar entries, AI copilot context, Rust `upnp` commands, and `igd-next` Cargo dependency) in favor of reliable manual router port forwarding and built-in Windows Firewall rule management.
+
+---
+
 ## [4.6.37] — 2026-12-06
 
 ### Fixed & Added

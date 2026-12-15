@@ -210,7 +210,6 @@
     "autoSaves": "Salvamentos Automáticos",
     "aiAssistant": "Assistente de IA",
     "tribeLogs": "Logs de Tribo",
-    "upnp": "Redirecionamento de Portas UPnP",
     "serverOrganization": "Organização de Servidores",
     "wiki": "Guia Wiki",
     "boostManager": "Gerenciador de Boosts",
@@ -5430,35 +5429,6 @@
     },
     "failedLoad": "Falha ao carregar os logs da tribo: {{error}}"
   },
-  "upnp": {
-    "title": "Redirecionamento de Portas UPnP",
-    "subtitle": "Configure automaticamente seu roteador para permitir o acesso ao servidor",
-    "gateway": "Status do gateway UPnP IGD",
-    "gatewayAddr": "Endereço local do gateway",
-    "externalIp": "IP Público Externo",
-    "status": "Status do UPnP IGD",
-    "available": "Mapeamentos IGD disponíveis",
-    "clickDiscover": "Clique em \"Descobrir Gateway\" para enviar um broadcast e aguardar os anúncios de roteadores UPnP.",
-    "results": "Resultados do Redirecionamento",
-    "forwarded": "Redirecionada",
-    "portForward": "Redirecionamento de Portas",
-    "remove": "Remover",
-    "discoverFailed": "Falha na descoberta do gateway: {{error}}",
-    "discoverGateway": "Descobrir Gateway",
-    "discoverSuccess": "Gateway UPnP descoberto com sucesso",
-    "forwardAll": "Redirecionar Todas as Portas",
-    "forwardAllSuccess": "Todas as portas foram redirecionadas com sucesso!",
-    "forwardFailed": "Falha no redirecionamento de portas: {{error}}",
-    "forwardSomeFailed": "Algumas portas não puderam ser redirecionadas",
-    "forwarding": "Redirecionando...",
-    "gamePort": "Porta do Jogo",
-    "queryPort": "Porta de Consulta (Query)",
-    "rconPort": "Porta RCON",
-    "removeFailed": "Falha ao remover os redirecionamentos: {{error}}",
-    "removeSuccess": "Redirecionamentos de porta removidos",
-    "safetyNote": "Os mapeamentos UPnP têm uma concessão de 24 horas por padrão. Seu roteador precisa ter suporte a UPnP/IGD para que isso funcione. Os redirecionamentos de porta são removidos quando a concessão expira ou quando removidos manualmente.",
-    "scanning": "Procurando..."
-  },
   "exportProfile": {
     "noSelection": "Selecione pelo menos um perfil de servidor para exportar.",
     "saveSuccess": "{{count}} perfil(is) exportado(s) com sucesso!",
@@ -5972,8 +5942,7 @@
       "ServerManager": "Gerenciamento e Controle de Servidores",
       "Servers": "Visão Geral dos Servidores",
       "Settings": "Configurações do Gerenciador",
-      "TribeLogViewer": "Visualizador de Logs de Tribo",
-      "UPnPPanel": "Redirecionamento de Portas UPnP"
+      "TribeLogViewer": "Visualizador de Logs de Tribo"
     },
     "errorTitle": "Erro",
     "loadContentFailed": "Falha ao carregar o conteúdo da documentação."
@@ -7961,15 +7930,6 @@
           "s1": "Mostrar estatísticas de combates PvP",
           "s2": "Acompanhar eventos de domesticação",
           "s3": "Encontrar atividades suspeitas"
-        }
-      },
-      "upnp": {
-        "name": "Copiloto de Rede",
-        "suggestions": {
-          "s0": "O UPnP está funcionando?",
-          "s1": "Corrigir o redirecionamento de portas",
-          "s2": "Por que os jogadores não conseguem se conectar?",
-          "s3": "Verificar todos os mapeamentos de portas"
         }
       }
     },
@@ -11128,28 +11088,6 @@
       "refresh": "Atualizar Logs",
       "structuresDestroyed": "Estruturas Destruídas",
       "subtitle": "Analise e monitore os logs de tribo dos seus servidores Ark: Survival Evolved."
-    },
-    "upnp": {
-      "discoverFailed": "Falha na descoberta do gateway: {{error}}",
-      "discoverGateway": "Descobrir Gateway",
-      "discoverSuccess": "Gateway UPnP descoberto com sucesso",
-      "forwardAll": "Aplicar Redirecionamentos de Porta",
-      "forwardAllSuccess": "Todas as portas do ASE foram redirecionadas com sucesso!",
-      "forwardFailed": "Falha no redirecionamento de portas: {{error}}",
-      "forwardSomeFailed": "Algumas portas do ASE não puderam ser redirecionadas",
-      "forwarding": "Aplicando redirecionamentos de porta...",
-      "gamePort": "Porta do Jogo",
-      "portRedirections": "Redirecionamentos de Porta Automáticos",
-      "queryPort": "Porta de Consulta (Query)",
-      "rconPort": "Porta de Comandos RCON",
-      "removalStatus": "Status da Remoção dos Mapeamentos",
-      "removeFailed": "Falha ao remover redirecionamentos: {{error}}",
-      "removeMapping": "Remover Mapeamento de Porta",
-      "removeSuccess": "Redirecionamentos de porta do ASE removidos",
-      "safetyNote": "Concessões dinâmicas do IGD solicitam reservas de 24h automaticamente. Verifique se o UPnP está ativado na configuração do seu roteador.",
-      "scanning": "Escaneando IGD...",
-      "subtitle": "Mapeie automaticamente as portas de consulta e de jogo no seu roteador para o servidor ficar visível.",
-      "unmapped": "Desmapeado com Sucesso"
     }
   },
   "itemStackEditor": {

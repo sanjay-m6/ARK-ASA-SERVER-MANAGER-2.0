@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, Info, X, Download, Upload, Plus, Trash2, ArrowRight } from 'lucide-react';
+import { Search, Info, X, Download, Upload, Plus, Trash2, ArrowRight, Pencil, Compass, ChevronDown } from 'lucide-react';
 import { VANILLA_CREATURES, CreatureData } from '../../data/creatures';
 import { AseGameConfig } from '../../types/ase.types';
 import { cn } from '../../../utils/helpers';
@@ -107,7 +107,7 @@ const SPAWN_CONTAINERS = [
   { value: 'DinoSpawnEntriesAberration_Blue_C', label: 'Luminous Swamp (Aberration)' },
   { value: 'DinoSpawnEntriesAberration_Red_C', label: 'Radiation Zone (Aberration)' },
   { value: 'DinoSpawnEntriesExtinction_C', label: 'Wasteland (Extinction)' },
-  { value: 'Custom', label: 'Custom Container Class...' }
+  { value: 'Custom', label: 'Custom Container Class' }
 ];
 
 function parseSpawnContainer(itemStr: string): SpawnContainerParsed | null {
@@ -195,72 +195,54 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
   const [editingContainerIndex, setEditingContainerIndex] = useState<number | null>(null);
   const [editingContainerAction, setEditingContainerAction] = useState<'add' | 'override' | null>(null);
   
-  // Custom Mod Creatures State
-  const [customCreatures, setCustomCreatures] = useState<CreatureData[]>([]);
+  // Custom Mod Creatures State (user-added + detected from INI overrides)
+  const [addedCustomCreatures, setAddedCustomCreatures] = useState<CreatureData[]>([]);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const [newCustomName, setNewCustomName] = useState('');
   const [newCustomClass, setNewCustomClass] = useState('');
   const [newCustomTag, setNewCustomTag] = useState('');
   const [newCustomMod, setNewCustomMod] = useState('Custom Mod');
 
-  // Combined creature list (Vanilla + Custom Mod)
-  const allCreatures = useMemo(() => {
-    return [...VANILLA_CREATURES, ...customCreatures];
-  }, [customCreatures]);
-
   // Helper to strip surrounding quotes
   const cleanClassName = (cls: string) => cls.replace(/^"+|"+$/g, '').trim();
 
-  // Load custom creatures from config if they are configured but not in vanilla
-  useEffect(() => {
-    const knownClasses = new Set(VANILLA_CREATURES.map(c => c.className));
-    const newlyDetected: CreatureData[] = [];
-    
-    // Scan preventDinoTameClassNames
-    (config.preventDinoTameClassNames || []).forEach(rawCls => {
+  // Combined creature list (Vanilla + INI custom + user added)
+  const allCreatures = useMemo(() => {
+    const knownClasses = new Set<string>(VANILLA_CREATURES.map(c => c.className));
+    const extras: CreatureData[] = [];
+
+    const registerIfUnknown = (rawCls: string) => {
       const cls = cleanClassName(rawCls);
       if (cls && !knownClasses.has(cls)) {
-        newlyDetected.push({
+        knownClasses.add(cls);
+        extras.push({
           name: cls.replace(/_Character_BP_C$/i, '').replace(/_/g, ' '),
           className: cls,
           tag: cls.replace(/_Character_BP_C$/i, ''),
           expansion: 'Custom Added',
           breedable: false,
-          tameable: false
+          tameable: false,
         });
-        knownClasses.add(cls);
+      }
+    };
+
+    (config.preventDinoTameClassNames || []).forEach(registerIfUnknown);
+    (config.excludeDinoClasses || []).forEach(registerIfUnknown);
+
+    addedCustomCreatures.forEach(c => {
+      if (!knownClasses.has(c.className)) {
+        knownClasses.add(c.className);
+        extras.push(c);
       }
     });
 
-    // Scan excludeDinoClasses
-    (config.excludeDinoClasses || []).forEach(rawCls => {
-      const cls = cleanClassName(rawCls);
-      if (cls && !knownClasses.has(cls)) {
-        newlyDetected.push({
-          name: cls.replace(/_Character_BP_C$/i, '').replace(/_/g, ' '),
-          className: cls,
-          tag: cls.replace(/_Character_BP_C$/i, ''),
-          expansion: 'Custom Added',
-          breedable: false,
-          tameable: false
-        });
-        knownClasses.add(cls);
-      }
-    });
-
-    if (newlyDetected.length > 0) {
-      setCustomCreatures(prev => {
-        const existing = new Set(prev.map(c => c.className));
-        const filtered = newlyDetected.filter(c => !existing.has(c.className));
-        return [...prev, ...filtered];
-      });
-    }
-  }, [config.preventDinoTameClassNames, config.excludeDinoClasses]);
+    return [...VANILLA_CREATURES, ...extras];
+  }, [config.preventDinoTameClassNames, config.excludeDinoClasses, addedCustomCreatures]);
 
   // Migrate any old, non-functional excludeDinoClasses array entries to npcReplacements format automatically
   useEffect(() => {
     if (config.excludeDinoClasses && config.excludeDinoClasses.length > 0) {
-      let replacements = [...(config.npcReplacements || [])];
+      const replacements = [...(config.npcReplacements || [])];
       let changed = false;
       config.excludeDinoClasses.forEach(rawCls => {
         const cleanCls = cleanClassName(rawCls);
@@ -277,26 +259,25 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
       });
       onChange({
         ...config,
-        excludeDinoClasses: [], // Clear old non-functional key
+        excludeDinoClasses: [],
         npcReplacements: replacements
       });
       if (changed) {
         toast.success(t('ase.dinoSpawnControl.migrated', { defaultValue: 'Migrated {{count}} excluded creatures to NPCReplacements format', count: config.excludeDinoClasses.length }));
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.excludeDinoClasses]);
 
-  // Search & Filter state
-  const [searchQuery, setSearchQuery] = useState('');
-
-  // Sync external search query from visual editor sidebar
-  useEffect(() => {
-    if (externalSearchQuery !== undefined) {
-      setSearchQuery(externalSearchQuery);
-    }
-  }, [externalSearchQuery]);
-  const [modFilter, setModFilter] = useState('All'); // All, Vanilla, DLC, Mods
-  const [typeFilter, setTypeFilter] = useState('All'); // All, Flyer, Water, Boss, Tek, Aberrant, Corrupted, X, R
+  // Search & Filter state (tracks external sidebar search seamlessly without effect-driven setState)
+  const [searchState, setSearchState] = useState<{ base: string; value: string }>({
+    base: externalSearchQuery ?? '',
+    value: externalSearchQuery ?? '',
+  });
+  const searchQuery = searchState.base === (externalSearchQuery ?? '') ? searchState.value : (externalSearchQuery ?? '');
+  const setSearchQuery = (val: string) => setSearchState({ base: externalSearchQuery ?? '', value: val });
+  const [modFilter, setModFilter] = useState('All');
+  const [typeFilter, setTypeFilter] = useState('All');
   const [aggressionFilter, setAggressionFilter] = useState('All');
   const [dietFilter, setDietFilter] = useState('All');
 
@@ -473,12 +454,20 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
   // Scroll Virtualization
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState(480);
-  
+
   useEffect(() => {
-    if (containerRef.current) {
-      setContainerHeight(containerRef.current.clientHeight || 480);
-    }
-  }, [containerRef, activeTab]);
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setContainerHeight(entry.contentRect.height);
+        }
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab]);
 
   const { visibleItems, totalHeight, onScroll } = useVirtualList({
     items: filteredCreatures,
@@ -669,7 +658,7 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
       ? 'configAddNpcSpawnEntriesContainer' 
       : 'configOverrideNpcSpawnEntriesContainer';
 
-    let currentList = [...(config[configKey] || [])];
+    const currentList = [...(config[configKey] || [])];
 
     if (editingContainerIndex !== null && editingContainerAction === containerAction) {
       // Editing existing entry in the same list
@@ -779,7 +768,7 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
       tameable: true
     };
 
-    setCustomCreatures(prev => [...prev, newCreature]);
+    setAddedCustomCreatures(prev => [...prev, newCreature]);
     setIsCustomModalOpen(false);
     setNewCustomName('');
     setNewCustomClass('');
@@ -819,9 +808,9 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
       });
       setIsImportModalOpen(false);
       setImportString('');
-      toast.success(t('ase.dinoSpawnControl.imported', 'Configurations imported successfully!'));
+      toast.success(t('ase.dinoSpawnControl.imported', 'Creature configurations imported'));
     } catch {
-      toast.error(t('ase.dinoSpawnControl.invalidJson', 'Invalid JSON structure. Please check and try again.'));
+      toast.error(t('ase.dinoSpawnControl.invalidJson', 'Invalid JSON format'));
     }
   };
 
@@ -851,39 +840,112 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
 
 
 
+  const controlInputClass =
+    'w-full h-9 px-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors duration-150 ease-unslop tabular-nums';
+
+  const renderContainerRuleCard = (action: 'add' | 'override', item: SpawnContainerParsed & { raw: string; index: number }) => {
+    const dino = allCreatures.find(cr => cr.className === item.dinoClass);
+    const isAdd = action === 'add';
+    return (
+      <div
+        key={`${action}-${item.index}`}
+        className="flex items-center justify-between p-3.5 rounded-[10px] bg-[var(--bg-deep)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop gap-3"
+      >
+        <div className="flex flex-col min-w-0 gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                'px-2 py-0.5 rounded-[4px] text-xs font-mono font-medium border',
+                isAdd
+                  ? 'bg-emerald-500/10 text-[var(--success)] border-emerald-500/25'
+                  : 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border-[var(--game-accent-border)]'
+              )}
+            >
+              {isAdd ? t('ase.dinoSpawnControl.add', 'ADD') : t('ase.dinoSpawnControl.override', 'OVERRIDE')}
+            </span>
+            <span className="text-xs font-mono font-medium text-[var(--game-accent-ink)] truncate max-w-[180px]" title={item.containerClass}>
+              {item.containerClass.replace(/_C$/i, '')}
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+            <span className="text-xs font-medium text-[var(--text-primary)] truncate max-w-[180px]">
+              {dino?.name || item.dinoClass.replace(/_Character_BP_C$/i, '')}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)] tabular-nums">
+            <span>
+              {t('ase.dinoSpawnControl.entryName', 'Entry Name')}{' '}
+              <span className="font-mono text-[var(--text-secondary)]">{item.entryName}</span>
+            </span>
+            <span>
+              {t('ase.dinoSpawnControl.weight', 'Weight')}{' '}
+              <span className="font-mono text-[var(--text-secondary)]">{item.entryWeight.toFixed(2)}</span>
+            </span>
+            <span>
+              {t('ase.dinoSpawnControl.limit', 'Limit')}{' '}
+              <span className="font-mono text-[var(--text-secondary)]">{(item.maxLimit * 100).toFixed(0)}%</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleEditSpawnContainer(action, item.index, item)}
+            className="w-8 h-8 flex items-center justify-center rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors duration-150 ease-unslop cursor-pointer"
+            title={t('ase.dinoSpawnControl.editSpawnEntry', 'Edit spawn entry')}
+            aria-label={t('ase.dinoSpawnControl.editSpawnEntry', 'Edit spawn entry')}
+          >
+            <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDeleteSpawnContainer(action, item.index)}
+            className="w-8 h-8 flex items-center justify-center rounded-[6px] bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-[var(--danger)] transition-colors duration-150 ease-unslop cursor-pointer"
+            title={t('ase.dinoSpawnControl.deleteEntry', 'Delete entry')}
+            aria-label={t('ase.dinoSpawnControl.deleteEntry', 'Delete entry')}
+          >
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="flex flex-col gap-6 text-left relative min-h-[600px]">
-      
-      {/* Redesigned Hero Page Header */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 bg-slate-950/40 p-6 rounded-3xl border border-slate-800/60 shadow-lg">
+    <div className="theme-ase flex flex-col gap-6 text-left relative min-h-[600px]">
+      {/* Page Header */}
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 bg-[var(--surface)] p-5 rounded-[12px] border border-[var(--border)]">
         <div>
-          <h2 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-            🦖 Creature Spawn Control
+          <h2 className="text-lg font-medium text-[var(--text-primary)] tracking-tight flex items-center gap-2.5">
+            <Compass className="w-5 h-5 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+            <span>{t('ase.dinoSpawnControl.title', 'Creature Spawn Control')}</span>
           </h2>
-          <p className="text-xs text-slate-400 mt-1.5 max-w-xl leading-relaxed">
-            {t('ase.dinoSpawnControl.intro', 'Manage every ARK creature from one place. Configure spawning, taming, breeding, damage multipliers, resistance, and NPC replacements.')}
+          <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-xl leading-5">
+            {t('ase.dinoSpawnControl.intro', 'Configure creature spawning, taming, breeding, damage multipliers, resistance, and NPC replacements')}
           </p>
         </div>
-        
+
         {/* Statistics Cards Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 w-full lg:w-auto shrink-0">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 w-full lg:w-auto shrink-0">
           {[
-            { label: t('ase.dinoSpawnControl.flags.total', 'Total'), count: stats.total, color: 'text-slate-200 border-slate-800 bg-slate-900/10' },
-            { label: t('ase.dinoSpawnControl.flags.spawnable', 'Spawnable'), count: stats.spawnable, color: 'text-emerald-400 border-emerald-500/10 bg-emerald-500/5' },
-            { label: t('ase.dinoSpawnControl.flags.tameable', 'Tameable'), count: stats.tameable, color: 'text-sky-400 border-sky-500/10 bg-sky-500/5' },
-            { label: t('ase.dinoSpawnControl.flags.breedable', 'Breedable'), count: stats.breedable, color: 'text-rose-400 border-rose-500/10 bg-rose-500/5' },
-            { label: t('ase.dinoSpawnControl.flags.replacements', 'Replacements'), count: stats.replacements, color: 'text-purple-400 border-purple-500/10 bg-purple-500/5' },
+            { label: t('ase.dinoSpawnControl.flags.total', 'Total'), count: stats.total, accent: 'text-[var(--text-primary)]' },
+            { label: t('ase.dinoSpawnControl.flags.spawnable', 'Spawnable'), count: stats.spawnable, accent: 'text-[var(--success)]' },
+            { label: t('ase.dinoSpawnControl.flags.tameable', 'Tameable'), count: stats.tameable, accent: 'text-[var(--accent)]' },
+            { label: t('ase.dinoSpawnControl.flags.breedable', 'Breedable'), count: stats.breedable, accent: 'text-[var(--text-primary)]' },
+            { label: t('ase.dinoSpawnControl.flags.replacements', 'Replacements'), count: stats.replacements, accent: stats.replacements > 0 ? 'text-[var(--game-accent-ink)]' : 'text-[var(--text-muted)]' },
           ].map(stat => (
-            <div key={stat.label} className={cn("px-4 py-3 rounded-2xl border flex flex-col items-center justify-center min-w-[90px] shadow-sm", stat.color)}>
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{stat.label}</span>
-              <span className="text-lg font-black mt-1 leading-none">{stat.count}</span>
+            <div key={stat.label} className="px-3 py-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] flex flex-col items-center justify-center min-w-[84px]">
+              <span className="text-xs text-[var(--text-muted)]">{stat.label}</span>
+              <span className={cn('text-base font-mono font-medium mt-0.5 tabular-nums leading-none', stat.accent)}>
+                {stat.count}
+              </span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Modern Tabs Navigation */}
-      <div className="flex flex-wrap gap-1.5 bg-slate-950/60 p-1.5 rounded-2xl border border-slate-900">
+      {/* Tabs Navigation */}
+      <div className="flex flex-wrap gap-1 bg-[var(--bg-deep)] p-1 rounded-[10px] border border-[var(--border)]">
         {[
           { id: 'spawn', label: t('ase.dinoSpawnControl.tabSpawn', 'Creature List') },
           { id: 'multipliers', label: t('ase.dinoSpawnControl.tabMultipliers', 'Spawn Multipliers') },
@@ -896,12 +958,13 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
         ].map(tab => (
           <button
             key={tab.id}
+            type="button"
             onClick={() => setActiveTab(tab.id as TabType)}
             className={cn(
-              "px-4 py-2 rounded-xl text-xs font-bold transition-all duration-300",
+              'h-8 px-3 rounded-[6px] text-xs font-medium border transition-colors duration-150 ease-unslop cursor-pointer',
               activeTab === tab.id
-                ? "bg-gradient-to-r from-amber-500/20 to-orange-500/20 border border-amber-500/30 text-amber-400 shadow-md"
-                : "bg-transparent border border-transparent text-slate-400 hover:text-slate-200"
+                ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)] text-[var(--game-accent-ink)]'
+                : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
             )}
           >
             {tab.label}
@@ -911,72 +974,85 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
 
       {/* Toolbar / Search bar / Advanced filters */}
       {activeTab !== 'spawn_containers' && (
-        <div className="flex flex-col md:flex-row gap-4 justify-between items-stretch md:items-center bg-slate-950/20 p-4 rounded-2xl border border-slate-800/40 animate-fadeIn">
+        <div className="flex flex-col md:flex-row gap-3 justify-between items-stretch md:items-center bg-[var(--surface)] p-4 rounded-[12px] border border-[var(--border)]">
           <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
             <input
               type="text"
-              placeholder={t('ase.dinoSpawnControl.searchPlaceholder', 'Search creature name, class name, expansion...')}
+              placeholder={t('ase.dinoSpawnControl.searchPlaceholder', 'Search creature name, class, or expansion')}
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-xs font-semibold text-slate-200 focus:outline-none focus:border-amber-500/50 transition-all shadow-inner"
+              className={cn(controlInputClass, 'pl-9')}
             />
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              value={modFilter}
-              onChange={e => setModFilter(e.target.value)}
-              className="appearance-none bg-slate-950/80 border border-slate-800 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-300 focus:outline-none focus:border-amber-500/50"
-            >
-              <option value="All">{t('ase.dinoSpawnControl.allMods', 'All Mods/DLCs')}</option>
-              <option value="Vanilla">{t('ase.dinoSpawnControl.vanilla', 'Vanilla (The Island)')}</option>
-              <option value="DLC">{t('ase.dinoSpawnControl.dlcExpansions', 'DLC Expansions')}</option>
-              <option value="Mods">{t('ase.dinoSpawnControl.customMods', 'Custom Mods')}</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <select
+                value={modFilter}
+                onChange={e => setModFilter(e.target.value)}
+                className="h-9 appearance-none bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] px-3 pr-8 text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--game-accent)] cursor-pointer"
+              >
+                <option value="All">{t('ase.dinoSpawnControl.allMods', 'All Mods/DLCs')}</option>
+                <option value="Vanilla">{t('ase.dinoSpawnControl.vanilla', 'Vanilla (The Island)')}</option>
+                <option value="DLC">{t('ase.dinoSpawnControl.dlcExpansions', 'DLC Expansions')}</option>
+                <option value="Mods">{t('ase.dinoSpawnControl.customMods', 'Custom Mods')}</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
+            </div>
 
-            <select
-              value={typeFilter}
-              onChange={e => setTypeFilter(e.target.value)}
-              className="appearance-none bg-slate-950/80 border border-slate-800 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-300 focus:outline-none focus:border-amber-500/50"
-            >
-              <option value="All">{t('ase.dinoSpawnControl.allTypes', 'All Types')}</option>
-              <option value="Flyer">{t('ase.dinoSpawnControl.flyers', 'Flyers')}</option>
-              <option value="Water">{t('ase.dinoSpawnControl.waterCreatures', 'Water Creatures')}</option>
-              <option value="Boss">{t('ase.dinoSpawnControl.bosses', 'Bosses')}</option>
-              <option value="Tek">{t('ase.dinoSpawnControl.tekVariants', 'Tek Variants')}</option>
-              <option value="Aberrant">{t('ase.dinoSpawnControl.aberrantVariants', 'Aberrant Variants')}</option>
-              <option value="Corrupted">{t('ase.dinoSpawnControl.corruptedVariants', 'Corrupted Variants')}</option>
-              <option value="X">{t('ase.dinoSpawnControl.xVariants', 'X Variants')}</option>
-              <option value="R">{t('ase.dinoSpawnControl.rVariants', 'R Variants')}</option>
-            </select>
+            <div className="relative">
+              <select
+                value={typeFilter}
+                onChange={e => setTypeFilter(e.target.value)}
+                className="h-9 appearance-none bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] px-3 pr-8 text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--game-accent)] cursor-pointer"
+              >
+                <option value="All">{t('ase.dinoSpawnControl.allTypes', 'All Types')}</option>
+                <option value="Flyer">{t('ase.dinoSpawnControl.flyers', 'Flyers')}</option>
+                <option value="Water">{t('ase.dinoSpawnControl.waterCreatures', 'Water Creatures')}</option>
+                <option value="Boss">{t('ase.dinoSpawnControl.bosses', 'Bosses')}</option>
+                <option value="Tek">{t('ase.dinoSpawnControl.tekVariants', 'Tek Variants')}</option>
+                <option value="Aberrant">{t('ase.dinoSpawnControl.aberrantVariants', 'Aberrant Variants')}</option>
+                <option value="Corrupted">{t('ase.dinoSpawnControl.corruptedVariants', 'Corrupted Variants')}</option>
+                <option value="X">{t('ase.dinoSpawnControl.xVariants', 'X Variants')}</option>
+                <option value="R">{t('ase.dinoSpawnControl.rVariants', 'R Variants')}</option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
+            </div>
 
             <button
+              type="button"
               onClick={() => setIsCustomModalOpen(true)}
-              className="px-3.5 py-2 bg-[#1a1a2e] hover:bg-[#252542] border border-[#2d2d44] hover:border-amber-500/50 rounded-xl text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5"
+              className="h-9 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 ease-unslop flex items-center gap-1.5 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Custom Mod Entry
+              <Plus className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
+              <span>Custom Mod Entry</span>
             </button>
 
             <button
+              type="button"
               onClick={handleExportConfig}
-              className="px-3 py-2 bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 rounded-xl text-xs font-bold transition-all"
+              className="w-9 h-9 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors duration-150 ease-unslop cursor-pointer"
               title={t('ase.dinoSpawnControl.exportSettings', 'Export settings')}
+              aria-label={t('ase.dinoSpawnControl.exportSettings', 'Export settings')}
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4" strokeWidth={1.5} />
             </button>
 
             <button
+              type="button"
               onClick={() => setIsImportModalOpen(true)}
-              className="px-3 py-2 bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 rounded-xl text-xs font-bold transition-all"
+              className="w-9 h-9 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors duration-150 ease-unslop cursor-pointer"
               title={t('ase.dinoSpawnControl.importSettings', 'Import settings')}
+              aria-label={t('ase.dinoSpawnControl.importSettings', 'Import settings')}
             >
-              <Upload className="w-4 h-4" />
+              <Upload className="w-4 h-4" strokeWidth={1.5} />
             </button>
 
             <button
+              type="button"
               onClick={handleResetFiltersAndSelections}
-              className="px-3.5 py-2 bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20 rounded-xl text-xs font-bold transition-all"
+              className="h-9 px-3 bg-red-500/10 border border-red-500/25 text-[var(--danger)] hover:bg-red-500/20 rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.reset', 'Reset')}
             </button>
@@ -986,42 +1062,55 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
 
       {/* Bulk actions floating bar */}
       {activeTab !== 'spawn_containers' && (selectedClasses.size > 0 || searchQuery) && (
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-950 border border-slate-800 px-6 py-3.5 rounded-2xl shadow-xl animate-slideIn">
-          <div className="text-xs font-semibold text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-[var(--bg-deep)] border border-[var(--border)] px-4 py-3 rounded-[10px]">
+          <div className="text-xs text-[var(--text-secondary)] tabular-nums">
             {selectedClasses.size > 0 ? (
-              <span>{t('ase.dinoSpawnControl.selectedPrefix', 'Selected')} <strong className="text-white">{selectedClasses.size}</strong> {t('ase.dinoSpawnControl.creaturesSuffix', 'creatures')}</span>
+              <span>
+                {t('ase.dinoSpawnControl.selectedPrefix', 'Selected')}{' '}
+                <span className="font-mono font-medium text-[var(--text-primary)]">{selectedClasses.size}</span>{' '}
+                {t('ase.dinoSpawnControl.creaturesSuffix', 'creatures')}
+              </span>
             ) : (
-              <span>{t('ase.dinoSpawnControl.allPrefix', 'All')} <strong className="text-white">{filteredCreatures.length}</strong> {t('ase.dinoSpawnControl.filteredSuffix', 'filtered creatures')}</span>
+              <span>
+                {t('ase.dinoSpawnControl.allPrefix', 'All')}{' '}
+                <span className="font-mono font-medium text-[var(--text-primary)]">{filteredCreatures.length}</span>{' '}
+                {t('ase.dinoSpawnControl.filteredSuffix', 'filtered creatures')}
+              </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => handleBulkToggleSpawn(true)}
-              className="px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold rounded-lg transition-all"
+              className="h-8 px-3 bg-emerald-500/10 border border-emerald-500/25 hover:bg-emerald-500/20 text-[var(--success)] text-xs font-medium rounded-[6px] transition-colors duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.enableSpawn', 'Enable Spawn')}
             </button>
             <button
+              type="button"
               onClick={() => handleBulkToggleSpawn(false)}
-              className="px-3 py-1.5 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-400 text-xs font-bold rounded-lg transition-all"
+              className="h-8 px-3 bg-red-500/10 border border-red-500/25 hover:bg-red-500/20 text-[var(--danger)] text-xs font-medium rounded-[6px] transition-colors duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.disableSpawn', 'Disable Spawn')}
             </button>
             <button
+              type="button"
               onClick={() => handleBulkToggleTame(true)}
-              className="px-3 py-1.5 bg-sky-500/10 border border-sky-500/20 hover:bg-sky-500/20 text-sky-400 text-xs font-bold rounded-lg transition-all"
+              className="h-8 px-3 bg-[var(--accent-soft)] border border-[var(--accent)]/30 hover:opacity-90 text-[var(--accent)] text-xs font-medium rounded-[6px] transition-opacity duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.enableTame', 'Enable Tame')}
             </button>
             <button
+              type="button"
               onClick={() => handleBulkToggleTame(false)}
-              className="px-3 py-1.5 bg-orange-500/10 border border-orange-500/20 hover:bg-orange-500/20 text-orange-400 text-xs font-bold rounded-lg transition-all"
+              className="h-8 px-3 bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] hover:opacity-90 text-[var(--game-accent-ink)] text-xs font-medium rounded-[6px] transition-opacity duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.disableTame', 'Disable Tame')}
             </button>
             <button
+              type="button"
               onClick={() => setSelectedClasses(new Set())}
-              className="px-3 py-1.5 bg-slate-900 border border-slate-800 text-slate-400 hover:text-white text-xs font-bold rounded-lg transition-all"
+              className="h-8 px-3 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium rounded-[6px] transition-colors duration-150 ease-unslop cursor-pointer"
             >
               {t('ase.dinoSpawnControl.clearSelected', 'Clear Selected')}
             </button>
@@ -1032,59 +1121,61 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
       {/* Main content grid */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-stretch">
         {activeTab === 'spawn_containers' ? (
-          <div className="xl:col-span-2 flex flex-col bg-slate-950/40 rounded-3xl border border-slate-800/80 overflow-hidden shadow-lg min-h-[480px]">
+          <div className="xl:col-span-2 flex flex-col bg-[var(--surface)] rounded-[12px] border border-[var(--border)] overflow-hidden min-h-[480px]">
             {/* Spawn Containers visual editor */}
-            <div className="p-6 flex flex-col gap-6 text-left animate-fadeIn">
-              <div className="bg-slate-900/40 rounded-2xl border border-slate-800/80 p-5 flex flex-col gap-4 shadow-inner">
-                <h3 className="text-xs font-black text-amber-500 uppercase tracking-wider">
+            <div className="p-5 flex flex-col gap-6 text-left">
+              <div className="bg-[var(--bg-deep)] rounded-[10px] border border-[var(--border)] p-4 flex flex-col gap-4">
+                <h3 className="text-sm font-medium text-[var(--text-primary)]">
                   {editingContainerIndex !== null ? t('ase.dinoSpawnControl.editEntry', 'Edit Spawn Entry') : t('ase.dinoSpawnControl.addEntryTitle', 'Add Custom Spawn Entry')}
                 </h3>
-                
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Spawn Container Dropdown */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.spawnContainer', 'Spawn Container')}</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.spawnContainer', 'Spawn Container')}</label>
                     <select
                       value={containerClass}
                       onChange={e => setContainerClass(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 text-xs font-bold rounded-xl px-3 py-2 text-slate-355 focus:outline-none focus:border-amber-500/50"
+                      className={cn(controlInputClass, 'cursor-pointer')}
                     >
                       {SPAWN_CONTAINERS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{t(`ase.dinoSpawnControl.containers.${opt.value}`, opt.label)}</option>
+                        <option key={opt.value} value={opt.value} className="bg-[var(--bg-primary)] text-[var(--text-primary)]">
+                          {t(`ase.dinoSpawnControl.containers.${opt.value}`, opt.label)}
+                        </option>
                       ))}
                     </select>
                   </div>
 
                   {/* Custom Container Class input if Custom selected */}
                   {containerClass === 'Custom' && (
-                    <div className="flex flex-col gap-1.5 animate-slideIn">
-                      <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.customContainer', 'Custom Container Class String')}</label>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.customContainer', 'Custom Container Class String')}</label>
                       <input
                         type="text"
                         placeholder={t('ase.dinoSpawnControl.containerPlaceholder', 'e.g. DinoSpawnEntriesGrassland_C')}
                         value={customContainerClass}
                         onChange={e => setCustomContainerClass(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-amber-500/50"
+                        className={cn(controlInputClass, 'font-mono')}
                       />
                     </div>
                   )}
 
                   {/* Config Action Add vs Override */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.actionType', 'Action Type')}</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.actionType', 'Action Type')}</label>
                     <select
                       value={containerAction}
                       onChange={e => setContainerAction(e.target.value as 'add' | 'override')}
-                      className="w-full bg-slate-950 border border-slate-800 text-xs font-bold rounded-xl px-3 py-2 text-slate-355 focus:outline-none focus:border-amber-500/50"
+                      className={cn(controlInputClass, 'cursor-pointer')}
                     >
-                      <option value="add">{t('ase.dinoSpawnControl.addSpawns', 'Add Spawns (Append to existing)')}</option>
-                      <option value="override">{t('ase.dinoSpawnControl.overrideSpawns', 'Override Spawns (Replace container contents)')}</option>
+                      <option value="add" className="bg-[var(--bg-primary)] text-[var(--text-primary)]">{t('ase.dinoSpawnControl.addSpawns', 'Add Spawns (Append to existing)')}</option>
+                      <option value="override" className="bg-[var(--bg-primary)] text-[var(--text-primary)]">{t('ase.dinoSpawnControl.overrideSpawns', 'Override Spawns (Replace container contents)')}</option>
                     </select>
                   </div>
 
                   {/* Creature Select */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.targetCreature', 'Target Creature')}</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.targetCreature', 'Target Creature')}</label>
                     <select
                       value={containerDinoClass}
                       onChange={e => {
@@ -1094,29 +1185,33 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                           setContainerEntryName(cr.name.replace(/\s+/g, '') + 'Custom');
                         }
                       }}
-                      className="w-full bg-slate-950 border border-slate-800 text-xs font-bold rounded-xl px-3 py-2 text-slate-355 focus:outline-none focus:border-amber-500/50"
+                      className={cn(controlInputClass, 'cursor-pointer')}
                     >
                       {allCreatures.map(cr => (
-                        <option key={cr.className} value={cr.className}>{cr.name} ({cr.className})</option>
+                        <option key={cr.className} value={cr.className} className="bg-[var(--bg-primary)] text-[var(--text-primary)]">
+                          {cr.name} ({cr.className})
+                        </option>
                       ))}
                     </select>
                   </div>
 
                   {/* Unique Entry Name */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.uniqueEntryName', 'Unique Entry Name')}</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.uniqueEntryName', 'Unique Entry Name')}</label>
                     <input
                       type="text"
                       placeholder={t('ase.dinoSpawnControl.entryPlaceholder', 'e.g. RaptorCustom')}
                       value={containerEntryName}
                       onChange={e => setContainerEntryName(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-amber-500/50"
+                      className={controlInputClass}
                     />
                   </div>
 
                   {/* Entry Weight */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">Entry Weight ({containerEntryWeight.toFixed(2)})</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                      Entry Weight ({containerEntryWeight.toFixed(2)})
+                    </label>
                     <div className="flex items-center gap-3">
                       <input
                         type="range"
@@ -1125,20 +1220,22 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                         step="0.05"
                         value={containerEntryWeight}
                         onChange={e => setContainerEntryWeight(parseFloat(e.target.value))}
-                        className="flex-1 accent-amber-500 bg-slate-800 rounded-lg h-1.5 cursor-pointer"
+                        className="flex-1 accent-[var(--game-accent)] bg-[var(--border)] rounded-lg h-1.5 cursor-pointer"
                       />
                       <NumberInput
                         min={0.01}
                         value={containerEntryWeight}
                         onValueChange={setContainerEntryWeight}
-                        className="w-16 bg-slate-950 border border-slate-800 text-center text-xs font-bold text-slate-355 rounded-lg py-1 focus:border-amber-500/50 focus:outline-none"
+                        className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] text-center text-xs font-mono text-[var(--text-primary)] rounded-[6px] focus:border-[var(--game-accent)] focus:outline-none tabular-nums"
                       />
                     </div>
                   </div>
 
                   {/* Spawn Limit Percentage */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-500">Spawn Limit ({containerMaxLimit.toFixed(2)} / {(containerMaxLimit * 100).toFixed(0)}%)</label>
+                    <label className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                      Spawn Limit ({containerMaxLimit.toFixed(2)} / {(containerMaxLimit * 100).toFixed(0)}%)
+                    </label>
                     <div className="flex items-center gap-3">
                       <input
                         type="range"
@@ -1147,31 +1244,33 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                         step="0.01"
                         value={containerMaxLimit}
                         onChange={e => setContainerMaxLimit(parseFloat(e.target.value))}
-                        className="flex-1 accent-amber-500 bg-slate-800 rounded-lg h-1.5 cursor-pointer"
+                        className="flex-1 accent-[var(--game-accent)] bg-[var(--border)] rounded-lg h-1.5 cursor-pointer"
                       />
                       <NumberInput
                         min={0}
                         max={1}
                         value={containerMaxLimit}
                         onValueChange={setContainerMaxLimit}
-                        className="w-16 bg-slate-950 border border-slate-800 text-center text-xs font-bold text-slate-355 rounded-lg py-1 focus:border-amber-500/50 focus:outline-none"
+                        className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] text-center text-xs font-mono text-[var(--text-primary)] rounded-[6px] focus:border-[var(--game-accent)] focus:outline-none tabular-nums"
                       />
                     </div>
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2.5 mt-3 pt-3 border-t border-white/5">
+                <div className="flex justify-end gap-2 mt-2 pt-3 border-t border-[var(--border)]">
                   {editingContainerIndex !== null && (
                     <button
+                      type="button"
                       onClick={resetSpawnContainerForm}
-                      className="px-4 py-2 bg-slate-900 border border-slate-800 hover:bg-slate-850 rounded-xl text-slate-400 hover:text-white text-xs font-bold transition-all"
+                      className="h-9 px-3 bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--surface-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
                     >
                       {t('ase.dinoSpawnControl.cancelEdit', 'Cancel Edit')}
                     </button>
                   )}
                   <button
+                    type="button"
                     onClick={handleSaveSpawnContainer}
-                    className="px-5 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400 rounded-xl text-xs font-extrabold transition-all"
+                    className="h-9 px-4 bg-[var(--game-accent)] hover:opacity-90 text-zinc-950 rounded-[8px] text-xs font-medium transition-opacity duration-150 ease-unslop cursor-pointer"
                   >
                     {editingContainerIndex !== null ? t('ase.dinoSpawnControl.updateEntry', 'Update Entry') : t('ase.dinoSpawnControl.addEntry', 'Add Entry')}
                   </button>
@@ -1180,128 +1279,44 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
 
               {/* List of active entries */}
               <div className="flex flex-col gap-3">
-                <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                <h4 className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
                   {t('ase.dinoSpawnControl.activeRules', 'Active Spawn Container Rules')} ({addSpawnContainersList.length + overrideSpawnContainersList.length})
                 </h4>
-                
+
                 {(addSpawnContainersList.length === 0 && overrideSpawnContainersList.length === 0) ? (
-                  <div className="text-slate-500 text-xs italic py-10 text-center bg-slate-900/10 rounded-2xl border border-dashed border-slate-800">
-                    {t('ase.dinoSpawnControl.noRules', 'No custom spawn container overrides configured. Use the form above to add one.')}
+                  <div className="text-[var(--text-muted)] text-xs py-10 text-center bg-[var(--bg-deep)] rounded-[10px] border border-dashed border-[var(--border)]">
+                    {t('ase.dinoSpawnControl.noRules', 'No custom spawn container overrides configured')}
                   </div>
                 ) : (
                   <div className="space-y-2.5 max-h-[450px] overflow-y-auto pr-1 custom-scrollbar">
-                    {/* Render Add Entries */}
-                    {addSpawnContainersList.map((item) => {
-                      const dino = allCreatures.find(cr => cr.className === item.dinoClass);
-                      return (
-                        <div key={`add-${item.index}`} className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-950/60 border border-slate-850 hover:border-slate-800 transition-all duration-300">
-                          <div className="flex flex-col min-w-0 gap-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-md text-[8px] font-black bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">{t('ase.dinoSpawnControl.add', 'ADD')}</span>
-                              <span className="text-xs font-bold text-amber-500 truncate max-w-[180px]" title={item.containerClass}>
-                                {item.containerClass.replace(/_C$/i, '')}
-                              </span>
-                              <ArrowRight className="w-3 h-3 text-slate-500" />
-                              <span className="text-xs font-bold text-sky-400 truncate max-w-[180px]">
-                                {dino?.name || item.dinoClass.replace(/_Character_BP_C$/i, '')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-3 text-[10px] font-medium text-slate-500">
-                              <span>{t('ase.dinoSpawnControl.entryName', 'Entry Name')}: <strong className="text-slate-350">{item.entryName}</strong></span>
-                              <span>{t('ase.dinoSpawnControl.weight', 'Weight')}: <strong className="text-slate-350">{item.entryWeight.toFixed(2)}</strong></span>
-                              <span>{t('ase.dinoSpawnControl.limit', 'Limit')}: <strong className="text-slate-350">{(item.maxLimit * 100).toFixed(0)}%</strong></span>
-                            </div>
-                          </div>
-                          
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              onClick={() => handleEditSpawnContainer('add', item.index, item)}
-                              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800 text-slate-300 hover:text-white transition-all"
-                              title={t('ase.dinoSpawnControl.editSpawnEntry', 'Edit spawn entry')}
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                            </button>
-                            <button
-                              onClick={() => handleDeleteSpawnContainer('add', item.index)}
-                              className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/10 hover:border-rose-500/30 text-rose-400 transition-all"
-                              title={t('ase.dinoSpawnControl.deleteEntry', 'Delete entry')}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {/* Render Override Entries */}
-                    {overrideSpawnContainersList.map((item) => {
-                      const dino = allCreatures.find(cr => cr.className === item.dinoClass);
-                      return (
-                        <div key={`override-${item.index}`} className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-950/60 border border-slate-850 hover:border-slate-800 transition-all duration-300">
-                          <div className="flex flex-col min-w-0 gap-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-md text-[8px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/20 uppercase tracking-wider">{t('ase.dinoSpawnControl.override', 'OVERRIDE')}</span>
-                              <span className="text-xs font-bold text-amber-500 truncate max-w-[180px]" title={item.containerClass}>
-                                {item.containerClass.replace(/_C$/i, '')}
-                              </span>
-                              <ArrowRight className="w-3 h-3 text-slate-500" />
-                              <span className="text-xs font-bold text-sky-400 truncate max-w-[180px]">
-                                {dino?.name || item.dinoClass.replace(/_Character_BP_C$/i, '')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-3 text-[10px] font-medium text-slate-500">
-                              <span>{t('ase.dinoSpawnControl.entryName', 'Entry Name')}: <strong className="text-slate-350">{item.entryName}</strong></span>
-                              <span>{t('ase.dinoSpawnControl.weight', 'Weight')}: <strong className="text-slate-350">{item.entryWeight.toFixed(2)}</strong></span>
-                              <span>{t('ase.dinoSpawnControl.limit', 'Limit')}: <strong className="text-slate-350">{(item.maxLimit * 100).toFixed(0)}%</strong></span>
-                            </div>
-                          </div>
-                          
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              onClick={() => handleEditSpawnContainer('override', item.index, item)}
-                              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800 text-slate-300 hover:text-white transition-all"
-                              title={t('ase.dinoSpawnControl.editSpawnEntry', 'Edit spawn entry')}
-                            >
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                            </button>
-                            <button
-                              onClick={() => handleDeleteSpawnContainer('override', item.index)}
-                              className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/10 hover:border-rose-500/30 text-rose-400 transition-all"
-                              title={t('ase.dinoSpawnControl.deleteEntry', 'Delete entry')}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {addSpawnContainersList.map(item => renderContainerRuleCard('add', item))}
+                    {overrideSpawnContainersList.map(item => renderContainerRuleCard('override', item))}
                   </div>
                 )}
               </div>
             </div>
           </div>
         ) : (
-          <div className="xl:col-span-2 flex flex-col bg-slate-950/40 rounded-3xl border border-slate-800/80 overflow-hidden shadow-lg min-h-[480px]">
-            
+          <div className="xl:col-span-2 flex flex-col bg-[var(--surface)] rounded-[12px] border border-[var(--border)] overflow-hidden min-h-[480px]">
             {/* Header Row */}
-            <div className="grid grid-cols-12 gap-2 px-6 py-3.5 bg-slate-950 border-b border-slate-900 text-[10px] font-black text-slate-550 uppercase tracking-wider items-center select-none text-left">
+            <div className="grid grid-cols-12 gap-2 px-5 py-3 bg-[var(--bg-deep)] border-b border-[var(--border)] text-xs font-medium text-[var(--text-muted)] items-center select-none text-left">
               {activeTab === 'spawn' && (
                 <div className="col-span-1 flex items-center justify-center">
                   <input
                     type="checkbox"
                     checked={filteredCreatures.length > 0 && filteredCreatures.every(c => selectedClasses.has(c.className))}
                     onChange={handleSelectAllFiltered}
-                    className="w-3.5 h-3.5 accent-amber-500 rounded border-slate-700 bg-slate-950"
+                    className="w-3.5 h-3.5 accent-[var(--game-accent)] rounded border-[var(--input-border)] bg-[var(--input-background)] cursor-pointer"
                   />
                 </div>
               )}
               <div className={cn(
-                activeTab === 'spawn' ? "col-span-3" :
-                activeTab === 'multipliers' ? "col-span-4" :
-                "col-span-3"
+                activeTab === 'spawn' ? 'col-span-3' :
+                activeTab === 'multipliers' ? 'col-span-4' :
+                'col-span-3'
               )}>{t('ase.dinoSpawnControl.creatureName', 'Creature Name')}</div>
               <div className="col-span-2">{t('ase.dinoSpawnControl.expansionMod', 'Expansion / Mod')}</div>
-              
+
               {activeTab === 'spawn' && (
                 <>
                   <div className="col-span-1 text-center">{t('ase.dinoSpawnControl.colSpawn', 'Spawn')}</div>
@@ -1318,21 +1333,21 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                 </>
               )}
               {['tamed_damage', 'tamed_resistance', 'wild_damage', 'wild_resistance'].includes(activeTab) && (
-                <div className="col-span-7 text-right pr-6">{t('ase.dinoSpawnControl.multiplierValue', 'Multiplier Value')}</div>
+                <div className="col-span-7 text-right pr-4">{t('ase.dinoSpawnControl.multiplierValue', 'Multiplier Value')}</div>
               )}
             </div>
 
             {/* Virtualized Rows Container */}
-            <div 
+            <div
               ref={containerRef}
               onScroll={onScroll}
-              className="flex-1 overflow-y-auto min-h-[350px] max-h-[500px] relative custom-scrollbar bg-slate-950/20"
+              className="flex-1 overflow-y-auto min-h-[350px] max-h-[500px] relative custom-scrollbar bg-[var(--bg-primary)]"
             >
               {filteredCreatures.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full min-h-[350px] text-slate-500 gap-2">
-                  <Info className="w-8 h-8 text-slate-750" />
-                  <span className="text-xs font-bold">{t('ase.dinoSpawnControl.noCreatures', 'No creatures found')}</span>
-                  <span className="text-[10px] text-slate-650">{t('ase.dinoSpawnControl.adjustFilters', 'Try adjusting your filters or search query')}</span>
+                <div className="flex flex-col items-center justify-center h-full min-h-[350px] text-[var(--text-muted)] gap-1.5">
+                  <Info className="w-7 h-7 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  <span className="text-xs font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.noCreatures', 'No creatures found')}</span>
+                  <span className="text-xs text-[var(--text-muted)]">{t('ase.dinoSpawnControl.adjustFilters', 'Adjust filters or search query')}</span>
                 </div>
               ) : (
                 <div style={{ height: totalHeight, width: '100%', position: 'relative' }}>
@@ -1344,9 +1359,9 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                         style={style}
                         onClick={() => setSelectedCreature(c)}
                         className={cn(
-                          "grid grid-cols-12 gap-2 px-6 py-2.5 items-center border-b border-slate-900/50 hover:bg-slate-900/20 transition-all cursor-pointer",
-                          index % 2 === 0 ? "bg-slate-950/10" : "bg-transparent",
-                          selectedCreature?.className === c.className ? "bg-amber-500/5 border-l-2 border-l-amber-500" : ""
+                          'grid grid-cols-12 gap-2 px-5 py-2 items-center border-b border-[var(--border)] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer',
+                          index % 2 === 0 ? 'bg-transparent' : 'bg-[var(--surface)]/30',
+                          selectedCreature?.className === c.className && 'bg-[var(--game-accent-soft)] border-l-2 border-l-[var(--game-accent)]'
                         )}
                       >
                         {/* Checkbox selector column */}
@@ -1356,41 +1371,34 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => handleRowSelect(c.className)}
-                              className="w-3.5 h-3.5 accent-amber-500 rounded border-slate-700 bg-slate-950"
+                              className="w-3.5 h-3.5 accent-[var(--game-accent)] rounded border-[var(--input-border)] bg-[var(--input-background)] cursor-pointer"
                             />
                           </div>
                         )}
 
                         {/* Icon & Name */}
                         <div className={cn(
-                          "flex items-center gap-3 text-left",
-                          activeTab === 'spawn' ? "col-span-3" :
-                          activeTab === 'multipliers' ? "col-span-4" :
-                          "col-span-3"
+                          'flex items-center gap-3 text-left min-w-0',
+                          activeTab === 'spawn' ? 'col-span-3' :
+                          activeTab === 'multipliers' ? 'col-span-4' :
+                          'col-span-3'
                         )}>
-                          {/* Placeholder Icon with letter and random gradient */}
-                          <div className={cn(
-                            "w-8 h-8 rounded-full border border-white/5 shadow-inner flex items-center justify-center text-[10px] font-black text-white shrink-0 select-none uppercase",
-                            c.isTek ? "bg-gradient-to-br from-cyan-600 to-blue-800" :
-                            c.isAberrant ? "bg-gradient-to-br from-purple-600 to-indigo-800" :
-                            c.isCorrupted ? "bg-gradient-to-br from-red-600 to-orange-850" :
-                            "bg-gradient-to-br from-slate-750 to-slate-900"
-                          )}>
+                          <div className="w-8 h-8 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] flex items-center justify-center text-xs font-mono font-medium text-[var(--text-secondary)] shrink-0 select-none uppercase">
                             {c.name.substring(0, 2)}
                           </div>
                           <div className="flex flex-col min-w-0">
-                            <span className="text-xs font-bold text-slate-100 truncate">{c.name}</span>
-                            <span className="text-[9px] font-mono text-slate-500 truncate" title={c.className}>{c.className}</span>
+                            <span className="text-xs font-medium text-[var(--text-primary)] truncate">{c.name}</span>
+                            <span className="text-xs font-mono text-[var(--text-muted)] truncate" title={c.className}>{c.className}</span>
                           </div>
                         </div>
 
                         {/* Expansion Badge */}
-                        <div className="col-span-2 text-left">
+                        <div className="col-span-2 text-left min-w-0">
                           <span className={cn(
-                            "px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border border-white/5",
-                            c.expansion === 'The Island' ? "bg-emerald-500/10 text-emerald-400" :
-                            c.expansion === 'Custom Mod' || c.expansion === 'Custom Added' ? "bg-purple-500/10 text-purple-400" :
-                            "bg-amber-500/10 text-amber-400"
+                            'inline-block truncate max-w-full px-2 py-0.5 rounded-[4px] text-xs font-medium border',
+                            c.expansion === 'Custom Mod' || c.expansion === 'Custom Added'
+                              ? 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border-[var(--game-accent-border)]'
+                              : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)]'
                           )}>
                             {c.expansion.replace('Genesis ', 'Gen ')}
                           </span>
@@ -1404,7 +1412,7 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                                 type="checkbox"
                                 checked={!excludedSpawns.has(cleanClassName(c.className))}
                                 onChange={e => toggleSpawnable(c.className, e.target.checked)}
-                                className="w-3.5 h-3.5 accent-emerald-500 rounded border-slate-700 bg-slate-950"
+                                className="w-3.5 h-3.5 accent-emerald-500 rounded border-[var(--input-border)] bg-[var(--input-background)] cursor-pointer"
                               />
                             </div>
                             <div className="col-span-1 flex justify-center" onClick={e => e.stopPropagation()}>
@@ -1412,372 +1420,396 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
                                 type="checkbox"
                                 checked={!preventedTaming.has(cleanClassName(c.className))}
                                 onChange={e => toggleTameable(c.className, e.target.checked)}
-                                className="w-3.5 h-3.5 accent-sky-500 rounded border-slate-700 bg-slate-950"
+                                className="w-3.5 h-3.5 accent-[var(--accent)] rounded border-[var(--input-border)] bg-[var(--input-background)] cursor-pointer"
                               />
                             </div>
                             <div className="col-span-1 flex justify-center">
-                              <span className={c.breedable ? "text-rose-400 font-extrabold text-[10px]" : "text-slate-600 text-[10px]"}>
-                                {c.breedable ? 'YES' : 'NO'}
+                              <span className={cn('text-xs font-mono', c.breedable ? 'text-[var(--game-accent-ink)] font-medium' : 'text-[var(--text-muted)]')}>
+                                {c.breedable ? 'Yes' : 'No'}
                               </span>
                             </div>
                             <div className="col-span-3 flex items-center pr-2" onClick={e => e.stopPropagation()}>
                               <select
                                 value={activeReplacementsMap.get(c.className) || '__none__'}
                                 onChange={e => setReplacement(c.className, e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-900 rounded-lg py-1 px-2 text-[10px] font-bold text-slate-350 focus:outline-none focus:border-amber-500/50"
+                                className="w-full h-8 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[6px] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--game-accent)] cursor-pointer"
                               >
-                                <option value="__none__">{t('ase.dinoSpawnControl.noReplacement', 'No Replacement')}</option>
-                                <option value="__disabled__">{t('ase.dinoSpawnControl.disabledRemove', 'Disabled (Remove Spawns)')}</option>
+                                <option value="__none__" className="bg-[var(--bg-primary)]">{t('ase.dinoSpawnControl.noReplacement', 'No Replacement')}</option>
+                                <option value="__disabled__" className="bg-[var(--bg-primary)]">{t('ase.dinoSpawnControl.disabledRemove', 'Disabled (Remove Spawns)')}</option>
                                 {allCreatures
                                   .filter(other => other.className !== c.className)
                                   .map(other => (
-                                    <option key={other.className} value={other.className}>Replace with {other.name}</option>
+                                    <option key={other.className} value={other.className} className="bg-[var(--bg-primary)]">
+                                      Replace with {other.name}
+                                    </option>
                                   ))}
                               </select>
                             </div>
                           </>
                         )}
 
-                      {/* MULTIPLIERS TAB COLUMNS */}
-                      {activeTab === 'multipliers' && (
-                        <>
-                          <div className="col-span-2 flex items-center gap-1.5 px-1 justify-center">
-                            <NumberInput
-                              value={spawnMultipliersMap.get(c.tag)?.weight ?? 1.0}
-                              onValueChange={weightVal => {
-                                const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
-                                setSpawnWeightOverride(c.tag, weightVal, parsedObj.limit, parsedObj.override);
-                              }}
-                              className="w-16 bg-slate-950 border border-slate-800 text-center text-xs font-bold text-slate-300 rounded-lg py-0.5"
-                            />
-                          </div>
-
-                          <div className="col-span-2 flex items-center gap-1.5 px-1 justify-center">
-                            <NumberInput
-                              value={spawnMultipliersMap.get(c.tag)?.limit ?? 1.0}
-                              onValueChange={limitVal => {
-                                const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
-                                setSpawnWeightOverride(c.tag, parsedObj.weight, limitVal, parsedObj.override);
-                              }}
-                              className="w-16 bg-slate-950 border border-slate-800 text-center text-xs font-bold text-slate-300 rounded-lg py-0.5"
-                            />
-                          </div>
-
-                          <div className="col-span-2 flex items-center justify-center">
-                            <input
-                              type="checkbox"
-                              checked={spawnMultipliersMap.get(c.tag)?.override ?? false}
-                              onChange={e => {
-                                const overrideVal = e.target.checked;
-                                const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
-                                setSpawnWeightOverride(c.tag, parsedObj.weight, parsedObj.limit, overrideVal);
-                              }}
-                              className="w-4 h-4 accent-amber-500 rounded border-slate-700 bg-slate-950"
-                            />
-                          </div>
-                        </>
-                      )}
-
-                      {/* DAMAGE/RESISTANCE TABS COLUMNS */}
-                      {['tamed_damage', 'tamed_resistance', 'wild_damage', 'wild_resistance'].includes(activeTab) && (
-                        (() => {
-                          const configKey = 
-                            activeTab === 'tamed_damage' ? 'tamedDinoClassDamageMultipliers' :
-                            activeTab === 'tamed_resistance' ? 'tamedDinoClassResistanceMultipliers' :
-                            activeTab === 'wild_damage' ? 'dinoClassDamageMultipliers' :
-                            'dinoClassResistanceMultipliers';
-                          
-                          const targetMap = 
-                            activeTab === 'tamed_damage' ? tamedDamageMap :
-                            activeTab === 'tamed_resistance' ? tamedResistanceMap :
-                            activeTab === 'wild_damage' ? wildDamageMap :
-                            wildResistanceMap;
-                          
-                          const val = targetMap.get(c.className) ?? 1.0;
-
-                          return (
-                            <div className="col-span-7 flex items-center justify-end gap-3 pr-4">
-                              <input
-                                type="range"
-                                min="0.0"
-                                max="5.0"
-                                step="0.05"
-                                value={val}
-                                onChange={e => setClassMultiplierValue(c.className, parseFloat(e.target.value), configKey)}
-                                className="w-28 accent-amber-500 bg-slate-800 rounded-lg h-1.5 cursor-pointer"
-                              />
+                        {/* MULTIPLIERS TAB COLUMNS */}
+                        {activeTab === 'multipliers' && (
+                          <>
+                            <div className="col-span-2 flex items-center gap-1.5 px-1 justify-center">
                               <NumberInput
-                                min={0}
-                                value={val}
-                                onValueChange={n => setClassMultiplierValue(c.className, n, configKey)}
-                                className="w-16 bg-slate-950 border border-slate-800 text-center text-xs font-bold text-slate-350 rounded-lg py-0.5 focus:border-amber-500/50 focus:outline-none"
+                                value={spawnMultipliersMap.get(c.tag)?.weight ?? 1.0}
+                                onValueChange={weightVal => {
+                                  const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
+                                  setSpawnWeightOverride(c.tag, weightVal, parsedObj.limit, parsedObj.override);
+                                }}
+                                className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] text-center text-xs font-mono text-[var(--text-primary)] rounded-[6px] tabular-nums"
                               />
-                              <button
-                                type="button"
-                                disabled={val === 1.0}
-                                onClick={() => setClassMultiplierValue(c.className, 1.0, configKey)}
-                                className="text-[10px] text-slate-500 hover:text-rose-400 font-black disabled:opacity-30 disabled:hover:text-slate-500 px-1 uppercase"
-                              >
-                                {t('ase.dinoSpawnControl.reset', 'Reset')}
-                              </button>
                             </div>
-                          );
-                        })()
-                      )}
 
-                    </div>
-                  );
-                })}
+                            <div className="col-span-2 flex items-center gap-1.5 px-1 justify-center">
+                              <NumberInput
+                                value={spawnMultipliersMap.get(c.tag)?.limit ?? 1.0}
+                                onValueChange={limitVal => {
+                                  const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
+                                  setSpawnWeightOverride(c.tag, parsedObj.weight, limitVal, parsedObj.override);
+                                }}
+                                className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] text-center text-xs font-mono text-[var(--text-primary)] rounded-[6px] tabular-nums"
+                              />
+                            </div>
+
+                            <div className="col-span-2 flex items-center justify-center">
+                              <input
+                                type="checkbox"
+                                checked={spawnMultipliersMap.get(c.tag)?.override ?? false}
+                                onChange={e => {
+                                  const overrideVal = e.target.checked;
+                                  const parsedObj = spawnMultipliersMap.get(c.tag) || { tag: c.tag, weight: 1.0, limit: 1.0, override: false };
+                                  setSpawnWeightOverride(c.tag, parsedObj.weight, parsedObj.limit, overrideVal);
+                                }}
+                                className="w-4 h-4 accent-[var(--game-accent)] rounded border-[var(--input-border)] bg-[var(--input-background)] cursor-pointer"
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {/* DAMAGE/RESISTANCE TABS COLUMNS */}
+                        {['tamed_damage', 'tamed_resistance', 'wild_damage', 'wild_resistance'].includes(activeTab) && (
+                          (() => {
+                            const configKey =
+                              activeTab === 'tamed_damage' ? 'tamedDinoClassDamageMultipliers' :
+                              activeTab === 'tamed_resistance' ? 'tamedDinoClassResistanceMultipliers' :
+                              activeTab === 'wild_damage' ? 'dinoClassDamageMultipliers' :
+                              'dinoClassResistanceMultipliers';
+
+                            const targetMap =
+                              activeTab === 'tamed_damage' ? tamedDamageMap :
+                              activeTab === 'tamed_resistance' ? tamedResistanceMap :
+                              activeTab === 'wild_damage' ? wildDamageMap :
+                              wildResistanceMap;
+
+                            const val = targetMap.get(c.className) ?? 1.0;
+
+                            return (
+                              <div className="col-span-7 flex items-center justify-end gap-3 pr-2">
+                                <input
+                                  type="range"
+                                  min="0.0"
+                                  max="5.0"
+                                  step="0.05"
+                                  value={val}
+                                  onChange={e => setClassMultiplierValue(c.className, parseFloat(e.target.value), configKey)}
+                                  className="w-28 accent-[var(--game-accent)] bg-[var(--border)] rounded-lg h-1.5 cursor-pointer"
+                                />
+                                <NumberInput
+                                  min={0}
+                                  value={val}
+                                  onValueChange={n => setClassMultiplierValue(c.className, n, configKey)}
+                                  className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] text-center text-xs font-mono text-[var(--text-primary)] rounded-[6px] focus:border-[var(--game-accent)] focus:outline-none tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={val === 1.0}
+                                  onClick={() => setClassMultiplierValue(c.className, 1.0, configKey)}
+                                  className="text-xs text-[var(--text-muted)] hover:text-[var(--danger)] font-medium disabled:opacity-35 px-1 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  {t('ase.dinoSpawnControl.reset', 'Reset')}
+                                </button>
+                              </div>
+                            );
+                          })()
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Footer of Table */}
+            <div className="px-5 py-3 bg-[var(--bg-deep)] border-t border-[var(--border)] flex justify-between items-center text-xs text-[var(--text-muted)] select-none tabular-nums">
+              <div>
+                {t('ase.dinoSpawnControl.showingOf', { defaultValue: 'Showing {{shown}} of {{total}} Creatures', shown: filteredCreatures.length, total: allCreatures.length })}
               </div>
-            )}
-          </div>
-
-          {/* Footer of Table */}
-          <div className="px-6 py-3 bg-slate-950 border-t border-slate-900 flex justify-between items-center text-[10px] font-bold text-slate-500 select-none uppercase">
-            <div>
-              {t('ase.dinoSpawnControl.showingOf', { defaultValue: 'Showing {{shown}} of {{total}} Creatures', shown: filteredCreatures.length, total: allCreatures.length })}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/20 border border-emerald-500/40" />
-              <span>{t('ase.dinoSpawnControl.dinoConfigsActive', 'Dino Configs Active')}</span>
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span>{t('ase.dinoSpawnControl.dinoConfigsActive', 'Dino configs active')}</span>
+              </div>
             </div>
           </div>
-        </div>
         )}
 
         {/* Side Panels: Info & Replacement Details */}
         <div className="xl:col-span-1 flex flex-col gap-6">
-          
           {activeTab === 'spawn_containers' ? (
-            <div className="bg-slate-950/40 rounded-3xl border border-slate-800/80 p-5 shadow-lg flex flex-col gap-4 text-left animate-fadeIn">
-              <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center justify-between pb-2.5 border-b border-white/5">
+            <div className="bg-[var(--surface)] rounded-[12px] border border-[var(--border)] p-5 flex flex-col gap-4 text-left">
+              <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center justify-between pb-3 border-b border-[var(--border)]">
                 <span>{t('ase.dinoSpawnControl.containersHelp', 'Spawn Containers Help')}</span>
-                <span className="text-[9px] bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20 px-2 py-0.5 rounded-full">{t('ase.dinoSpawnControl.guides', 'Guides')}</span>
+                <span className="text-xs font-mono bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border border-[var(--game-accent-border)] px-2 py-0.5 rounded-[4px]">
+                  {t('ase.dinoSpawnControl.guides', 'Guide')}
+                </span>
               </h3>
-              <div className="text-xs font-medium text-slate-450 space-y-3.5 leading-relaxed">
+              <div className="text-xs text-[var(--text-secondary)] space-y-3 leading-5">
                 <p>
-                  <strong className="text-slate-200">ConfigAddNPCSpawnEntriesContainer</strong> {t('ase.dinoSpawnControl.helpAdd', 'appends new dinosaur spawn rules to the existing entries of a spawn container.')}
+                  <code className="font-mono text-[var(--text-primary)]">ConfigAddNPCSpawnEntriesContainer</code>{' '}
+                  {t('ase.dinoSpawnControl.helpAdd', 'appends new spawn rules to existing container entries.')}
                 </p>
                 <p>
-                  <strong className="text-slate-200">ConfigOverrideNPCSpawnEntriesContainer</strong> {t('ase.dinoSpawnControl.helpOverride', 'completely clears the spawn container and sets only your custom entries as the spawning creatures.')}
+                  <code className="font-mono text-[var(--text-primary)]">ConfigOverrideNPCSpawnEntriesContainer</code>{' '}
+                  {t('ase.dinoSpawnControl.helpOverride', 'replaces existing spawn container entries with custom rules.')}
                 </p>
                 <p>
-                  <strong className="text-slate-200">{t('ase.dinoSpawnControl.entryWeight', 'Entry Weight')}</strong>: {t('ase.dinoSpawnControl.helpWeight', 'Higher values make this creature spawn more frequently relative to other creatures in the same container.')}
+                  <span className="font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.entryWeight', 'Entry Weight')}</span>{' '}
+                  {t('ase.dinoSpawnControl.helpWeight', 'controls how frequently the creature spawns relative to other container entries.')}
                 </p>
                 <p>
-                  <strong className="text-slate-200 font-bold">{t('ase.dinoSpawnControl.spawnLimit', 'Spawn Limit')}</strong>: {t('ase.dinoSpawnControl.helpLimit', "The maximum percentage of the total spawns in the container that can be of this creature class (e.g. 0.10 means max 10% of the area's spawns will be this dino).")}
+                  <span className="font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.spawnLimit', 'Spawn Limit')}</span>{' '}
+                  {t('ase.dinoSpawnControl.helpLimit', 'caps the maximum percentage share of total spawns (e.g. 0.10 = 10% cap).')}
                 </p>
               </div>
             </div>
           ) : (
             <>
               {/* Replacement Rules Summary Panel */}
-              <div className="bg-slate-950/40 rounded-3xl border border-slate-800/80 p-5 shadow-lg flex flex-col gap-4 text-left">
-            <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest flex items-center justify-between pb-2.5 border-b border-white/5">
-              <span>Active Replacements ({activeReplacementsMap.size})</span>
-              <span className="text-[9px] bg-purple-500/10 text-purple-400 font-bold border border-purple-500/20 px-2 py-0.5 rounded-full">Game.ini</span>
-            </h3>
-            
-            {activeReplacementsMap.size === 0 ? (
-              <div className="text-slate-500 text-xs italic py-6 text-center">
-                {t('ase.dinoSpawnControl.noActiveReplacements', 'No active replacements or overrides configured.')}
-              </div>
-            ) : (
-              <div className="space-y-3.5 max-h-[250px] overflow-y-auto pr-1 custom-scrollbar">
-                {Array.from(activeReplacementsMap.entries()).map(([fromClass, toClass]) => {
-                  const fromDino = allCreatures.find(cr => cr.className === fromClass);
-                  const toDino = allCreatures.find(cr => cr.className === toClass);
-                  
-                  return (
-                    <div key={fromClass} className="flex items-center justify-between p-3 rounded-2xl bg-slate-950/60 border border-slate-850 hover:border-slate-800 transition-all duration-300">
-                      <div className="flex flex-col min-w-0">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
-                          <span className="truncate max-w-[100px] text-amber-500">{fromDino?.name || fromClass.replace(/_Character_BP_C$/i, '')}</span>
-                          <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span className="truncate max-w-[100px] text-sky-400">
-                            {(toClass === 'Disabled' || toClass === '') ? <strong className="text-rose-500">{t('ase.dinoSpawnControl.disabled', 'Disabled')}</strong> : (toDino?.name || toClass.replace(/_Character_BP_C$/i, ''))}
-                          </span>
+              <div className="bg-[var(--surface)] rounded-[12px] border border-[var(--border)] p-5 flex flex-col gap-4 text-left">
+                <h3 className="text-sm font-medium text-[var(--text-primary)] flex items-center justify-between pb-3 border-b border-[var(--border)] tabular-nums">
+                  <span>Active Replacements ({activeReplacementsMap.size})</span>
+                  <span className="text-xs font-mono bg-[var(--bg-deep)] text-[var(--text-secondary)] border border-[var(--border)] px-2 py-0.5 rounded-[4px]">
+                    Game.ini
+                  </span>
+                </h3>
+
+                {activeReplacementsMap.size === 0 ? (
+                  <div className="text-[var(--text-muted)] text-xs py-6 text-center">
+                    {t('ase.dinoSpawnControl.noActiveReplacements', 'No active replacements or overrides configured')}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[250px] overflow-y-auto pr-1 custom-scrollbar">
+                    {Array.from(activeReplacementsMap.entries()).map(([fromClass, toClass]) => {
+                      const fromDino = allCreatures.find(cr => cr.className === fromClass);
+                      const toDino = allCreatures.find(cr => cr.className === toClass);
+
+                      return (
+                        <div key={fromClass} className="flex items-center justify-between p-3 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop gap-2">
+                          <div className="flex flex-col min-w-0">
+                            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                              <span className="truncate max-w-[100px] text-[var(--game-accent-ink)]">{fromDino?.name || fromClass.replace(/_Character_BP_C$/i, '')}</span>
+                              <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                              <span className="truncate max-w-[100px] text-[var(--text-primary)]">
+                                {(toClass === 'Disabled' || toClass === '')
+                                  ? <span className="text-[var(--danger)] font-medium">{t('ase.dinoSpawnControl.disabled', 'Disabled')}</span>
+                                  : (toDino?.name || toClass.replace(/_Character_BP_C$/i, ''))}
+                              </span>
+                            </div>
+                            <span className="text-xs font-mono text-[var(--text-muted)] truncate mt-0.5">{fromClass}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReplacement(fromClass, '')}
+                            className="w-7 h-7 flex items-center justify-center rounded-[6px] bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-[var(--danger)] transition-colors duration-150 ease-unslop cursor-pointer shrink-0"
+                            title={t('ase.dinoSpawnControl.removeReplacement', 'Remove replacement override')}
+                            aria-label={t('ase.dinoSpawnControl.removeReplacement', 'Remove replacement override')}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          </button>
                         </div>
-                        <span className="text-[8px] font-mono text-slate-650 truncate mt-0.5">{fromClass}</span>
-                      </div>
-                      <button
-                        onClick={() => setReplacement(fromClass, '')}
-                        className="p-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/10 hover:border-rose-500/30 text-rose-400 transition-all"
-                        title={t('ase.dinoSpawnControl.removeReplacement', 'Remove replacement override')}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Creature Info Detail Panel */}
+              {selectedCreature ? (
+                <div className="bg-[var(--surface)] rounded-[12px] border border-[var(--game-accent-border)] p-5 flex flex-col gap-4 text-left">
+                  <div className="flex items-start justify-between pb-3 border-b border-[var(--border)] gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {selectedCreature.name}
+                      </h3>
+                      <span className="text-xs font-mono text-[var(--text-muted)] block mt-0.5 truncate">{selectedCreature.className}</span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCreature(null)}
+                      className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[6px] transition-colors duration-150 ease-unslop cursor-pointer shrink-0"
+                      aria-label="Close details"
+                    >
+                      <X className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  </div>
 
-          {/* Creature Info Detail Panel */}
-          {selectedCreature ? (
-            <div className="bg-slate-950/40 rounded-3xl border border-amber-500/25 p-5 shadow-lg flex flex-col gap-4 text-left animate-slideIn">
-              <div className="flex items-start justify-between pb-2 border-b border-white/5">
-                <div>
-                  <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-                    {selectedCreature.name}
-                  </h3>
-                  <span className="text-[8px] font-mono text-slate-500 block mt-0.5">{selectedCreature.className}</span>
-                </div>
-                <button
-                  onClick={() => setSelectedCreature(null)}
-                  className="p-1 text-slate-500 hover:text-white hover:bg-slate-900 rounded-lg transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                  {/* Stats & Properties */}
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)]">
+                      <span className="text-xs text-[var(--text-muted)] block mb-0.5">{t('ase.dinoSpawnControl.expansion', 'Expansion')}</span>
+                      <span className="font-medium text-[var(--text-primary)]">{selectedCreature.expansion}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)]">
+                      <span className="text-xs text-[var(--text-muted)] block mb-0.5">{t('ase.dinoSpawnControl.dinoTag', 'Dino Tag')}</span>
+                      <span className="font-medium text-[var(--text-primary)] font-mono truncate block">{selectedCreature.tag}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)]">
+                      <span className="text-xs text-[var(--text-muted)] block mb-0.5">{t('ase.dinoSpawnControl.dietLabel', 'Diet')}</span>
+                      <span className="font-medium text-[var(--text-primary)]">{t(`ase.dinoSpawnControl.diet.${selectedCreature.diet || 'Omnivore'}`, selectedCreature.diet || 'Omnivore')}</span>
+                    </div>
+                    <div className="p-2.5 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)]">
+                      <span className="text-xs text-[var(--text-muted)] block mb-0.5">{t('ase.dinoSpawnControl.aggressionLabel', 'Aggression')}</span>
+                      <span className="font-medium text-[var(--text-primary)]">{t(`ase.dinoSpawnControl.aggression.${selectedCreature.aggression || 'Neutral'}`, selectedCreature.aggression || 'Neutral')}</span>
+                    </div>
+                  </div>
 
-              {/* Stats & Properties */}
-              <div className="grid grid-cols-2 gap-2.5 text-[10px] font-semibold text-slate-400">
-                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-900/80">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-550 block mb-0.5">{t('ase.dinoSpawnControl.expansion', 'Expansion')}</span>
-                  <strong className="text-slate-200">{selectedCreature.expansion}</strong>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-900/80">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-550 block mb-0.5">{t('ase.dinoSpawnControl.dinoTag', 'Dino Tag')}</span>
-                  <strong className="text-slate-200 font-mono">{selectedCreature.tag}</strong>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-900/80">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-550 block mb-0.5">{t('ase.dinoSpawnControl.dietLabel', 'Diet')}</span>
-                  <strong className="text-slate-200">{t(`ase.dinoSpawnControl.diet.${selectedCreature.diet || 'Omnivore'}`, selectedCreature.diet || 'Omnivore')}</strong>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-900/80">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-550 block mb-0.5">{t('ase.dinoSpawnControl.aggressionLabel', 'Aggression')}</span>
-                  <strong className="text-slate-200">{t(`ase.dinoSpawnControl.aggression.${selectedCreature.aggression || 'Neutral'}`, selectedCreature.aggression || 'Neutral')}</strong>
-                </div>
-              </div>
+                  {/* Behavior Flags List */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: t('ase.dinoSpawnControl.flags.flyer', 'Flyer'), active: selectedCreature.isFlyer },
+                      { label: t('ase.dinoSpawnControl.flags.water', 'Water'), active: selectedCreature.isWater },
+                      { label: t('ase.dinoSpawnControl.flags.boss', 'Boss'), active: selectedCreature.isBoss },
+                      { label: t('ase.dinoSpawnControl.flags.tek', 'Tek Variant'), active: selectedCreature.isTek },
+                      { label: t('ase.dinoSpawnControl.flags.aberrant', 'Aberrant'), active: selectedCreature.isAberrant },
+                      { label: t('ase.dinoSpawnControl.flags.corrupted', 'Corrupted'), active: selectedCreature.isCorrupted },
+                      { label: t('ase.dinoSpawnControl.flags.xVariant', 'X-Variant'), active: selectedCreature.isXVariant },
+                      { label: t('ase.dinoSpawnControl.flags.rVariant', 'R-Variant'), active: selectedCreature.isRVariant },
+                      { label: t('ase.dinoSpawnControl.flags.breedable', 'Breedable'), active: selectedCreature.breedable }
+                    ]
+                      .filter(f => f.active)
+                      .map(f => (
+                        <span key={f.label} className="px-2 py-0.5 rounded-[4px] bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] text-xs font-medium text-[var(--game-accent-ink)]">
+                          {f.label}
+                        </span>
+                      ))}
+                  </div>
 
-              {/* Behavior Flags List */}
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { label: t('ase.dinoSpawnControl.flags.flyer', 'Flyer'), active: selectedCreature.isFlyer },
-                  { label: t('ase.dinoSpawnControl.flags.water', 'Water'), active: selectedCreature.isWater },
-                  { label: t('ase.dinoSpawnControl.flags.boss', 'Boss'), active: selectedCreature.isBoss },
-                  { label: t('ase.dinoSpawnControl.flags.tek', 'Tek Variant'), active: selectedCreature.isTek },
-                  { label: t('ase.dinoSpawnControl.flags.aberrant', 'Aberrant'), active: selectedCreature.isAberrant },
-                  { label: t('ase.dinoSpawnControl.flags.corrupted', 'Corrupted'), active: selectedCreature.isCorrupted },
-                  { label: t('ase.dinoSpawnControl.flags.xVariant', 'X-Variant'), active: selectedCreature.isXVariant },
-                  { label: t('ase.dinoSpawnControl.flags.rVariant', 'R-Variant'), active: selectedCreature.isRVariant },
-                  { label: t('ase.dinoSpawnControl.flags.breedable', 'Breedable'), active: selectedCreature.breedable }
-                ]
-                  .filter(f => f.active)
-                  .map(f => (
-                    <span key={f.label} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-[8px] font-bold uppercase tracking-wider text-amber-400">
-                      {f.label}
-                    </span>
-                  ))}
-              </div>
-
-              {/* Spawn Multiplier Override Status */}
-              <div className="text-xs text-slate-400 bg-slate-950/30 p-3 rounded-2xl border border-slate-900 flex flex-col gap-1">
-                <span className="text-[9px] font-black text-slate-550 uppercase tracking-widest">{t('ase.dinoSpawnControl.activeOverrides', 'Active Overrides')}</span>
-                <div className="flex justify-between items-center text-[10px] mt-1">
-                  <span>{t('ase.dinoSpawnControl.excludedFromSpawning', 'Excluded From Spawning:')}</span>
-                  <strong className={excludedSpawns.has(selectedCreature.className) ? "text-rose-400" : "text-emerald-400"}>
-                    {excludedSpawns.has(selectedCreature.className) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.no', 'No')}
-                  </strong>
+                  {/* Spawn Multiplier Override Status */}
+                  <div className="text-xs text-[var(--text-secondary)] bg-[var(--bg-deep)] p-3 rounded-[8px] border border-[var(--border)] flex flex-col gap-1.5">
+                    <span className="text-xs font-medium text-[var(--text-muted)]">{t('ase.dinoSpawnControl.activeOverrides', 'Active Overrides')}</span>
+                    <div className="flex justify-between items-center text-xs">
+                      <span>{t('ase.dinoSpawnControl.excludedFromSpawning', 'Excluded from spawning').replace(/:$/, '')}</span>
+                      <span className={cn('font-medium', excludedSpawns.has(selectedCreature.className) ? 'text-[var(--danger)]' : 'text-[var(--success)]')}>
+                        {excludedSpawns.has(selectedCreature.className) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.no', 'No')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span>{t('ase.dinoSpawnControl.tamingDisabled', 'Taming disabled').replace(/:$/, '')}</span>
+                      <span className={cn('font-medium', preventedTaming.has(selectedCreature.className) ? 'text-[var(--danger)]' : 'text-[var(--success)]')}>
+                        {preventedTaming.has(selectedCreature.className) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.no', 'No')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span>{t('ase.dinoSpawnControl.customSpawnMult', 'Custom spawn multiplier').replace(/:$/, '')}</span>
+                      <span className={cn('font-medium', spawnMultipliersMap.has(selectedCreature.tag) ? 'text-[var(--game-accent-ink)]' : 'text-[var(--text-muted)]')}>
+                        {spawnMultipliersMap.has(selectedCreature.tag) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.noDefault', 'No (Default)')}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex justify-between items-center text-[10px]">
-                  <span>{t('ase.dinoSpawnControl.tamingDisabled', 'Taming Disabled:')}</span>
-                  <strong className={preventedTaming.has(selectedCreature.className) ? "text-rose-400" : "text-emerald-400"}>
-                    {preventedTaming.has(selectedCreature.className) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.no', 'No')}
-                  </strong>
+              ) : (
+                <div className="bg-[var(--surface)]/40 rounded-[12px] border border-dashed border-[var(--border)] p-6 flex flex-col items-center justify-center text-center gap-2 h-[220px]">
+                  <Info className="w-6 h-6 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  <div className="text-xs font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.selectCreature', 'Select a creature')}</div>
+                  <p className="text-xs text-[var(--text-muted)] max-w-[220px] leading-5">
+                    {t('ase.dinoSpawnControl.selectCreatureDesc', 'Click a creature row to inspect class tags, variants, and override status')}
+                  </p>
                 </div>
-                <div className="flex justify-between items-center text-[10px]">
-                  <span>{t('ase.dinoSpawnControl.customSpawnMult', 'Custom Spawn Multiplier:')}</span>
-                  <strong className={spawnMultipliersMap.has(selectedCreature.tag) ? "text-amber-400" : "text-slate-500"}>
-                    {spawnMultipliersMap.has(selectedCreature.tag) ? t('ase.dinoSpawnControl.yes', 'Yes') : t('ase.dinoSpawnControl.noDefault', 'No (Default)')}
-                  </strong>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-slate-950/20 rounded-3xl border border-slate-850 p-6 flex flex-col items-center justify-center text-center gap-2.5 h-[230px] border-dashed">
-              <Info className="w-7 h-7 text-slate-600" />
-              <div className="text-xs font-bold text-slate-400">{t('ase.dinoSpawnControl.selectCreature', 'Select a creature')}</div>
-              <p className="text-[10px] text-slate-500 max-w-[200px] leading-relaxed">
-                {t('ase.dinoSpawnControl.selectCreatureDesc', 'Click any creature row to view detailed class properties, variants, biomes, and override status.')}
-              </p>
-            </div>
-          )}
-          </>
+              )}
+            </>
           )}
         </div>
-
       </div>
 
       {/* Custom Creature Creation Modal */}
       {isCustomModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#0f172a] border border-slate-800 rounded-3xl w-full max-w-md p-6 flex flex-col gap-4 text-left shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/5 pb-3">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">{t('ase.dinoSpawnControl.addModded', 'Add Custom Modded Creature')}</h3>
-              <button onClick={() => setIsCustomModalOpen(false)} className="text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
+        >
+          <div className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-[16px] w-full max-w-md p-6 flex flex-col gap-4 text-left shadow-[0_16px_48px_rgba(0,0,0,0.45)]">
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+              <h3 className="text-base font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.addModded', 'Add Custom Modded Creature')}</h3>
+              <button
+                type="button"
+                onClick={() => setIsCustomModalOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[6px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
-            
+
             <div className="flex flex-col gap-3.5">
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.creatureName', 'Creature Name')}</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.creatureName', 'Creature Name')}</label>
                 <input
                   type="text"
                   placeholder={t('ase.dinoSpawnControl.namePlaceholder', 'e.g. Modded Raptor')}
                   value={newCustomName}
                   onChange={e => setNewCustomName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500/50"
+                  className={controlInputClass}
                 />
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.blueprintClass', 'Blueprint Class Name')}</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.blueprintClass', 'Blueprint Class Name')}</label>
                 <input
                   type="text"
                   placeholder={t('ase.dinoSpawnControl.classPlaceholder', 'e.g. CustomRaptor_Character_BP_C')}
                   value={newCustomClass}
                   onChange={e => setNewCustomClass(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-amber-500/50"
+                  className={cn(controlInputClass, 'font-mono')}
                 />
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.dinoNameTag', 'Dino Name Tag (Optional)')}</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.dinoNameTag', 'Dino Name Tag (Optional)')}</label>
                 <input
                   type="text"
                   placeholder={t('ase.dinoSpawnControl.tagPlaceholder', 'e.g. CustomRaptor')}
                   value={newCustomTag}
                   onChange={e => setNewCustomTag(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-slate-200 focus:outline-none focus:border-amber-500/50"
+                  className={cn(controlInputClass, 'font-mono')}
                 />
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.modSource', 'Mod Source Name')}</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.modSource', 'Mod Source Name')}</label>
                 <input
                   type="text"
                   placeholder={t('ase.dinoSpawnControl.modPlaceholder', 'e.g. Primal Fear')}
                   value={newCustomMod}
                   onChange={e => setNewCustomMod(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500/50"
+                  className={controlInputClass}
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 mt-4 pt-3 border-t border-white/5">
+            <div className="flex justify-end gap-2 mt-2 pt-3 border-t border-[var(--border)]">
               <button
+                type="button"
                 onClick={() => setIsCustomModalOpen(false)}
-                className="px-4 py-2 bg-slate-900 border border-slate-800 hover:bg-slate-850 rounded-xl text-slate-400 hover:text-white text-xs font-bold transition-all"
+                className="h-9 px-3 bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--surface-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
               >
                 {t('common.cancel', 'Cancel')}
               </button>
               <button
+                type="button"
                 onClick={handleAddCustomCreature}
-                className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400 rounded-xl text-xs font-extrabold transition-all"
+                className="h-9 px-4 bg-[var(--game-accent)] hover:opacity-90 text-zinc-950 rounded-[8px] text-xs font-medium transition-opacity duration-150 ease-unslop cursor-pointer"
               >
                 {t('ase.dinoSpawnControl.addCreature', 'Add Creature')}
               </button>
@@ -1788,36 +1820,47 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
 
       {/* Import Config Modal */}
       {isImportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#0f172a] border border-slate-800 rounded-3xl w-full max-w-lg p-6 flex flex-col gap-4 text-left shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/5 pb-3">
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">{t('ase.dinoSpawnControl.importTitle', 'Import Creature Configs')}</h3>
-              <button onClick={() => setIsImportModalOpen(false)} className="text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
+        >
+          <div className="bg-[var(--bg-primary)] border border-[var(--border)] rounded-[16px] w-full max-w-lg p-6 flex flex-col gap-4 text-left shadow-[0_16px_48px_rgba(0,0,0,0.45)]">
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+              <h3 className="text-base font-medium text-[var(--text-primary)]">{t('ase.dinoSpawnControl.importTitle', 'Import Creature Configs')}</h3>
+              <button
+                type="button"
+                onClick={() => setIsImportModalOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[6px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             </div>
-            
+
             <div className="flex flex-col gap-2">
-              <label className="text-[10px] font-black uppercase text-slate-500">{t('ase.dinoSpawnControl.pasteJson', 'Paste JSON Configuration String')}</label>
+              <label className="text-xs font-medium text-[var(--text-secondary)]">{t('ase.dinoSpawnControl.pasteJson', 'Paste JSON Configuration')}</label>
               <textarea
                 rows={10}
                 placeholder='{ "excludeDinoClasses": [...], "preventDinoTameClassNames": [...] }'
                 value={importString}
                 onChange={e => setImportString(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs font-mono text-slate-200 focus:outline-none focus:border-amber-500/50 resize-none shadow-inner"
+                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] focus:border-[var(--game-accent)] rounded-[8px] p-3 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none"
               />
             </div>
 
-            <div className="flex justify-end gap-2.5 mt-2 pt-3 border-t border-white/5">
+            <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border)]">
               <button
+                type="button"
                 onClick={() => setIsImportModalOpen(false)}
-                className="px-4 py-2 bg-slate-900 border border-slate-800 hover:bg-slate-850 rounded-xl text-slate-400 hover:text-white text-xs font-bold transition-all"
+                className="h-9 px-3 bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--surface-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
               >
                 {t('common.cancel', 'Cancel')}
               </button>
               <button
+                type="button"
                 onClick={handleImportConfig}
-                className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400 rounded-xl text-xs font-extrabold transition-all"
+                className="h-9 px-4 bg-[var(--game-accent)] hover:opacity-90 text-zinc-950 rounded-[8px] text-xs font-medium transition-opacity duration-150 ease-unslop cursor-pointer"
               >
                 {t('ase.dinoSpawnControl.import', 'Import')}
               </button>
@@ -1825,7 +1868,6 @@ export function ASEDinoSpawnControl({ config, onChange, externalSearchQuery }: A
           </div>
         </div>
       )}
-
     </div>
   );
 }

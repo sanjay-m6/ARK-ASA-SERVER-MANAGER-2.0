@@ -207,7 +207,6 @@
     "autoSaves": "Sauvegardes automatiques",
     "aiAssistant": "Assistant IA",
     "tribeLogs": "Journaux de tribu",
-    "upnp": "Redirection de port UPnP",
     "serverOrganization": "Organisation du serveur",
     "wiki": "Guide Wiki",
     "boostManager": "Gestionnaire de boost",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "Rechercher les journaux de tribu...",
     "noEntries": "Aucune entrée de journal de tribu trouvée pour ce serveur.",
     "noEntriesDesc": "Les journaux de tribu apparaîtront ici après que des événements se produisent dans le jeu"
-  },
-  "upnp": {
-    "title": "Redirection de port UPnP ASE",
-    "subtitle": "Configurez automatiquement votre routeur pour l'accès au serveur",
-    "gateway": "Statut de la passerelle UPnP IGD",
-    "gatewayAddr": "Adresse locale de la passerelle",
-    "externalIp": "IP publique externe",
-    "status": "Statut UPnP IGD",
-    "available": "Cartographies IGD disponibles",
-    "clickDiscover": "Cliquez sur « Découvrir la passerelle » pour diffuser et écouter les annonces du routeur UPnP.",
-    "results": "Résultats de transfert",
-    "forwarded": "Transféré",
-    "portForward": "Redirection de port",
-    "remove": "Supprimer"
   },
   "exportProfile": {
     "noSelection": "Veuillez sélectionner au moins un profil de serveur à exporter.",

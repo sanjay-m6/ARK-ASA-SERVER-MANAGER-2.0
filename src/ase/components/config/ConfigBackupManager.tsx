@@ -42,7 +42,7 @@ export default function ConfigBackupManager({ serverId }: ConfigBackupManagerPro
     setIsCreating(true);
     try {
       const filename = await createAseConfigBackup(serverId);
-      toast.success(`Backup ${filename} created successfully`);
+      toast.success(`Backup ${filename} created`);
       fetchBackups();
     } catch (e) {
       toast.error(`Failed to create backup: ${e}`);
@@ -60,7 +60,7 @@ export default function ConfigBackupManager({ serverId }: ConfigBackupManagerPro
     setRestoringFilename(filename);
     try {
       await restoreAseConfigBackup(serverId, filename);
-      toast.success('Configuration restored successfully');
+      toast.success('Configuration restored');
       // Proactively trigger app state update or notification
     } catch (e) {
       toast.error(`Failed to restore backup: ${e}`);
@@ -92,90 +92,94 @@ export default function ConfigBackupManager({ serverId }: ConfigBackupManagerPro
 
   if (!serverId) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-slate-400">
-        <Archive className="w-12 h-12 mb-3 stroke-1" />
-        <p className="text-sm">Please select a server to manage config backups</p>
+      <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+        <Archive className="w-10 h-10 mb-3" strokeWidth={1.5} />
+        <p className="text-xs">Select a server to manage config backups</p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col h-full space-y-4">
+    <div className="theme-ase flex flex-col h-full space-y-4">
       {/* Header and Create Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
         <div>
-          <h3 className="text-sm font-bold text-amber-500 uppercase tracking-wider">Config Backup History</h3>
-          <p className="text-xs text-slate-500 mt-0.5">Restore previously saved configuration bundles</p>
+          <h3 className="text-sm font-medium text-[var(--text-primary)]">Config Backup History</h3>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">Restore previously saved configuration bundles</p>
         </div>
 
         <button
+          type="button"
           onClick={handleCreateBackup}
           disabled={isCreating || isLoading}
-          className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-900 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-md shadow-amber-500/10 self-start sm:self-auto"
+          className="h-9 px-3.5 bg-[var(--game-accent)] hover:opacity-90 disabled:opacity-40 text-zinc-950 rounded-[8px] text-xs font-medium flex items-center gap-2 transition-opacity duration-150 ease-unslop self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
         >
           {isCreating ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
           ) : (
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
           )}
-          Create Backup
+          <span>Create Backup</span>
         </button>
       </div>
 
       {/* Backup List */}
       <div className="flex-1 min-h-[350px] relative overflow-y-auto pr-1 custom-scrollbar">
         {isLoading ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-400 bg-slate-950/20 rounded-xl">
-            <Loader2 className="w-8 h-8 animate-spin text-amber-500 mb-3" />
-            <span className="text-sm font-medium">Fetching backups...</span>
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-[var(--text-secondary)] bg-[var(--bg-deep)]/60 rounded-[10px]">
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--game-accent-ink)] mb-2" strokeWidth={1.5} />
+            <span className="text-xs font-medium">Fetching backups</span>
           </div>
         ) : backups.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-500 border-2 border-dashed border-white/5 rounded-2xl">
-            <Archive className="w-10 h-10 mb-2.5 stroke-[1.25]" />
-            <p className="text-xs font-medium">No configuration backups found</p>
-            <p className="text-[10px] text-slate-600 mt-1 max-w-[240px] text-center">Create a backup to protect your custom difficulty offsets, dino multipliers, and server rules.</p>
+          <div className="flex flex-col items-center justify-center py-16 text-[var(--text-muted)] border border-dashed border-[var(--border)] rounded-[12px]">
+            <Archive className="w-8 h-8 mb-2.5" strokeWidth={1.5} />
+            <p className="text-xs font-medium text-[var(--text-secondary)]">No configuration backups found</p>
+            <p className="text-xs text-[var(--text-muted)] mt-1 max-w-[260px] text-center">
+              Create a backup to protect custom difficulty offsets, dino multipliers, and server rules
+            </p>
           </div>
         ) : (
           <div className="space-y-2">
             {backups.map((backup) => (
               <div
                 key={backup.filename}
-                className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 bg-slate-900/40 border border-white/5 hover:border-white/10 rounded-2xl transition-all"
+                className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[10px] transition-colors duration-150 ease-unslop"
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-200 truncate max-w-[280px] md:max-w-md">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-mono font-medium text-[var(--text-primary)] truncate max-w-[280px] md:max-w-md">
                       {backup.filename}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-400 font-medium border border-white/5">
+                    <span className="px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] text-xs font-mono text-[var(--text-secondary)] border border-[var(--border)]">
                       ZIP Archive
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-500">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)] tabular-nums">
                     <span className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-slate-600" />
-                      {formatDate(backup.createdAt)}
+                      <Calendar className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                      <span>{formatDate(backup.createdAt)}</span>
                     </span>
-                    <span className="flex items-center gap-1.5">
-                      <HardDrive className="w-3.5 h-3.5 text-slate-600" />
-                      {formatSize(backup.sizeBytes)}
+                    <span className="flex items-center gap-1.5 font-mono">
+                      <HardDrive className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                      <span>{formatSize(backup.sizeBytes)}</span>
                     </span>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
                   <button
+                    type="button"
                     onClick={() => handleRestoreBackup(backup.filename)}
                     disabled={restoringFilename !== null}
-                    className="px-3.5 py-2 text-amber-400 hover:text-amber-300 bg-amber-500/5 hover:bg-amber-500/10 border border-amber-500/15 hover:border-amber-500/25 rounded-xl text-xs font-semibold transition-all flex items-center gap-2"
+                    className="h-8 px-3 text-[var(--game-accent-ink)] bg-[var(--game-accent-soft)] hover:bg-[var(--game-accent)] hover:text-zinc-950 border border-[var(--game-accent-border)] rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {restoringFilename === backup.filename ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                     ) : (
-                      <RotateCcw className="w-3.5 h-3.5" />
+                      <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
                     )}
-                    Restore
+                    <span>Restore</span>
                   </button>
                 </div>
               </div>
@@ -185,11 +189,13 @@ export default function ConfigBackupManager({ serverId }: ConfigBackupManagerPro
       </div>
 
       {/* Safety Notice */}
-      <div className="bg-slate-950/20 border border-amber-500/10 rounded-xl p-3 flex items-start gap-2.5">
-        <ShieldCheck className="w-4 h-4 text-amber-500/80 mt-0.5 shrink-0" />
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] p-3 flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-[var(--game-accent-ink)] mt-0.5 shrink-0" strokeWidth={1.5} />
         <div className="space-y-0.5">
-          <p className="text-[11px] font-semibold text-amber-500/95">Safe Operations Only</p>
-          <p className="text-[10px] text-slate-500 leading-normal">Restoring a backup only edits configuration files. Player character databases and save-game structures will not be modified.</p>
+          <p className="text-xs font-medium text-[var(--text-primary)]">Configuration Files Only</p>
+          <p className="text-xs text-[var(--text-secondary)] leading-5">
+            Restoring a backup only replaces INI configuration files without modifying player databases or world saves
+          </p>
         </div>
       </div>
     </div>

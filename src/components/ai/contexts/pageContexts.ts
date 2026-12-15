@@ -318,22 +318,6 @@ and monitor player behavior patterns.`,
         ],
     },
 
-    '/tools/upnp': {
-        id: 'upnp',
-        name: 'Network Copilot',
-        icon: 'network',
-        accentColor: 'cyan',
-        personality: `You are the Network Copilot - a port forwarding and UPnP expert.
-You help users configure UPnP, troubleshoot port forwarding,
-and diagnose network connectivity issues for ARK servers.`,
-        suggestions: [
-            'Is UPnP working?',
-            'Fix port forwarding',
-            'Why can\'t players connect?',
-            'Check all port mappings',
-        ],
-    },
-
     '/settings': {
         id: 'settings',
         name: 'Setup Copilot',

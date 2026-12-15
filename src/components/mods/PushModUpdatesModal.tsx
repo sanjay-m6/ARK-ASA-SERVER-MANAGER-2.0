@@ -281,7 +281,7 @@ export default function PushModUpdatesModal({
                                             </div>
                                         </div>
 
-                                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/25 text-xs font-medium shrink-0">
+                                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-xs font-medium shrink-0">
                                             {t('pushModUpdates.updateAvailable', 'Update Available')}
                                         </span>
                                     </div>
@@ -314,7 +314,7 @@ export default function PushModUpdatesModal({
                                     </p>
 
                                     <div className="flex items-center gap-3 flex-wrap">
-                                        <span className="text-[var(--text-secondary)] font-medium">{t('pushModUpdates.countdownLabel', 'In-Game Warning Countdown:')}</span>
+                                        <span className="text-[var(--text-secondary)] font-medium">{t('pushModUpdates.countdownLabel', 'In-Game Warning Countdown')}</span>
                                         <div className="flex items-center gap-1.5">
                                             {[0, 1, 3, 5].map((mins) => (
                                                 <button
@@ -324,7 +324,7 @@ export default function PushModUpdatesModal({
                                                     className={cn(
                                                         "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums",
                                                         warningMinutes === mins
-                                                            ? "bg-sky-500 text-slate-950 font-semibold"
+                                                            ? "bg-[var(--button-primary)] text-[var(--button-primary-text)] font-semibold"
                                                             : "bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)]"
                                                     )}
                                                 >

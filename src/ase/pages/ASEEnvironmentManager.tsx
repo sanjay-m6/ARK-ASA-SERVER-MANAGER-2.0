@@ -3,7 +3,7 @@ import {
   Globe, Save, RotateCw, Leaf, Sprout, Search, Filter, ChevronDown,
   Check, Zap, Wheat, TreePine, Gem, Flame, Droplets, Mountain,
   X, Info, AlertTriangle, Sliders, LayoutGrid, ChevronLeft, ChevronRight,
-  Sparkles
+  Package, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
@@ -93,6 +93,8 @@ interface RatePreset {
   xp: number;
 }
 
+const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;
+
 const PRESETS: RatePreset[] = [
   { label: 'Official Rates', tag: '1x', color: 'amber', harvestAmount: 1, tamingSpeed: 1, dinoCount: 1, resourceRespawn: 1, harvestHealth: 1, xp: 1 },
   { label: 'Boosted', tag: '3x', color: 'emerald', harvestAmount: 3, tamingSpeed: 3, dinoCount: 1, resourceRespawn: 0.5, harvestHealth: 1, xp: 2 },
@@ -106,13 +108,13 @@ const PRESETS: RatePreset[] = [
 const ITEMS_PER_PAGE = 12;
 
 const CATEGORY_ICONS: Record<string, React.ReactNode> = {
-  All: <LayoutGrid className="w-3.5 h-3.5" />,
-  Core: <Mountain className="w-3.5 h-3.5" />,
-  Consumables: <Wheat className="w-3.5 h-3.5" />,
-  Aberration: <Gem className="w-3.5 h-3.5" />,
-  Extinction: <Flame className="w-3.5 h-3.5" />,
-  Genesis: <Droplets className="w-3.5 h-3.5" />,
-  Modded: <Sparkles className="w-3.5 h-3.5" />,
+  All: <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Core: <Mountain className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Consumables: <Wheat className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Aberration: <Gem className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Extinction: <Flame className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Genesis: <Droplets className="w-3.5 h-3.5" strokeWidth={1.5} />,
+  Modded: <Package className="w-3.5 h-3.5" strokeWidth={1.5} />,
 };
 
 // ─── Helpers ────────────────────────────────────────────────────────────────────
@@ -403,17 +405,19 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
     if (originalConfig) {
       setConfig(JSON.parse(JSON.stringify(originalConfig)));
       setResourceMultipliers(new Map(originalResourceMultipliers));
-      toast('Configuration reverted', { icon: '↩️' });
+      toast('Configuration reverted', {
+        icon: <RotateCw className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />,
+      });
     }
   };
 
   // Loading state
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="theme-ase flex items-center justify-center h-full min-h-[400px]">
         <div className="text-center">
-          <Globe className="w-10 h-10 text-amber-400 mx-auto mb-3 animate-pulse" />
-          <p className="text-slate-400 text-sm">{t('ase.environment.loading', 'Loading environment configuration...')}</p>
+          <Globe className="w-8 h-8 text-[var(--game-accent-ink)] mx-auto mb-3" strokeWidth={1.5} />
+          <p className="text-[var(--text-secondary)] text-xs font-medium">{t('ase.environment.loading', 'Loading environment configuration')}</p>
         </div>
       </div>
     );
@@ -422,92 +426,136 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
   // No server state
   if (!selectedServer || !config) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="theme-ase flex items-center justify-center h-full min-h-[400px]">
         <div className="text-center">
-          <Globe className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-          <h3 className="text-lg font-semibold text-slate-300 mb-2">{t('ase.environment.noServer', 'No Server Selected')}</h3>
-          <p className="text-slate-500 text-sm">{t('ase.environment.noServerDesc', 'Create or select an ASE server to manage environment settings.')}</p>
+          <Globe className="w-10 h-10 text-[var(--text-muted)] mx-auto mb-3" strokeWidth={1.5} />
+          <h3 className="text-base font-medium text-[var(--text-primary)] mb-1">{t('ase.environment.noServer', 'No Server Selected')}</h3>
+          <p className="text-[var(--text-secondary)] text-xs">{t('ase.environment.noServerDesc', 'Create or select an ASE server to manage environment settings')}</p>
         </div>
       </div>
     );
   }
 
+  const panelClass = 'bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-5';
+
+  const renderSliderGrid = (
+    sliders: Array<{ key: keyof AseGameConfig; label: string; icon: React.ReactNode; max: number; step: number }>
+  ) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {sliders.map(slider => {
+        const val = (config[slider.key] as number) ?? 1.0;
+        const pct = Math.min(100, Math.max(0, (val / slider.max) * 100));
+        return (
+          <div key={slider.key} className="bg-[var(--bg-deep)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] p-4 transition-colors duration-150 ease-unslop">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[var(--text-muted)] shrink-0">{slider.icon}</span>
+                <span className="text-xs font-medium text-[var(--text-primary)] truncate">{slider.label}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <NumberInput
+                  value={val}
+                  onValueChange={n => updateGlobal(slider.key, n)}
+                  min={0}
+                  max={slider.max}
+                  className="w-16 h-8 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[6px] px-2 text-xs font-mono text-[var(--text-primary)] text-center focus:outline-none focus:border-[var(--game-accent)] tabular-nums"
+                />
+                <span className="text-xs text-[var(--text-muted)] font-mono">×</span>
+              </div>
+            </div>
+            <input
+              type="range"
+              value={val}
+              onChange={e => updateGlobal(slider.key, parseFloat(e.target.value))}
+              min={0}
+              max={slider.max}
+              step={slider.step}
+              className="w-full h-1.5 bg-[var(--border)] rounded-full appearance-none cursor-pointer accent-[var(--game-accent)]"
+              style={{
+                background: `linear-gradient(to right, var(--game-accent) 0%, var(--game-accent) ${pct}%, var(--border) ${pct}%, var(--border) 100%)`,
+              }}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <motion.div
-      className={cn("space-y-6", !embedded && "pb-24")}
-      initial={embedded ? undefined : { opacity: 0, y: 12 }}
+      className={cn('theme-ase space-y-6', !embedded && 'pb-24')}
+      initial={embedded ? undefined : { opacity: 0, y: 8 }}
       animate={embedded ? undefined : { opacity: 1, y: 0 }}
-      transition={embedded ? undefined : { duration: 0.3 }}
+      transition={embedded ? undefined : { duration: 0.18, ease: UNSLOP_EASE }}
     >
       {/* Header */}
       {!embedded && (
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-lime-500/10 border border-lime-500/20 rounded-xl">
-              <Globe className="w-5 h-5 text-lime-400" />
+            <div className="w-9 h-9 bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] rounded-[8px] flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-white tracking-tight">{t('ase.environment.title', 'Environment & Harvest')}</h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {selectedServer?.name} — Manage rates, resources, and taming economy
+              <h1 className="text-lg font-medium text-[var(--text-primary)] tracking-tight">{t('ase.environment.title', 'Environment & Harvest')}</h1>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                {selectedServer?.name} · Manage rates, resources, and taming economy
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="px-3 py-1 bg-amber-500/10 border border-amber-500/20 rounded-full">
-              <span className="text-[10px] font-bold text-amber-400 tracking-wider uppercase">{t('ase.environment.engine', 'ASE Engine')}</span>
-            </div>
+            <span className="px-2.5 py-1 bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] rounded-[6px] text-xs font-mono font-medium text-[var(--game-accent-ink)]">
+              {t('ase.environment.engine', 'ASE Engine')}
+            </span>
             {resourceMultipliers.size > 0 && (
-              <div className="px-3 py-1 bg-lime-500/10 border border-lime-500/20 rounded-full">
-                <span className="text-[10px] font-bold text-lime-400 tracking-wider uppercase">
-                  {resourceMultipliers.size} Override{resourceMultipliers.size !== 1 ? 's' : ''}
-                </span>
-              </div>
+              <span className="px-2.5 py-1 bg-[var(--surface)] border border-[var(--border)] rounded-[6px] text-xs font-mono text-[var(--text-secondary)] tabular-nums">
+                {resourceMultipliers.size} Override{resourceMultipliers.size !== 1 ? 's' : ''}
+              </span>
             )}
           </div>
         </div>
       )}
 
       {/* Global Rates & Preset Panel */}
-      <div className="glass-panel rounded-2xl p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-sm font-bold text-white flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-amber-400" />
-            {t('ase.environment.globalRates', 'Global Rate Multipliers')}
+      <div className={panelClass}>
+        <div className="flex items-center justify-between mb-5 gap-3">
+          <h2 className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+            <span>{t('ase.environment.globalRates', 'Global Rate Multipliers')}</span>
           </h2>
           {/* Preset Dropdown */}
           <div className="relative z-20" ref={presetRef}>
             <button
+              type="button"
               onClick={() => setPresetDropdownOpen(!presetDropdownOpen)}
-              className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-xs text-slate-300 hover:bg-white/10 hover:border-amber-500/30 transition-all focus:outline-none"
+              className="flex items-center gap-2 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium text-[var(--text-primary)] transition-colors duration-150 ease-unslop cursor-pointer"
             >
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
+              <Zap className="w-3.5 h-3.5 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
               <span>{t('ase.environment.applyPreset', 'Apply Preset')}</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${presetDropdownOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown className={cn('w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ease-unslop', presetDropdownOpen && 'rotate-180')} strokeWidth={1.5} />
             </button>
             <AnimatePresence>
               {presetDropdownOpen && (
                 <motion.div
-                  initial={{ opacity: 0, y: -4, scale: 0.97 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                  transition={{ duration: 0.15 }}
-                  className="absolute right-0 mt-2 w-64 bg-[#0f1729] border border-white/10 rounded-xl shadow-2xl shadow-black/40 z-50 overflow-hidden"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.15, ease: UNSLOP_EASE }}
+                  className="absolute right-0 mt-2 w-64 bg-[var(--bg-primary)] border border-[var(--border)] rounded-[10px] shadow-[var(--shadow)] z-50 overflow-hidden p-1"
                 >
                   {PRESETS.map(preset => (
                     <button
                       key={preset.tag}
+                      type="button"
                       onClick={() => applyPreset(preset)}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left focus:outline-none"
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded-[6px] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop text-left cursor-pointer"
                     >
-                      <span className={`w-2 h-2 rounded-full bg-${preset.color}-400`} />
-                      <div className="flex-1">
-                        <p className="text-xs font-medium text-slate-200">{t(`ase.environment.presets.${preset.tag}`, preset.label)}</p>
-                        <p className="text-[10px] text-slate-500">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">{t(`ase.environment.presets.${preset.tag}`, preset.label)}</p>
+                        <p className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
                           H:{preset.harvestAmount}x T:{preset.tamingSpeed}x XP:{preset.xp}x
                         </p>
                       </div>
-                      <span className={`text-[10px] font-bold text-${preset.color}-400 bg-${preset.color}-500/10 px-1.5 py-0.5 rounded`}>
+                      <span className="text-xs font-mono font-medium text-[var(--game-accent-ink)] bg-[var(--game-accent-soft)] border border-[var(--game-accent-border)] px-2 py-0.5 rounded-[4px] shrink-0">
                         {preset.tag}
                       </span>
                     </button>
@@ -519,163 +567,99 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
         </div>
 
         {/* Slider Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {[
-            { key: 'harvestAmountMultiplier' as keyof AseGameConfig, label: t('ase.environment.harvestAmount', 'Harvest Amount'), icon: <Leaf className="w-4 h-4 text-lime-400" />, max: 20, step: 0.5, color: 'lime' },
-            { key: 'tamingSpeedMultiplier' as keyof AseGameConfig, label: t('ase.environment.tamingSpeed', 'Taming Speed'), icon: <Sprout className="w-4 h-4 text-emerald-400" />, max: 50, step: 0.5, color: 'emerald' },
-            { key: 'dinoCountMultiplier' as keyof AseGameConfig, label: t('ase.environment.dinoCount', 'Dino Spawn Count'), icon: <TreePine className="w-4 h-4 text-green-400" />, max: 5, step: 0.1, color: 'green' },
-            { key: 'resourcesRespawnPeriodMultiplier' as keyof AseGameConfig, label: t('ase.environment.resourceRespawn', 'Resource Respawn'), icon: <RotateCw className="w-4 h-4 text-sky-400" />, max: 10, step: 0.1, color: 'sky' },
-            { key: 'harvestHealthMultiplier' as keyof AseGameConfig, label: t('ase.environment.harvestHealth', 'Harvest Health'), icon: <Mountain className="w-4 h-4 text-amber-400" />, max: 10, step: 0.1, color: 'amber' },
-            { key: 'xpMultiplier' as keyof AseGameConfig, label: t('ase.environment.xpMultiplier', 'XP Multiplier'), icon: <Zap className="w-4 h-4 text-yellow-400" />, max: 50, step: 0.5, color: 'yellow' },
-          ].map(slider => {
-            const val = config[slider.key] as number;
-            return (
-              <div key={slider.key} className="bg-white/[0.02] border border-white/5 rounded-xl p-4 hover:border-white/10 transition-all">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    {slider.icon}
-                    <span className="text-xs font-medium text-slate-300">{slider.label}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <NumberInput
-                      value={val}
-                      onValueChange={n => updateGlobal(slider.key, n)}
-                      min={0}
-                      max={slider.max}
-                      className="w-16 bg-[#0A0F1C]/80 border border-white/10 rounded-lg px-2 py-1 text-xs text-white text-center focus:outline-none focus:border-amber-500/40"
-                    />
-                    <span className="text-[10px] text-slate-500 font-mono">×</span>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  value={val}
-                  onChange={e => updateGlobal(slider.key, parseFloat(e.target.value))}
-                  min={0}
-                  max={slider.max}
-                  step={slider.step}
-                  className="w-full h-1.5 bg-white/5 rounded-full appearance-none cursor-pointer accent-amber-500"
-                  style={{
-                    background: `linear-gradient(to right, hsl(var(--accent-hue, 45) 80% 50%) 0%, hsl(var(--accent-hue, 45) 80% 50%) ${(val / slider.max) * 100}%, rgba(255,255,255,0.05) ${(val / slider.max) * 100}%, rgba(255,255,255,0.05) 100%)`,
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
+        {renderSliderGrid([
+          { key: 'harvestAmountMultiplier', label: t('ase.environment.harvestAmount', 'Harvest Amount'), icon: <Leaf className="w-4 h-4" strokeWidth={1.5} />, max: 20, step: 0.5 },
+          { key: 'tamingSpeedMultiplier', label: t('ase.environment.tamingSpeed', 'Taming Speed'), icon: <Sprout className="w-4 h-4" strokeWidth={1.5} />, max: 50, step: 0.5 },
+          { key: 'dinoCountMultiplier', label: t('ase.environment.dinoCount', 'Dino Spawn Count'), icon: <TreePine className="w-4 h-4" strokeWidth={1.5} />, max: 5, step: 0.1 },
+          { key: 'resourcesRespawnPeriodMultiplier', label: t('ase.environment.resourceRespawn', 'Resource Respawn'), icon: <RotateCw className="w-4 h-4" strokeWidth={1.5} />, max: 10, step: 0.1 },
+          { key: 'harvestHealthMultiplier', label: t('ase.environment.harvestHealth', 'Harvest Health'), icon: <Mountain className="w-4 h-4" strokeWidth={1.5} />, max: 10, step: 0.1 },
+          { key: 'xpMultiplier', label: t('ase.environment.xpMultiplier', 'XP Multiplier'), icon: <Zap className="w-4 h-4" strokeWidth={1.5} />, max: 50, step: 0.5 },
+        ])}
 
         {/* Toggle Checkboxes */}
-        <div className="flex flex-wrap gap-4 mt-5 pt-4 border-t border-white/5">
+        <div className="flex flex-wrap gap-3 mt-4 pt-4 border-t border-[var(--border)]">
           {[
             { key: 'clampResourceHarvestDamage' as keyof AseGameConfig, label: t('ase.environment.clampHarvest', 'Clamp Resource Harvest Damage'), tip: t('ase.environment.clampHarvestTip', 'Prevents excessive resource damage from high-level dinos') },
             { key: 'optimizedHarvestingHealth' as keyof AseGameConfig, label: t('ase.environment.optimizedHarvest', 'Use Optimized Harvesting Health'), tip: t('ase.environment.optimizedHarvestTip', 'Applies optimized health calculations for harvested resources') },
           ].map(toggle => (
             <button
               key={toggle.key}
+              type="button"
               onClick={() => updateGlobal(toggle.key, !config[toggle.key])}
-              className="flex items-center gap-2.5 px-4 py-2 bg-white/[0.02] border border-white/5 rounded-xl hover:bg-white/[0.04] transition-all group focus:outline-none"
+              className="flex items-center gap-2.5 h-9 px-3 bg-[var(--bg-deep)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer"
               title={toggle.tip}
             >
-              <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${config[toggle.key] ? 'bg-amber-500 border-amber-400' : 'border-white/20'}`}>
-                {config[toggle.key] && <Check className="w-3 h-3 text-white" />}
+              <div className={cn(
+                'w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors duration-150 ease-unslop',
+                config[toggle.key] ? 'bg-[var(--game-accent)] border-[var(--game-accent)] text-zinc-950' : 'border-[var(--input-border)] bg-[var(--input-background)]'
+              )}>
+                {config[toggle.key] && <Check className="w-3 h-3" strokeWidth={2} />}
               </div>
-              <span className="text-xs text-slate-300 group-hover:text-white transition-colors">{toggle.label}</span>
-              <Info className="w-3 h-3 text-slate-600 group-hover:text-slate-400 transition-colors" />
+              <span className="text-xs font-medium text-[var(--text-primary)]">{toggle.label}</span>
+              <Info className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
             </button>
           ))}
         </div>
       </div>
 
       {/* Agriculture & Farming Settings */}
-      <div className="glass-panel rounded-2xl p-6 mb-6">
+      <div className={panelClass}>
         <div className="flex items-center gap-2 mb-4">
-          <Sprout className="w-5 h-5 text-emerald-400" />
-          <h2 className="text-base font-bold text-white">{t('ase.environment.agriculture', 'Agriculture & Ecosystem')}</h2>
+          <Sprout className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+          <h2 className="text-sm font-medium text-[var(--text-primary)]">{t('ase.environment.agriculture', 'Agriculture & Ecosystem')}</h2>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {[
-            { key: 'cropGrowthSpeedMultiplier' as keyof AseGameConfig, label: t('ase.environment.cropGrowth', 'Crop Growth Speed'), icon: <Sprout className="w-4 h-4 text-emerald-400" />, max: 20, step: 0.1, color: 'emerald' },
-            { key: 'cropDecaySpeedMultiplier' as keyof AseGameConfig, label: t('ase.environment.cropDecay', 'Crop Decay Speed'), icon: <Droplets className="w-4 h-4 text-sky-400" />, max: 20, step: 0.1, color: 'sky' },
-            { key: 'poopIntervalMultiplier' as keyof AseGameConfig, label: t('ase.environment.poopInterval', 'Poop Interval'), icon: <Mountain className="w-4 h-4 text-amber-600" />, max: 10, step: 0.1, color: 'amber' },
-            { key: 'layEggIntervalMultiplier' as keyof AseGameConfig, label: t('ase.environment.layEgg', 'Lay Egg Interval'), icon: <Gem className="w-4 h-4 text-fuchsia-400" />, max: 10, step: 0.1, color: 'fuchsia' },
-            { key: 'hairGrowthSpeedMultiplier' as keyof AseGameConfig, label: t('ase.environment.hairGrowth', 'Hair Growth Speed'), icon: <Sparkles className="w-4 h-4 text-yellow-400" />, max: 10, step: 0.1, color: 'yellow' },
-          ].map(slider => {
-            const val = config[slider.key] as number ?? 1.0;
-            return (
-              <div key={slider.key} className="bg-white/[0.02] border border-white/5 rounded-xl p-4 hover:border-white/10 transition-all">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    {slider.icon}
-                    <span className="text-xs font-medium text-slate-300">{slider.label}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <NumberInput
-                      value={val}
-                      onValueChange={n => updateGlobal(slider.key, n)}
-                      min={0}
-                      max={slider.max}
-                      className="w-16 bg-[#0A0F1C]/80 border border-white/10 rounded-lg px-2 py-1 text-xs text-white text-center focus:outline-none focus:border-amber-500/40"
-                    />
-                    <span className="text-[10px] text-slate-500 font-mono">×</span>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  value={val}
-                  onChange={e => updateGlobal(slider.key, parseFloat(e.target.value))}
-                  min={0}
-                  max={slider.max}
-                  step={slider.step}
-                  className="w-full h-1.5 bg-white/5 rounded-full appearance-none cursor-pointer accent-amber-500"
-                  style={{
-                    background: `linear-gradient(to right, hsl(var(--accent-hue, 45) 80% 50%) 0%, hsl(var(--accent-hue, 45) 80% 50%) ${(val / slider.max) * 100}%, rgba(255,255,255,0.05) ${(val / slider.max) * 100}%, rgba(255,255,255,0.05) 100%)`,
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
+        {renderSliderGrid([
+          { key: 'cropGrowthSpeedMultiplier', label: t('ase.environment.cropGrowth', 'Crop Growth Speed'), icon: <Sprout className="w-4 h-4" strokeWidth={1.5} />, max: 20, step: 0.1 },
+          { key: 'cropDecaySpeedMultiplier', label: t('ase.environment.cropDecay', 'Crop Decay Speed'), icon: <Droplets className="w-4 h-4" strokeWidth={1.5} />, max: 20, step: 0.1 },
+          { key: 'poopIntervalMultiplier', label: t('ase.environment.poopInterval', 'Poop Interval'), icon: <Mountain className="w-4 h-4" strokeWidth={1.5} />, max: 10, step: 0.1 },
+          { key: 'layEggIntervalMultiplier', label: t('ase.environment.layEgg', 'Lay Egg Interval'), icon: <Gem className="w-4 h-4" strokeWidth={1.5} />, max: 10, step: 0.1 },
+          { key: 'hairGrowthSpeedMultiplier', label: t('ase.environment.hairGrowth', 'Hair Growth Speed'), icon: <Clock className="w-4 h-4" strokeWidth={1.5} />, max: 10, step: 0.1 },
+        ])}
       </div>
 
       {/* Per-Resource Harvest Overrides */}
-      <div className="glass-panel rounded-2xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between mb-5 gap-3">
-          <h2 className="text-sm font-bold text-white flex items-center gap-2">
-            <Wheat className="w-4 h-4 text-lime-400" />
-            {t('ase.environment.customHarvest', 'Custom Harvest Amount Multipliers')}
-            <span className="text-[10px] font-normal text-slate-500 ml-1">
-              (per-resource overrides in Game.ini)
+      <div className={panelClass}>
+        <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Wheat className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+            <h2 className="text-sm font-medium text-[var(--text-primary)]">
+              {t('ase.environment.customHarvest', 'Custom Harvest Amount Multipliers')}
+            </h2>
+            <span className="text-xs font-mono text-[var(--text-muted)]">
+              Game.ini
             </span>
-          </h2>
+          </div>
           {/* Search */}
           <div className="relative w-full md:w-56">
-            <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-500" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder={t('ase.environment.searchResources', 'Search resources...')}
-              className="w-full pl-9 pr-4 py-2 bg-[#0A0F1C]/80 border border-white/5 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500/30 transition-colors"
+              placeholder={t('ase.environment.searchResources', 'Search resources')}
+              className="w-full h-9 pl-9 pr-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] focus:border-[var(--game-accent)] rounded-[8px] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none transition-colors duration-150 ease-unslop"
             />
           </div>
         </div>
 
         {/* Category Tabs */}
-        <div className="flex flex-wrap gap-1.5 mb-5 p-1.5 bg-white/[0.01] border border-white/5 rounded-xl">
+        <div className="flex flex-wrap gap-1 mb-4 p-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px]">
           {categories.map(cat => (
             <button
               key={cat}
+              type="button"
               onClick={() => setActiveCategory(cat)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-all focus:outline-none ${
+              className={cn(
+                'flex items-center gap-1.5 h-8 px-3 rounded-[6px] text-xs font-medium border transition-colors duration-150 ease-unslop cursor-pointer tabular-nums',
                 activeCategory === cat
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                  : 'text-slate-400 hover:bg-white/5 hover:text-slate-300 border border-transparent'
-              }`}
+                  ? 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border-[var(--game-accent-border)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] border-transparent'
+              )}
             >
-              {CATEGORY_ICONS[cat] || <Filter className="w-3.5 h-3.5" />}
+              {CATEGORY_ICONS[cat] || <Filter className="w-3.5 h-3.5" strokeWidth={1.5} />}
               <span>{t(`ase.environment.categories.${cat}`, cat)}</span>
               {cat !== 'All' && (
-                <span className="text-[9px] opacity-60">
+                <span className="text-xs font-mono opacity-75">
                   ({allResources.filter(r => r.category === cat).length})
                 </span>
               )}
@@ -686,9 +670,8 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
         {/* Resource Table */}
         <div className="space-y-1.5">
           {/* Header */}
-          <div className="grid grid-cols-12 gap-3 px-4 py-2 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-            <div className="col-span-1">{t('ase.environment.colIcon', 'Icon')}</div>
-            <div className="col-span-3">{t('ase.environment.colResource', 'Resource')}</div>
+          <div className="grid grid-cols-12 gap-3 px-4 py-2 text-xs text-[var(--text-muted)] font-medium bg-[var(--bg-deep)] rounded-[8px] border border-[var(--border)]">
+            <div className="col-span-4">{t('ase.environment.colResource', 'Resource')}</div>
             <div className="col-span-3">{t('ase.environment.colClass', 'Class Name')}</div>
             <div className="col-span-1">{t('ase.environment.colSource', 'Source')}</div>
             <div className="col-span-3">{t('ase.environment.colMultiplier', 'Multiplier')}</div>
@@ -700,6 +683,7 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
             {paginatedResources.map(resource => {
               const mult = resourceMultipliers.get(resource.className) ?? 1;
               const hasOverride = resourceMultipliers.has(resource.className);
+              const multPct = Math.min(100, Math.max(0, (mult / 20) * 100));
               return (
                 <motion.div
                   key={resource.className}
@@ -707,27 +691,29 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  className={`grid grid-cols-12 gap-3 items-center px-4 py-2.5 rounded-xl transition-all ${
+                  transition={{ duration: 0.15, ease: UNSLOP_EASE }}
+                  className={cn(
+                    'grid grid-cols-12 gap-3 items-center px-4 py-2.5 rounded-[8px] border transition-colors duration-150 ease-unslop',
                     hasOverride
-                      ? 'bg-amber-500/[0.04] border border-amber-500/10 hover:border-amber-500/25'
-                      : 'bg-white/[0.01] border border-white/[0.03] hover:bg-white/[0.03] hover:border-white/10'
-                  }`}
+                      ? 'bg-[var(--game-accent-soft)] border-[var(--game-accent-border)]'
+                      : 'bg-[var(--bg-deep)] border-[var(--border)] hover:border-[var(--border-hover)]'
+                  )}
                 >
-                  <div className="col-span-1 text-base">{resource.icon}</div>
-                  <div className="col-span-3">
-                    <p className="text-xs font-medium text-slate-200 truncate">{resource.displayName}</p>
+                  <div className="col-span-4 min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-primary)] truncate">{resource.displayName}</p>
                   </div>
-                  <div className="col-span-3">
-                    <p className="text-[10px] font-mono text-slate-500 truncate" title={resource.className}>
+                  <div className="col-span-3 min-w-0">
+                    <p className="text-xs font-mono text-[var(--text-muted)] truncate" title={resource.className}>
                       {resource.className}
                     </p>
                   </div>
                   <div className="col-span-1">
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                    <span className={cn(
+                      'text-xs font-mono px-1.5 py-0.5 rounded-[4px] border',
                       resource.category === 'Modded'
-                        ? 'bg-sky-500/10 text-sky-400'
-                        : 'bg-slate-500/10 text-slate-500'
-                    }`}>
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/25'
+                        : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)]'
+                    )}>
                       {resource.category === 'Modded' ? 'MOD' : 'BASE'}
                     </span>
                   </div>
@@ -739,9 +725,9 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
                       min={0}
                       max={20}
                       step={0.1}
-                      className="flex-1 h-1 bg-white/5 rounded-full appearance-none cursor-pointer accent-amber-500"
+                      className="flex-1 h-1.5 bg-[var(--border)] rounded-full appearance-none cursor-pointer accent-[var(--game-accent)]"
                       style={{
-                        background: `linear-gradient(to right, hsl(45 80% 50%) 0%, hsl(45 80% 50%) ${(mult / 20) * 100}%, rgba(255,255,255,0.05) ${(mult / 20) * 100}%, rgba(255,255,255,0.05) 100%)`,
+                        background: `linear-gradient(to right, var(--game-accent) 0%, var(--game-accent) ${multPct}%, var(--border) ${multPct}%, var(--border) 100%)`,
                       }}
                     />
                     <NumberInput
@@ -749,18 +735,20 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
                       onValueChange={n => updateResourceMultiplier(resource.className, n)}
                       min={0}
                       max={20}
-                      className="w-14 bg-[#0A0F1C]/80 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-white text-center focus:outline-none focus:border-amber-500/40"
+                      className="w-14 h-8 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[6px] px-1.5 text-xs font-mono text-[var(--text-primary)] text-center focus:outline-none focus:border-[var(--game-accent)] tabular-nums"
                     />
-                    <span className="text-[10px] text-slate-500">×</span>
+                    <span className="text-xs text-[var(--text-muted)] font-mono">×</span>
                   </div>
                   <div className="col-span-1 text-right">
                     {hasOverride && (
                       <button
+                        type="button"
                         onClick={() => removeResourceMultiplier(resource.className)}
-                        className="p-1 hover:bg-rose-500/10 rounded transition-colors group focus:outline-none"
+                        className="p-1 hover:bg-red-500/10 rounded-[6px] transition-colors duration-150 ease-unslop text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                         title={t('ase.environment.removeOverride', 'Remove custom override')}
+                        aria-label={t('ase.environment.removeOverride', 'Remove custom override')}
                       >
-                        <X className="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 transition-colors" />
+                        <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
                     )}
                   </div>
@@ -771,25 +759,27 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
 
           {filteredResources.length === 0 && (
             <div className="text-center py-10">
-              <Search className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-              <p className="text-sm text-slate-500">{t('ase.environment.noMatch', 'No resources match your search')}</p>
+              <Search className="w-7 h-7 text-[var(--text-muted)] mx-auto mb-2" strokeWidth={1.5} />
+              <p className="text-xs text-[var(--text-muted)]">{t('ase.environment.noMatch', 'No resources match your search')}</p>
             </div>
           )}
         </div>
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between mt-4 pt-4 border-t border-white/5">
-            <p className="text-[10px] text-slate-500">
+          <div className="flex items-center justify-between mt-4 pt-4 border-t border-[var(--border)]">
+            <p className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
               {t('ase.environment.showingRange', { defaultValue: 'Showing {{from}}–{{to}} of {{total}}', from: ((currentPage - 1) * ITEMS_PER_PAGE) + 1, to: Math.min(currentPage * ITEMS_PER_PAGE, filteredResources.length), total: filteredResources.length })}
             </p>
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
                 disabled={currentPage === 1}
-                className="p-1.5 rounded-lg border border-white/5 hover:bg-white/5 disabled:opacity-30 disabled:cursor-not-allowed transition-all focus:outline-none"
+                className="w-7 h-7 flex items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors duration-150 ease-unslop cursor-pointer"
+                aria-label="Previous page"
               >
-                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronLeft className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
               </button>
               {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
                 let page: number;
@@ -805,23 +795,27 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
                 return (
                   <button
                     key={page}
+                    type="button"
                     onClick={() => setCurrentPage(page)}
-                    className={`w-7 h-7 rounded-lg text-[10px] font-bold transition-all focus:outline-none ${
+                    className={cn(
+                      'w-7 h-7 rounded-[6px] text-xs font-mono font-medium transition-colors duration-150 ease-unslop border cursor-pointer tabular-nums',
                       currentPage === page
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        : 'text-slate-500 hover:bg-white/5 border border-transparent'
-                    }`}
+                        ? 'bg-[var(--game-accent-soft)] text-[var(--game-accent-ink)] border-[var(--game-accent-border)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent'
+                    )}
                   >
                     {page}
                   </button>
                 );
               })}
               <button
+                type="button"
                 onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                 disabled={currentPage === totalPages}
-                className="p-1.5 rounded-lg border border-white/5 hover:bg-white/5 disabled:opacity-30 disabled:cursor-not-allowed transition-all focus:outline-none"
+                className="w-7 h-7 flex items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors duration-150 ease-unslop cursor-pointer"
+                aria-label="Next page"
               >
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
               </button>
             </div>
           </div>
@@ -833,27 +827,30 @@ export default function ASEEnvironmentManager({ embedded = false, config: propCo
         <AnimatePresence>
           {isDirty && (
             <motion.div
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
               className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50"
             >
-              <div className="flex items-center gap-3 px-5 py-3 bg-[#0f1729]/95 backdrop-blur-xl border border-amber-500/30 rounded-2xl shadow-2xl shadow-amber-900/20">
-                <AlertTriangle className="w-4 h-4 text-amber-400" />
-                <span className="text-xs text-slate-300 font-medium">{t('ase.environment.unsaved', 'Unsaved environment changes')}</span>
+              <div className="flex items-center gap-3 px-4 py-2.5 bg-[var(--bg-deep)] border border-[var(--game-accent-border)] rounded-[12px] shadow-[var(--shadow)]">
+                <AlertTriangle className="w-4 h-4 text-[var(--game-accent-ink)] shrink-0" strokeWidth={1.5} />
+                <span className="text-xs text-[var(--text-primary)] font-medium">{t('ase.environment.unsaved', 'Unsaved environment changes')}</span>
                 <button
+                  type="button"
                   onClick={handleRevert}
-                  className="px-3 py-1.5 text-xs font-medium text-slate-400 hover:text-white border border-white/10 rounded-lg hover:bg-white/5 transition-all focus:outline-none"
+                  className="h-8 px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] border border-[var(--border)] rounded-[8px] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer"
                 >
                   {t('ase.environment.revert', 'Revert')}
                 </button>
                 <button
+                  type="button"
                   onClick={handleSave}
                   disabled={saving}
-                  className="px-4 py-1.5 text-xs font-bold text-slate-900 bg-amber-500 hover:bg-amber-400 rounded-lg transition-all disabled:opacity-50 flex items-center gap-1.5 focus:outline-none"
+                  className="h-8 px-3.5 text-xs font-medium text-zinc-950 bg-[var(--game-accent)] hover:opacity-90 rounded-[8px] transition-opacity duration-150 ease-unslop disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  {saving ? t('ase.environment.saving', 'Saving...') : t('ase.environment.saveChanges', 'Save Changes')}
+                  <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>{saving ? t('ase.environment.saving', 'Saving') : t('ase.environment.saveChanges', 'Save Changes')}</span>
                 </button>
               </div>
             </motion.div>

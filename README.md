@@ -34,7 +34,6 @@
 - **Mod Manager & Watchdog** - Integrated CurseForge mod browser and automatic installer for ASA, and Steam Workshop downloader for ASE. Auto-reinstalls/updates mods upon release.
 
 ### 🌐 Network & Connectivity
-- **UPnP Port Forwarding** - Automatically forwards game, query, and RCON ports directly from the application for routers that support UPnP.
 - **Connection Health Checks** - Automatically detects if your server is publicly accessible or limited to LAN.
 - **Tribe Log Viewer** - Live viewer that reads and displays in-game tribe activity logs without requiring in-game connections.
 
@@ -70,7 +69,7 @@ ARK Server Manager 2.0 is designed as a secure, high-performance hybrid desktop 
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                              Tauri Bridge                              │
 │  ┌────────────────────────┐  ┌───────────────────────┐  ┌───────────┐  │
-│  │   UPnP Port Mapper     │  │ SQLite Database (DB)  │  │ Sys Info  │  │
+│  │    Firewall Rules      │  │ SQLite Database (DB)  │  │ Sys Info  │  │
 │  └────────────────────────┘  └───────────────────────┘  └───────────┘  │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │ Rust Native

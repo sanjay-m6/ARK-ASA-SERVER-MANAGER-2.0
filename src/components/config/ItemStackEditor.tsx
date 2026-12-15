@@ -188,15 +188,15 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
     return (
         <div className="space-y-4">
             {/* Quick packs */}
-            <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--surface-hover)]">
+            <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--surface)]">
                 <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                        <Layers className="w-4 h-4 text-violet-400" />
-                        {t('itemStackEditor.packsTitle', 'Quick packs')}
+                    <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                        <Layers className="w-4 h-4 text-[var(--game-accent-ink,var(--accent))] shrink-0" strokeWidth={1.5} />
+                        <span>{t('itemStackEditor.packsTitle', 'Quick packs')}</span>
                     </div>
                     <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                        <input type="checkbox" checked={packIgnore} onChange={e => setPackIgnore(e.target.checked)} className="accent-violet-500" />
-                        {t('itemStackEditor.ignoreMultiplier', 'Ignore global stack multiplier')}
+                        <input type="checkbox" checked={packIgnore} onChange={e => setPackIgnore(e.target.checked)} className="accent-[var(--accent)] cursor-pointer" />
+                        <span>{t('itemStackEditor.ignoreMultiplier', 'Ignore global stack multiplier')}</span>
                     </label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -204,12 +204,12 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
                         const count = ITEM_CATALOG.filter(i => i.category === pack.id).length;
                         const qty = packQty[pack.id] ?? pack.defaultQuantity;
                         return (
-                            <div key={pack.id} className="flex items-center gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--input-background)]">
+                            <div key={pack.id} className="flex items-center gap-2 p-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)]">
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
                                         {t(`itemStackEditor.packs.${pack.id}`, PACK_DEFAULT_NAMES[pack.id])}
                                     </div>
-                                    <div className="text-[10px] text-[var(--text-muted)]">
+                                    <div className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
                                         {t('itemStackEditor.itemCount', { count, defaultValue: '{{count}} items' })}
                                     </div>
                                 </div>
@@ -218,13 +218,13 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
                                     min={1}
                                     value={qty}
                                     onValueChange={n => setPackQty(p => ({ ...p, [pack.id]: n }))}
-                                    className="w-20 px-2 py-1 text-xs rounded-md bg-[var(--surface)] border border-[var(--input-border)] text-[var(--text-primary)] font-mono"
+                                    className="w-20 h-8 px-2 text-xs rounded-[6px] bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--accent)]"
                                     aria-label={t('itemStackEditor.maxQuantity', 'Max stack')}
                                 />
                                 <button
                                     type="button"
                                     onClick={() => applyPack(pack.id, qty)}
-                                    className="px-2.5 py-1 text-xs font-semibold rounded-md bg-violet-600 hover:bg-violet-500 text-white cursor-pointer"
+                                    className="h-8 px-3 text-xs font-medium rounded-[6px] bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] transition-colors duration-150 ease-unslop cursor-pointer shrink-0"
                                 >
                                     {t('itemStackEditor.apply', 'Apply')}
                                 </button>
@@ -236,36 +236,36 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
 
             {/* Add single item */}
             <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
                 <input
                     type="text"
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' && looksLikeClass) addItem(search); }}
-                    placeholder={t('itemStackEditor.searchPlaceholder', 'Search an item by name or class (e.g. Raw Meat or PrimalItemConsumable_RawMeat_C)')}
-                    className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-violet-500"
+                    placeholder={t('itemStackEditor.searchPlaceholder', 'Search item by name or class')}
+                    className="w-full h-10 pl-9 pr-3 text-sm rounded-[8px] bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors duration-150 ease-unslop"
                 />
                 {(suggestions.length > 0 || looksLikeClass) && (
-                    <div className="absolute z-20 mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden">
+                    <div className="absolute z-20 mt-1 w-full rounded-[10px] border border-[var(--border-hover)] bg-[var(--surface)] shadow-[0_16px_40px_rgba(0,0,0,0.45)] overflow-hidden">
                         {suggestions.map(item => (
                             <button
                                 key={item.cls}
                                 type="button"
                                 onClick={() => addItem(item.cls)}
-                                className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[var(--surface-hover)] cursor-pointer"
+                                className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer"
                             >
                                 <span className="text-sm text-[var(--text-primary)]">{t(`itemStackEditor.items.${item.cls}`, item.name)}</span>
-                                <span className="text-[10px] font-mono text-[var(--text-muted)] truncate">{item.cls}</span>
+                                <span className="text-xs font-mono text-[var(--text-muted)] truncate">{item.cls}</span>
                             </button>
                         ))}
                         {looksLikeClass && !suggestions.some(s => s.cls.toLowerCase() === search.trim().toLowerCase()) && (
                             <button
                                 type="button"
                                 onClick={() => addItem(search)}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm text-violet-300 hover:bg-[var(--surface-hover)] cursor-pointer border-t border-[var(--border)]"
+                                className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer border-t border-[var(--border)]"
                             >
-                                <Plus className="w-3.5 h-3.5" />
-                                {t('itemStackEditor.addCustom', { defaultValue: 'Add custom class {{cls}}', cls: search.trim() })}
+                                <Plus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                                <span>{t('itemStackEditor.addCustom', { defaultValue: 'Add custom class {{cls}}', cls: search.trim() })}</span>
                             </button>
                         )}
                     </div>
@@ -274,33 +274,33 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
 
             {/* Overrides list */}
             {entries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-8 rounded-xl border border-dashed border-[var(--border)] text-[var(--text-muted)]">
-                    <Package className="w-6 h-6 opacity-50" />
-                    <span className="text-sm">{t('itemStackEditor.empty', 'No item stack overrides. Use a quick pack or search an item above.')}</span>
+                <div className="flex flex-col items-center justify-center gap-2 py-8 px-4 rounded-[12px] border border-dashed border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]">
+                    <Package className="w-6 h-6 opacity-60" strokeWidth={1.5} />
+                    <span className="text-xs text-[var(--text-secondary)]">{t('itemStackEditor.empty', 'No item stack overrides configured')}</span>
                 </div>
             ) : (
-                <div className="rounded-xl border border-[var(--border)] overflow-hidden">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-3 py-2 text-xs font-medium text-[var(--text-muted)] bg-[var(--surface-hover)]">
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+                    <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-4 py-2.5 text-xs font-medium text-[var(--text-muted)] bg-[var(--bg-deep)] border-b border-[var(--border)]">
                         <span>{t('itemStackEditor.item', 'Item')}</span>
                         <span className="w-24 text-center">{t('itemStackEditor.maxQuantity', 'Max stack')}</span>
                         <span className="w-28 text-center">{t('itemStackEditor.ignoreMultiplierShort', 'Ignore multiplier')}</span>
                         <span className="w-8" />
                     </div>
-                    <div className="max-h-96 overflow-y-auto divide-y divide-[var(--border)]">
+                    <div className="max-h-96 overflow-y-auto divide-y divide-[var(--border)] custom-scrollbar">
                         {entries.map((entry, index) => {
                             const name = itemName(entry.itemClass);
                             return (
-                                <div key={`${entry.itemClass}-${index}`} className="grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-3 py-2">
+                                <div key={`${entry.itemClass}-${index}`} className="grid grid-cols-[1fr_auto_auto_auto] gap-3 items-center px-4 py-2.5">
                                     <div className="min-w-0">
                                         <div className="text-sm text-[var(--text-primary)] truncate">{name ?? entry.itemClass}</div>
-                                        {name && <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">{entry.itemClass}</div>}
+                                        {name && <div className="text-xs font-mono text-[var(--text-muted)] truncate">{entry.itemClass}</div>}
                                     </div>
                                     <NumberInput
                                         integer
                                         min={1}
                                         value={entry.maxQuantity}
                                         onValueChange={n => updateEntry(index, { maxQuantity: n })}
-                                        className="w-24 px-2 py-1 text-sm text-center rounded-md bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] font-mono"
+                                        className="w-24 h-8 px-2 text-xs text-center rounded-[6px] bg-[var(--input-background)] border border-[var(--input-border)] text-[var(--text-primary)] font-mono tabular-nums focus:outline-none focus:border-[var(--accent)]"
                                         aria-label={t('itemStackEditor.maxQuantity', 'Max stack')}
                                     />
                                     <div className="w-28 flex justify-center">
@@ -308,25 +308,25 @@ export function ItemStackEditor({ value, onChange }: ItemStackEditorProps) {
                                             type="checkbox"
                                             checked={entry.ignoreMultiplier}
                                             onChange={e => updateEntry(index, { ignoreMultiplier: e.target.checked })}
-                                            className="w-4 h-4 accent-violet-500 cursor-pointer"
+                                            className="w-4 h-4 accent-[var(--accent)] cursor-pointer"
                                             aria-label={t('itemStackEditor.ignoreMultiplier', 'Ignore global stack multiplier')}
                                         />
                                     </div>
                                     <button
                                         type="button"
                                         onClick={() => commit(entries.filter((_, i) => i !== index))}
-                                        className="w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                                        className="w-8 h-8 flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop cursor-pointer"
                                         title={t('itemStackEditor.remove', 'Remove')}
                                     >
-                                        <Trash2 className="w-4 h-4" />
+                                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                     </button>
                                 </div>
                             );
                         })}
                     </div>
-                    <div className="flex justify-between items-center px-3 py-2 text-xs text-[var(--text-muted)] bg-[var(--surface-hover)]">
-                        <span>{t('itemStackEditor.itemCount', { count: entries.length, defaultValue: '{{count}} items' })}</span>
-                        <button type="button" onClick={() => commit([])} className="hover:text-red-400 cursor-pointer">
+                    <div className="flex justify-between items-center px-4 py-2.5 text-xs text-[var(--text-muted)] bg-[var(--bg-deep)] border-t border-[var(--border)] tabular-nums">
+                        <span className="font-mono">{t('itemStackEditor.itemCount', { count: entries.length, defaultValue: '{{count}} items' })}</span>
+                        <button type="button" onClick={() => commit([])} className="hover:text-[var(--danger)] transition-colors cursor-pointer">
                             {t('itemStackEditor.clearAll', 'Remove all')}
                         </button>
                     </div>

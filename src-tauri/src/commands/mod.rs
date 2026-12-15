@@ -23,7 +23,6 @@ pub mod routines;
 pub mod server;
 pub mod system;
 pub mod tribe_log;
-pub mod upnp;
 pub mod watchdog;
 pub mod web_panel;
 pub mod hardware;

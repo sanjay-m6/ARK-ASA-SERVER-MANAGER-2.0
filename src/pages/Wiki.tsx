@@ -54,8 +54,7 @@ function formatDocTitle(filename: string): string {
         'ServerManager': 'Server Manager & Control',
         'Servers': 'Servers Overview',
         'Settings': 'Manager Settings',
-        'TribeLogViewer': 'Tribe Log Viewer',
-        'UPnPPanel': 'UPnP Port Forwarding'
+        'TribeLogViewer': 'Tribe Log Viewer'
     };
 
     if (knownTitles[base]) {
@@ -65,7 +64,6 @@ function formatDocTitle(filename: string): string {
     return base
         .replace(/AI/g, ' AI ')
         .replace(/Rcon/g, ' RCON ')
-        .replace(/UPnP/g, ' UPnP ')
         .replace(/([a-z])([A-Z])/g, '$1 $2')
         .replace(/\s+/g, ' ')
         .trim();

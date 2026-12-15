@@ -83,7 +83,7 @@ export default function CurseForgeKeyModal({ isOpen, onClose, onSaved }: CurseFo
     };
 
     return createPortal(
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70">
             <div className="relative w-full max-w-xl flex flex-col bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-2xl overflow-hidden">
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-deep)]">

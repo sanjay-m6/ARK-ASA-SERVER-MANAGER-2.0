@@ -74,14 +74,14 @@ export const ConfigTooltip = ({
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 4 }}
-                    transition={{ duration: 0.12 }}
+                    transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
                     style={{ bottom: tooltipPos.bottom, left: tooltipPos.left }}
-                    className="fixed z-[9999] w-80 bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl p-4 pointer-events-none origin-bottom-left"
+                    className="fixed z-[9999] w-80 bg-[var(--surface)] border border-[var(--border-hover)] rounded-[12px] shadow-[0_16px_40px_rgba(0,0,0,0.45)] p-4 pointer-events-none origin-bottom-left"
                 >
                     <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
-                            <h4 className="font-semibold text-[var(--text-primary)] text-sm">{label}</h4>
-                            <Info className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" strokeWidth={1.5} />
+                            <h4 className="font-medium text-[var(--text-primary)] text-sm">{label}</h4>
+                            <Info className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" strokeWidth={1.5} />
                         </div>
 
                         {description && (
@@ -91,29 +91,29 @@ export const ConfigTooltip = ({
                         )}
 
                         {iniKey && (
-                            <div className={`rounded-lg p-2.5 border ${isUnsaved ? 'bg-sky-500/10 border-sky-500/30' : 'bg-[var(--bg-primary)] border-[var(--border)]'}`}>
+                            <div className={`rounded-[8px] p-2.5 border ${isUnsaved ? 'bg-[var(--bg-deep)] border-[var(--accent)]/40' : 'bg-[var(--bg-deep)] border-[var(--border)]'}`}>
                                 <div className="flex items-center justify-between gap-2">
                                     <div className="text-xs text-[var(--text-muted)] font-medium">
                                         {t('configTooltip.inFile', { file: iniFile ?? 'INI', defaultValue: 'In {{file}}' })}
                                     </div>
                                     {isUnsaved && (
-                                        <span className="text-[11px] font-medium text-sky-300 bg-sky-500/15 px-1.5 py-0.5 rounded">
+                                        <span className="text-xs font-medium text-[var(--accent)] bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 rounded-[4px]">
                                             {t('configTooltip.unsaved', 'Not saved')}
                                         </span>
                                     )}
                                 </div>
-                                {iniSection && <div className="text-[11px] text-[var(--text-muted)] font-mono mt-1">[{iniSection}]</div>}
-                                <div className="text-xs font-mono mt-0.5 break-all">
+                                {iniSection && <div className="text-xs text-[var(--text-muted)] font-mono mt-1">[{iniSection}]</div>}
+                                <div className="text-xs font-mono tabular-nums mt-0.5 break-all">
                                     {fileValue !== undefined ? (
-                                        <><span className="text-[var(--text-secondary)]">{iniKey}=</span><span className="text-emerald-300">{preview(fileValue)}</span></>
+                                        <><span className="text-[var(--text-secondary)]">{iniKey}=</span><span className="text-[var(--success)]">{preview(fileValue)}</span></>
                                     ) : (
                                         <span className="text-[var(--text-secondary)]">
-                                            {iniKey} <span className="text-[var(--text-muted)]">— {t('configTooltip.notInFile', 'not in the file (game default is used)')}</span>
+                                            {iniKey} <span className="text-[var(--text-muted)]">— {t('configTooltip.notInFile', 'not in file (game default)')}</span>
                                         </span>
                                     )}
                                 </div>
                                 {isUnsaved && currentValue !== undefined && (
-                                    <div className="text-xs font-mono mt-1 text-sky-300 break-all">
+                                    <div className="text-xs font-mono tabular-nums mt-1 text-[var(--accent)] break-all">
                                         → {iniKey}={preview(currentValue)}
                                     </div>
                                 )}
@@ -122,22 +122,22 @@ export const ConfigTooltip = ({
 
                         <div className="grid grid-cols-2 gap-2 pt-1">
                             {defaultValue !== undefined && (
-                                <div className="bg-[var(--bg-primary)] rounded-lg p-2 border border-[var(--border)]">
-                                    <div className="text-[11px] text-[var(--text-muted)] font-medium">{t('configTooltip.default', 'Default')}</div>
+                                <div className="bg-[var(--bg-deep)] rounded-[8px] p-2.5 border border-[var(--border)]">
+                                    <div className="text-xs text-[var(--text-muted)] font-medium">{t('configTooltip.default', 'Default')}</div>
                                     <div className="text-xs text-[var(--text-primary)] font-mono mt-0.5 tabular-nums">{defaultValue}</div>
                                 </div>
                             )}
                             {currentValue !== undefined && currentValue !== defaultValue && (
-                                <div className="bg-amber-500/10 rounded-lg p-2 border border-amber-500/25">
-                                    <div className="text-[11px] text-amber-400 font-medium">{t('configTooltip.current', 'Current')}</div>
-                                    <div className="text-xs text-amber-300 font-mono mt-0.5 tabular-nums">{currentValue}</div>
+                                <div className="bg-[var(--bg-deep)] rounded-[8px] p-2.5 border border-[var(--warning)]/35">
+                                    <div className="text-xs text-[var(--warning)] font-medium">{t('configTooltip.current', 'Current')}</div>
+                                    <div className="text-xs text-[var(--text-primary)] font-mono mt-0.5 tabular-nums">{currentValue}</div>
                                 </div>
                             )}
                         </div>
 
                         {wikiLink && (
-                            <div className="flex items-center gap-1.5 text-xs text-sky-400 font-medium pt-1">
-                                <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
+                            <div className="flex items-center gap-1.5 text-xs text-[var(--accent)] font-medium pt-1">
+                                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
                                 <span>{t('configTooltip.wikiAvailable', 'Wiki link available')}</span>
                             </div>
                         )}

@@ -6,7 +6,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { 
   Puzzle, Search, Download, ExternalLink, Trash2, 
   CheckCircle2, AlertCircle, Loader2, X, Copy, ArrowUp, ArrowDown, 
-  CheckSquare, Square, ChevronUp, ChevronDown, Sparkles, PlusCircle, RefreshCw,
+  CheckSquare, Square, ChevronUp, ChevronDown, Layers, PlusCircle, RefreshCw,
   GripVertical, Undo, Redo, Pin, Wrench, Globe, Flame,
   User, HardDrive, Users, FolderOpen, Terminal, ShieldCheck
 } from 'lucide-react';
@@ -24,6 +24,8 @@ import {
   searchWorkshop, downloadWorkshopMod, removeWorkshopMod, 
   toggleAseMod, updateAseModOrder 
 } from '../utils/aseCommands';
+
+const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;
 
 
 const getModImageSrc = (mod: any) => {
@@ -88,10 +90,8 @@ const ModImage = ({ mod, className }: { mod: any; className?: string }) => {
 
   if (!src) {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-slate-950/80 relative overflow-hidden group">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.08),transparent_50%)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.01)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.01)_1px,transparent_1px)] bg-[size:16px_16px]" />
-        <Puzzle className="w-4 h-4 text-slate-700/80 group-hover:text-amber-500/40 transition-colors" />
+      <div className="w-full h-full flex items-center justify-center bg-[var(--bg-deep)] relative overflow-hidden">
+        <Puzzle className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
       </div>
     );
   }
@@ -213,17 +213,17 @@ export default function ASEModManager() {
     try {
       if (forceRedownload) {
         const { forceDownloadAseMod } = await import('../utils/aseCommands');
-        toast(t('ase.modManager.redownloading', 'Force redownloading and extracting mod files...'));
+        toast(t('ase.modManager.redownloading', 'Force redownloading and extracting mod files'));
         await forceDownloadAseMod(selectedServer, workshopId);
-        toast.success(t('ase.modManager.redownloaded', 'Mod successfully redownloaded and reinstalled!'));
+        toast.success(t('ase.modManager.redownloaded', 'Mod redownloaded and reinstalled'));
         setSelectedModDetail(null);
         refreshInstalledMods(selectedServer);
       } else {
         const { repairAseMod } = await import('../utils/aseCommands');
-        toast(t('ase.modManager.repairing', 'Running rapid structural repair locally...'));
+        toast(t('ase.modManager.repairing', 'Running structural repair locally'));
         const report = await repairAseMod(selectedServer, workshopId);
         if (report.isValid) {
-          toast.success(t('ase.modManager.repaired', 'Mod successfully repaired and re-validated!'));
+          toast.success(t('ase.modManager.repaired', 'Mod repaired and re-validated'));
         } else {
           toast.error(t('ase.modManager.repairIssues', 'Local repair completed, but some validation issues remain.'));
         }
@@ -394,7 +394,7 @@ export default function ASEModManager() {
     try {
       await downloadWorkshopMod(selectedServer, workshopId, modName);
       updateQueueStatus(workshopId, 'completed');
-      toast.success(t('ase.modManager.installed', { defaultValue: 'Mod "{{name}}" installed successfully!', name: modName }));
+      toast.success(t('ase.modManager.installed', { defaultValue: 'Mod "{{name}}" installed', name: modName }));
       refreshInstalledMods(selectedServer);
     } catch (e) {
       updateQueueStatus(workshopId, 'failed', String(e));
@@ -422,7 +422,7 @@ export default function ASEModManager() {
     if (isInstalled(workshopId)) { toast.error(t('ase.modManager.alreadyInstalled', 'Mod is already installed')); return; }
     
     addToQueue(workshopId, modName, modImage);
-    toast.success(t('ase.modManager.addedToQueue', { defaultValue: 'Added "{{name}}" to download queue!', name: modName }));
+    toast.success(t('ase.modManager.addedToQueue', { defaultValue: 'Added "{{name}}" to download queue', name: modName }));
   };
 
   const handleBulkInstall = () => {
@@ -440,7 +440,7 @@ export default function ASEModManager() {
     });
 
     if (addedCount > 0) {
-      toast.success(t('ase.modManager.addedManyToQueue', { defaultValue: 'Added {{count}} mods to download queue!', count: addedCount }));
+      toast.success(t('ase.modManager.addedManyToQueue', { defaultValue: 'Added {{count}} mods to download queue', count: addedCount }));
     } else {
       toast.error(t('ase.modManager.selectedAlreadyInstalled', 'Selected mods are already installed'));
     }
@@ -478,11 +478,11 @@ export default function ASEModManager() {
     }
 
     if (alreadyInstalledIds.length > 0) {
-      toast(t('ase.modManager.alreadyInstalledIds', { defaultValue: 'Mod ID(s) already installed: {{ids}}', ids: alreadyInstalledIds.join(', ') }), { icon: 'ℹ️' });
+      toast(t('ase.modManager.alreadyInstalledIds', { defaultValue: 'Mod ID(s) already installed: {{ids}}', ids: alreadyInstalledIds.join(', ') }));
     }
 
     if (addedIds.length > 0) {
-      toast.success(t('ase.modManager.addedManyToQueue', { defaultValue: 'Added {{count}} mods to download queue!', count: addedIds.length }));
+      toast.success(t('ase.modManager.addedManyToQueue', { defaultValue: 'Added {{count}} mods to download queue', count: addedIds.length }));
       setManualModId('');
 
       // Fetch details asynchronously in a batch
@@ -614,49 +614,49 @@ export default function ASEModManager() {
     const i = rubric.source.index;
 
     return createPortal(
-      <div 
+      <div
         ref={provided.innerRef}
         {...provided.draggableProps}
         {...provided.dragHandleProps}
-        style={{ 
+        style={{
           ...provided.draggableProps.style,
           width: provided.draggableProps.style?.width || '100%',
         }}
-        className="bg-[var(--surface)] border border-amber-500/50 rounded-2xl overflow-hidden shadow-2xl shadow-amber-500/10 scale-[1.01] opacity-95 flex flex-col justify-between p-4 pointer-events-none select-none max-w-4xl backdrop-blur-xl"
+        className="bg-[var(--surface)] border border-[var(--game-accent)] rounded-xl overflow-hidden shadow-xl flex flex-col justify-between p-4 pointer-events-none select-none max-w-4xl"
       >
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="cursor-grabbing p-1.5 text-amber-400 shrink-0">
-              <GripVertical className="w-4 h-4" />
+            <div className="cursor-grabbing p-1.5 text-[var(--game-accent-ink)] shrink-0">
+              <GripVertical className="w-4 h-4" strokeWidth={1.5} />
             </div>
-            <div className="w-8 h-8 flex items-center justify-center bg-[var(--surface-active)] rounded-xl border border-[var(--border)] text-xs text-amber-400 font-mono font-black shrink-0 shadow-inner">
+            <div className="w-8 h-8 flex items-center justify-center bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] text-xs text-[var(--game-accent-ink)] font-mono font-semibold tabular-nums shrink-0">
               {i + 1}
             </div>
-            <div className="w-11 h-11 rounded-xl border border-[var(--border)] bg-[var(--surface-hover)] overflow-hidden shrink-0 flex items-center justify-center relative shadow-md">
+            <div className="w-10 h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden shrink-0 flex items-center justify-center">
               <ModImage mod={resolved} className="w-full h-full object-cover" />
             </div>
             <div className="min-w-0">
-              <h4 className="text-sm font-bold text-[var(--text-primary)] truncate pr-4 flex flex-wrap items-center gap-2">
+              <h4 className="text-sm font-semibold text-[var(--text-primary)] truncate pr-4 flex flex-wrap items-center gap-2">
                 {resolved.name}
                 {pinnedModIds.includes(mod.workshopId) && (
-                  <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[8px] text-amber-400 font-black uppercase tracking-wider">{t('ase.modManager.pinned', 'Pinned')}</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300 font-medium">{t('ase.modManager.pinned', 'Pinned')}</span>
                 )}
                 {!mod.enabled && (
-                  <span className="px-2 py-0.5 rounded bg-[var(--surface-active)] border border-[var(--border)] text-[8px] text-[var(--text-muted)] font-black uppercase tracking-wider">{t('ase.modManager.disabled', 'Disabled')}</span>
+                  <span className="px-2 py-0.5 rounded bg-[var(--bg-deep)] border border-[var(--border)] text-[11px] text-[var(--text-muted)] font-medium">{t('ase.modManager.disabled', 'Disabled')}</span>
                 )}
               </h4>
-              <p className="text-[10px] text-[var(--text-muted)] mt-1 font-mono flex items-center gap-1.5 flex-wrap">
-                <span>ID: {mod.workshopId}</span>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5 font-mono tabular-nums flex items-center gap-1.5 flex-wrap">
+                <span>ID {mod.workshopId}</span>
                 {mod.version && (
                   <>
-                    <span className="text-[var(--text-muted)] opacity-40">•</span>
-                    <span className="text-[var(--text-secondary)] font-sans font-medium">v{mod.version}</span>
+                    <span className="opacity-40">•</span>
+                    <span className="text-[var(--text-secondary)]">v{mod.version}</span>
                   </>
                 )}
                 {resolved.fileSize > 0 && (
                   <>
-                    <span className="text-[var(--text-muted)] opacity-40">•</span>
-                    <span className="text-[var(--text-secondary)] font-sans font-medium">{(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB</span>
+                    <span className="opacity-40">•</span>
+                    <span className="text-[var(--text-secondary)]">{(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB</span>
                   </>
                 )}
               </p>
@@ -795,110 +795,107 @@ export default function ASEModManager() {
   }, [orgCategories, activeTab, installedMods, displayMods, isModInCategory]);
 
   return (
-    <motion.div className="space-y-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+    <motion.div className="space-y-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, ease: UNSLOP_EASE }}>
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-            <div className="p-2.5 bg-amber-500/10 rounded-xl">
-              <Puzzle className="w-6 h-6 text-amber-400" />
+          <h1 className="text-2xl font-semibold text-[var(--text-primary)] tracking-tight flex items-center gap-3">
+            <div className="p-2 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-[var(--game-accent-ink)]">
+              <Puzzle className="w-5 h-5" strokeWidth={1.5} />
             </div>
             {t('ase.modManager.title', 'Mod Manager')}
           </h1>
-          <p className="text-sm text-slate-400 mt-1">{t('ase.modManager.subtitle', 'Manage Steam Workshop mods for ARK: Survival Evolved')}</p>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">{t('ase.modManager.subtitle', 'Manage Steam Workshop mods for ARK: Survival Evolved')}</p>
         </div>
-
       </div>
 
       {/* Info Banner */}
-      <div className="flex items-start md:items-center gap-3 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl">
-        <div className="mt-0.5 md:mt-0 p-1.5 bg-amber-500/20 rounded-lg shrink-0">
-          <AlertCircle className="w-4 h-4 text-amber-400" />
+      <div className="flex items-start md:items-center gap-3 p-4 bg-[var(--surface)] border border-[var(--border)] rounded-xl">
+        <div className="mt-0.5 md:mt-0 p-1.5 bg-amber-500/10 rounded-lg shrink-0 text-[var(--game-accent-ink)]">
+          <AlertCircle className="w-4 h-4" strokeWidth={1.5} />
         </div>
-        <p className="text-sm text-amber-200/80 leading-relaxed">
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
           {t('ase.modManager.infoDesc1', 'ASE mods are automatically downloaded via SteamCMD (App ID 346110) and extracted to the server.')}{' '}
-          {t('ase.modManager.infoDesc2', 'The')} <code className="bg-amber-950/50 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/20 text-xs">ActiveMods=</code> {t('ase.modManager.infoDesc3', 'line in')} <code className="text-slate-300">GameUserSettings.ini</code> {t('ase.modManager.infoDesc4', 'is managed for you automatically.')}
+          {t('ase.modManager.infoDesc2', 'The')} <code className="bg-[var(--bg-deep)] text-[var(--game-accent-ink)] px-1.5 py-0.5 rounded border border-[var(--border)] text-xs font-mono">ActiveMods=</code> {t('ase.modManager.infoDesc3', 'line in')} <code className="text-[var(--text-primary)] font-mono text-xs">GameUserSettings.ini</code> {t('ase.modManager.infoDesc4', 'is managed for you automatically.')}
         </p>
       </div>
 
       {/* Custom Mod Category Organization Bar */}
-      <ModOrganizationBar className="mb-2" modCountMap={modCountMap} />
+      <ModOrganizationBar modCountMap={modCountMap} />
 
       {/* Search and Tabs Panel */}
-      <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-[#0A0F1C]/60 p-5 rounded-2xl border border-white/5 backdrop-blur-xl shadow-2xl">
+      <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)]">
         <div className="relative w-full md:w-96">
           <input
             type="text"
             value={activeTab === 'available' ? query : installedFilter}
             onChange={(e) => activeTab === 'available' ? setQuery(e.target.value) : setInstalledFilter(e.target.value)}
-            placeholder={activeTab === 'available' ? t('ase.modManager.searchWorkshop', 'Search Steam Workshop...') : t('ase.modManager.filterInstalled', 'Filter installed mods...')}
-            className="w-full pl-11 pr-10 py-3 bg-[#0A0F1C]/80 border border-white/5 rounded-2xl text-xs font-black uppercase tracking-wider text-slate-300 placeholder-slate-600 focus:outline-none focus:border-amber-500/30 focus:ring-4 focus:ring-amber-500/10 transition-all duration-300"
+            placeholder={activeTab === 'available' ? t('ase.modManager.searchWorkshop', 'Search Steam Workshop') : t('ase.modManager.filterInstalled', 'Filter installed mods')}
+            className="w-full h-10 pl-10 pr-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--game-accent)] transition-colors"
           />
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none z-10" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none z-10" strokeWidth={1.5} />
           {((activeTab === 'available' && query) || (activeTab === 'installed' && installedFilter)) && (
-            <button 
+            <button
+              type="button"
               onClick={() => activeTab === 'available' ? setQuery('') : setInstalledFilter('')}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors z-10"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors z-10 cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-4 flex-shrink-0 w-full md:w-auto justify-between md:justify-end">
+        <div className="flex items-center gap-3 flex-shrink-0 w-full md:w-auto justify-between md:justify-end">
           {activeTab === 'available' && query.trim() && (
-            <button 
-              onClick={handleSearch} 
+            <button
+              type="button"
+              onClick={handleSearch}
               disabled={isSearching}
-              className="px-5 py-3 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-300 focus:outline-none flex items-center gap-2 shadow-lg shadow-amber-500/20 shrink-0 hover:scale-[1.02] active:scale-[0.98]"
+              className="px-4 h-10 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-lg text-xs font-semibold transition-colors focus:outline-none flex items-center gap-2 shrink-0 cursor-pointer"
             >
-              {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+              {isSearching ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} /> : <Search className="w-4 h-4" strokeWidth={1.5} />}
               {t('common.search', 'Search')}
             </button>
           )}
 
-          <div className="flex p-1 bg-[#0A0F1C]/85 rounded-2xl border border-white/5 shrink-0">
-            <button 
-              onClick={() => setActiveTab('available')} 
-              className={`px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-300 ${
-                activeTab === 'available' 
-                  ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+          <div className="flex p-1 bg-[var(--bg-deep)] rounded-xl border border-[var(--border)] shrink-0 gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('available')}
+              className={`px-4 h-8 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'available'
+                  ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               {t('ase.modManager.discover', 'Discover Mods')}
             </button>
-            <button 
-              onClick={() => setActiveTab('installed')} 
-              className={`px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-300 flex items-center gap-2 ${
-                activeTab === 'installed' 
-                  ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20' 
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+            <button
+              type="button"
+              onClick={() => setActiveTab('installed')}
+              className={`px-4 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer ${
+                activeTab === 'installed'
+                  ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               {t('ase.modManager.installedMods', 'Installed Mods')}
-              <span 
-                style={{ borderRadius: '9999px' }}
-                className={`flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[10px] font-black font-mono transition-all duration-300 ${
-                  activeTab === 'installed' ? 'bg-slate-950/15 text-slate-950' : 'bg-[var(--surface-active)] text-[var(--text-muted)]'
-                }`}
-              >
+              <span className="flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)]">
                 {installedMods.length}
               </span>
             </button>
-            <button 
-              onClick={() => setActiveTab('logs')} 
-              className={`px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-300 flex items-center gap-2 ${
-                activeTab === 'logs' 
-                  ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20' 
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+            <button
+              type="button"
+              onClick={() => setActiveTab('logs')}
+              className={`px-4 h-8 rounded-lg text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer ${
+                activeTab === 'logs'
+                  ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               {t('ase.modManager.downloadLogs', 'Download Logs')}
               {activeDownloadsCount > 0 && (
-                <span className={`w-1.5 h-1.5 rounded-full animate-ping ${
-                  activeTab === 'logs' ? 'bg-slate-950' : 'bg-amber-400'
-                }`} />
+                <span className="w-2 h-2 rounded-full bg-amber-500" />
               )}
             </button>
           </div>
@@ -909,23 +906,23 @@ export default function ASEModManager() {
       <div className="relative pb-24">
         <AnimatePresence mode="wait">
           {activeTab === 'available' ? (
-            <motion.div 
+            <motion.div
               key="available"
-              initial={{ opacity: 0, y: 15 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={{ duration: 0.25 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
               className="space-y-6"
             >
               {/* Manual Mod ID Panel */}
-              <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border)] flex flex-col md:flex-row items-center justify-between gap-4 backdrop-blur-xl shadow-sm">
+              <div className="bg-[var(--surface)] p-4 sm:p-5 rounded-xl border border-[var(--border)] flex flex-col md:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 bg-amber-500/10 rounded-xl">
-                    <PlusCircle className="w-5 h-5 text-amber-400" />
+                  <div className="p-2 bg-amber-500/10 rounded-lg text-[var(--game-accent-ink)]">
+                    <PlusCircle className="w-4 h-4" strokeWidth={1.5} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-[var(--text-primary)]">{t('ase.modManager.quickInstall', 'Quick Install by Workshop ID')}</h3>
-                    <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('ase.modManager.quickInstallDesc', 'Directly download any unlisted or custom Steam Workshop mod')}</p>
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t('ase.modManager.quickInstall', 'Quick Install by Workshop ID')}</h3>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('ase.modManager.quickInstallDesc', 'Directly download any unlisted or custom Steam Workshop mod')}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 w-full md:w-auto">
@@ -934,107 +931,74 @@ export default function ASEModManager() {
                     value={manualModId}
                     onChange={e => setManualModId(e.target.value)}
                     placeholder={t('ase.modManager.workshopIdPlaceholder', 'Enter Steam Workshop ID (e.g. 731604991)')}
-                    className="w-full md:w-72 px-4 py-2 bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-amber-500/50 transition-all font-mono"
+                    className="w-full md:w-72 h-9 px-3.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--game-accent)] transition-colors font-mono tabular-nums"
                   />
                   <button
+                    type="button"
                     onClick={handleManualInstall}
-                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold rounded-xl flex items-center gap-1.5 shrink-0 transition-all shadow-md shadow-amber-500/10"
+                    className="px-4 h-9 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold rounded-lg flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                     {t('common.install', 'Install')}
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {isSearching ? (
-                  <div className="col-span-full flex flex-col items-center justify-center py-32 gap-3">
-                    <Loader2 className="w-10 h-10 text-amber-500 animate-spin" />
-                    <p className="text-sm text-[var(--text-muted)] font-medium">{t('ase.modManager.querying', 'Querying Steam Workshop API...')}</p>
+                  <div className="col-span-full flex flex-col items-center justify-center py-28 gap-3">
+                    <Loader2 className="w-8 h-8 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} />
+                    <p className="text-sm text-[var(--text-muted)]">{t('ase.modManager.querying', 'Querying Steam Workshop API')}</p>
                   </div>
                 ) : !query.trim() || query.trim().length < 2 ? (
                   <>
                     {/* Steam Workshop Hub Header & Filter Strip */}
-                    <div className="col-span-full mb-2">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-[var(--border)] pb-4 mb-2 gap-4">
+                    <div className="col-span-full mb-1">
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-[var(--border)] pb-4 gap-4">
                         <div>
-                          <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-amber-400" />
+                          <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                             {t('ase.modManager.storefront', 'Steam Workshop Storefront')}
                             {isLoadingStorefront ? (
-                              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-[9px] text-amber-400 font-bold tracking-wider uppercase animate-pulse shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+                              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-xs text-amber-700 dark:text-amber-300 font-medium shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                                 {t('ase.modManager.syncingLive', 'Syncing Live')}
                               </span>
                             ) : (
-                              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[9px] text-emerald-400 font-bold tracking-wider uppercase shrink-0">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 font-medium shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                                 {t('ase.modManager.liveApi', 'Live Steam API')}
                               </span>
                             )}
                           </h3>
-                          <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('ase.modManager.storefrontDesc', 'Explore recommended, popular, and featured Steam mods')}</p>
+                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('ase.modManager.storefrontDesc', 'Explore recommended, popular, and featured Steam mods')}</p>
                         </div>
-                        <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full scrollbar-none bg-[var(--surface-active)]/40 p-1.5 rounded-2xl border border-[var(--border)] backdrop-blur-md">
+                        <div className="flex items-center gap-1 overflow-x-auto max-w-full scrollbar-none bg-[var(--surface)] p-1 rounded-xl border border-[var(--border)]">
                           {[
-                            { id: 'Featured', label: t('ase.modManager.catFeatured', 'Featured'), icon: Sparkles, color: 'amber' },
-                            { id: 'Structures', label: t('ase.modManager.catStructures', 'Structures'), icon: Puzzle, color: 'orange' },
-                            { id: 'Dinos', label: t('ase.modManager.catDinos', 'Dinos'), icon: Flame, color: 'emerald' },
-                            { id: 'Utilities', label: t('ase.modManager.catUtilities', 'Utilities'), icon: Wrench, color: 'cyan' },
-                            { id: 'All', label: t('ase.modManager.catAll', 'All Mods'), icon: Globe, color: 'sky' }
+                            { id: 'Featured', label: t('ase.modManager.catFeatured', 'Featured'), icon: Layers },
+                            { id: 'Structures', label: t('ase.modManager.catStructures', 'Structures'), icon: Puzzle },
+                            { id: 'Dinos', label: t('ase.modManager.catDinos', 'Dinos'), icon: Flame },
+                            { id: 'Utilities', label: t('ase.modManager.catUtilities', 'Utilities'), icon: Wrench },
+                            { id: 'All', label: t('ase.modManager.catAll', 'All Mods'), icon: Globe }
                           ].map((cat) => {
                             const IconComponent = cat.icon;
                             const isSelected = discoverCategory === cat.id;
-                            
-                            const colorMap: Record<string, { bg: string, text: string, border: string, shadow: string }> = {
-                              amber: {
-                                bg: 'bg-amber-500/10',
-                                text: 'text-amber-400',
-                                border: 'border-amber-500/30',
-                                shadow: 'shadow-amber-500/5'
-                              },
-                              orange: {
-                                bg: 'bg-orange-500/10',
-                                text: 'text-orange-400',
-                                border: 'border-orange-500/30',
-                                shadow: 'shadow-orange-500/5'
-                              },
-                              emerald: {
-                                bg: 'bg-emerald-500/10',
-                                text: 'text-emerald-400',
-                                border: 'border-emerald-500/30',
-                                shadow: 'shadow-emerald-500/5'
-                              },
-                              cyan: {
-                                bg: 'bg-cyan-500/10',
-                                text: 'text-cyan-400',
-                                border: 'border-cyan-500/30',
-                                shadow: 'shadow-cyan-500/5'
-                              },
-                              sky: {
-                                bg: 'bg-sky-500/10',
-                                text: 'text-sky-400',
-                                border: 'border-sky-500/30',
-                                shadow: 'shadow-sky-500/5'
-                              }
-                            };
-                            
-                            const style = colorMap[cat.color] || colorMap.amber;
-                            
+
                             return (
                               <button
+                                type="button"
                                 key={cat.id}
                                 onClick={() => {
                                   setDiscoverCategory(cat.id);
                                   fetchStorefrontMods(cat.id);
                                 }}
-                                className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-300 border flex items-center gap-2 hover:-translate-y-[1px] ${
+                                className={`px-3 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 cursor-pointer ${
                                   isSelected
-                                    ? `${style.bg} ${style.text} ${style.border} ${style.shadow} shadow-md`
-                                    : 'bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-transparent hover:bg-[var(--surface-active)]'
+                                    ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border-[var(--border-hover)]'
+                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-transparent'
                                 }`}
                               >
-                                <IconComponent className={`w-3.5 h-3.5 transition-transform duration-300 ${isSelected ? 'scale-110' : 'opacity-70 group-hover:opacity-100'}`} />
+                                <IconComponent className={`w-3.5 h-3.5 ${isSelected ? 'text-[var(--game-accent-ink)]' : ''}`} strokeWidth={1.5} />
                                 {cat.label}
                               </button>
                             );
@@ -1046,17 +1010,16 @@ export default function ASEModManager() {
                     {/* Popular Mods Map */}
                     {isLoadingStorefront && storefrontMods.length === 0 ? (
                       Array.from({ length: 6 }).map((_, i) => (
-                        <div key={i} className="glass-panel rounded-2xl overflow-hidden border border-white/5 bg-slate-900/10 p-5 space-y-4 animate-pulse">
-                          <div className="h-40 bg-slate-950/80 rounded-xl relative overflow-hidden flex items-center justify-center">
-                            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.02),transparent_50%)]" />
-                            <Puzzle className="w-8 h-8 text-slate-800" />
+                        <div key={i} className="rounded-2xl overflow-hidden border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                          <div className="h-40 bg-[var(--bg-deep)] rounded-xl flex items-center justify-center border border-[var(--border)]">
+                            <Puzzle className="w-7 h-7 text-[var(--text-muted)] opacity-50" strokeWidth={1.5} />
                           </div>
-                          <div className="h-4 bg-slate-800 rounded w-2/3" />
-                          <div className="h-3 bg-slate-850 rounded w-full mt-2" />
-                          <div className="h-3 bg-slate-850 rounded w-5/6 mt-1" />
-                          <div className="flex justify-between items-center border-t border-white/5 pt-4 mt-4">
-                            <div className="h-3 bg-slate-900 rounded w-1/4" />
-                            <div className="h-3 bg-slate-900 rounded w-1/4" />
+                          <div className="h-4 bg-[var(--surface-hover)] rounded w-2/3" />
+                          <div className="h-3 bg-[var(--surface-hover)] rounded w-full mt-2" />
+                          <div className="h-3 bg-[var(--surface-hover)] rounded w-5/6 mt-1" />
+                          <div className="flex justify-between items-center border-t border-[var(--border)] pt-4 mt-4">
+                            <div className="h-3 bg-[var(--surface-hover)] rounded w-1/4" />
+                            <div className="h-3 bg-[var(--surface-hover)] rounded w-1/4" />
                           </div>
                         </div>
                       ))
@@ -1069,58 +1032,55 @@ export default function ASEModManager() {
                         const isSelected = selectedModIds.includes(workshopId);
 
                         return (
-                          <div 
+                          <div
                             key={workshopId}
-                            onClick={() => setSelectedModDetail(mod)} 
-                            className={`bg-[var(--surface)] border rounded-2xl overflow-hidden group hover:border-amber-500/50 transition-all flex flex-col cursor-pointer relative backdrop-blur-xl shadow-sm ${
-                              installed ? "border-amber-500/20 bg-amber-500/[0.02]" : "border-[var(--border)]"
-                            } ${isSelected ? "border-amber-500 ring-1 ring-amber-500/30" : ""}`}
+                            onClick={() => setSelectedModDetail(mod)}
+                            className={`bg-[var(--surface)] border rounded-2xl overflow-hidden group hover:border-[var(--border-hover)] transition-colors flex flex-col cursor-pointer relative ${
+                              installed ? 'border-amber-500/35' : 'border-[var(--border)]'
+                            } ${isSelected ? 'border-[var(--game-accent)] ring-2 ring-amber-500/25' : ''}`}
                           >
-                            <div className="relative h-44 overflow-hidden shrink-0 bg-[var(--surface-active)]/50 border-b border-[var(--border)]">
-                              <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)]/80 via-transparent to-transparent z-10" />
+                            <div className="relative h-44 overflow-hidden shrink-0 bg-[var(--bg-deep)] border-b border-[var(--border)]">
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent z-10" />
                               {getModImageSrc(mod) ? (
-                                <img 
-                                  src={getModImageSrc(mod)} 
-                                  alt="Mod Preview" 
-                                  loading="lazy" 
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-90" 
+                                <img
+                                  src={getModImageSrc(mod)}
+                                  alt={mod.name || 'Mod Preview'}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
                                 />
                               ) : (
-                                <div className="w-full h-full bg-[var(--surface-active)]/40 relative flex items-center justify-center overflow-hidden">
-                                  <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.08),transparent_50%)]" />
-                                  <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.01)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.01)_1px,transparent_1px)] bg-[size:16px_16px]" />
-                                  <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)]/80 via-[var(--bg-primary)]/30 to-transparent" />
-                                  <Puzzle className="w-10 h-10 text-[var(--text-muted)] opacity-50 group-hover:text-amber-500/40 group-hover:scale-110 transition-all duration-500" />
+                                <div className="w-full h-full bg-[var(--bg-deep)] relative flex items-center justify-center overflow-hidden">
+                                  <Puzzle className="w-9 h-9 text-[var(--text-muted)] opacity-50" strokeWidth={1.5} />
                                 </div>
                               )}
 
                               {/* Multi Selection Checkbox */}
                               {!installed && (
-                                <div 
-                                  className="absolute top-4 left-4 z-20"
+                                <div
+                                  className="absolute top-3 left-3 z-20"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     toggleSelectMod(workshopId);
                                   }}
                                 >
-                                  <div className="p-1.5 rounded-lg bg-black/40 hover:bg-black/60 border border-white/10 transition-colors">
+                                  <div className="p-1.5 rounded-lg bg-black/70 hover:bg-black/85 border border-white/15 transition-colors cursor-pointer">
                                     {isSelected ? (
-                                      <CheckSquare className="w-4 h-4 text-amber-400" />
+                                      <CheckSquare className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
                                     ) : (
-                                      <Square className="w-4 h-4 text-slate-400 hover:text-white" />
+                                      <Square className="w-4 h-4 text-slate-300 hover:text-white keep-white" strokeWidth={1.5} />
                                     )}
                                   </div>
                                 </div>
                               )}
 
                               {/* Mod Status Badges (Top Right) */}
-                              <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5">
+                              <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
                                 {installed ? (
-                                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold uppercase tracking-wider shadow-sm backdrop-blur-md">
+                                  <span className="px-2 py-0.5 rounded-md bg-black/70 border border-emerald-400/35 text-emerald-300 text-[11px] font-medium keep-white">
                                     {t('ase.modManager.installedBadge', 'Installed')}
                                   </span>
                                 ) : isQueuedOrDownloading && queueItem ? (
-                                  <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-400 text-[10px] font-bold uppercase tracking-wider shadow-sm backdrop-blur-md animate-pulse">
+                                  <span className="px-2 py-0.5 rounded-md bg-black/70 border border-sky-400/35 text-sky-300 text-[11px] font-medium tabular-nums keep-white">
                                     {queueItem.status === 'queued' ? t('ase.modManager.queued', 'Queued') :
                                      queueItem.status === 'downloading' ? (
                                        queueItem.totalBytes && queueItem.totalBytes > 0
@@ -1135,12 +1095,12 @@ export default function ASEModManager() {
 
                               {/* Progress bar overlay at the bottom of the image */}
                               {isQueuedOrDownloading && queueItem && (
-                                <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--surface-active)] z-20">
-                                  <div 
-                                    className={`h-full transition-all duration-300 ${
-                                      queueItem.status === 'downloading' ? 'bg-blue-500 animate-pulse' :
-                                      queueItem.status === 'extracting' ? 'bg-cyan-400 animate-pulse' :
-                                      queueItem.status === 'failed' ? 'bg-rose-500' : 'bg-slate-700'
+                                <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--bg-deep)] z-20">
+                                  <div
+                                    className={`h-full transition-[width] duration-200 ${
+                                      queueItem.status === 'downloading' ? 'bg-sky-500' :
+                                      queueItem.status === 'extracting' ? 'bg-amber-400' :
+                                      queueItem.status === 'failed' ? 'bg-rose-500' : 'bg-[var(--text-muted)]'
                                     }`}
                                     style={{ width: `${queueItem.progress}%` }}
                                   />
@@ -1149,14 +1109,14 @@ export default function ASEModManager() {
                             </div>
 
                             <div className="p-5 flex flex-col flex-grow">
-                              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-amber-400 transition-colors line-clamp-1">{mod.name}</h3>
+                              <h3 className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--game-accent-ink)] transition-colors line-clamp-1">{mod.name}</h3>
                               <p className="text-xs text-[var(--text-secondary)] mt-2 line-clamp-2 leading-relaxed flex-grow">{mod.description}</p>
-                              
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-4 mt-4 text-[10px] font-medium text-[var(--text-muted)]">
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3.5 mt-4 text-xs text-[var(--text-muted)]">
                                 <div onClick={(e) => e.stopPropagation()}>
                                   <ModCategorySelector modId={workshopId} modName={mod.name} modDescription={mod.description} />
                                 </div>
-                                <span>{mod.subscriberCount ? mod.subscriberCount.toLocaleString() : '100K+'} subs</span>
+                                <span className="font-mono tabular-nums">{mod.subscriberCount ? mod.subscriberCount.toLocaleString() : '100K+'} subs</span>
                               </div>
                             </div>
                           </div>
@@ -1165,9 +1125,9 @@ export default function ASEModManager() {
                     )}
                   </>
                 ) : searchResults.length === 0 ? (
-                  <div className="col-span-full text-center py-24 bg-[var(--surface)]/40 border-2 border-dashed border-[var(--border)] rounded-2xl flex flex-col items-center justify-center p-6 backdrop-blur-xl">
-                    <Search className="w-14 h-14 text-[var(--text-muted)] mb-4 animate-pulse" />
-                    <h3 className="text-lg font-bold text-[var(--text-primary)]">{t('ase.modManager.noMods', 'No Mods Found')}</h3>
+                  <div className="col-span-full text-center py-20 bg-[var(--surface)] border border-dashed border-[var(--border-hover)] rounded-2xl flex flex-col items-center justify-center p-6">
+                    <Search className="w-10 h-10 text-[var(--text-muted)] mb-3" strokeWidth={1.5} />
+                    <h3 className="text-base font-medium text-[var(--text-primary)]">{t('ase.modManager.noMods', 'No Mods Found')}</h3>
                     <p className="text-[var(--text-secondary)] text-xs mt-1 max-w-sm leading-relaxed">
                       {t('ase.modManager.noModsDesc', { defaultValue: 'We couldn\'t find any Steam Workshop mods matching "{{query}}". Double check your spelling or search by workshop ID directly.', query })}
                     </p>
@@ -1179,87 +1139,84 @@ export default function ASEModManager() {
                     const queueItem = activeQueueList.find(item => item.workshopId === workshopId);
                     const isQueuedOrDownloading = !!queueItem;
                     const isSelected = selectedModIds.includes(workshopId);
-                    
+
                     return (
-                      <div 
+                      <div
                         key={workshopId}
-                        onClick={() => setSelectedModDetail(mod)} 
-                        className={`bg-[var(--surface)] border rounded-2xl overflow-hidden group hover:border-amber-500/50 transition-all flex flex-col cursor-pointer relative backdrop-blur-xl shadow-sm ${
-                          installed ? "border-amber-500/20 bg-amber-500/[0.02]" : "border-[var(--border)]"
-                        } ${isSelected ? "border-amber-500 ring-1 ring-amber-500/30" : ""}`}
+                        onClick={() => setSelectedModDetail(mod)}
+                        className={`bg-[var(--surface)] border rounded-2xl overflow-hidden group hover:border-[var(--border-hover)] transition-colors flex flex-col cursor-pointer relative ${
+                          installed ? 'border-amber-500/35' : 'border-[var(--border)]'
+                        } ${isSelected ? 'border-[var(--game-accent)] ring-2 ring-amber-500/25' : ''}`}
                       >
-                        <div className="relative h-44 overflow-hidden shrink-0 bg-[var(--surface-active)]/50 border-b border-[var(--border)]">
-                          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)]/80 via-transparent to-transparent z-10" />
+                        <div className="relative h-44 overflow-hidden shrink-0 bg-[var(--bg-deep)] border-b border-[var(--border)]">
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent z-10" />
                           {getModImageSrc(mod) ? (
-                            <img 
-                              src={getModImageSrc(mod)} 
-                              alt="Mod Preview" 
-                              loading="lazy" 
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-90" 
+                            <img
+                              src={getModImageSrc(mod)}
+                              alt={mod.name || 'Mod Preview'}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
                             />
                           ) : (
-                            <div className="w-full h-full bg-[var(--surface-active)]/40 relative flex items-center justify-center overflow-hidden">
-                              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.08),transparent_50%)]" />
-                              <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.01)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.01)_1px,transparent_1px)] bg-[size:16px_16px]" />
-                              <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)]/80 via-[var(--bg-primary)]/30 to-transparent" />
-                              <Puzzle className="w-10 h-10 text-[var(--text-muted)] opacity-50 group-hover:text-amber-500/40 group-hover:scale-110 transition-all duration-500" />
+                            <div className="w-full h-full bg-[var(--bg-deep)] relative flex items-center justify-center overflow-hidden">
+                              <Puzzle className="w-9 h-9 text-[var(--text-muted)] opacity-50" strokeWidth={1.5} />
                             </div>
                           )}
 
                           {/* Multi Selection Checkbox */}
                           {!installed && workshopId !== '0' && (
-                            <div 
-                              className="absolute top-4 left-4 z-20"
+                            <div
+                              className="absolute top-3 left-3 z-20"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleSelectMod(workshopId);
                               }}
                             >
-                              <div className="p-1.5 rounded-lg bg-black/40 hover:bg-black/60 border border-white/10 transition-colors">
+                              <div className="p-1.5 rounded-lg bg-black/70 hover:bg-black/85 border border-white/15 transition-colors cursor-pointer">
                                 {isSelected ? (
-                                  <CheckSquare className="w-4.5 h-4.5 text-amber-400" />
+                                  <CheckSquare className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
                                 ) : (
-                                  <Square className="w-4.5 h-4.5 text-white/55 group-hover:text-white" />
+                                  <Square className="w-4 h-4 text-slate-300 hover:text-white keep-white" strokeWidth={1.5} />
                                 )}
                               </div>
                             </div>
                           )}
 
-                          <div className="absolute bottom-4 left-4 z-20 pr-4">
-                            <h3 className="text-sm font-bold text-[var(--text-primary)] truncate leading-tight drop-shadow-md group-hover:text-amber-400 transition-colors">
+                          <div className="absolute bottom-3 left-4 z-20 pr-4">
+                            <h3 className="text-sm font-semibold text-white keep-white truncate leading-tight">
                               {mod.name}
                             </h3>
-                            <p className="text-[10px] text-[var(--text-muted)] mt-1 font-mono">ID: {workshopId}</p>
+                            <p className="text-[11px] text-slate-300 keep-white mt-0.5 font-mono tabular-nums">ID {workshopId}</p>
                           </div>
 
                           {/* Progress bar overlay at the bottom of the image */}
                           {isQueuedOrDownloading && queueItem && (
-                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--surface-active)] z-20">
-                              <div 
-                                className={`h-full transition-all duration-300 ${
-                                  queueItem.status === 'downloading' ? 'bg-blue-500 animate-pulse' :
-                                  queueItem.status === 'extracting' ? 'bg-cyan-400 animate-pulse' :
-                                  queueItem.status === 'failed' ? 'bg-rose-500' : 'bg-slate-700'
+                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--bg-deep)] z-20">
+                              <div
+                                className={`h-full transition-[width] duration-200 ${
+                                  queueItem.status === 'downloading' ? 'bg-sky-500' :
+                                  queueItem.status === 'extracting' ? 'bg-amber-400' :
+                                  queueItem.status === 'failed' ? 'bg-rose-500' : 'bg-[var(--text-muted)]'
                                 }`}
                                 style={{ width: `${queueItem.progress}%` }}
                               />
                             </div>
                           )}
                         </div>
-                        
+
                         <div className="p-5 flex-1 flex flex-col justify-between">
-                          <p className="text-[var(--text-secondary)] text-xs line-clamp-3 mb-5 opacity-90 leading-relaxed">
+                          <p className="text-[var(--text-secondary)] text-xs line-clamp-3 mb-4 leading-relaxed">
                             {mod.description || 'No description available on Steam Workshop.'}
                           </p>
-                          
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 border-t border-[var(--border)] mt-auto">
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border)] mt-auto">
                             <div onClick={(e) => e.stopPropagation()}>
                               <ModCategorySelector modId={workshopId} modName={mod.name} modDescription={mod.description} />
                             </div>
-                            
+
                             <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
-                              <a 
-                                href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${workshopId}`} 
+                              <a
+                                href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${workshopId}`}
                                 target="_blank" rel="noopener noreferrer"
                                 onClick={(e) => {
                                   e.preventDefault();
@@ -1269,23 +1226,23 @@ export default function ASEModManager() {
                                     window.open(url, '_blank');
                                   });
                                 }}
-                                className="p-2 text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 rounded-xl transition-all"
+                                className="p-2 text-[var(--text-muted)] hover:text-[var(--game-accent-ink)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors"
                                 title={t('ase.modManager.viewOnWorkshop', 'View on Steam Workshop')}
                               >
-                                <ExternalLink className="w-4 h-4" />
+                                <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
                               </a>
-                              
+
                               {installed ? (
-                                <div className="px-3.5 py-1.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm">
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> {t('ase.modManager.installedBadge', 'Installed')}
+                                <div className="px-3 h-8 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 rounded-lg text-xs font-medium flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('ase.modManager.installedBadge', 'Installed')}
                                 </div>
                               ) : workshopId === '0' ? (
-                                <div className="px-3.5 py-1.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1">
-                                  <AlertCircle className="w-3.5 h-3.5" /> Key Required
+                                <div className="px-3 h-8 bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25 rounded-lg text-xs font-medium flex items-center gap-1.5">
+                                  <AlertCircle className="w-3.5 h-3.5" strokeWidth={1.5} /> Key Required
                                 </div>
                               ) : isQueuedOrDownloading && queueItem ? (
-                                <div className="px-3.5 py-1.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-xl text-xs font-bold flex items-center gap-1.5 animate-pulse">
-                                  <RefreshCw className={`w-3.5 h-3.5 ${queueItem.status !== 'queued' && queueItem.status !== 'failed' ? 'animate-spin' : ''}`} />
+                                <div className="px-3 h-8 bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 rounded-lg text-xs font-medium flex items-center gap-1.5 tabular-nums">
+                                  <RefreshCw className={`w-3.5 h-3.5 ${queueItem.status !== 'queued' && queueItem.status !== 'failed' ? 'animate-spin' : ''}`} strokeWidth={1.5} />
                                   {queueItem.status === 'queued' ? t('ase.modManager.inQueue', 'In Queue') :
                                    queueItem.status === 'downloading' ? (
                                      queueItem.totalBytes && queueItem.totalBytes > 0
@@ -1296,11 +1253,12 @@ export default function ASEModManager() {
                                    queueItem.status === 'failed' ? t('ase.modManager.failed', 'Failed') : t('ase.modManager.installing', 'Installing')}
                                 </div>
                               ) : (
-                                <button 
-                                  onClick={() => handleInstallSingle(workshopId, mod.name, mod.previewUrl)} 
-                                  className="px-4 py-1.5 bg-slate-800 hover:bg-amber-500 hover:text-slate-900 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border border-white/5 hover:border-amber-500"
+                                <button
+                                  type="button"
+                                  onClick={() => handleInstallSingle(workshopId, mod.name, mod.previewUrl)}
+                                  className="px-3.5 h-8 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                                 >
-                                  <Download className="w-3.5 h-3.5 animate-pulse" />
+                                  <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                                   {t('common.install', 'Install')}
                                 </button>
                               )}
@@ -1312,12 +1270,13 @@ export default function ASEModManager() {
                   }))}
 
                 {displayMods.length > visibleModsCount && (
-                  <div className="col-span-full flex justify-center mt-6">
+                  <div className="col-span-full flex justify-center mt-4">
                     <button
+                      type="button"
                       onClick={() => setVisibleModsCount(prev => prev + 20)}
-                      className="px-6 py-3 bg-slate-900/60 hover:bg-amber-500 hover:text-slate-950 border border-white/5 hover:border-amber-500 text-slate-300 rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-2"
+                      className="px-5 h-10 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-xl text-xs font-medium transition-colors flex items-center gap-2 cursor-pointer"
                     >
-                      <PlusCircle className="w-4 h-4" />
+                      <PlusCircle className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                       {t('ase.modManager.viewMore', 'View More Mods')}
                     </button>
                   </div>
@@ -1325,73 +1284,79 @@ export default function ASEModManager() {
               </div>
             </motion.div>
           ) : activeTab === 'installed' ? (
-            <motion.div 
+            <motion.div
               key="installed"
-              initial={{ opacity: 0, y: 15 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={{ duration: 0.25 }}
-              className="bg-[var(--surface)] rounded-2xl p-6 border border-[var(--border)] flex flex-col space-y-4 backdrop-blur-xl shadow-sm"
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+              className="bg-[var(--surface)] rounded-2xl p-5 border border-[var(--border)] flex flex-col space-y-4"
             >
-              {/* Premium Bulk Installed Controls */}
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
+              {/* Installed Load Order Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
                 <div>
-                  <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                     {t('ase.modManager.loadOrderTitle', 'Active Mod Load Order')}
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400 font-bold ml-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 font-medium ml-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       {t('ase.modManager.syncedIni', 'Synced with INI')}
                     </span>
                   </h3>
-                  <p className="text-xs text-[var(--text-muted)] mt-0.5">{t('ase.modManager.loadOrderDesc', 'ASE load order is automatically synced into your GameUserSettings.ini file')}</p>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('ase.modManager.loadOrderDesc', 'ASE load order is automatically synced into your GameUserSettings.ini file')}</p>
                 </div>
-                
+
                 {installedMods.length > 0 && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     {/* Undo / Redo controls */}
-                    <div className="flex items-center gap-1 border-r border-[var(--border)] pr-2 mr-2">
+                    <div className="flex items-center gap-1 border-r border-[var(--border)] pr-2 mr-1">
                       <button
+                        type="button"
                         onClick={handleUndo}
                         disabled={undoHistory.length === 0}
-                        className="p-1.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] disabled:opacity-30 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                        className="h-8 w-8 flex items-center justify-center rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] disabled:opacity-30 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         title={t('ase.modManager.undoReorder', 'Undo Reorder')}
                       >
-                        <Undo className="w-4 h-4" />
+                        <Undo className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
                       <button
+                        type="button"
                         onClick={handleRedo}
                         disabled={redoHistory.length === 0}
-                        className="p-1.5 rounded-xl bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] disabled:opacity-30 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                        className="h-8 w-8 flex items-center justify-center rounded-lg bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] disabled:opacity-30 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                         title={t('ase.modManager.redoReorder', 'Redo Reorder')}
                       >
-                        <Redo className="w-4 h-4" />
+                        <Redo className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
                     </div>
 
                     <button
+                      type="button"
                       onClick={handleValidateSpawns}
                       disabled={isDiagnosing}
-                      className="px-3 py-1.5 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+                      className="px-3 h-8 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-sky-700 dark:text-sky-300 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                     >
-                      {isDiagnosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                      {isDiagnosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />}
                       {t('ase.modManager.validateSpawns', 'Validate Spawns')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleBulkInstalledAction('enable_all')}
-                      className="px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 rounded-xl text-xs font-bold transition-all"
+                      className="px-3 h-8 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                     >
                       {t('ase.modManager.enableAll', 'Enable All')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleBulkInstalledAction('disable_all')}
-                      className="px-3 py-1.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-xl text-xs font-bold transition-all"
+                      className="px-3 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
                     >
                       {t('ase.modManager.disableAll', 'Disable All')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleBulkInstalledAction('uninstall_all')}
-                      className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500 hover:text-white border border-rose-500/20 text-rose-400 rounded-xl text-xs font-bold transition-all"
+                      className="px-3 h-8 bg-rose-500/10 hover:bg-rose-600 hover:text-white border border-rose-500/25 text-rose-700 dark:text-rose-300 rounded-lg text-xs font-medium transition-colors cursor-pointer"
                     >
                       {t('ase.modManager.uninstallAll', 'Uninstall All')}
                     </button>
@@ -1399,59 +1364,60 @@ export default function ASEModManager() {
                 )}
               </div>
 
-              {/* Premium Sub-Control bar for Sorting/Searching inside Active tab */}
-              <div className="flex flex-col md:flex-row items-center gap-3 bg-[var(--surface-active)]/30 p-3 rounded-xl border border-[var(--border)]">
+              {/* Sub-Control bar for Sorting/Searching */}
+              <div className="flex flex-col md:flex-row items-center gap-3 bg-[var(--bg-deep)] p-3 rounded-xl border border-[var(--border)]">
                 <div className="relative w-full md:flex-1">
-                  <Search className="absolute left-3 top-2.5 w-4 h-4 text-[var(--text-muted)]" />
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   <input
                     type="text"
-                    placeholder={t('ase.modManager.searchLoadOrder', 'Search active load order...')}
+                    placeholder={t('ase.modManager.searchLoadOrder', 'Search active load order')}
                     value={installedFilter}
                     onChange={(e) => setInstalledFilter(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 bg-[var(--input-background)] border border-[var(--input-border)] focus:border-amber-500/55 rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-all"
+                    className="w-full h-9 pl-9 pr-8 bg-[var(--input-background)] border border-[var(--input-border)] focus:border-[var(--game-accent)] rounded-lg text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors"
                   />
                   {installedFilter && (
                     <button
+                      type="button"
                       onClick={() => setInstalledFilter('')}
-                      className="absolute right-3 top-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
-                  <span className="text-[10px] text-[var(--text-muted)] uppercase font-bold shrink-0">{t('ase.modManager.sortBy', 'Sort By')}</span>
-                  <div className="flex items-center bg-[var(--surface-active)] p-1 rounded-xl border border-[var(--border)] w-full md:w-auto justify-between gap-1 shadow-inner">
+                  <span className="text-xs text-[var(--text-muted)] font-medium shrink-0">{t('ase.modManager.sortBy', 'Sort By')}</span>
+                  <div className="flex items-center bg-[var(--surface)] p-1 rounded-lg border border-[var(--border)] w-full md:w-auto justify-between gap-1">
                     <button
+                      type="button"
                       onClick={() => setSortOrder('load_order')}
-                      style={{ borderRadius: '8px' }}
-                      className={`px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-all duration-200 select-none ${
+                      className={`px-3 h-7 rounded-md text-xs font-medium transition-colors select-none cursor-pointer ${
                         sortOrder === 'load_order'
-                          ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                          ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {t('ase.modManager.sortLoadOrder', 'Load Order')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => setSortOrder('name')}
-                      style={{ borderRadius: '8px' }}
-                      className={`px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-all duration-200 select-none ${
+                      className={`px-3 h-7 rounded-md text-xs font-medium transition-colors select-none cursor-pointer ${
                         sortOrder === 'name'
-                          ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                          ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {t('ase.modManager.sortName', 'Name')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => setSortOrder('size')}
-                      style={{ borderRadius: '8px' }}
-                      className={`px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition-all duration-200 select-none ${
+                      className={`px-3 h-7 rounded-md text-xs font-medium transition-colors select-none cursor-pointer ${
                         sortOrder === 'size'
-                          ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                          ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {t('ase.modManager.sortSize', 'Size')}
@@ -1461,8 +1427,8 @@ export default function ASEModManager() {
               </div>
 
               {sortOrder !== 'load_order' && (
-                <div className="px-3.5 py-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl text-[10px] font-bold flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <div className="px-3.5 py-2 bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 rounded-lg text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                   {t('ase.modManager.dragDisabled', 'Drag-and-drop is disabled when custom sorting is active. Switch back to "Load Order" to rearrange mods.')}
                 </div>
               )}
@@ -1470,324 +1436,335 @@ export default function ASEModManager() {
               <DragDropContext onDragEnd={onDragEnd}>
                 <Droppable droppableId="ase-mod-list" isDropDisabled={sortOrder !== 'load_order'} renderClone={renderClone}>
                   {(provided) => (
-                    <div 
-                      className="max-h-[500px] overflow-y-auto pr-1 scrollbar-thin"
+                    <div
+                      className="max-h-[540px] overflow-y-auto pr-1 custom-scrollbar"
                       {...provided.droppableProps}
                       ref={provided.innerRef}
                     >
                       {filteredInstalledMods.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-20 text-[var(--text-muted)] text-center">
-                      <div className="p-3 bg-[var(--surface-hover)] border border-[var(--border)] rounded-2xl mb-3 shrink-0">
-                        <Puzzle className="w-8 h-8 text-[var(--text-muted)]" />
-                      </div>
-                      <p className="font-bold text-[var(--text-primary)]">
-                        {installedMods.length === 0 ? t('ase.modManager.noActiveMods', 'No active mods found') : t('ase.modManager.noMatchingMods', 'No matching active mods')}
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm leading-relaxed">
-                        {installedMods.length === 0 
-                          ? t('ase.modManager.goDiscover', 'Go to the Discover tab to search and download Steam workshop mods.') 
-                          : t('ase.modManager.tryClearing', 'Try clearing your filter keyword.')}
-                      </p>
-                    </div>
-                  ) : (
-                    filteredInstalledMods.map((mod: any, i: number) => {
-                      const isExpanded = expandedModId === mod.workshopId;
-                      const resolved = resolveModDetails(mod);
+                          <div className="p-3 bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl mb-3 shrink-0">
+                            <Puzzle className="w-7 h-7 text-[var(--text-muted)]" strokeWidth={1.5} />
+                          </div>
+                          <p className="font-medium text-sm text-[var(--text-primary)]">
+                            {installedMods.length === 0 ? t('ase.modManager.noActiveMods', 'No active mods found') : t('ase.modManager.noMatchingMods', 'No matching active mods')}
+                          </p>
+                          <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm leading-relaxed">
+                            {installedMods.length === 0
+                              ? t('ase.modManager.goDiscover', 'Go to the Discover tab to search and download Steam workshop mods.')
+                              : t('ase.modManager.tryClearing', 'Try clearing your filter keyword.')}
+                          </p>
+                        </div>
+                      ) : (
+                        filteredInstalledMods.map((mod: any, i: number) => {
+                          const isExpanded = expandedModId === mod.workshopId;
+                          const resolved = resolveModDetails(mod);
 
-                      return (
-                        <Draggable key={mod.workshopId} draggableId={mod.workshopId} index={i} isDragDisabled={sortOrder !== 'load_order'}>
-                          {(provided, snapshot) => (
-                            <div 
-                              ref={provided.innerRef}
-                              {...provided.draggableProps}
-                              style={{ ...provided.draggableProps.style, zIndex: snapshot.isDragging ? 50 : 'auto' }}
-                              className={`bg-[var(--surface)] border rounded-2xl overflow-hidden relative group backdrop-blur-md shadow-sm transition-[border-color,background-color,box-shadow,opacity] duration-200 mb-3.5 ${
-                                !mod.enabled ? 'opacity-65 hover:opacity-100' : ''
-                              } ${
-                                snapshot.isDragging 
-                                  ? 'border-amber-500/50 shadow-2xl shadow-amber-500/10 bg-[var(--surface-active)] scale-[1.01] opacity-95' 
-                                  : 'border-[var(--border)] hover:border-amber-500/30 hover:shadow-md'
-                              }`}
-                            >
-                              {/* Card Header (Summary Row) */}
-                              <div 
-                                onClick={() => setExpandedModId(isExpanded ? null : mod.workshopId)}
-                                className="flex flex-col sm:flex-row sm:items-center justify-between p-4 cursor-pointer select-none hover:bg-[var(--surface-hover)]/40 transition-all gap-4"
-                              >
-                                <div className="flex items-center gap-3.5 min-w-0">
-                                  {sortOrder === 'load_order' && (
-                                    <div 
-                                      {...provided.dragHandleProps}
-                                      className="cursor-grab active:cursor-grabbing p-1.5 text-[var(--text-muted)] hover:text-amber-400 hover:bg-[var(--surface-hover)] rounded-xl shrink-0 transition-all"
-                                      onClick={(e) => e.stopPropagation()}
-                                      title={t('ase.modManager.dragReorder', 'Drag to Reorder')}
-                                    >
-                                      <GripVertical className="w-4 h-4" />
-                                    </div>
-                                  )}
-                                  <div className="w-8 h-8 flex items-center justify-center bg-[var(--surface-active)] rounded-xl border border-[var(--border)] text-xs text-amber-400 font-mono font-black shrink-0 shadow-inner">
-                                    {i + 1}
-                                  </div>
-                                  <div className="w-11 h-11 rounded-xl border border-[var(--border)] bg-[var(--surface-hover)] overflow-hidden shrink-0 flex items-center justify-center relative shadow-md group-hover:border-amber-500/20 transition-colors">
-                                    <ModImage mod={resolved} className="w-full h-full object-cover animate-in fade-in duration-300" />
-                                  </div>
-                                  <div className="min-w-0">
-                                    <h4 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-amber-400 transition-colors truncate pr-4 flex flex-wrap items-center gap-2">
-                                      {resolved.name}
-                                      {pinnedModIds.includes(mod.workshopId) && (
-                                        <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[8px] text-amber-400 font-black uppercase tracking-wider">{t('ase.modManager.pinned', 'Pinned')}</span>
-                                      )}
-                                      {!mod.enabled && (
-                                        <span className="px-2 py-0.5 rounded bg-[var(--surface-active)] border border-[var(--border)] text-[8px] text-[var(--text-muted)] font-black uppercase tracking-wider">{t('ase.modManager.disabled', 'Disabled')}</span>
-                                      )}
-                                      <div onClick={(e) => e.stopPropagation()}>
-                                        <ModCategorySelector modId={mod.workshopId} modName={resolved.name} modDescription={resolved.description} />
-                                      </div>
-                                    </h4>
-                                    <p className="text-[10px] text-[var(--text-muted)] mt-1 font-mono flex items-center gap-1.5 flex-wrap">
-                                      <span>ID: {mod.workshopId}</span>
-                                      {mod.version && (
-                                        <>
-                                          <span className="text-[var(--text-muted)] opacity-40">•</span>
-                                          <span className="text-[var(--text-secondary)] font-sans font-medium">v{mod.version}</span>
-                                        </>
-                                      )}
-                                      {resolved.fileSize > 0 && (
-                                        <>
-                                          <span className="text-[var(--text-muted)] opacity-40">•</span>
-                                          <span className="text-[var(--text-secondary)] font-sans font-medium">{(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB</span>
-                                        </>
-                                      )}
-                                    </p>
-                                  </div>
-                                </div>
-                                
-                                <div className="flex items-center gap-3.5 z-10 self-end sm:self-center" onClick={e => e.stopPropagation()}>
-                                  {/* Pin Toggle Button */}
-                                  <button
-                                    onClick={() => handleTogglePin(mod.workshopId)}
-                                    className={`p-2 rounded-xl border transition-all hover:scale-105 active:scale-95 ${
-                                      pinnedModIds.includes(mod.workshopId)
-                                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-                                        : 'bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                    title={pinnedModIds.includes(mod.workshopId) ? t('ase.modManager.unpin', 'Unpin Mod') : t('ase.modManager.pinTop', 'Pin to Top')}
-                                  >
-                                    <Pin className={`w-3.5 h-3.5 ${pinnedModIds.includes(mod.workshopId) ? 'fill-amber-400' : ''}`} />
-                                  </button>
-                                  
-                                  {/* Active / Inactive Switch */}
-                                  <div className="flex items-center gap-2">
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                      <input 
-                                        type="checkbox" 
-                                        checked={mod.enabled} 
-                                        onChange={() => handleToggleModActive(mod.workshopId, mod.enabled)}
-                                        className="sr-only peer"
-                                      />
-                                      <div className="w-10 h-6 bg-[var(--surface-active)] rounded-full relative peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-slate-500 peer-checked:after:bg-amber-400 after:rounded-full after:h-4 after:w-4 after:transition-all after:duration-300 after:ease-in-out transition-all duration-300 ease-in-out peer-checked:bg-amber-500/20 border border-[var(--border)] peer-checked:border-amber-500/30 shadow-inner"></div>
-                                    </label>
-                                  </div>
- 
-                                  {/* Re-order Buttons */}
-                                  <div className="flex items-center bg-[var(--surface-active)] rounded-xl border border-[var(--border)] p-1">
-                                    <button
-                                      disabled={i === 0 || sortOrder !== 'load_order'}
-                                      onClick={() => handleMoveMod(i, 'up')}
-                                      className="p-1.5 hover:text-amber-400 disabled:opacity-30 disabled:hover:text-[var(--text-muted)] text-[var(--text-muted)] transition-colors rounded-lg"
-                                      title={t('ase.modManager.moveUp', 'Move Up')}
-                                    >
-                                      <ArrowUp className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      disabled={i === installedMods.length - 1 || sortOrder !== 'load_order'}
-                                      onClick={() => handleMoveMod(i, 'down')}
-                                      className="p-1.5 hover:text-amber-400 disabled:opacity-30 disabled:hover:text-[var(--text-muted)] text-[var(--text-muted)] transition-colors rounded-lg"
-                                      title={t('ase.modManager.moveDown', 'Move Down')}
-                                    >
-                                      <ArrowDown className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
- 
-                                  {/* Delete Button */}
-                                  <button 
-                                    onClick={() => handleRemove(mod.workshopId)} 
-                                    className="p-2 text-slate-500 hover:text-rose-455 hover:bg-rose-500/10 rounded-xl transition-all focus:outline-none opacity-0 group-hover:opacity-100 shrink-0"
-                                    title={t('modManager.uninstallMod', 'Uninstall Mod')}
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
- 
-                                  {/* Expand chevron button */}
-                                  <button
+                          return (
+                            <Draggable key={mod.workshopId} draggableId={mod.workshopId} index={i} isDragDisabled={sortOrder !== 'load_order'}>
+                              {(provided, snapshot) => (
+                                <div
+                                  ref={provided.innerRef}
+                                  {...provided.draggableProps}
+                                  style={{ ...provided.draggableProps.style, zIndex: snapshot.isDragging ? 50 : 'auto' }}
+                                  className={`bg-[var(--bg-primary)] border rounded-xl overflow-hidden relative group transition-[border-color,background-color,opacity] duration-150 mb-2.5 ${
+                                    !mod.enabled ? 'opacity-65 hover:opacity-100' : ''
+                                  } ${
+                                    snapshot.isDragging
+                                      ? 'border-[var(--game-accent)] bg-[var(--surface-active)] shadow-xl'
+                                      : 'border-[var(--border)] hover:border-[var(--border-hover)]'
+                                  }`}
+                                >
+                                  {/* Card Header (Summary Row) */}
+                                  <div
                                     onClick={() => setExpandedModId(isExpanded ? null : mod.workshopId)}
-                                    className="p-2 rounded-xl border bg-slate-950/60 border-white/5 text-slate-500 hover:text-slate-300 transition-all shrink-0"
-                                    title={isExpanded ? t('ase.modManager.collapse', 'Collapse Details') : t('ase.modManager.expand', 'Expand Details')}
+                                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 cursor-pointer select-none hover:bg-[var(--surface-hover)] transition-colors gap-3.5"
                                   >
-                                    <ChevronDown className={`w-4 h-4 transform transition-transform duration-300 ${isExpanded ? 'rotate-180 text-amber-400' : ''}`} />
-                                  </button>
-                                </div>
-                              </div>
- 
-                              {/* Expandable Sliding Drawer Detail Panel */}
-                              <AnimatePresence>
-                                {isExpanded && (
-                                  <motion.div
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: 'auto', opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    transition={{ duration: 0.25, ease: "easeInOut" }}
-                                    className="border-t border-white/5 bg-slate-950/60 p-5"
-                                    onClick={e => e.stopPropagation()}
-                                  >
-                                    <div className="flex flex-col md:flex-row gap-6">
-                                      {/* Left Column: Premium Preview Image */}
-                                      <div className="w-full md:w-56 h-36 rounded-2xl border border-white/10 overflow-hidden bg-slate-950 shrink-0 relative shadow-lg group/preview">
-                                        <ModImage mod={resolved} className="w-full h-full object-cover group-hover/preview:scale-105 transition-transform duration-500" />
-                                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent pointer-events-none" />
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      {sortOrder === 'load_order' && (
+                                        <div
+                                          {...provided.dragHandleProps}
+                                          className="cursor-grab active:cursor-grabbing p-1.5 text-[var(--text-muted)] hover:text-[var(--game-accent-ink)] hover:bg-[var(--surface)] rounded-lg shrink-0 transition-colors"
+                                          onClick={(e) => e.stopPropagation()}
+                                          title={t('ase.modManager.dragReorder', 'Drag to Reorder')}
+                                        >
+                                          <GripVertical className="w-4 h-4" strokeWidth={1.5} />
+                                        </div>
+                                      )}
+                                      <div className="w-8 h-8 flex items-center justify-center bg-[var(--surface)] rounded-lg border border-[var(--border)] text-xs text-[var(--game-accent-ink)] font-mono font-semibold tabular-nums shrink-0">
+                                        {i + 1}
                                       </div>
-                                      
-                                      {/* Right Column: Descriptions & Stats Grid */}
-                                      <div className="flex-1 min-w-0 flex flex-col justify-between">
-                                        <div>
-                                          <p className="text-xs text-slate-300 leading-relaxed line-clamp-4 mb-4 font-medium max-w-2xl">
-                                            {resolved.description || "This mod is successfully installed and active on your server. Config files are managed automatically."}
-                                          </p>
-                                          
-                                          {/* Premium Stats Grid */}
-                                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-900/30 p-3.5 rounded-xl border border-white/5 max-w-2xl">
-                                            <div className="flex items-center gap-2.5">
-                                              <div className="p-2 bg-amber-500/10 rounded-lg text-amber-400">
-                                                <User className="w-3.5 h-3.5" />
-                                              </div>
-                                              <div className="min-w-0">
-                                                <p className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">{t('modManager.author', 'Author')}</p>
-                                                <p className="text-xs text-slate-200 font-bold truncate">
-                                                  {resolved.author && isNaN(Number(resolved.author)) ? resolved.author : t('ase.modManager.steamModAuthor', 'Steam Mod Author')}
-                                                </p>
+                                      <div className="w-10 h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden shrink-0 flex items-center justify-center">
+                                        <ModImage mod={resolved} className="w-full h-full object-cover" />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <h4 className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--game-accent-ink)] transition-colors truncate pr-4 flex flex-wrap items-center gap-2">
+                                          {resolved.name}
+                                          {pinnedModIds.includes(mod.workshopId) && (
+                                            <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300 font-medium">{t('ase.modManager.pinned', 'Pinned')}</span>
+                                          )}
+                                          {!mod.enabled && (
+                                            <span className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[11px] text-[var(--text-muted)] font-medium">{t('ase.modManager.disabled', 'Disabled')}</span>
+                                          )}
+                                          <div onClick={(e) => e.stopPropagation()}>
+                                            <ModCategorySelector modId={mod.workshopId} modName={resolved.name} modDescription={resolved.description} />
+                                          </div>
+                                        </h4>
+                                        <p className="text-xs text-[var(--text-muted)] mt-0.5 font-mono tabular-nums flex items-center gap-1.5 flex-wrap">
+                                          <span>ID {mod.workshopId}</span>
+                                          {mod.version && (
+                                            <>
+                                              <span className="opacity-40">•</span>
+                                              <span className="text-[var(--text-secondary)]">v{mod.version}</span>
+                                            </>
+                                          )}
+                                          {resolved.fileSize > 0 && (
+                                            <>
+                                              <span className="opacity-40">•</span>
+                                              <span className="text-[var(--text-secondary)]">{(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB</span>
+                                            </>
+                                          )}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2.5 z-10 self-end sm:self-center" onClick={e => e.stopPropagation()}>
+                                      {/* Pin Toggle Button */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleTogglePin(mod.workshopId)}
+                                        className={`h-8 w-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                                          pinnedModIds.includes(mod.workshopId)
+                                            ? 'bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400'
+                                            : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                        title={pinnedModIds.includes(mod.workshopId) ? t('ase.modManager.unpin', 'Unpin Mod') : t('ase.modManager.pinTop', 'Pin to Top')}
+                                      >
+                                        <Pin className={`w-3.5 h-3.5 ${pinnedModIds.includes(mod.workshopId) ? 'fill-current' : ''}`} strokeWidth={1.5} />
+                                      </button>
+
+                                      {/* Active / Inactive Switch */}
+                                      <div className="flex items-center">
+                                        <label className="relative inline-flex items-center cursor-pointer">
+                                          <input
+                                            type="checkbox"
+                                            checked={mod.enabled}
+                                            onChange={() => handleToggleModActive(mod.workshopId, mod.enabled)}
+                                            className="sr-only peer"
+                                          />
+                                          <div className="w-10 h-6 bg-[var(--surface-active)] rounded-full relative peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-[3px] after:left-[3px] after:bg-[var(--text-muted)] peer-checked:after:bg-amber-500 after:rounded-full after:h-4 after:w-4 after:transition-transform after:duration-150 transition-colors duration-150 peer-checked:bg-amber-500/20 border border-[var(--border)] peer-checked:border-amber-500/35"></div>
+                                        </label>
+                                      </div>
+
+                                      {/* Re-order Buttons */}
+                                      <div className="flex items-center bg-[var(--surface)] rounded-lg border border-[var(--border)] p-0.5">
+                                        <button
+                                          type="button"
+                                          disabled={i === 0 || sortOrder !== 'load_order'}
+                                          onClick={() => handleMoveMod(i, 'up')}
+                                          className="p-1.5 hover:text-[var(--game-accent-ink)] disabled:opacity-30 text-[var(--text-muted)] transition-colors rounded cursor-pointer"
+                                          title={t('ase.modManager.moveUp', 'Move Up')}
+                                        >
+                                          <ArrowUp className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={i === installedMods.length - 1 || sortOrder !== 'load_order'}
+                                          onClick={() => handleMoveMod(i, 'down')}
+                                          className="p-1.5 hover:text-[var(--game-accent-ink)] disabled:opacity-30 text-[var(--text-muted)] transition-colors rounded cursor-pointer"
+                                          title={t('ase.modManager.moveDown', 'Move Down')}
+                                        >
+                                          <ArrowDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                        </button>
+                                      </div>
+
+                                      {/* Delete Button */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemove(mod.workshopId)}
+                                        className="h-8 w-8 flex items-center justify-center text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors focus:outline-none opacity-70 group-hover:opacity-100 shrink-0 cursor-pointer"
+                                        title={t('modManager.uninstallMod', 'Uninstall Mod')}
+                                      >
+                                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                      </button>
+
+                                      {/* Expand chevron button */}
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedModId(isExpanded ? null : mod.workshopId)}
+                                        className="h-8 w-8 flex items-center justify-center rounded-lg border bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
+                                        title={isExpanded ? t('ase.modManager.collapse', 'Collapse Details') : t('ase.modManager.expand', 'Expand Details')}
+                                      >
+                                        <ChevronDown className={`w-4 h-4 transition-transform duration-150 ${isExpanded ? 'rotate-180 text-[var(--game-accent-ink)]' : ''}`} strokeWidth={1.5} />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Expandable Sliding Drawer Detail Panel */}
+                                  <AnimatePresence>
+                                    {isExpanded && (
+                                      <motion.div
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: 'auto', opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+                                        className="border-t border-[var(--border)] bg-[var(--bg-deep)] p-5"
+                                        onClick={e => e.stopPropagation()}
+                                      >
+                                        <div className="flex flex-col md:flex-row gap-5">
+                                          {/* Left Column: Preview Image */}
+                                          <div className="w-full md:w-56 h-36 rounded-xl border border-[var(--border)] overflow-hidden bg-[var(--surface)] shrink-0 relative">
+                                            <ModImage mod={resolved} className="w-full h-full object-cover" />
+                                          </div>
+
+                                          {/* Right Column: Descriptions & Stats Grid */}
+                                          <div className="flex-1 min-w-0 flex flex-col justify-between">
+                                            <div>
+                                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-4 mb-4 max-w-2xl">
+                                                {resolved.description || 'This mod is installed and active on your server. Config files are managed automatically.'}
+                                              </p>
+
+                                              {/* Stats Grid */}
+                                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[var(--surface)] p-3.5 rounded-xl border border-[var(--border)] max-w-2xl">
+                                                <div className="flex items-center gap-2.5">
+                                                  <div className="p-2 bg-amber-500/10 rounded-lg text-[var(--game-accent-ink)]">
+                                                    <User className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                  </div>
+                                                  <div className="min-w-0">
+                                                    <p className="text-[11px] text-[var(--text-muted)] font-medium">{t('modManager.author', 'Author')}</p>
+                                                    <p className="text-xs text-[var(--text-primary)] font-semibold truncate">
+                                                      {resolved.author && isNaN(Number(resolved.author)) ? resolved.author : t('ase.modManager.steamModAuthor', 'Steam Mod Author')}
+                                                    </p>
+                                                  </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-2.5">
+                                                  <div className="p-2 bg-amber-500/10 rounded-lg text-[var(--game-accent-ink)]">
+                                                    <HardDrive className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                  </div>
+                                                  <div>
+                                                    <p className="text-[11px] text-[var(--text-muted)] font-medium">{t('ase.modManager.diskSize', 'Disk Size')}</p>
+                                                    <p className="text-xs text-[var(--text-primary)] font-mono tabular-nums font-semibold">
+                                                      {resolved.fileSize ? `${(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB` : '0.0 MB'}
+                                                    </p>
+                                                  </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-2.5">
+                                                  <div className="p-2 bg-sky-500/10 rounded-lg text-sky-500">
+                                                    <Users className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                  </div>
+                                                  <div>
+                                                    <p className="text-[11px] text-[var(--text-muted)] font-medium">{t('ase.modManager.subscribers', 'Subscribers')}</p>
+                                                    <p className="text-xs text-[var(--text-primary)] font-mono tabular-nums font-semibold">
+                                                      {resolved.subscribers ? resolved.subscribers.toLocaleString() : '0'}
+                                                    </p>
+                                                  </div>
+                                                </div>
                                               </div>
                                             </div>
-                                            
-                                            <div className="flex items-center gap-2.5">
-                                              <div className="p-2 bg-orange-500/10 rounded-lg text-orange-400">
-                                                <HardDrive className="w-3.5 h-3.5" />
+
+                                            {/* Badges / Tags */}
+                                            {resolved.tags && resolved.tags.length > 0 && (
+                                              <div className="flex flex-wrap gap-1.5 mt-3.5">
+                                                {resolved.tags.map((tagName: string) => (
+                                                  <span key={tagName} className="px-2 py-0.5 rounded-md bg-[var(--surface)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)] font-mono">
+                                                    {tagName}
+                                                  </span>
+                                                ))}
                                               </div>
-                                              <div>
-                                                <p className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">{t('ase.modManager.diskSize', 'Disk Size')}</p>
-                                                <p className="text-xs text-slate-200 font-mono font-bold">
-                                                  {resolved.fileSize ? `${(resolved.fileSize / (1024 * 1024)).toFixed(1)} MB` : '0.0 MB'}
-                                                </p>
-                                              </div>
-                                            </div>
- 
-                                            <div className="flex items-center gap-2.5">
-                                              <div className="p-2 bg-sky-500/10 rounded-lg text-sky-400">
-                                                <Users className="w-3.5 h-3.5" />
-                                              </div>
-                                              <div>
-                                                <p className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">{t('ase.modManager.subscribers', 'Subscribers')}</p>
-                                                <p className="text-xs text-slate-200 font-mono font-bold">
-                                                  {resolved.subscribers ? resolved.subscribers.toLocaleString() : '0'}
-                                                </p>
-                                              </div>
-                                            </div>
+                                            )}
                                           </div>
                                         </div>
-                                        
-                                        {/* Badges / Tags */}
-                                        {resolved.tags && resolved.tags.length > 0 && (
-                                          <div className="flex flex-wrap gap-1.5 mt-4">
-                                            {resolved.tags.map((t: string) => (
-                                              <span key={t} className="px-2.5 py-0.5 rounded-lg bg-slate-900/90 border border-white/5 text-[9px] text-slate-400 font-bold uppercase font-mono tracking-wider">
-                                                {t}
-                                              </span>
-                                            ))}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                    
-                                    {/* Actions / Recovery Tools Section */}
-                                    <div className="flex flex-wrap items-center gap-3 mt-5 pt-4 border-t border-white/5">
-                                      <button
-                                        onClick={() => {
-                                          const url = resolved.workshopUrl || `https://steamcommunity.com/sharedfiles/filedetails/?id=${resolved.workshopId}`;
-                                          openUrl(url);
-                                        }}
-                                        className="px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-white/10 hover:border-white/20 text-slate-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
-                                      >
-                                        <ExternalLink className="w-3.5 h-3.5" />
-                                        {t('ase.modManager.viewWorkshop', 'View on Workshop')}
-                                      </button>
-                                      
-                                      <button
-                                        onClick={() => handleRepairMod(resolved.workshopId, true)}
-                                        disabled={isRepairing}
-                                        className="px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-white/10 hover:border-white/20 text-slate-200 rounded-xl text-xs font-bold disabled:opacity-50 transition-all flex items-center gap-1.5 shadow-sm"
-                                      >
-                                        {isRepairing ? (
-                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                        ) : (
-                                          <RefreshCw className="w-3.5 h-3.5" />
-                                        )}
-                                        {t('ase.modManager.forceRedownload', 'Force Redownload')}
-                                      </button>
 
-                                      <button
-                                        onClick={() => handleOpenModFolder(resolved.workshopId)}
-                                        className="px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-white/10 hover:border-white/20 text-slate-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
-                                      >
-                                        <FolderOpen className="w-3.5 h-3.5" />
-                                        {t('ase.modManager.openFolder', 'Open Mod Folder')}
-                                      </button>
-                                    </div>
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          )}
-                        </Draggable>
-                      );
-                    })
+                                        {/* Actions / Recovery Tools Section */}
+                                        <div className="flex flex-wrap items-center gap-2.5 mt-4 pt-4 border-t border-[var(--border)]">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const url = resolved.workshopUrl || `https://steamcommunity.com/sharedfiles/filedetails/?id=${resolved.workshopId}`;
+                                              openUrl(url);
+                                            }}
+                                            className="px-3.5 h-8 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                                          >
+                                            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            {t('ase.modManager.viewWorkshop', 'View on Workshop')}
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRepairMod(resolved.workshopId, true)}
+                                            disabled={isRepairing}
+                                            className="px-3.5 h-8 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                                          >
+                                            {isRepairing ? (
+                                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                                            ) : (
+                                              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            )}
+                                            {t('ase.modManager.forceRedownload', 'Force Redownload')}
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenModFolder(resolved.workshopId)}
+                                            className="px-3.5 h-8 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
+                                          >
+                                            <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            {t('ase.modManager.openFolder', 'Open Mod Folder')}
+                                          </button>
+                                        </div>
+                                      </motion.div>
+                                    )}
+                                  </AnimatePresence>
+                                </div>
+                              )}
+                            </Draggable>
+                          );
+                        })
+                      )}
+                      {provided.placeholder}
+                    </div>
                   )}
-                  {provided.placeholder}
-                </div>
-              )}
-            </Droppable>
-          </DragDropContext>
-              
+                </Droppable>
+              </DragDropContext>
+
               {installedMods.length > 0 && (
-                <div className="pt-4 border-t border-white/5 text-xs text-slate-500 flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  {t('ase.modManager.loadOrderMatches1', 'Active mods load order matches the')} <code className="bg-slate-900 px-1 rounded text-slate-400">ActiveMods=</code> {t('ase.modManager.loadOrderMatches2', 'line injected into GameUserSettings.ini.')}
+                <div className="pt-3 border-t border-[var(--border)] text-xs text-[var(--text-muted)] flex items-center gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} />
+                  <span>
+                    {t('ase.modManager.loadOrderMatches1', 'Active mods load order matches the')}{' '}
+                    <code className="bg-[var(--bg-deep)] border border-[var(--border)] px-1.5 py-0.5 rounded font-mono text-[var(--text-primary)]">ActiveMods=</code>{' '}
+                    {t('ase.modManager.loadOrderMatches2', 'line injected into GameUserSettings.ini.')}
+                  </span>
                 </div>
               )}
             </motion.div>
           ) : (
             <motion.div
               key="logs"
-              initial={{ opacity: 0, y: 15 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={{ duration: 0.25 }}
-              className="glass-panel rounded-2xl p-6 border-amber-500/10 flex flex-col space-y-4"
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+              className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 flex flex-col space-y-4"
             >
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-white/5">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Terminal className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                    <Terminal className="w-4 h-4 text-[var(--game-accent-ink)]" strokeWidth={1.5} />
                     {t('ase.modManager.logsTitle', 'SteamCMD Mod Downloader Logs')}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">{t('ase.modManager.logsDesc', 'Real-time console output from SteamCMD workshop downloader wrapper')}</p>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t('ase.modManager.logsDesc', 'Real-time console output from SteamCMD workshop downloader wrapper')}</p>
                 </div>
-                
+
                 {Object.keys(downloadLogs).length > 0 && (
                   <div className="flex items-center gap-2.5 w-full sm:w-auto">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold shrink-0">{t('ase.modManager.selectMod', 'Select Mod')}</span>
+                    <span className="text-xs text-[var(--text-muted)] font-medium shrink-0">{t('ase.modManager.selectMod', 'Select Mod')}</span>
                     <select
                       value={selectedLogModId}
                       onChange={(e) => setSelectedLogModId(e.target.value)}
-                      className="bg-slate-950/60 border border-slate-700/50 rounded-xl px-3 py-2 text-slate-200 text-xs focus:outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/50 font-medium transition-all cursor-pointer w-full sm:w-64"
+                      className="bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg px-3 h-9 text-[var(--text-primary)] text-xs focus:outline-none focus:border-[var(--game-accent)] font-medium transition-colors cursor-pointer w-full sm:w-64"
                     >
                       {Object.keys(downloadLogs).map(id => {
                         const queueItem = installingQueue[id];
@@ -1801,12 +1778,13 @@ export default function ASEModManager() {
                     </select>
 
                     <button
+                      type="button"
                       onClick={() => {
                         if (selectedLogModId) {
                           useAseModStore.getState().clearDownloadLogs(selectedLogModId);
                         }
                       }}
-                      className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-white/5 hover:border-white/10 text-slate-300 hover:text-white rounded-xl text-xs font-bold transition-all shrink-0"
+                      className="px-3.5 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer"
                       title={t('ase.modManager.clearConsole', 'Clear console window')}
                     >
                       {t('common.clear', 'Clear')}
@@ -1817,40 +1795,40 @@ export default function ASEModManager() {
 
               {/* Console Window */}
               {(!selectedLogModId || !downloadLogs[selectedLogModId] || downloadLogs[selectedLogModId].length === 0) ? (
-                <div className="flex flex-col items-center justify-center py-32 text-slate-500 text-center border-2 border-dashed border-white/5 rounded-2xl bg-slate-950/20">
-                  <Terminal className="w-12 h-12 text-slate-800 mb-4 animate-pulse" />
-                  <p className="font-bold text-slate-400">{t('ase.modManager.noLogs', 'No active download logs')}</p>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm leading-relaxed">
+                <div className="flex flex-col items-center justify-center py-28 text-[var(--text-muted)] text-center border border-dashed border-[var(--border-hover)] rounded-xl bg-[var(--bg-deep)]">
+                  <Terminal className="w-10 h-10 text-[var(--text-muted)] opacity-60 mb-3" strokeWidth={1.5} />
+                  <p className="font-medium text-sm text-[var(--text-primary)]">{t('ase.modManager.noLogs', 'No active download logs')}</p>
+                  <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm leading-relaxed">
                     {t('ase.modManager.noLogsDesc', 'Start enqueuing or downloading Steam Workshop mods from the Discover tab, and their installation progress console logs will appear here.')}
                   </p>
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                    <span>Active Session Log ID: {selectedLogModId}</span>
+                  <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-mono tabular-nums">
+                    <span>Active Session Log ID {selectedLogModId}</span>
                     <span>{downloadLogs[selectedLogModId].length} lines received</span>
                   </div>
-                  
-                  <div 
+
+                  <div
                     ref={(el) => {
                       if (el) {
                         el.scrollTop = el.scrollHeight;
                       }
                     }}
-                    className="bg-slate-950/90 rounded-2xl p-5 font-mono text-[11px] h-96 overflow-y-auto border border-white/5 shadow-inner space-y-1.5 scrollbar-thin select-text"
+                    className="bg-[var(--bg-deep)] rounded-xl p-4 font-mono text-xs h-96 overflow-y-auto border border-[var(--border)] space-y-1.5 custom-scrollbar select-text"
                   >
                     {downloadLogs[selectedLogModId].map((log, index) => {
                       const isError = log.line.toLowerCase().includes('error') || log.line.toLowerCase().includes('failed');
-                      const isSuccess = log.line.toLowerCase().includes('success') || log.line.toLowerCase().includes('completed') || log.line.toLowerCase().includes('success.');
+                      const isSuccess = log.line.toLowerCase().includes('success') || log.line.toLowerCase().includes('completed');
                       const isProgress = log.line.includes('progress:');
                       return (
-                        <div key={index} className="flex gap-3.5 items-start leading-relaxed animate-in fade-in duration-150">
-                          <span className="text-slate-600 select-none shrink-0">{log.timestamp}</span>
+                        <div key={index} className="flex gap-3.5 items-start leading-relaxed">
+                          <span className="text-[var(--text-muted)] select-none shrink-0 tabular-nums">{log.timestamp}</span>
                           <span className={`break-all ${
-                            isError ? 'text-rose-400 font-semibold' :
-                            isSuccess ? 'text-emerald-400 font-semibold' :
-                            isProgress ? 'text-blue-400' :
-                            'text-slate-300'
+                            isError ? 'text-rose-600 dark:text-rose-400 font-medium' :
+                            isSuccess ? 'text-emerald-600 dark:text-emerald-400 font-medium' :
+                            isProgress ? 'text-sky-600 dark:text-sky-400' :
+                            'text-[var(--text-secondary)]'
                           }`}>
                             {log.line}
                           </span>
@@ -1865,40 +1843,46 @@ export default function ASEModManager() {
         </AnimatePresence>
       </div>
 
-      {/* Premium Bottom Floating Bulk Installer Bar */}
+      {/* Bottom Floating Bulk Installer Bar */}
       <AnimatePresence>
         {selectedModIds.length > 0 && activeTab === 'available' && (
           <motion.div
-            initial={{ y: 80, opacity: 0 }}
+            initial={{ y: 24, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 80, opacity: 0 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-amber-500/35 rounded-2xl p-4 shadow-2xl shadow-amber-500/10 backdrop-blur-md flex items-center justify-between gap-6 w-full max-w-xl pr-5"
+            exit={{ y: 24, opacity: 0 }}
+            transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+            className="fixed bottom-10 left-1/2 -translate-x-1/2 z-40 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl p-3.5 shadow-xl flex items-center justify-between gap-5 w-full max-w-xl"
           >
-            <div className="flex items-center gap-2.5">
-              <Sparkles className="w-4.5 h-4.5 text-amber-400 animate-pulse" />
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-amber-500/10 text-[var(--game-accent-ink)]">
+                <Layers className="w-4 h-4" strokeWidth={1.5} />
+              </div>
               <div>
-                <p className="text-xs font-bold text-white">{selectedModIds.length} Mod(s) Selected</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">{t('ase.modManager.readyQueue', 'Ready to queue for download & extraction')}</p>
+                <p className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">{selectedModIds.length} Mod(s) Selected</p>
+                <p className="text-xs text-[var(--text-secondary)]">{t('ase.modManager.readyQueue', 'Ready to queue for download & extraction')}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={handleSelectAll}
-                className="px-3.5 py-2 text-xs text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition-all"
+                className="px-3 h-8 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-lg transition-colors cursor-pointer"
               >
                 {t('common.selectAll', 'Select All')}
               </button>
               <button
+                type="button"
                 onClick={() => setSelectedModIds([])}
-                className="px-3.5 py-2 text-xs text-slate-400 hover:text-white transition-all"
+                className="px-3 h-8 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 {t('common.cancel', 'Cancel')}
               </button>
               <button
+                type="button"
                 onClick={handleBulkInstall}
-                className="px-4 py-2 bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-900 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-lg shadow-amber-500/25 shrink-0"
+                className="px-4 h-8 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                 {t('ase.modManager.installSelection', 'Install Selection')}
               </button>
             </div>
@@ -1906,31 +1890,30 @@ export default function ASEModManager() {
         )}
       </AnimatePresence>
 
-      {/* COLLAPSIBLE MULTI-ITEM REAL-TIME DOWNLOAD DRAWER */}
+      {/* Collapsible Real-Time Download Queue Drawer */}
       <AnimatePresence>
         {totalInQueue > 0 && (
-          <div className="fixed bottom-6 right-6 z-40 w-full max-w-sm px-4 md:px-0">
+          <div className="fixed bottom-10 right-6 z-40 w-full max-w-sm px-4 md:px-0">
             {queueState === 'minimized' ? (
               <motion.div
                 key="minimized-pill"
-                initial={{ scale: 0.8, opacity: 0, y: 20 }}
-                animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.8, opacity: 0, y: 20 }}
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+                transition={{ duration: 0.18, ease: UNSLOP_EASE }}
                 onClick={() => setQueueState('expanded')}
-                className="bg-slate-900/95 border border-amber-500/35 rounded-full px-4 py-3 shadow-2xl backdrop-blur-md flex items-center gap-3 cursor-pointer select-none hover:border-amber-400 hover:shadow-amber-500/10 transition-all duration-300"
+                className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl px-4 py-2.5 shadow-xl flex items-center gap-3 cursor-pointer select-none hover:border-[var(--game-accent)] transition-colors"
               >
                 {activeDownloadsCount > 0 ? (
-                  <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
+                  <Loader2 className="w-4 h-4 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} />
                 ) : (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />
                 )}
-                <span className="text-xs font-bold text-white">
+                <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
                   {t('ase.modManager.modQueue', 'Mod Queue')} ({completedDownloadsCount}/{totalInQueue})
                 </span>
                 {activeDownloadsCount > 0 && (
-                  <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 animate-pulse">
+                  <span className="text-xs font-semibold font-mono tabular-nums px-1.5 py-0.5 rounded bg-amber-500/10 text-[var(--game-accent-ink)]">
                     {Math.round(activeQueueList.reduce((acc, curr) => acc + curr.progress, 0) / totalInQueue)}%
                   </span>
                 )}
@@ -1938,63 +1921,59 @@ export default function ASEModManager() {
             ) : (
               <motion.div
                 key="queue-window"
-                initial={{ y: 50, scale: 0.95, opacity: 0 }}
-                animate={{ 
-                  y: 0, 
-                  scale: 1, 
-                  opacity: 1,
-                  borderColor: activeDownloadsCount > 0 ? "rgba(245, 158, 11, 0.4)" : "rgba(255, 255, 255, 0.1)",
-                  boxShadow: activeDownloadsCount > 0 ? "0 25px 50px -12px rgba(0, 0, 0, 0.85), 0 0 15px rgba(245, 158, 11, 0.15)" : "0 25px 50px -12px rgba(0, 0, 0, 0.85)",
-                }}
-                transition={{ duration: 0.3 }}
-                exit={{ y: 50, scale: 0.95, opacity: 0 }}
-                className="bg-slate-900/95 border rounded-2xl shadow-2xl backdrop-blur-md overflow-hidden flex flex-col"
+                initial={{ y: 16, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: 16, opacity: 0 }}
+                transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+                className={`bg-[var(--surface)] border rounded-2xl shadow-xl overflow-hidden flex flex-col ${
+                  activeDownloadsCount > 0 ? 'border-[var(--game-accent)]' : 'border-[var(--border-hover)]'
+                }`}
               >
                 {/* Drawer Header */}
-                <div 
-                  className="bg-slate-950/80 p-3.5 flex items-center justify-between cursor-pointer border-b border-white/5 select-none"
+                <div
+                  className="bg-[var(--bg-deep)] p-3.5 flex items-center justify-between cursor-pointer border-b border-[var(--border)] select-none"
                   onClick={() => setQueueState(queueState === 'expanded' ? 'collapsed' : 'expanded')}
                 >
                   <div className="flex items-center gap-2">
                     {activeDownloadsCount > 0 ? (
-                      <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
+                      <Loader2 className="w-4 h-4 text-[var(--game-accent-ink)] animate-spin" strokeWidth={1.5} />
                     ) : (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />
                     )}
-                    <span className="text-xs font-bold text-white">
+                    <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
                       {t('ase.modManager.downloaderQueue', 'Mod Downloader Queue')} ({completedDownloadsCount}/{totalInQueue})
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                    {/* Minimize Button */}
+                  <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                     <button
+                      type="button"
                       onClick={() => setQueueState('minimized')}
-                      className="p-1 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg transition-colors flex items-center justify-center"
+                      className="p-1.5 hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-md transition-colors flex items-center justify-center cursor-pointer"
                       title={t('dialogs.installServer.minimizeBtn', 'Minimize')}
                     >
                       <span className="block w-2.5 h-[2px] bg-current rounded-full" />
                     </button>
 
-                    {/* Toggle Button */}
                     <button
+                      type="button"
                       onClick={() => setQueueState(queueState === 'expanded' ? 'collapsed' : 'expanded')}
-                      className="p-1 hover:bg-white/10 text-slate-400 hover:text-white rounded-lg transition-colors flex items-center justify-center"
-                      title={queueState === 'expanded' ? "Collapse" : "Expand"}
+                      className="p-1.5 hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-md transition-colors flex items-center justify-center cursor-pointer"
+                      title={queueState === 'expanded' ? 'Collapse' : 'Expand'}
                     >
                       {queueState === 'expanded' ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
+                        <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
                       ) : (
-                        <ChevronUp className="w-3.5 h-3.5" />
+                        <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.5} />
                       )}
                     </button>
 
-                    {/* Clear/Close Button */}
                     <button
+                      type="button"
                       onClick={clearQueue}
-                      className="p-1 hover:bg-white/10 text-slate-450 hover:text-rose-450 rounded-lg transition-colors flex items-center justify-center ml-0.5"
+                      className="p-1.5 hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-rose-500 rounded-md transition-colors flex items-center justify-center cursor-pointer"
                       title={t('ase.modManager.clearQueue', 'Clear Queue')}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                   </div>
                 </div>
@@ -2002,117 +1981,109 @@ export default function ASEModManager() {
                 {/* Collapsed / Expanded Content */}
                 <AnimatePresence>
                   {queueState === 'expanded' && (
-                    <motion.div 
+                    <motion.div
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      className="max-h-64 overflow-y-auto p-4 space-y-3.5 scrollbar-thin"
+                      transition={{ duration: 0.16, ease: UNSLOP_EASE }}
+                      className="max-h-64 overflow-y-auto p-4 space-y-3 custom-scrollbar"
                     >
-                      {activeQueueList.map((item) => {
-                        return (
-                          <div key={item.workshopId} className="space-y-1.5 text-xs border-b border-[var(--border)] pb-2.5 last:border-b-0 last:pb-0">
-                            <div className="flex items-center gap-3 justify-between">
-                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                <div className="w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--surface-hover)] overflow-hidden shrink-0 flex items-center justify-center relative shadow-sm">
-                                  <ModImage mod={{ workshopId: item.workshopId, name: item.modName, previewUrl: item.modImage }} className="w-full h-full object-cover" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="font-bold text-[var(--text-primary)] truncate" title={item.modName}>{item.modName}</p>
-                                  <p className="text-[9px] text-[var(--text-muted)] font-mono mt-0.5">ID: {item.workshopId}</p>
-                                </div>
+                      {activeQueueList.map((item) => (
+                        <div key={item.workshopId} className="space-y-1.5 text-xs border-b border-[var(--border)] pb-2.5 last:border-b-0 last:pb-0">
+                          <div className="flex items-center gap-3 justify-between">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <div className="w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--bg-deep)] overflow-hidden shrink-0 flex items-center justify-center">
+                                <ModImage mod={{ workshopId: item.workshopId, name: item.modName, previewUrl: item.modImage }} className="w-full h-full object-cover" />
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                                  item.status === 'queued' ? 'bg-[var(--surface-active)] text-[var(--text-muted)]' :
-                                  item.status === 'downloading' ? 'bg-blue-500/10 text-blue-400 animate-pulse' :
-                                  item.status === 'extracting' ? 'bg-cyan-500/10 text-cyan-400 animate-pulse' :
-                                  item.status === 'completed' ? 'bg-emerald-500/10 text-emerald-400' :
-                                  'bg-rose-500/10 text-rose-400'
-                                }`}>
-                                  {item.status}
-                                </span>
-                                
-                                {/* Cancel/Remove from Queue */}
-                                {item.status === 'queued' && (
-                                  <button
-                                    onClick={() => removeFromQueue(item.workshopId)}
-                                    className="text-[var(--text-muted)] hover:text-rose-400 transition-colors p-0.5"
-                                    title={t('ase.modManager.cancelDownload', 'Cancel Download')}
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                                {(item.status === 'completed' || item.status === 'failed') && (
-                                  <button
-                                    onClick={() => removeFromQueue(item.workshopId)}
-                                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors p-0.5"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                              <div className="min-w-0 flex-1">
+                                <p className="font-semibold text-[var(--text-primary)] truncate" title={item.modName}>{item.modName}</p>
+                                <p className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5">ID {item.workshopId}</p>
                               </div>
                             </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                item.status === 'queued' ? 'bg-[var(--bg-deep)] text-[var(--text-muted)]' :
+                                item.status === 'downloading' ? 'bg-sky-500/10 text-sky-700 dark:text-sky-400' :
+                                item.status === 'extracting' ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400' :
+                                item.status === 'completed' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' :
+                                'bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                              }`}>
+                                {item.status}
+                              </span>
 
-                            {/* Progress Line */}
-                            <div className="relative h-1 bg-[var(--surface-active)] rounded-full overflow-hidden border border-[var(--border)]">
-                              <div 
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  item.status === 'queued' ? 'bg-[var(--surface-hover)]' :
-                                  item.status === 'downloading' ? 'bg-blue-500 animate-pulse' :
-                                  item.status === 'extracting' ? 'bg-gradient-to-r from-blue-500 to-cyan-500 animate-pulse' :
-                                  item.status === 'completed' ? 'bg-emerald-500' :
-                                  'bg-rose-500'
-                                }`} 
-                                style={{ width: `${item.progress}%` }} 
-                              />
+                              {(item.status === 'queued' || item.status === 'completed' || item.status === 'failed') && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeFromQueue(item.workshopId)}
+                                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors p-0.5 cursor-pointer"
+                                  title={item.status === 'queued' ? t('ase.modManager.cancelDownload', 'Cancel Download') : undefined}
+                                >
+                                  <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                </button>
+                              )}
                             </div>
-
-                            {/* Download size info */}
-                            {item.status === 'downloading' && (item.totalBytes || 0) > 0 && (
-                              <p className="text-[9px] text-[var(--text-muted)] mt-0.5">
-                                {((item.downloadedBytes || 0) / 1048576).toFixed(1)} MB / {((item.totalBytes || 0) / 1048576).toFixed(1)} MB
-                              </p>
-                            )}
-
-                            {item.error && (
-                              <div className="flex items-center gap-2 mt-1">
-                                <p className="text-[9px] text-rose-400 leading-normal max-h-12 overflow-y-auto font-mono flex-1">
-                                  {t('ase.modManager.errorLabel', 'Error:')} {item.error}
-                                </p>
-                                {item.status === 'failed' && (
-                                  <button
-                                    onClick={() => {
-                                      removeFromQueue(item.workshopId);
-                                      addToQueue(item.workshopId, item.modName, item.modImage);
-                                      toast.success(t('ase.modManager.requeued', { defaultValue: 'Re-queued "{{name}}" for download', name: item.modName }));
-                                    }}
-                                    className="px-2 py-0.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded text-[9px] font-bold shrink-0 transition-colors"
-                                  >
-                                    {t('common.retry', 'Retry')}
-                                  </button>
-                                )}
-                              </div>
-                            )}
                           </div>
-                        );
-                      })}
+
+                          {/* Progress Line */}
+                          <div className="relative h-1.5 bg-[var(--bg-deep)] rounded-full overflow-hidden border border-[var(--border)]">
+                            <div
+                              className={`h-full rounded-full transition-[width] duration-200 ${
+                                item.status === 'queued' ? 'bg-[var(--surface-hover)]' :
+                                item.status === 'downloading' ? 'bg-sky-500' :
+                                item.status === 'extracting' ? 'bg-amber-500' :
+                                item.status === 'completed' ? 'bg-emerald-500' :
+                                'bg-rose-500'
+                              }`}
+                              style={{ width: `${item.progress}%` }}
+                            />
+                          </div>
+
+                          {/* Download size info */}
+                          {item.status === 'downloading' && (item.totalBytes || 0) > 0 && (
+                            <p className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5">
+                              {((item.downloadedBytes || 0) / 1048576).toFixed(1)} MB / {((item.totalBytes || 0) / 1048576).toFixed(1)} MB
+                            </p>
+                          )}
+
+                          {item.error && (
+                            <div className="flex items-center gap-2 mt-1">
+                              <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-normal max-h-12 overflow-y-auto font-mono flex-1">
+                                {t('ase.modManager.errorLabel', 'Error:')} {item.error}
+                              </p>
+                              {item.status === 'failed' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    removeFromQueue(item.workshopId);
+                                    addToQueue(item.workshopId, item.modName, item.modImage);
+                                    toast.success(t('ase.modManager.requeued', { defaultValue: 'Re-queued "{{name}}" for download', name: item.modName }));
+                                  }}
+                                  className="px-2 py-0.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/25 rounded text-[11px] font-medium shrink-0 transition-colors cursor-pointer"
+                                >
+                                  {t('common.retry', 'Retry')}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
                 {/* Mini Collapsed footer */}
                 {queueState === 'collapsed' && (
-                  <div 
+                  <div
                     onClick={() => setQueueState('expanded')}
-                    className="p-3 bg-[var(--surface-active)] border-t border-[var(--border)] flex items-center justify-between text-[10px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer select-none transition-colors"
+                    className="p-3 bg-[var(--bg-deep)] border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer select-none transition-colors"
                   >
                     <span>
-                      {activeDownloadsCount > 0 
-                        ? t('ase.modManager.currentlyDownloading', 'Currently downloading mod...')
+                      {activeDownloadsCount > 0
+                        ? t('ase.modManager.currentlyDownloading', 'Currently downloading mod')
                         : t('ase.modManager.allComplete', 'All downloads in queue complete')
                       }
                     </span>
-                    <span className="font-mono text-[var(--text-primary)] font-bold bg-[var(--surface-hover)] px-2 py-0.5 rounded-md border border-[var(--border)]">
+                    <span className="font-mono tabular-nums text-[var(--text-primary)] font-semibold bg-[var(--surface)] px-2 py-0.5 rounded border border-[var(--border)]">
                       {completedDownloadsCount} / {totalInQueue} Done
                     </span>
                   </div>
@@ -2126,77 +2097,77 @@ export default function ASEModManager() {
       {/* Mod Details Modal */}
       <AnimatePresence>
         {selectedModDetail && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-2xl backdrop-blur-2xl"
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+            <motion.div
+              initial={{ y: 8, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 8, opacity: 0 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+              className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-2xl"
             >
               {/* Hero Banner with Fallback */}
-              <div className="relative h-56 shrink-0 bg-[var(--surface-active)]/40 overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-[var(--bg-primary)]/40 to-transparent z-10" />
+              <div className="relative h-52 shrink-0 bg-[var(--bg-deep)] overflow-hidden">
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/25 z-10" />
                 {getModImageSrc(selectedModDetail) ? (
-                  <img 
-                    src={getModImageSrc(selectedModDetail)} 
-                    alt="Mod Detail Header" 
-                    className="w-full h-full object-cover opacity-80" 
+                  <img
+                    src={getModImageSrc(selectedModDetail)}
+                    alt={selectedModDetail.name || 'Mod Detail Header'}
+                    className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full bg-[var(--surface-active)]/40 relative flex items-center justify-center overflow-hidden">
-                    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.08),transparent_50%)]" />
-                    <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.01)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.01)_1px,transparent_1px)] bg-[size:16px_16px]" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-primary)] via-[var(--bg-primary)]/40 to-transparent" />
-                    <Puzzle className="w-14 h-14 text-[var(--text-muted)] opacity-40 animate-pulse" />
+                  <div className="w-full h-full bg-[var(--bg-deep)] relative flex items-center justify-center overflow-hidden">
+                    <Puzzle className="w-12 h-12 text-[var(--text-muted)] opacity-45" strokeWidth={1.5} />
                   </div>
                 )}
-                
+
                 {/* Close Button */}
-                <button 
-                  onClick={() => setSelectedModDetail(null)} 
-                  className="absolute top-4 right-4 z-20 p-2 bg-black/40 hover:bg-black/60 rounded-full transition-colors focus:outline-none"
+                <button
+                  type="button"
+                  onClick={() => setSelectedModDetail(null)}
+                  className="absolute top-4 right-4 z-20 p-2 bg-black/70 hover:bg-black/85 border border-white/15 rounded-lg text-slate-300 hover:text-white keep-white transition-colors focus:outline-none cursor-pointer"
                 >
-                  <X className="w-5 h-5 text-white/80 hover:text-white" />
+                  <X className="w-4 h-4" strokeWidth={1.5} />
                 </button>
 
-                {/* Title & Author */}
-                <div className="absolute bottom-5 left-6 z-20 pr-6">
-                  <span className="bg-amber-500/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-amber-500/30">
+                {/* Title */}
+                <div className="absolute bottom-4 left-6 z-20 pr-6">
+                  <span className="bg-black/70 text-amber-300 border border-amber-400/30 text-xs font-medium px-2.5 py-0.5 rounded-md keep-white">
                     {t('ase.modManager.workshopMod', 'Steam Workshop Mod')}
                   </span>
-                  <h3 className="text-xl font-bold text-[var(--text-primary)] mt-2 leading-tight drop-shadow-md">
+                  <h3 className="text-xl font-semibold text-white keep-white mt-2 leading-tight">
                     {selectedModDetail.name}
                   </h3>
                 </div>
               </div>
 
               {/* Scrollable details */}
-              <div className="p-6 overflow-y-auto space-y-6 flex-1 scrollbar-thin">
+              <div className="p-5 overflow-y-auto space-y-5 flex-1 custom-scrollbar">
                 {/* Metrics Badges */}
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="bg-[var(--surface-hover)]/60 border border-[var(--border)] rounded-xl p-3 text-center">
-                    <p className="text-[10px] text-[var(--text-muted)] uppercase font-bold tracking-wider">{t('ase.modManager.workshopId', 'Workshop ID')}</p>
-                    <button 
+                  <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-3 text-center">
+                    <p className="text-xs text-[var(--text-muted)] font-medium">{t('ase.modManager.workshopId', 'Workshop ID')}</p>
+                    <button
+                      type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(selectedModDetail.workshopId);
-                        toast.success(t('ase.modManager.idCopied', 'Mod ID copied to clipboard!'));
+                        toast.success(t('ase.modManager.idCopied', 'Mod ID copied to clipboard'));
                       }}
-                      className="text-xs text-amber-400 font-mono font-bold mt-1 hover:text-amber-300 transition-colors flex items-center justify-center gap-1.5 w-full"
+                      className="text-xs text-[var(--game-accent-ink)] font-mono tabular-nums font-semibold mt-1 flex items-center justify-center gap-1.5 w-full cursor-pointer"
                       title={t('ase.modManager.copyId', 'Copy ID')}
                     >
                       {selectedModDetail.workshopId}
-                      <Copy className="w-3 h-3 opacity-60" />
+                      <Copy className="w-3 h-3 opacity-70" strokeWidth={1.5} />
                     </button>
                   </div>
-                  <div className="bg-[var(--surface-hover)]/60 border border-[var(--border)] rounded-xl p-3 text-center">
-                    <p className="text-[10px] text-[var(--text-muted)] uppercase font-bold tracking-wider">{t('ase.modManager.subscribers', 'Subscribers')}</p>
-                    <p className="text-xs text-[var(--text-primary)] font-bold mt-1">
+                  <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-3 text-center">
+                    <p className="text-xs text-[var(--text-muted)] font-medium">{t('ase.modManager.subscribers', 'Subscribers')}</p>
+                    <p className="text-xs text-[var(--text-primary)] font-mono tabular-nums font-semibold mt-1">
                       {selectedModDetail.subscriptions ? selectedModDetail.subscriptions.toLocaleString() : selectedModDetail.subscriberCount ? selectedModDetail.subscriberCount.toLocaleString() : 'N/A'}
                     </p>
                   </div>
-                  <div className="bg-[var(--surface-hover)]/60 border border-[var(--border)] rounded-xl p-3 text-center">
-                    <p className="text-[10px] text-[var(--text-muted)] uppercase font-bold tracking-wider">{t('modManager.sort.lastUpdated', 'Last Updated')}</p>
-                    <p className="text-xs text-[var(--text-primary)] font-bold mt-1">
+                  <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-3 text-center">
+                    <p className="text-xs text-[var(--text-muted)] font-medium">{t('modManager.sort.lastUpdated', 'Last Updated')}</p>
+                    <p className="text-xs text-[var(--text-primary)] font-semibold mt-1 tabular-nums">
                       {selectedModDetail.lastUpdated || 'N/A'}
                     </p>
                   </div>
@@ -2204,8 +2175,8 @@ export default function ASEModManager() {
 
                 {/* Description */}
                 <div className="space-y-2">
-                  <h4 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">{t('ase.modManager.description', 'Mod Description')}</h4>
-                  <div className="bg-[var(--surface-active)]/40 border border-[var(--border)] rounded-xl p-4 text-sm text-[var(--text-secondary)] leading-relaxed max-h-48 overflow-y-auto font-sans whitespace-pre-wrap scrollbar-thin">
+                  <h4 className="text-xs font-semibold text-[var(--text-muted)]">{t('ase.modManager.description', 'Mod Description')}</h4>
+                  <div className="bg-[var(--bg-deep)] border border-[var(--border)] rounded-xl p-4 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap custom-scrollbar">
                     {selectedModDetail.description || 'No description available on Steam Workshop.'}
                   </div>
                 </div>
@@ -2214,18 +2185,20 @@ export default function ASEModManager() {
                 {isInstalled(selectedModDetail.workshopId) && (
                   <div className="flex gap-3 pt-4 border-t border-[var(--border)]">
                     <button
+                      type="button"
                       onClick={() => handleRepairMod(selectedModDetail.workshopId, true)}
                       disabled={isRepairing}
-                      className="flex-1 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-amber-500/40 text-[var(--text-primary)] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                      className="flex-1 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      {isRepairing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      {isRepairing ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />}
                       {t('ase.modManager.forceRedownload', 'Force Redownload')}
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleOpenModFolder(selectedModDetail.workshopId)}
-                      className="flex-1 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] hover:border-amber-500/40 text-[var(--text-primary)] rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                      className="flex-1 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
+                      <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
                       {t('ase.modManager.openFolder', 'Open Mod Folder')}
                     </button>
                   </div>
@@ -2233,11 +2206,11 @@ export default function ASEModManager() {
               </div>
 
               {/* Footer Actions */}
-              <div className="p-4 border-t border-[var(--border)] bg-[var(--surface-active)]/40 flex items-center justify-between">
-                <a 
-                  href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${selectedModDetail.workshopId}`} 
-                  target="_blank" 
-                  rel="noopener noreferrer" 
+              <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex items-center justify-between">
+                <a
+                  href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${selectedModDetail.workshopId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   onClick={(e) => {
                     e.preventDefault();
                     const url = `https://steamcommunity.com/sharedfiles/filedetails/?id=${selectedModDetail.workshopId}`;
@@ -2246,44 +2219,48 @@ export default function ASEModManager() {
                       window.open(url, '_blank');
                     });
                   }}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] rounded-xl text-xs font-bold transition-all border border-[var(--border)]"
+                  className="flex items-center gap-2 px-4 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors border border-[var(--border)]"
                 >
-                  <ExternalLink className="w-4 h-4" /> {t('ase.modManager.viewWorkshop', 'View on Workshop')}
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('ase.modManager.viewWorkshop', 'View on Workshop')}
                 </a>
 
                 <div className="flex gap-2">
-                  <button 
-                    onClick={() => setSelectedModDetail(null)} 
-                    className="px-4 py-2.5 rounded-xl text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModDetail(null)}
+                    className="px-4 h-9 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
                     {t('common.close', 'Close')}
                   </button>
                   {selectedModDetail.workshopId === '0' ? (
-                    <button 
+                    <button
+                      type="button"
                       disabled
-                      className="px-5 py-2.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded-xl text-xs font-bold cursor-not-allowed flex items-center gap-1.5"
+                      className="px-4 h-9 bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25 rounded-lg text-xs font-medium cursor-not-allowed flex items-center gap-1.5"
                     >
-                      <AlertCircle className="w-4 h-4 text-rose-400" /> API Key Required
+                      <AlertCircle className="w-4 h-4" strokeWidth={1.5} /> API Key Required
                     </button>
                   ) : isInstalled(selectedModDetail.workshopId) ? (
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => {
                         handleRemove(selectedModDetail.workshopId);
                         setSelectedModDetail(null);
                       }}
-                      className="px-5 py-2.5 bg-rose-500/10 hover:bg-rose-500 hover:text-white text-rose-400 border border-rose-500/20 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                      className="px-4 h-9 bg-rose-500/10 hover:bg-rose-600 hover:text-white text-rose-700 dark:text-rose-300 border border-rose-500/25 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" /> {t('modManager.uninstallMod', 'Uninstall Mod')}
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} /> {t('modManager.uninstallMod', 'Uninstall Mod')}
                     </button>
                   ) : (
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => {
                         handleInstallSingle(selectedModDetail.workshopId, selectedModDetail.name, selectedModDetail.previewUrl || selectedModDetail.cachedImageUrl);
                         setSelectedModDetail(null);
                       }}
-                      className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-900 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-lg shadow-amber-500/25"
+                      className="px-5 h-9 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Download className="w-4 h-4" />
+                      <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                       {t('ase.modManager.installMod', 'Install Mod')}
                     </button>
                   )}
@@ -2302,59 +2279,62 @@ export default function ASEModManager() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              transition={{ duration: 0.16, ease: UNSLOP_EASE }}
+              className="absolute inset-0 bg-black/75"
               onClick={() => !isDiagnosing && setShowDiagnosticModal(false)}
             />
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-2xl bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] backdrop-blur-2xl"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: UNSLOP_EASE }}
+              className="relative w-full max-w-2xl bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
             >
-              <div className="flex items-center justify-between p-4 border-b border-[var(--border)] bg-[var(--surface-active)]/40">
+              <div className="flex items-center justify-between p-4 border-b border-[var(--border)] bg-[var(--bg-deep)]">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 bg-blue-500/20 rounded-xl">
-                    <ShieldCheck className="w-5 h-5 text-blue-400" />
+                  <div className="p-2 bg-sky-500/10 border border-sky-500/25 rounded-lg text-sky-500">
+                    <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />
                   </div>
                   <div>
-                    <h3 className="font-bold text-[var(--text-primary)]">{t('ase.modManager.diagTitle', 'Spawn Validation Diagnostics')}</h3>
-                    <p className="text-xs text-[var(--text-muted)]">{t('ase.modManager.diagDesc', 'Checking for modded creature spawn issues')}</p>
+                    <h3 className="font-semibold text-sm text-[var(--text-primary)]">{t('ase.modManager.diagTitle', 'Spawn Validation Diagnostics')}</h3>
+                    <p className="text-xs text-[var(--text-secondary)]">{t('ase.modManager.diagDesc', 'Checking for modded creature spawn issues')}</p>
                   </div>
                 </div>
                 {!isDiagnosing && (
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setShowDiagnosticModal(false)}
-                    className="p-2 hover:bg-[var(--surface-hover)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                    className="p-1.5 hover:bg-[var(--surface-hover)] rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-4 h-4" strokeWidth={1.5} />
                   </button>
                 )}
               </div>
 
-              <div className="p-4 overflow-y-auto custom-scrollbar flex-1">
+              <div className="p-5 overflow-y-auto custom-scrollbar flex-1">
                 {isDiagnosing ? (
-                  <div className="flex flex-col items-center justify-center py-12 gap-4">
-                    <Loader2 className="w-12 h-12 text-blue-500 animate-spin" />
-                    <p className="text-[var(--text-muted)] text-sm">{t('ase.modManager.analyzing', 'Analyzing Game.ini configuration...')}</p>
+                  <div className="flex flex-col items-center justify-center py-12 gap-3">
+                    <Loader2 className="w-8 h-8 text-sky-500 animate-spin" strokeWidth={1.5} />
+                    <p className="text-[var(--text-muted)] text-xs">{t('ase.modManager.analyzing', 'Analyzing Game.ini configuration')}</p>
                   </div>
                 ) : diagnosticResult ? (
                   <div className="space-y-4">
                     <div className={`p-4 rounded-xl border flex gap-3 ${
-                      diagnosticResult.issues_found 
-                        ? 'bg-amber-500/10 border-amber-500/20' 
-                        : 'bg-emerald-500/10 border-emerald-500/20'
+                      diagnosticResult.issues_found
+                        ? 'bg-amber-500/10 border-amber-500/25'
+                        : 'bg-emerald-500/10 border-emerald-500/25'
                     }`}>
                       {diagnosticResult.issues_found ? (
-                        <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />
+                        <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" strokeWidth={1.5} />
                       ) : (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" strokeWidth={1.5} />
                       )}
                       <div>
-                        <h4 className={`font-bold ${diagnosticResult.issues_found ? 'text-amber-400' : 'text-emerald-400'}`}>
+                        <h4 className={`font-semibold text-sm ${diagnosticResult.issues_found ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
                           {diagnosticResult.issues_found ? t('ase.modManager.issuesDetected', 'Issues Detected') : t('ase.modManager.noIssues', 'No Issues Found')}
                         </h4>
-                        <p className="text-sm mt-1 text-[var(--text-secondary)]">
-                          {diagnosticResult.issues_found 
+                        <p className="text-xs sm:text-sm mt-1 text-[var(--text-secondary)]">
+                          {diagnosticResult.issues_found
                             ? t('ase.modManager.issuesDesc', 'The server configuration is missing required spawn container entries for some active mods.')
                             : t('ase.modManager.noIssuesDesc', 'All active mods have their spawn containers properly registered in Game.ini.')}
                         </p>
@@ -2362,13 +2342,13 @@ export default function ASEModManager() {
                     </div>
 
                     {diagnosticResult.missing_spawn_entries && diagnosticResult.missing_spawn_entries.length > 0 && (
-                      <div className="bg-[var(--surface-active)]/40 rounded-xl border border-[var(--border)] overflow-hidden">
-                        <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--surface-hover)]/50">
-                          <h4 className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">{t('ase.modManager.missingEntries', 'Missing Config Entries')}</h4>
+                      <div className="bg-[var(--bg-deep)] rounded-xl border border-[var(--border)] overflow-hidden">
+                        <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--surface)]">
+                          <h4 className="text-xs font-semibold text-[var(--text-muted)]">{t('ase.modManager.missingEntries', 'Missing Config Entries')}</h4>
                         </div>
                         <ul className="divide-y divide-[var(--border)]">
                           {diagnosticResult.missing_spawn_entries.map((entry: string, idx: number) => (
-                            <li key={idx} className="p-3 text-sm text-amber-300 font-mono text-xs break-all">
+                            <li key={idx} className="p-3 text-amber-700 dark:text-amber-300 font-mono text-xs break-all">
                               {entry}
                             </li>
                           ))}
@@ -2377,18 +2357,19 @@ export default function ASEModManager() {
                     )}
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center py-12 gap-4 text-rose-400">
-                    <AlertCircle className="w-12 h-12" />
-                    <p>{t('ase.modManager.diagNoData', 'Failed to retrieve diagnostic data.')}</p>
+                  <div className="flex flex-col items-center justify-center py-12 gap-3 text-rose-500">
+                    <AlertCircle className="w-8 h-8" strokeWidth={1.5} />
+                    <p className="text-sm">{t('ase.modManager.diagNoData', 'Failed to retrieve diagnostic data.')}</p>
                   </div>
                 )}
               </div>
-              
-              <div className="p-4 border-t border-[var(--border)] bg-[var(--surface-active)]/40 flex justify-end">
-                <button 
+
+              <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-deep)] flex justify-end">
+                <button
+                  type="button"
                   onClick={() => setShowDiagnosticModal(false)}
                   disabled={isDiagnosing}
-                  className="px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-[var(--text-primary)] rounded-xl text-sm font-bold transition-colors disabled:opacity-50 border border-[var(--border)]"
+                  className="px-4 h-9 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors disabled:opacity-50 border border-[var(--border)] cursor-pointer"
                 >
                   {t('common.close', 'Close')}
                 </button>

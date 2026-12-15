@@ -2,7 +2,50 @@
 import { useState, useEffect, useMemo, memo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
-import { Save, Loader2, Search, Sliders, ExternalLink, FileText, Copy, Check, RotateCcw, AlertTriangle, GraduationCap, BarChart3, Shield, X, ChevronDown, ChevronUp, MapPin, Compass, Clock, Sparkles, Globe, Package, Download, Terminal, RefreshCw } from 'lucide-react';
+import {
+    Save,
+    Loader2,
+    Search,
+    Sliders,
+    ExternalLink,
+    FileText,
+    Copy,
+    Check,
+    RotateCcw,
+    AlertTriangle,
+    GraduationCap,
+    BarChart3,
+    Shield,
+    X,
+    ChevronDown,
+    ChevronUp,
+    ChevronLeft,
+    ChevronRight,
+    MapPin,
+    Compass,
+    Clock,
+    Globe,
+    Package,
+    Download,
+    Terminal,
+    RefreshCw,
+    Layers,
+    Palette,
+    Server as ServerIcon,
+    Gamepad2,
+    ScrollText,
+    MessageSquare,
+    Cloud,
+    User,
+    Dna,
+    Egg,
+    Home,
+    Swords,
+    Hammer,
+    Pencil,
+    Info,
+    type LucideIcon,
+} from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { readConfig, saveConfig, updateServerSettings, getInstalledMods, installMod } from '../utils/tauri';
 import toast from 'react-hot-toast';
@@ -46,6 +89,27 @@ import mapReverence from '../assets/maps/reverence.png';
 import mapTheVolcano from '../assets/maps/the_volcano.png';
 import mapNyrandil from '../assets/maps/nyrandil.png';
 import mapBjarnheim from '../assets/maps/bjarnheim.png';
+
+const CATEGORY_ICON_MAP: Record<string, LucideIcon> = {
+    server: ServerIcon,
+    gameplay: Gamepad2,
+    rules: ScrollText,
+    chat: MessageSquare,
+    transfers: Cloud,
+    player: User,
+    dino: Dna,
+    breeding: Egg,
+    structure: Home,
+    pvp: Swords,
+    advanced: Sliders,
+    engrams: Hammer,
+    environment: Globe,
+};
+
+function CategoryIcon({ category, className }: { category: string; className?: string }) {
+    const Icon = CATEGORY_ICON_MAP[category] || Sliders;
+    return <Icon className={cn('w-4 h-4 shrink-0', className)} strokeWidth={1.5} />;
+}
 
 // Render-time translation helpers for map metadata (keys fall back to the English source text)
 const mapDescriptionLabel = (t: any, mapKey: string, description: string) =>
@@ -293,7 +357,7 @@ const TextAreaFieldInput = ({
     };
 
     const renderMotdPreview = (text: string) => {
-        if (!text) return <span className="text-slate-500 italic text-xs">{t('configEditor.motd.noMessage', 'No message entered yet.')}</span>;
+        if (!text) return <span className="text-[var(--text-muted)] text-xs">{t('configEditor.motd.noMessage', 'No message entered')}</span>;
 
         const lines = text.split('\\n');
 
@@ -320,7 +384,7 @@ const TextAreaFieldInput = ({
                     const style = { color: `rgba(${r}, ${g}, ${b}, ${a})` };
 
                     elements.push(
-                        <span key={matchIndex} style={style} className="font-bold">
+                        <span key={matchIndex} style={style} className="font-medium">
                             {textVal}
                         </span>
                     );
@@ -344,13 +408,13 @@ const TextAreaFieldInput = ({
     };
 
     return (
-        <div className="col-span-1 md:col-span-2 lg:col-span-2 animate-fadeIn">
+        <div className="col-span-1 md:col-span-2 lg:col-span-2">
             <div className={containerClassName}>
                 {labelContent}
                 <div className="w-full flex flex-col gap-2 mt-2">
                     {/* Toolbar */}
-                    <div className="flex flex-wrap items-center gap-2 bg-[#0e0e1a]/80 p-2.5 rounded-t-xl border-2 border-b-0 border-[#2d2d44]">
-                        <span className="text-[10px] uppercase font-bold text-slate-400 select-none mr-1">{t('configEditor.motd.colors', 'Colors:')}</span>
+                    <div className="flex flex-wrap items-center gap-2 bg-[var(--bg-deep)] p-2.5 rounded-t-[8px] border border-b-0 border-[var(--border)]">
+                        <span className="text-xs font-medium text-[var(--text-muted)] select-none mr-1">{t('configEditor.motd.colors', 'Colors')}</span>
                         {[
                             { name: 'Red', label: t('configEditor.motd.colorNames.red', 'Red'), color: '1,0,0,1', bg: 'bg-red-500' },
                             { name: 'Green', label: t('configEditor.motd.colorNames.green', 'Green'), color: '0,1,0,1', bg: 'bg-emerald-500' },
@@ -364,15 +428,15 @@ const TextAreaFieldInput = ({
                                 key={c.name}
                                 type="button"
                                 onClick={() => insertColorTag(c.color)}
-                                className={`w-5 h-5 rounded-full border border-white/10 hover:scale-110 active:scale-95 transition-all shadow-sm ${c.bg}`}
+                                className={`w-5 h-5 rounded-full border border-[var(--border-hover)] active:scale-[0.96] transition-transform duration-150 ease-unslop cursor-pointer ${c.bg}`}
                                 title={t('configEditor.motd.formatSelection', { defaultValue: 'Format selection to {{color}}', color: c.label })}
                             />
                         ))}
 
                         {/* Custom Color Picker */}
                         <label
-                            className="w-5 h-5 rounded-full border border-white/10 hover:scale-110 active:scale-95 transition-all shadow-sm cursor-pointer flex items-center justify-center relative"
-                            style={{ background: 'linear-gradient(to right, red, orange, yellow, green, blue, indigo, violet)' }}
+                            className="w-5 h-5 rounded-full border border-[var(--border-hover)] active:scale-[0.96] transition-transform duration-150 ease-unslop cursor-pointer flex items-center justify-center relative"
+                            style={{ backgroundColor: customColor }}
                             title={t('configEditor.motd.customColor', 'Choose custom color')}
                         >
                             <input
@@ -387,12 +451,12 @@ const TextAreaFieldInput = ({
                             />
                         </label>
 
-                        <div className="h-4 w-px bg-slate-800 mx-1" />
+                        <div className="h-4 w-px bg-[var(--border)] mx-1" />
 
                         <button
                             type="button"
                             onClick={insertNewline}
-                            className="px-2.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/5 text-[10px] font-bold transition-colors"
+                            className="h-7 px-2.5 rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-medium font-mono transition-colors duration-150 ease-unslop cursor-pointer"
                             title={t('configEditor.motd.insertNewlineTitle', 'Insert literal newline \\n tag')}
                         >
                             {t('configEditor.motd.newLine', '+ New Line (\\n)')}
@@ -410,69 +474,81 @@ const TextAreaFieldInput = ({
                                 }
                                 setShowGradientBuilder(!showGradientBuilder);
                             }}
-                            className={`px-2.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${showGradientBuilder ? 'bg-orange-500/10 text-orange-400 border-orange-500/30' : 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-white/5'}`}
-                            title={t('configEditor.motd.gradientBuilderTitle', 'Create beautiful multi-color gradient text')}
+                            className={cn(
+                                'h-7 px-2.5 rounded-[6px] text-xs font-medium border transition-colors duration-150 ease-unslop flex items-center gap-1.5 cursor-pointer',
+                                showGradientBuilder
+                                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border)]'
+                            )}
+                            title={t('configEditor.motd.gradientBuilderTitle', 'Create multi-color gradient text')}
                         >
-                            🎨 {t('configEditor.motd.gradientBuilder', 'Gradient Builder')}
+                            <Palette className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                            <span>{t('configEditor.motd.gradientBuilder', 'Gradient Builder')}</span>
                         </button>
                     </div>
 
                     {/* Gradient Builder Panel */}
                     {showGradientBuilder && (
-                        <div className="flex flex-col gap-3 bg-[#0f0f20]/90 p-3.5 rounded-lg border-2 border-[#2d2d44] mb-2 text-left animate-fadeIn">
-                            <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-orange-400">{t('configEditor.motd.gradientTitle', 'Multi-Color Gradient Builder')}</span>
-                                <span className="text-[10px] text-slate-500">{t('configEditor.motd.gradientSubtitle', 'Generates ArkML color codes dynamically')}</span>
+                        <div className="flex flex-col gap-3 bg-[var(--bg-deep)] p-4 rounded-[8px] border border-[var(--border)] mb-2 text-left">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-[var(--text-primary)]">{t('configEditor.motd.gradientTitle', 'Multi-Color Gradient Builder')}</span>
+                                <span className="text-xs text-[var(--text-muted)]">{t('configEditor.motd.gradientSubtitle', 'Generates ArkML color codes')}</span>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 {/* Input Text */}
-                                <div className="flex flex-col gap-1">
-                                    <label className="text-[10px] font-bold text-slate-400 uppercase">{t('configEditor.motd.textToColorize', 'Text to Colorize')}</label>
+                                <div className="flex flex-col gap-1.5">
+                                    <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.motd.textToColorize', 'Text to colorize')}</label>
                                     <input
                                         type="text"
                                         value={gradientText}
                                         onChange={e => setGradientText(e.target.value)}
-                                        placeholder={t('configEditor.motd.gradientPlaceholder', 'Enter text to make gradient...')}
-                                        className="px-3 py-1.5 bg-[#080812] border border-[#2d2d44] rounded-lg text-xs text-white focus:outline-none focus:border-orange-500/50"
+                                        placeholder={t('configEditor.motd.gradientPlaceholder', 'Enter text')}
+                                        className="h-9 px-3 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors duration-150 ease-unslop"
                                     />
                                 </div>
 
                                 {/* Mode & Colors */}
                                 <div className="flex items-end gap-3">
                                     {/* Colors */}
-                                    <div className="flex flex-col gap-1">
-                                        <label className="text-[10px] font-bold text-slate-400 uppercase">{t('configEditor.motd.colorsStartEnd', 'Colors (Start → End)')}</label>
+                                    <div className="flex flex-col gap-1.5">
+                                        <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.motd.colorsStartEnd', 'Colors')}</label>
                                         <div className="flex items-center gap-2">
-                                            <div className="relative">
-                                                <label className="w-8 h-8 rounded-lg border border-[#2d2d44] hover:border-slate-650 transition-all shadow-sm cursor-pointer flex items-center justify-center border-dashed" style={{ backgroundColor: gradColor1 }}>
-                                                    <input type="color" value={gradColor1} onChange={e => setGradColor1(e.target.value)} className="sr-only opacity-0 absolute w-0 h-0" />
-                                                </label>
-                                            </div>
-                                            <span className="text-slate-500 text-xs">→</span>
-                                            <div className="relative">
-                                                <label className="w-8 h-8 rounded-lg border border-[#2d2d44] hover:border-slate-650 transition-all shadow-sm cursor-pointer flex items-center justify-center border-dashed" style={{ backgroundColor: gradColor2 }}>
-                                                    <input type="color" value={gradColor2} onChange={e => setGradColor2(e.target.value)} className="sr-only opacity-0 absolute w-0 h-0" />
-                                                </label>
-                                            </div>
+                                            <label className="w-9 h-9 rounded-[8px] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop cursor-pointer flex items-center justify-center" style={{ backgroundColor: gradColor1 }}>
+                                                <input type="color" value={gradColor1} onChange={e => setGradColor1(e.target.value)} className="sr-only opacity-0 absolute w-0 h-0" />
+                                            </label>
+                                            <span className="text-[var(--text-muted)] text-xs">→</span>
+                                            <label className="w-9 h-9 rounded-[8px] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors duration-150 ease-unslop cursor-pointer flex items-center justify-center" style={{ backgroundColor: gradColor2 }}>
+                                                <input type="color" value={gradColor2} onChange={e => setGradColor2(e.target.value)} className="sr-only opacity-0 absolute w-0 h-0" />
+                                            </label>
                                         </div>
                                     </div>
 
                                     {/* Mode Toggle */}
-                                    <div className="flex flex-col gap-1 flex-1">
-                                        <label className="text-[10px] font-bold text-slate-400 uppercase">{t('configEditor.motd.spreadMode', 'Spread Mode')}</label>
-                                        <div className="flex rounded-lg overflow-hidden border border-[#2d2d44] bg-[#080812] p-0.5">
+                                    <div className="flex flex-col gap-1.5 flex-1">
+                                        <label className="text-xs font-medium text-[var(--text-secondary)]">{t('configEditor.motd.spreadMode', 'Spread mode')}</label>
+                                        <div className="flex rounded-[8px] overflow-hidden border border-[var(--border)] bg-[var(--input-background)] p-1 gap-1 h-9 items-center">
                                             <button
                                                 type="button"
                                                 onClick={() => setGradMode('char')}
-                                                className={`flex-1 py-1 text-[10px] font-bold rounded transition-all ${gradMode === 'char' ? 'bg-orange-500/10 text-orange-400 border-orange-500/20' : 'text-slate-400 hover:text-white'}`}
+                                                className={cn(
+                                                    'flex-1 h-7 text-xs font-medium rounded-[4px] transition-colors duration-150 ease-unslop cursor-pointer',
+                                                    gradMode === 'char'
+                                                        ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                                                )}
                                             >
                                                 {t('configEditor.motd.smooth', 'Smooth (Letter)')}
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => setGradMode('word')}
-                                                className={`flex-1 py-1 text-[10px] font-bold rounded transition-all ${gradMode === 'word' ? 'bg-orange-500/10 text-orange-400 border-orange-500/20' : 'text-slate-400 hover:text-white'}`}
+                                                className={cn(
+                                                    'flex-1 h-7 text-xs font-medium rounded-[4px] transition-colors duration-150 ease-unslop cursor-pointer',
+                                                    gradMode === 'word'
+                                                        ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border border-[var(--border-hover)]'
+                                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                                                )}
                                             >
                                                 {t('configEditor.motd.bold', 'Bold (Word)')}
                                             </button>
@@ -483,9 +559,9 @@ const TextAreaFieldInput = ({
 
                             {/* Dynamic Preview */}
                             {gradientText && (
-                                <div className="flex flex-col gap-1 bg-[#080812] p-2.5 rounded-lg border border-[#2d2d44]">
-                                    <span className="text-[9px] font-bold text-slate-500 uppercase">{t('configEditor.motd.livePreview', 'Live Builder Preview')}</span>
-                                    <div className="text-sm font-semibold tracking-wide flex flex-wrap select-none">
+                                <div className="flex flex-col gap-1 bg-[var(--input-background)] p-3 rounded-[8px] border border-[var(--border)]">
+                                    <span className="text-xs font-medium text-[var(--text-muted)]">{t('configEditor.motd.livePreview', 'Live builder preview')}</span>
+                                    <div className="text-sm font-medium flex flex-wrap select-none">
                                         {renderGradPreview()}
                                     </div>
                                 </div>
@@ -496,7 +572,7 @@ const TextAreaFieldInput = ({
                                 <button
                                     type="button"
                                     onClick={() => setShowGradientBuilder(false)}
-                                    className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-350 text-xs font-medium transition-colors border border-white/5"
+                                    className="h-8 px-3 rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors duration-150 ease-unslop border border-[var(--border)] cursor-pointer"
                                 >
                                     {t('common.cancel', 'Cancel')}
                                 </button>
@@ -504,7 +580,7 @@ const TextAreaFieldInput = ({
                                     type="button"
                                     disabled={!gradientText}
                                     onClick={insertGradientTag}
-                                    className="px-3 py-1 rounded bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-orange-500/20"
+                                    className="h-8 px-3 rounded-[6px] bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] text-xs font-medium transition-colors duration-150 ease-unslop disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                 >
                                     {t('configEditor.motd.insertGradient', 'Insert Gradient')}
                                 </button>
@@ -519,16 +595,18 @@ const TextAreaFieldInput = ({
                         onChange={(e) => onChange(e.target.value)}
                         placeholder={t('configEditor.placeholders.enterValues')}
                         rows={5}
-                        className="w-full bg-[#1a1a2e] border-2 border-t-0 border-[#2d2d44] rounded-b-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500 focus:shadow-[0_0_15px_rgba(249,115,22,0.2)] font-mono text-sm min-h-[120px] transition-all placeholder-slate-500 resize-y"
+                        className="w-full bg-[var(--input-background)] border border-[var(--border)] rounded-b-[8px] px-4 py-3 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] font-mono text-sm min-h-[120px] transition-colors duration-150 ease-unslop placeholder:text-[var(--text-muted)] resize-y"
                     />
 
                     {/* Real-time Game Preview */}
-                    <div className="mt-1 flex flex-col gap-1.5 bg-[#0a0a14]/60 border-2 border-[#2d2d44] rounded-2xl p-4 text-left">
-                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-wider flex items-center justify-between">
-                            <span>{t('configEditor.motd.broadcastPreview', 'In-Game Broadcast Preview')}</span>
-                            <span className="text-[8px] bg-orange-500/10 border border-orange-500/20 text-orange-400 font-bold px-1.5 py-0.5 rounded">{t('configEditor.motd.realTime', 'Real-Time')}</span>
+                    <div className="mt-1 flex flex-col gap-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[10px] p-4 text-left">
+                        <div className="text-xs font-medium text-[var(--text-secondary)] flex items-center justify-between">
+                            <span>{t('configEditor.motd.broadcastPreview', 'In-game broadcast preview')}</span>
+                            <span className="font-mono text-xs px-2 py-0.5 rounded-[4px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)]">
+                                {t('configEditor.motd.realTime', 'Live')}
+                            </span>
                         </div>
-                        <div className="text-sm font-semibold tracking-wide leading-relaxed p-2.5 rounded-xl bg-black/40 border border-[#2d2d44] font-sans break-words select-none max-h-[150px] overflow-y-auto custom-scrollbar text-left">
+                        <div className="text-sm font-medium leading-relaxed p-3 rounded-[6px] bg-[var(--bg-primary)] border border-[var(--border)] font-sans break-words select-none max-h-[152px] overflow-y-auto custom-scrollbar text-left">
                             {renderMotdPreview(value)}
                         </div>
                     </div>
@@ -603,64 +681,81 @@ const MapSelectorDropdown = ({
         }
     }, [isOpen]);
 
+    const mapGroups: Array<{ key: 'released' | 'premium' | 'modded' | 'upcoming'; label: string; icon: LucideIcon }> = [
+        { key: 'released', label: t('configEditor.map.groups.released', 'Official Release Maps'), icon: Globe },
+        { key: 'premium', label: t('configEditor.map.groups.premium', 'Premium Mod Maps'), icon: Layers },
+        { key: 'modded', label: t('configEditor.map.groups.modded', 'Modded Expansion Maps'), icon: Compass },
+        { key: 'upcoming', label: t('configEditor.map.groups.upcoming', 'Upcoming Maps'), icon: Clock },
+    ];
+
     return (
-        <div ref={dropdownRef} className={cn("relative z-20", isOpen ? "z-30" : "z-20")}>
+        <div ref={dropdownRef} className={cn('relative z-20', isOpen ? 'z-30' : 'z-20')}>
             {/* Custom Select Button */}
             <button
                 ref={mapButtonRef}
                 type="button"
-                onClick={() => {
-                    setIsOpen(!isOpen);
-                }}
-                className="w-full flex items-center justify-between bg-[var(--input-background)] border border-[var(--input-border)] hover:border-violet-500/50 rounded-xl px-4 py-3 text-[var(--text-primary)] transition-all focus:outline-none focus:border-violet-500 focus:shadow-[0_0_15px_rgba(139,92,246,0.2)] text-left cursor-pointer"
+                onClick={() => setIsOpen(!isOpen)}
+                className="w-full flex items-center justify-between bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] px-3 py-2.5 text-[var(--text-primary)] transition-colors duration-150 ease-unslop focus:outline-none focus:border-[var(--accent)] text-left cursor-pointer"
             >
-                <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-xl flex-shrink-0">
-                        {matchedInstalledMod ? '📦' : selectedMapMeta ? selectedMapMeta.icon : (dropdownValue === '__CUSTOM__' ? '✏️' : '🗺️')}
-                    </span>
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-[6px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--text-secondary)] shrink-0">
+                        {matchedInstalledMod ? (
+                            <Package className="w-4 h-4 text-[var(--success)]" strokeWidth={1.5} />
+                        ) : dropdownValue === '__CUSTOM__' ? (
+                            <Pencil className="w-4 h-4" strokeWidth={1.5} />
+                        ) : (
+                            <MapPin className="w-4 h-4" strokeWidth={1.5} />
+                        )}
+                    </div>
                     <div className="min-w-0">
-                        <div className="font-semibold text-[var(--text-primary)] leading-tight truncate">
+                        <div className="text-sm font-medium text-[var(--text-primary)] leading-snug truncate">
                             {matchedInstalledMod
                                 ? matchedInstalledMod.name
-                                : (dropdownValue === '__CUSTOM__'
+                                : dropdownValue === '__CUSTOM__'
                                     ? (value || t('configEditor.map.customMap', 'Custom Map'))
-                                    : (selectedMapMeta ? selectedMapMeta.name : (selectedOption ? selectedOption.label.replace(/^[^\s]+\s+/, '') : value || t('configEditor.map.customMap', 'Custom Map'))))}
+                                    : (selectedMapMeta ? selectedMapMeta.name : (selectedOption ? selectedOption.label.replace(/^[^\s]+\s+/, '') : value || t('configEditor.map.customMap', 'Custom Map')))}
                         </div>
-                        <div className="text-[10px] text-violet-400 font-medium tracking-wider uppercase mt-0.5 truncate flex items-center gap-1.5">
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate flex items-center gap-2 tabular-nums">
                             {matchedInstalledMod ? (
-                                <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                    {t('configEditor.map.installedModMapId', { defaultValue: 'Installed Mod Map • ID: {{id}}', id: matchedInstalledMod.id })}
+                                <span className="text-[var(--success)] flex items-center gap-1.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)] shrink-0" />
+                                    {t('configEditor.map.installedModMapId', { defaultValue: 'Installed Mod Map · ID {{id}}', id: matchedInstalledMod.id })}
                                 </span>
                             ) : dropdownValue === '__CUSTOM__' ? (
                                 value ? t('configEditor.map.customModMap', 'Custom Mod Map') : t('configEditor.map.customMapArgument', 'Custom Map Argument')
                             ) : selectedMapMeta ? (
-                                selectedMapMeta.author ? `${mapDlcLabel(t, selectedMapMeta.dlcType)} • ${t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: selectedMapMeta.author })}` : mapDlcLabel(t, selectedMapMeta.dlcType)
+                                selectedMapMeta.author
+                                    ? `${mapDlcLabel(t, selectedMapMeta.dlcType)} · ${t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: selectedMapMeta.author })}`
+                                    : mapDlcLabel(t, selectedMapMeta.dlcType)
                             ) : (
                                 t('configEditor.map.officialMap', 'Official Map')
                             )}
                         </div>
                     </div>
                 </div>
-                {isOpen ? <ChevronUp className="w-5 h-5 text-[var(--text-muted)] flex-shrink-0" /> : <ChevronDown className="w-5 h-5 text-[var(--text-muted)] flex-shrink-0" />}
+                {isOpen ? (
+                    <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                ) : (
+                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                )}
             </button>
 
             {/* Grouped Dropdown Options List — fixed so it escapes overflow:hidden/scroll ancestors */}
             {isOpen && createPortal(
                 <div
                     ref={mapListRef}
-                    className="fixed bg-[var(--card-background)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden max-h-[380px] overflow-y-auto backdrop-blur-md transition-all duration-200 z-[150] custom-scrollbar p-1.5 space-y-3"
+                    className="fixed bg-[var(--bg-primary)] border border-[var(--border-hover)] rounded-[12px] shadow-[0_16px_40px_rgba(0,0,0,0.45)] overflow-hidden max-h-[380px] overflow-y-auto z-[150] custom-scrollbar p-2 space-y-3"
                     style={{ top: mapDropdownPos.top, left: mapDropdownPos.left, width: mapDropdownPos.width }}
                 >
-
                     {/* Installed Mod Maps */}
                     {groupedOptions.installed && groupedOptions.installed.length > 0 && (
                         <div className="space-y-1">
-                            <div className="px-3 py-1.5 text-[10px] font-bold text-emerald-400 uppercase tracking-widest bg-emerald-950/40 border border-emerald-500/30 rounded-lg flex items-center justify-between select-none">
-                                <div className="flex items-center gap-1.5">
-                                    <Package className="w-3.5 h-3.5 text-emerald-400" /> {t('configEditor.map.groups.installed', 'Installed Mod Maps')}
+                            <div className="px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--surface)] border border-[var(--border)] rounded-[8px] flex items-center justify-between select-none">
+                                <div className="flex items-center gap-2">
+                                    <Package className="w-4 h-4 text-[var(--success)] shrink-0" strokeWidth={1.5} />
+                                    <span>{t('configEditor.map.groups.installed', 'Installed Mod Maps')}</span>
                                 </div>
-                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
+                                <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
                                     {t('configEditor.map.detected', { defaultValue: '{{count}} detected', count: groupedOptions.installed.length })}
                                 </span>
                             </div>
@@ -679,15 +774,15 @@ const MapSelectorDropdown = ({
                                                 setIsOpen(false);
                                             }}
                                             className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3 cursor-pointer",
+                                                'w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-left text-sm transition-colors duration-150 ease-unslop border gap-3 cursor-pointer',
                                                 isSelected
-                                                    ? "bg-emerald-600/25 border-emerald-500/60 text-[var(--text-primary)] font-medium shadow-sm"
-                                                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)] hover:border-[var(--border)]"
+                                                    ? 'bg-[var(--surface-active)] border-[var(--accent)]/50 text-[var(--text-primary)] font-medium'
+                                                    : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)]'
                                             )}
                                         >
                                             <div className="flex items-center gap-3 min-w-0">
                                                 {thumbnail ? (
-                                                    <div className="w-14 h-9 rounded-md overflow-hidden relative border border-emerald-500/30 flex-shrink-0 bg-slate-950">
+                                                    <div className="w-14 h-9 rounded-[6px] overflow-hidden relative border border-[var(--border)] shrink-0 bg-[var(--bg-deep)]">
                                                         <img
                                                             src={thumbnail}
                                                             alt={opt.label}
@@ -696,39 +791,36 @@ const MapSelectorDropdown = ({
                                                                 (e.currentTarget as HTMLElement).style.display = 'none';
                                                             }}
                                                         />
-                                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
                                                     </div>
                                                 ) : (
-                                                    <div className="w-14 h-9 rounded-md border border-emerald-500/30 flex-shrink-0 bg-emerald-950/40 flex items-center justify-center text-emerald-400">
-                                                        <Package className="w-5 h-5" />
+                                                    <div className="w-14 h-9 rounded-[6px] border border-[var(--border)] shrink-0 bg-[var(--bg-deep)] flex items-center justify-center text-[var(--success)]">
+                                                        <Package className="w-4 h-4" strokeWidth={1.5} />
                                                     </div>
                                                 )}
                                                 <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                        <span className="truncate">{opt.label}</span>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
-                                                        <span className="font-mono text-emerald-400/90">{opt.value}</span>
+                                                    <div className="font-medium text-[var(--text-primary)] truncate">{opt.label}</div>
+                                                    <div className="text-xs text-[var(--text-muted)] truncate mt-0.5 flex items-center gap-1.5 tabular-nums">
+                                                        <span className="font-mono text-[var(--success)]">{opt.value}</span>
                                                         {mod?.id && (
                                                             <>
-                                                                <span className="w-1 h-1 rounded-full bg-slate-600" />
-                                                                <span>{t('configEditor.map.modId', { defaultValue: 'Mod ID: {{id}}', id: mod.id })}</span>
+                                                                <span>·</span>
+                                                                <span className="font-mono">{mod.id}</span>
                                                             </>
                                                         )}
                                                         {mod?.author && (
                                                             <>
-                                                                <span className="w-1 h-1 rounded-full bg-slate-600" />
-                                                                <span className="text-emerald-400 font-medium">{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: mod.author })}</span>
+                                                                <span>·</span>
+                                                                <span>{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: mod.author })}</span>
                                                             </>
                                                         )}
                                                     </div>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-2 flex-shrink-0">
-                                                <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-emerald-950/80 border border-emerald-500/40 text-emerald-300">
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                <span className="hidden sm:inline-block text-xs px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--success)] font-medium">
                                                     {t('configEditor.map.installed', 'Installed')}
                                                 </span>
-                                                {isSelected && <Check className="w-4 h-4 text-emerald-400" />}
+                                                {isSelected && <Check className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.5} />}
                                             </div>
                                         </button>
                                     );
@@ -737,271 +829,83 @@ const MapSelectorDropdown = ({
                         </div>
                     )}
 
-                    {/* Released/Official Maps */}
-                    {groupedOptions.released && groupedOptions.released.length > 0 && (
-                        <div className="space-y-1">
-                            <div className="px-3 py-1.5 text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-widest bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg flex items-center gap-1.5 select-none">
-                                <Globe className="w-3 h-3 text-emerald-400" /> {t('configEditor.map.groups.released', 'Official Release Maps')}
-                            </div>
-                            <div className="space-y-1">
-                                {groupedOptions.released.map(opt => {
-                                    const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = mapMetadata[opt.value];
-                                    return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => {
-                                                handleChange(opt.value);
-                                                setIsOpen(false);
-                                            }}
-                                            className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3 cursor-pointer",
-                                                isSelected
-                                                    ? "bg-violet-600/25 border-violet-500/60 text-[var(--text-primary)] font-medium shadow-sm"
-                                                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)] hover:border-[var(--border)]"
-                                            )}
-                                        >
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                {meta?.image && (
-                                                    <div className="w-14 h-9 rounded-md overflow-hidden relative border border-[var(--border)] flex-shrink-0 bg-slate-950">
-                                                        <img
-                                                            src={meta.image}
-                                                            alt={meta.name}
-                                                            className="w-full h-full object-cover"
-                                                        />
-                                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                                                    </div>
+                    {/* Standard Map Groups (Released, Premium, Modded, Upcoming) */}
+                    {mapGroups.map(({ key, label, icon: GroupIcon }) => {
+                        const items = groupedOptions[key];
+                        if (!items || items.length === 0) return null;
+                        return (
+                            <div key={key} className="space-y-1">
+                                <div className="px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] bg-[var(--surface)] border border-[var(--border)] rounded-[8px] flex items-center gap-2 select-none">
+                                    <GroupIcon className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                    <span>{label}</span>
+                                </div>
+                                <div className="space-y-1">
+                                    {items.map(opt => {
+                                        const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
+                                        const meta = mapMetadata[opt.value];
+                                        return (
+                                            <button
+                                                key={opt.value}
+                                                type="button"
+                                                onClick={() => {
+                                                    handleChange(opt.value);
+                                                    setIsOpen(false);
+                                                }}
+                                                className={cn(
+                                                    'w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-left text-sm transition-colors duration-150 ease-unslop border gap-3 cursor-pointer',
+                                                    isSelected
+                                                        ? 'bg-[var(--surface-active)] border-[var(--accent)]/50 text-[var(--text-primary)] font-medium'
+                                                        : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)]'
                                                 )}
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                                        <span className="text-base flex-shrink-0">{meta?.icon || '🏝️'}</span>
-                                                        <span className="truncate">{meta?.name || opt.label.replace(/^[^\s]+\s+/, '')}</span>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
-                                                        <span>{meta?.size ? mapSizeLabel(t, meta.size) : t('configEditor.map.unknownSize', 'Unknown Size')}</span>
-                                                        {meta?.author && (
-                                                            <>
-                                                                <span className="w-1 h-1 rounded-full bg-slate-650" />
-                                                                <span className="text-violet-400 font-semibold">{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: meta.author })}</span>
-                                                            </>
-                                                        )}
+                                            >
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    {meta?.image ? (
+                                                        <div className="w-14 h-9 rounded-[6px] overflow-hidden relative border border-[var(--border)] shrink-0 bg-[var(--bg-deep)]">
+                                                            <img
+                                                                src={meta.image}
+                                                                alt={meta.name}
+                                                                className="w-full h-full object-cover"
+                                                            />
+                                                        </div>
+                                                    ) : (
+                                                        <div className="w-14 h-9 rounded-[6px] border border-[var(--border)] shrink-0 bg-[var(--bg-deep)] flex items-center justify-center text-[var(--text-muted)]">
+                                                            <GroupIcon className="w-4 h-4" strokeWidth={1.5} />
+                                                        </div>
+                                                    )}
+                                                    <div className="min-w-0">
+                                                        <div className="font-medium text-[var(--text-primary)] truncate">
+                                                            {meta?.name || opt.label.replace(/^[^\s]+\s+/, '')}
+                                                        </div>
+                                                        <div className="text-xs text-[var(--text-muted)] truncate mt-0.5 flex items-center gap-1.5 tabular-nums">
+                                                            <span>{meta?.size ? mapSizeLabel(t, meta.size) : t('configEditor.map.unknownSize', 'Unknown Size')}</span>
+                                                            {meta?.author && (
+                                                                <>
+                                                                    <span>·</span>
+                                                                    <span>{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: meta.author })}</span>
+                                                                </>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
-                                            <div className="flex items-center gap-2 flex-shrink-0">
-                                                {meta?.dlcType && (
-                                                    <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-350">
-                                                        {mapDlcLabel(t, meta.dlcType)}
-                                                    </span>
-                                                )}
-                                                {isSelected && <Check className="w-4 h-4 text-violet-400" />}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Premium Mod Maps */}
-                    {groupedOptions.premium && groupedOptions.premium.length > 0 && (
-                        <div className="space-y-1">
-                            <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-900/40 border border-[#2d2d44]/30 rounded-lg flex items-center gap-1.5 select-none">
-                                <Sparkles className="w-3 h-3 text-pink-400" /> {t('configEditor.map.groups.premium', 'Premium Mod Maps')}
-                            </div>
-                            <div className="space-y-1">
-                                {groupedOptions.premium.map(opt => {
-                                    const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = mapMetadata[opt.value];
-                                    return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => {
-                                                handleChange(opt.value);
-                                                setIsOpen(false);
-                                            }}
-                                            className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                                                isSelected
-                                                    ? "bg-violet-600/25 border-violet-500/60 text-white font-medium shadow-[0_0_12px_rgba(139,92,246,0.15)]"
-                                                    : "text-slate-300 hover:bg-[#1c1c38]/80 border-transparent hover:text-white hover:border-[#2d2d44]"
-                                            )}
-                                        >
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                {meta?.image && (
-                                                    <div className="w-14 h-9 rounded-md overflow-hidden relative border border-slate-700/40 flex-shrink-0 bg-slate-950">
-                                                        <img
-                                                            src={meta.image}
-                                                            alt={meta.name}
-                                                            className="w-full h-full object-cover"
-                                                        />
-                                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                                                    </div>
-                                                )}
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                                                        <span className="text-base flex-shrink-0">{meta?.icon || '✨'}</span>
-                                                        <span className="truncate">{meta?.name || opt.label.replace(/^[^\s]+\s+/, '')}</span>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
-                                                        <span>{meta?.size ? mapSizeLabel(t, meta.size) : t('configEditor.map.unknownSize', 'Unknown Size')}</span>
-                                                        {meta?.author && (
-                                                            <>
-                                                                <span className="w-1 h-1 rounded-full bg-slate-650" />
-                                                                <span className="text-pink-400 font-semibold">{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: meta.author })}</span>
-                                                            </>
-                                                        )}
-                                                    </div>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    {meta?.dlcType && (
+                                                        <span className="hidden sm:inline-block text-xs px-2 py-0.5 rounded-[4px] bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-secondary)]">
+                                                            {mapDlcLabel(t, meta.dlcType)}
+                                                        </span>
+                                                    )}
+                                                    {isSelected && <Check className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.5} />}
                                                 </div>
-                                            </div>
-                                            <div className="flex items-center gap-2 flex-shrink-0">
-                                                {meta?.dlcType && (
-                                                    <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-350">
-                                                        {mapDlcLabel(t, meta.dlcType)}
-                                                    </span>
-                                                )}
-                                                {isSelected && <Check className="w-4 h-4 text-violet-400" />}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                        </div>
-                    )}
-
-                    {/* Modded Expansion Maps */}
-                    {groupedOptions.modded && groupedOptions.modded.length > 0 && (
-                        <div className="space-y-1">
-                            <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-900/40 border border-[#2d2d44]/30 rounded-lg flex items-center gap-1.5 select-none">
-                                <Compass className="w-3 h-3 text-orange-400" /> {t('configEditor.map.groups.modded', 'Modded Expansion Maps')}
-                            </div>
-                            <div className="space-y-1">
-                                {groupedOptions.modded.map(opt => {
-                                    const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = mapMetadata[opt.value];
-                                    return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => {
-                                                handleChange(opt.value);
-                                                setIsOpen(false);
-                                            }}
-                                            className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                                                isSelected
-                                                    ? "bg-violet-600/25 border-violet-500/60 text-white font-medium shadow-[0_0_12px_rgba(139,92,246,0.15)]"
-                                                    : "text-slate-300 hover:bg-[#1c1c38]/80 border-transparent hover:text-white hover:border-[#2d2d44]"
-                                            )}
-                                        >
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                {meta?.image && (
-                                                    <div className="w-14 h-9 rounded-md overflow-hidden relative border border-slate-700/40 flex-shrink-0 bg-slate-950">
-                                                        <img
-                                                            src={meta.image}
-                                                            alt={meta.name}
-                                                            className="w-full h-full object-cover"
-                                                        />
-                                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                                                    </div>
-                                                )}
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                                                        <span className="text-base flex-shrink-0">{meta?.icon || '🔥'}</span>
-                                                        <span className="truncate">{meta?.name || opt.label.replace(/^[^\s]+\s+/, '')}</span>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
-                                                        <span>{meta?.size ? mapSizeLabel(t, meta.size) : t('configEditor.map.unknownSize', 'Unknown Size')}</span>
-                                                        {meta?.author && (
-                                                            <>
-                                                                <span className="w-1 h-1 rounded-full bg-slate-650" />
-                                                                <span className="text-orange-400 font-semibold">{t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: meta.author })}</span>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-2 flex-shrink-0">
-                                                {meta?.dlcType && (
-                                                    <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-355">
-                                                        {mapDlcLabel(t, meta.dlcType)}
-                                                    </span>
-                                                )}
-                                                {isSelected && <Check className="w-4 h-4 text-violet-400" />}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Upcoming Maps */}
-                    {groupedOptions.upcoming && groupedOptions.upcoming.length > 0 && (
-                        <div className="space-y-1">
-                            <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-900/40 border border-[#2d2d44]/30 rounded-lg flex items-center gap-1.5 select-none">
-                                <Clock className="w-3 h-3 text-amber-400 animate-pulse" /> {t('configEditor.map.groups.upcoming', 'Upcoming Maps (Soon)')}
-                            </div>
-                            <div className="space-y-1">
-                                {groupedOptions.upcoming.map(opt => {
-                                    const isSelected = dropdownValue.toLowerCase() === opt.value.toLowerCase() || value.toLowerCase() === opt.value.toLowerCase();
-                                    const meta = mapMetadata[opt.value];
-                                    return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => {
-                                                handleChange(opt.value);
-                                                setIsOpen(false);
-                                            }}
-                                            className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
-                                                isSelected
-                                                    ? "bg-violet-600/25 border-violet-500/60 text-white font-medium shadow-[0_0_12px_rgba(139,92,246,0.15)]"
-                                                    : "text-slate-300 hover:bg-[#1c1c38]/80 border-transparent hover:text-white hover:border-[#2d2d44]"
-                                            )}
-                                        >
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                {meta?.image && (
-                                                    <div className="w-14 h-9 rounded-md overflow-hidden relative border border-slate-700/40 flex-shrink-0 bg-slate-950">
-                                                        <img
-                                                            src={meta.image}
-                                                            alt={meta.name}
-                                                            className="w-full h-full object-cover"
-                                                        />
-                                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-                                                    </div>
-                                                )}
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-slate-100">
-                                                        <span className="text-base flex-shrink-0">{meta?.icon || '🧬'}</span>
-                                                        <span className="truncate">{meta?.name || opt.label.replace(/^[^\s]+\s+/, '')}</span>
-                                                    </div>
-                                                    <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
-                                                        <span>{meta?.size ? mapSizeLabel(t, meta.size) : t('configEditor.map.unknownSize', 'Unknown Size')}</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-2 flex-shrink-0">
-                                                {meta?.dlcType && (
-                                                    <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-slate-800 border border-white/5 text-slate-355">
-                                                        {mapDlcLabel(t, meta.dlcType)}
-                                                    </span>
-                                                )}
-                                                {isSelected && <Check className="w-4 h-4 text-violet-400" />}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
+                        );
+                    })}
 
                     {/* Custom option */}
                     {groupedOptions.custom && groupedOptions.custom.length > 0 && (
-                        <div className="border-t border-[#2d2d44]/35 pt-2">
+                        <div className="border-t border-[var(--border)] pt-2">
                             <div className="space-y-1">
                                 {groupedOptions.custom.map(opt => {
                                     const isSelected = dropdownValue === '__CUSTOM__';
@@ -1014,22 +918,26 @@ const MapSelectorDropdown = ({
                                                 setIsOpen(false);
                                             }}
                                             className={cn(
-                                                "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm transition-all duration-150 border gap-3",
+                                                'w-full flex items-center justify-between px-2.5 py-2 rounded-[8px] text-left text-sm transition-colors duration-150 ease-unslop border gap-3 cursor-pointer',
                                                 isSelected
-                                                    ? "bg-amber-600/25 border-amber-500/60 text-white font-medium shadow-[0_0_12px_rgba(245,158,11,0.15)]"
-                                                    : "text-slate-300 hover:bg-[#1c1c38]/80 border-transparent hover:text-white hover:border-[#2d2d44]"
+                                                    ? 'bg-[var(--surface-active)] border-[var(--accent)]/50 text-[var(--text-primary)] font-medium'
+                                                    : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border-transparent hover:text-[var(--text-primary)]'
                                             )}
                                         >
                                             <div className="flex items-center gap-3 min-w-0">
-                                                <div className="w-14 h-9 rounded-md border border-slate-700/40 flex-shrink-0 bg-slate-950 flex items-center justify-center text-slate-500">
-                                                    <span className="text-base">✏️</span>
+                                                <div className="w-14 h-9 rounded-[6px] border border-[var(--border)] shrink-0 bg-[var(--bg-deep)] flex items-center justify-center text-[var(--text-muted)]">
+                                                    <Pencil className="w-4 h-4" strokeWidth={1.5} />
                                                 </div>
                                                 <div className="min-w-0">
-                                                    <div className="font-semibold text-slate-100 truncate">{t(`configEditor.options.MapName.${opt.value}`, { defaultValue: opt.label })}</div>
-                                                    <div className="text-[10px] text-slate-400 mt-0.5">{t('configEditor.map.specifyCustom', 'Specify a custom map argument')}</div>
+                                                    <div className="font-medium text-[var(--text-primary)] truncate">
+                                                        {t(`configEditor.options.MapName.${opt.value}`, { defaultValue: opt.label })}
+                                                    </div>
+                                                    <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                                                        {t('configEditor.map.specifyCustom', 'Specify a custom map argument')}
+                                                    </div>
                                                 </div>
                                             </div>
-                                            {isSelected && <Check className="w-4 h-4 text-amber-500" />}
+                                            {isSelected && <Check className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.5} />}
                                         </button>
                                     );
                                 })}
@@ -1150,37 +1058,42 @@ function SaveChangesDialog({ changes, onCancel, onConfirm }: { changes: PendingC
         .filter(g => g.items.length > 0);
 
     return (
-        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onMouseDown={e => { if (e.target === e.currentTarget) onCancel(); }}>
-            <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl">
-                <div className="px-5 py-4 border-b border-[var(--border)]">
-                    <h3 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
-                        <Save className="w-5 h-5 text-violet-400" />
-                        {t('configEditor.saveDialog.title', { count: changes.length, defaultValue: 'Save {{count}} changes?' })}
+        <div
+            className="fixed inset-0 z-[300] flex items-center justify-center bg-black/75 p-4"
+            role="dialog"
+            aria-modal="true"
+            onMouseDown={e => { if (e.target === e.currentTarget) onCancel(); }}
+        >
+            <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-[16px] border border-[var(--border)] bg-[var(--bg-primary)] shadow-[0_24px_48px_rgba(0,0,0,0.45)] overflow-hidden">
+                <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-deep)]">
+                    <h3 className="text-base font-medium text-[var(--text-primary)] flex items-center gap-2">
+                        <Save className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.5} />
+                        <span className="tabular-nums">{t('configEditor.saveDialog.title', { count: changes.length, defaultValue: 'Save {{count}} changes?' })}</span>
                     </h3>
-                    <p className="text-xs text-[var(--text-muted)] mt-1">{t('configEditor.saveDialog.subtitle', 'Review what will be written to the INI files.')}</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">{t('configEditor.saveDialog.subtitle', 'Review values to be written to the INI files')}</p>
                 </div>
-                <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                <div className="flex-1 overflow-y-auto p-6 space-y-5 custom-scrollbar">
                     {byFile.map(({ file, items }) => (
-                        <div key={file}>
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">{file}.ini</div>
-                            <div className="rounded-xl border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden">
+                        <div key={file} className="space-y-2">
+                            <div className="text-xs font-mono font-medium text-[var(--text-muted)]">{file}.ini</div>
+                            <div className="rounded-[10px] border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden bg-[var(--surface)]">
                                 {items.map(c => {
                                     const label = labels.get(c.key.toLowerCase());
                                     const oldText = describeIniValue(c.oldValue, entriesLabel);
                                     return (
-                                        <div key={`${c.section}.${c.key}`} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 px-3 py-2 bg-[var(--surface-hover)]">
+                                        <div key={`${c.section}.${c.key}`} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 px-3.5 py-2.5 hover:bg-[var(--surface-hover)] transition-colors duration-150 ease-unslop">
                                             <div className="flex-1 min-w-0">
                                                 <div className="text-sm text-[var(--text-primary)] truncate">{label ?? c.key}</div>
-                                                <div className="text-[10px] font-mono text-[var(--text-muted)] truncate">[{c.section}] {c.key}</div>
+                                                <div className="text-xs font-mono text-[var(--text-muted)] truncate">[{c.section}] {c.key}</div>
                                             </div>
-                                            <div className="flex items-center gap-2 text-xs font-mono shrink-0">
+                                            <div className="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
                                                 {oldText !== null
-                                                    ? <span className="text-red-300/80 line-through">{oldText}</span>
-                                                    : <span className="text-[var(--text-muted)] italic">{t('configEditor.saveDialog.new', 'new')}</span>}
+                                                    ? <span className="text-[var(--danger)] line-through opacity-85">{oldText}</span>
+                                                    : <span className="text-[var(--text-muted)]">{t('configEditor.saveDialog.new', 'new')}</span>}
                                                 <span className="text-[var(--text-muted)]">→</span>
                                                 {c.newValue === ''
-                                                    ? <span className="text-red-400 italic">{t('configEditor.saveDialog.removed', '(removed)')}</span>
-                                                    : <span className="text-emerald-300">{describeIniValue(c.newValue, entriesLabel)}</span>}
+                                                    ? <span className="text-[var(--danger)]">{t('configEditor.saveDialog.removed', '(removed)')}</span>
+                                                    : <span className="text-[var(--success)]">{describeIniValue(c.newValue, entriesLabel)}</span>}
                                             </div>
                                         </div>
                                     );
@@ -1189,10 +1102,22 @@ function SaveChangesDialog({ changes, onCancel, onConfirm }: { changes: PendingC
                         </div>
                     ))}
                 </div>
-                <div className="flex justify-end gap-2 px-5 py-4 border-t border-[var(--border)]">
-                    <button onClick={onCancel} className="px-4 py-2 rounded-lg text-sm text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer">{t('common.cancel', 'Cancel')}</button>
-                    <button onClick={onConfirm} autoFocus className="px-4 py-2 rounded-lg text-sm font-semibold bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white flex items-center gap-2 cursor-pointer">
-                        <Save className="w-4 h-4" /> {t('configEditor.saveDialog.confirm', { count: changes.length, defaultValue: 'Save {{count}} changes' })}
+                <div className="flex justify-end gap-2 px-6 py-4 border-t border-[var(--border)] bg-[var(--bg-deep)]">
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className="h-9 px-4 rounded-[8px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] transition-colors duration-150 ease-unslop cursor-pointer"
+                    >
+                        {t('common.cancel', 'Cancel')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onConfirm}
+                        autoFocus
+                        className="h-9 px-4 rounded-[8px] text-xs font-medium bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] flex items-center gap-2 transition-colors duration-150 ease-unslop cursor-pointer tabular-nums"
+                    >
+                        <Save className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                        <span>{t('configEditor.saveDialog.confirm', { count: changes.length, defaultValue: 'Save {{count}} changes' })}</span>
                     </button>
                 </div>
             </div>
@@ -1268,6 +1193,23 @@ const ConfigInput = memo(({
         }
     };
 
+    const statusIndicators = (
+        <span className="inline-flex items-center gap-1.5 shrink-0">
+            {isModified && (
+                <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--warning)]"
+                    title={t('configEditor.tooltips.modified')}
+                />
+            )}
+            {isUnsaved && (
+                <span
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"
+                    title={t('configEditor.tooltips.unsaved', 'Changed, not saved yet')}
+                />
+            )}
+        </span>
+    );
+
     // Inline label JSX to avoid recreating component on each render
     const labelContent = (
         <ConfigTooltip
@@ -1282,36 +1224,35 @@ const ConfigInput = memo(({
             fileValue={fileValue}
             isUnsaved={isUnsaved}
         >
-            <div className="flex items-center gap-2 mb-1">
-                <div className="text-[var(--text-primary)] font-medium flex items-center gap-2">
-                    {fieldLabel}
-                    {isModified && (
-                        <span className="w-2 h-2 rounded-full bg-orange-500 shadow-lg shadow-orange-500/50" title={t('configEditor.tooltips.modified')} />
-                    )}
-                    {isUnsaved && (
-                        <span className="w-2 h-2 rounded-full bg-sky-400 shadow-lg shadow-sky-400/50" title={t("configEditor.tooltips.unsaved", "Changed, not saved yet")} />
-                    )}
+            <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2 min-w-0">
+                    <span className="truncate">{fieldLabel}</span>
+                    {statusIndicators}
                 </div>
                 {isModified && onFieldReset && (
                     <button
+                        type="button"
                         onClick={handleReset}
-                        className="p-1 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        className="w-7 h-7 flex items-center justify-center rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 ease-unslop cursor-pointer shrink-0"
                         title={t('configEditor.tooltips.reset')}
+                        aria-label={t('configEditor.tooltips.reset')}
                     >
-                        <RotateCcw className="w-3 h-3" />
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
                 )}
             </div>
         </ConfigTooltip>
     );
 
-    // Container classes computed inline - Theme Native Glassmorphism
     const containerClassName = cn(
-        "bg-[var(--surface)] p-5 rounded-2xl border transition-all duration-300 hover:scale-[1.01] group relative overflow-hidden",
+        'bg-[var(--surface)] p-4 rounded-[12px] border transition-colors duration-150 ease-unslop group relative overflow-hidden',
         isModified
-            ? "border-orange-500/60 shadow-[0_0_20px_rgba(249,115,22,0.2)] hover:shadow-[0_0_30px_rgba(249,115,22,0.35)] bg-orange-500/5"
-            : "border-[var(--border)] hover:border-[var(--border-hover)] hover:shadow-lg"
+            ? 'border-[var(--border-hover)] shadow-[inset_2px_0_0_0_var(--warning)]'
+            : 'border-[var(--border)] hover:border-[var(--border-hover)]'
     );
+
+    const fieldInputClass =
+        'w-full h-10 px-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors duration-150 ease-unslop';
 
     switch (field.type) {
         case 'slider':
@@ -1331,18 +1272,23 @@ const ConfigInput = memo(({
                             isUnsaved={isUnsaved}
                         >
                             <div className="flex items-center gap-2">
-                                {fieldLabel}
-                                {isModified && <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />}
-                                {isUnsaved && <span className="w-2 h-2 rounded-full bg-sky-400" title={t("configEditor.tooltips.unsaved", "Changed, not saved yet")} />}
+                                <span>{fieldLabel}</span>
+                                {statusIndicators}
                                 {isModified && onFieldReset && (
-                                    <button onClick={(e) => { e.stopPropagation(); handleReset(); }} className="opacity-0 group-hover:opacity-100 transition-opacity p-1">
-                                        <RotateCcw className="w-3 h-3 text-slate-400 hover:text-white" />
+                                    <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); handleReset(); }}
+                                        className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 ease-unslop p-1 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                                        title={t('configEditor.tooltips.reset')}
+                                    >
+                                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
                                     </button>
                                 )}
                             </div>
                         </ConfigTooltip>
                     }
                     description={fieldDescription}
+                    isModified={isModified}
                     // `|| field.min` used to turn a real 0 into the field minimum
                     value={Number.isFinite(parseFloat(value)) ? parseFloat(value) : (field.min ?? 0)}
                     min={field.min || 0}
@@ -1357,23 +1303,26 @@ const ConfigInput = memo(({
                     <div className="flex items-start justify-between gap-4">
                         <div className="flex-1 min-w-0">
                             {labelContent}
-                            {fieldDescription && <div className="text-sm text-slate-400">{fieldDescription}</div>}
+                            {fieldDescription && <div className="text-xs text-[var(--text-secondary)] leading-relaxed">{fieldDescription}</div>}
                         </div>
                         <button
+                            type="button"
+                            role="switch"
+                            aria-checked={['true', '1'].includes(value.toLowerCase())}
                             onClick={() => handleChange(['true', '1'].includes(value.toLowerCase()) ? 'False' : 'True')}
                             className={cn(
-                                "relative w-14 h-7 rounded-full transition-all duration-300 focus:outline-none flex-shrink-0 mt-1",
+                                'relative w-11 h-6 rounded-full transition-colors duration-150 ease-unslop focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 shrink-0 mt-0.5 cursor-pointer border',
                                 ['true', '1'].includes(value.toLowerCase())
-                                    ? "bg-gradient-to-r from-violet-600 to-indigo-600 shadow-lg shadow-violet-500/30"
-                                    : "bg-[#2d2d44]"
+                                    ? 'bg-[var(--accent)] border-transparent'
+                                    : 'bg-[var(--bg-deep)] border-[var(--border-hover)]'
                             )}
                         >
                             <span
                                 className={cn(
-                                    "block w-5 h-5 rounded-full bg-white shadow-lg transform transition-all duration-300",
+                                    'block w-4 h-4 rounded-full bg-white transition-transform duration-150 ease-unslop',
                                     ['true', '1'].includes(value.toLowerCase())
-                                        ? "translate-x-8"
-                                        : "translate-x-1"
+                                        ? 'translate-x-6'
+                                        : 'translate-x-1'
                                 )}
                             />
                         </button>
@@ -1544,21 +1493,21 @@ const ConfigInput = memo(({
                                     type="button"
                                     onClick={() => syncOfficialMaps(true)}
                                     disabled={isSyncingOfficialMaps}
-                                    className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700 rounded-xl text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-all cursor-pointer disabled:opacity-50"
-                                    title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and real artwork')}
+                                    className="h-8 flex items-center gap-1.5 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors duration-150 ease-unslop cursor-pointer disabled:opacity-50"
+                                    title={t('dialogs.installServer.syncOfficialMapsTooltip', 'Check Steam for newly released official ASA maps and artwork')}
                                 >
-                                    <RefreshCw className={cn("w-3.5 h-3.5", isSyncingOfficialMaps && "animate-spin")} />
+                                    <RefreshCw className={cn('w-3.5 h-3.5 shrink-0', isSyncingOfficialMaps && 'animate-spin')} strokeWidth={1.5} />
                                     <span className="hidden sm:inline">{t('dialogs.installServer.syncShort', 'Sync')}</span>
                                 </button>
                                 {onOpenMapHub && (
                                     <button
                                         type="button"
                                         onClick={onOpenMapHub}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/40 hover:border-violet-400 rounded-xl text-xs font-semibold text-violet-300 hover:text-white transition-all shadow-sm active:scale-95 cursor-pointer shrink-0"
-                                        title={t('configEditor.map.hubTitle', 'Open Curated Modded Maps Hub: browse popular maps, search CurseForge & 1-click install')}
+                                        className="h-8 flex items-center gap-1.5 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium text-[var(--text-primary)] transition-colors duration-150 ease-unslop cursor-pointer shrink-0"
+                                        title={t('configEditor.map.hubTitle', 'Open Curated Modded Maps Hub to browse maps and install')}
                                     >
-                                        <Sparkles className="w-3.5 h-3.5 text-violet-400 animate-pulse" />
-                                        <span>✨ {t('configEditor.map.hub', 'Modded Maps Hub')}</span>
+                                        <Compass className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" strokeWidth={1.5} />
+                                        <span>{t('configEditor.map.hub', 'Modded Maps Hub')}</span>
                                     </button>
                                 )}
                             </div>
@@ -1577,43 +1526,44 @@ const ConfigInput = memo(({
 
                         {/* Custom Map Text Input when custom selection or non-predefined map name */}
                         {dropdownValue === '__CUSTOM__' && (
-                            <div className="mt-3.5 space-y-2.5 relative z-10 animate-fadeIn bg-[var(--surface-hover)]/40 border border-amber-500/30 rounded-xl p-3.5 backdrop-blur-sm">
+                            <div className="mt-3 space-y-3 relative z-10 bg-[var(--bg-deep)] border border-[var(--warning)]/35 rounded-[10px] p-4">
                                 <div className="flex items-center justify-between gap-2">
-                                    <label className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Terminal className="w-3.5 h-3.5 text-amber-400" />
+                                    <label className="text-xs font-medium text-[var(--warning)] flex items-center gap-2">
+                                        <Terminal className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                         <span>{t('configEditor.map.customLaunchArg', 'Custom Map Launch Argument')}</span>
                                     </label>
-                                    <span className="text-[10px] text-slate-400 font-mono">{t('configEditor.map.example', 'e.g. MapName_WP')}</span>
+                                    <span className="text-xs text-[var(--text-muted)] font-mono">{t('configEditor.map.example', 'MapName_WP')}</span>
                                 </div>
                                 <input
                                     type="text"
                                     value={value}
                                     onChange={(e) => handleChange(e.target.value)}
-                                    placeholder={t('configEditor.map.launchArgPlaceholder', 'Enter map launch argument (e.g. ScorchedEarthRM_WP, CustomMap_WP)')}
+                                    placeholder={t('configEditor.map.launchArgPlaceholder', 'Enter map launch argument (e.g. ScorchedEarthRM_WP)')}
                                     autoFocus={!value}
-                                    className="w-full bg-[var(--input-background)] border border-amber-500/50 focus:border-amber-400 rounded-xl px-3.5 py-2.5 text-[var(--text-primary)] font-mono text-sm transition-all placeholder-[var(--text-muted)] focus:outline-none focus:shadow-[0_0_15px_rgba(245,158,11,0.25)]"
+                                    className="w-full h-9 px-3 bg-[var(--input-background)] border border-[var(--input-border)] focus:border-[var(--warning)] rounded-[8px] text-[var(--text-primary)] font-mono text-xs transition-colors duration-150 ease-unslop placeholder:text-[var(--text-muted)] focus:outline-none"
                                 />
-                                <div className="flex items-center justify-between text-[11px] text-slate-400 gap-2">
-                                    <p className="leading-tight">
-                                        {t('configEditor.map.exactIdentifier', 'Enter the exact map identifier from the mod (usually ends with')} <code className="text-amber-300 font-mono">_WP</code>).
+                                <div className="flex flex-wrap items-center justify-between text-xs text-[var(--text-secondary)] gap-2">
+                                    <p className="leading-snug">
+                                        {t('configEditor.map.exactIdentifier', 'Enter the exact map identifier from the mod (usually ends with')}{' '}
+                                        <code className="text-[var(--text-primary)] font-mono">_WP</code>)
                                     </p>
                                     {onOpenMapHub && (
                                         <button
                                             type="button"
                                             onClick={onOpenMapHub}
-                                            className="text-violet-400 hover:text-violet-300 font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                                            className="text-[var(--accent)] hover:underline font-medium flex items-center gap-1 cursor-pointer shrink-0"
                                         >
-                                            <Sparkles className="w-3 h-3 text-violet-400" />
-                                            <span>{t('configEditor.map.hub', 'Modded Maps Hub')} →</span>
+                                            <span>{t('configEditor.map.hub', 'Modded Maps Hub')}</span>
                                         </button>
                                     )}
                                 </div>
 
                                 {/* Compact quick-fill chips from installed mods if available */}
                                 {installedModMaps.length > 0 && (
-                                    <div className="pt-2 border-t border-[var(--border)] flex flex-wrap items-center gap-1.5">
-                                        <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1 mr-1">
-                                            <Package className="w-3 h-3 text-emerald-400" /> {t('configEditor.map.quickFill', 'Quick-fill installed:')}
+                                    <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center gap-2">
+                                        <span className="text-xs text-[var(--text-muted)] font-medium flex items-center gap-1.5">
+                                            <Package className="w-3.5 h-3.5 text-[var(--success)] shrink-0" strokeWidth={1.5} />
+                                            <span>{t('configEditor.map.quickFill', 'Installed')}</span>
                                         </span>
                                         {installedModMaps.map(mod => {
                                             const mapArg = detectMapArgumentFromMod(mod);
@@ -1627,16 +1577,16 @@ const ConfigInput = memo(({
                                                         handleChange(mapArg);
                                                     }}
                                                     className={cn(
-                                                        "text-[10px] px-2 py-0.5 rounded-md border font-mono transition-all cursor-pointer flex items-center gap-1",
+                                                        'text-xs px-2 py-1 rounded-[6px] border font-mono transition-colors duration-150 ease-unslop cursor-pointer flex items-center gap-1.5',
                                                         isSelected
-                                                            ? "bg-emerald-500/25 border-emerald-500 text-emerald-300 font-semibold"
-                                                            : "bg-slate-900/60 border-slate-700/60 text-slate-300 hover:border-emerald-500/50 hover:text-white"
+                                                            ? 'bg-[var(--surface-active)] border-[var(--success)]/50 text-[var(--success)] font-medium'
+                                                            : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]'
                                                     )}
                                                     title={`Mod: ${mod.name} (ID: ${mod.id})`}
                                                 >
-                                                    {isSelected && <Check className="w-2.5 h-2.5 text-emerald-400" />}
+                                                    {isSelected && <Check className="w-3 h-3 shrink-0" strokeWidth={1.5} />}
                                                     <span>{mod.name}</span>
-                                                    <span className="text-[9px] opacity-70">({mapArg})</span>
+                                                    <span className="text-[var(--text-muted)]">({mapArg})</span>
                                                 </button>
                                             );
                                         })}
@@ -1645,50 +1595,42 @@ const ConfigInput = memo(({
                             </div>
                         )}
 
-                        {/* Real-time Premium Map Preview Card */}
-                        <div className="mt-4 relative rounded-xl overflow-hidden border-2 border-[#2d2d44] bg-slate-900 group/card min-h-[190px] flex flex-col justify-end transition-all duration-300 hover:border-violet-500/50 hover:shadow-[0_0_20px_rgba(139,92,246,0.15)] select-none">
+                        {/* Map Preview Card */}
+                        <div className="mt-4 relative rounded-[10px] overflow-hidden border border-[var(--border)] bg-[var(--bg-deep)] min-h-[192px] flex flex-col justify-end select-none">
                             {selectedMapMeta || matchedInstalledMod || knownModPreset ? (
                                 <>
-                                    {/* Image background with zoom and transition */}
                                     <img
                                         src={matchedInstalledMod?.thumbnailUrl || selectedMapMeta?.image || mapTheIsland}
                                         alt={matchedInstalledMod?.name || selectedMapMeta?.name || knownModPreset?.name}
-                                        className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover/card:scale-105"
+                                        className="absolute inset-0 w-full h-full object-cover"
                                         onError={(e) => {
                                             if (selectedMapMeta?.image) {
                                                 e.currentTarget.src = selectedMapMeta.image;
                                             }
                                         }}
                                     />
-                                    {/* Glassmorphic/gradient overlay */}
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/10" />
+                                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/15" />
 
                                     {/* Header badges */}
-                                    <div className="absolute top-3 right-3 flex gap-1.5 items-center z-10">
+                                    <div className="absolute top-3 right-3 flex gap-2 items-center z-10">
                                         {matchedInstalledMod ? (
-                                            <span className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 backdrop-blur-md">
+                                            <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium bg-black/70 border border-emerald-400/40 text-emerald-300">
                                                 {t('configEditor.map.installedModMap', 'Installed Mod Map')}
                                             </span>
                                         ) : isModdedMapNotInstalled ? (
-                                            <span className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider bg-amber-500/30 border border-amber-400/50 text-amber-300 backdrop-blur-md">
+                                            <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium bg-black/70 border border-amber-400/40 text-amber-300">
                                                 {t('configEditor.map.modNotInstalled', 'Mod Not Installed')}
                                             </span>
                                         ) : (
-                                            <span className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider bg-black/60 border border-white/10 text-slate-300 backdrop-blur-md">
+                                            <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium bg-black/70 border border-white/15 text-neutral-200">
                                                 {(selectedMapMeta?.size || knownModPreset?.size) ? mapSizeLabel(t, (selectedMapMeta?.size || knownModPreset?.size) as string) : t('configEditor.map.modMap', 'Mod Map')}
                                             </span>
                                         )}
-                                        <span
-                                            className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider text-white backdrop-blur-md"
-                                            style={{
-                                                backgroundColor: matchedInstalledMod ? '#10b98170' : `${selectedMapMeta?.color || '#8b5cf6'}70`,
-                                                border: `1px solid ${matchedInstalledMod ? '#10b981' : (selectedMapMeta?.color || '#8b5cf6')}`
-                                            }}
-                                        >
+                                        <span className="text-xs font-mono tabular-nums px-2 py-0.5 rounded-[4px] font-medium bg-black/70 border border-white/15 text-neutral-200">
                                             {matchedInstalledMod
-                                                ? t('configEditor.map.modId', { defaultValue: 'Mod ID: {{id}}', id: matchedInstalledMod.id })
+                                                ? t('configEditor.map.modId', { defaultValue: 'ID {{id}}', id: matchedInstalledMod.id })
                                                 : knownModPreset
-                                                    ? t('configEditor.map.modId', { defaultValue: 'Mod ID: {{id}}', id: knownModPreset.mapModId })
+                                                    ? t('configEditor.map.modId', { defaultValue: 'ID {{id}}', id: knownModPreset.mapModId })
                                                     : (selectedMapMeta?.dlcType ? mapDlcLabel(t, selectedMapMeta.dlcType) : '')}
                                         </span>
                                     </div>
@@ -1696,34 +1638,35 @@ const ConfigInput = memo(({
                                     {/* Details content */}
                                     <div className="relative p-4 z-10">
                                         <div className="flex items-center gap-2 mb-1">
-                                            <span className="text-lg">{matchedInstalledMod ? '📦' : selectedMapMeta?.icon || knownModPreset?.icon || '🗺️'}</span>
-                                            <h4 className="font-bold text-white text-base leading-tight drop-shadow-md">
+                                            <h4 className="font-medium text-white text-base leading-tight">
                                                 {matchedInstalledMod ? matchedInstalledMod.name : (selectedMapMeta?.name || knownModPreset?.name)}
                                             </h4>
                                         </div>
                                         {(matchedInstalledMod?.author || selectedMapMeta?.author || knownModPreset?.author) && (
-                                            <div className="text-[10px] text-amber-400 font-semibold mb-1">
+                                            <div className="text-xs text-neutral-300 font-medium mb-1">
                                                 {t('configEditor.map.byAuthor', { defaultValue: 'By {{author}}', author: matchedInstalledMod?.author || selectedMapMeta?.author || knownModPreset?.author })}
                                             </div>
                                         )}
-                                        <p className="text-xs text-slate-300/90 leading-normal drop-shadow-sm line-clamp-2 mb-2">
+                                        <p className="text-xs text-neutral-300 leading-relaxed line-clamp-2 mb-2">
                                             {matchedInstalledMod?.description || (selectedMapMeta?.description ? mapDescriptionLabel(t, value, selectedMapMeta.description) : knownModPreset?.description)}
                                         </p>
 
-                                        {/* In-place 1-Click Install Banner when modded map is selected but not yet installed */}
+                                        {/* In-place Install Banner when modded map is selected but not yet installed */}
                                         {isModdedMapNotInstalled && knownModPreset && (
-                                            <div className="mt-3 p-3 bg-gradient-to-r from-amber-500/20 via-slate-900/95 to-amber-500/10 border border-amber-500/40 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 backdrop-blur-md shadow-lg animate-in fade-in">
-                                                <div className="flex items-center gap-2.5 min-w-0">
-                                                    <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center flex-shrink-0 text-amber-300">
-                                                        <Download className="w-4 h-4" />
+                                            <div className="mt-3 p-3 bg-[var(--bg-primary)]/95 border border-[var(--warning)]/40 rounded-[8px] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className="w-8 h-8 rounded-[6px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-[var(--warning)]">
+                                                        <Download className="w-4 h-4" strokeWidth={1.5} />
                                                     </div>
                                                     <div className="min-w-0">
-                                                        <div className="text-xs font-bold text-amber-200 truncate flex items-center gap-1.5">
-                                                            <span>{t('configEditor.map.filesNotInstalled', 'Mod Map files not installed on server')}</span>
-                                                            <span className="text-[10px] px-1.5 py-0.2 bg-amber-500/20 border border-amber-500/30 rounded text-amber-300 font-normal">{t('configEditor.map.required', 'Required')}</span>
+                                                        <div className="text-xs font-medium text-[var(--text-primary)] truncate flex items-center gap-2">
+                                                            <span>{t('configEditor.map.filesNotInstalled', 'Mod map files not installed on server')}</span>
+                                                            <span className="text-xs px-2 py-0.5 bg-[var(--surface)] border border-[var(--warning)]/30 rounded-[4px] text-[var(--warning)]">
+                                                                {t('configEditor.map.required', 'Required')}
+                                                            </span>
                                                         </div>
-                                                        <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                                                            {t('configEditor.map.modIdLabel', 'Mod ID:')} <span className="font-mono text-amber-400 font-bold">{knownModPreset.mapModId}</span> • {t('configEditor.map.creator', { defaultValue: 'Creator: {{author}}', author: knownModPreset.author })}
+                                                        <div className="text-xs text-[var(--text-muted)] truncate mt-0.5 font-mono tabular-nums">
+                                                            {t('configEditor.map.modIdLabel', 'Mod ID')} {knownModPreset.mapModId} · {t('configEditor.map.creator', { defaultValue: 'Creator: {{author}}', author: knownModPreset.author })}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -1732,7 +1675,7 @@ const ConfigInput = memo(({
                                                     disabled={isInstallingMap}
                                                     onClick={async () => {
                                                         if (!selectedServerId) {
-                                                            toast.error(t('configEditor.toasts.selectServerFirst', 'Please select a server first'));
+                                                            toast.error(t('configEditor.toasts.selectServerFirst', 'Select a server first'));
                                                             return;
                                                         }
                                                         try {
@@ -1744,7 +1687,7 @@ const ConfigInput = memo(({
                                                                 description: knownModPreset.description,
                                                                 author: knownModPreset.author,
                                                             });
-                                                            toast.success(t('configEditor.toasts.installedMod', { defaultValue: 'Installed & configured {{name}}!', name: knownModPreset.name }), { id: `install-${knownModPreset.mapModId}` });
+                                                            toast.success(t('configEditor.toasts.installedMod', { defaultValue: 'Installed & configured {{name}}', name: knownModPreset.name }), { id: `install-${knownModPreset.mapModId}` });
                                                             if (onRefreshInstalledMods) await onRefreshInstalledMods();
                                                         } catch (err: any) {
                                                             toast.error(t('configEditor.toasts.installFailed', { defaultValue: 'Installation failed: {{error}}', error: err?.message || err }), { id: `install-${knownModPreset.mapModId}` });
@@ -1752,20 +1695,20 @@ const ConfigInput = memo(({
                                                             setIsInstallingMap(false);
                                                         }
                                                     }}
-                                                    className="w-full sm:w-auto flex-shrink-0 px-3.5 py-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-500 hover:from-emerald-500 hover:to-teal-400 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/25 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                                    className="w-full sm:w-auto shrink-0 h-8 px-3 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] font-medium text-xs rounded-[6px] transition-colors duration-150 ease-unslop flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                                                 >
-                                                    {isInstallingMap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                                                    <span>⚡ {t('configEditor.map.oneClickInstall', '1-Click Install Mod')}</span>
+                                                    {isInstallingMap ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Download className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                                    <span>{t('configEditor.map.oneClickInstall', 'Install Mod')}</span>
                                                 </button>
                                             </div>
                                         )}
 
                                         {/* Auto-injected indicator */}
                                         {!isOfficialMap(dropdownValue) && ((dropdownValue && getModdedMapByMapArg(dropdownValue, 'ASA')) || matchedInstalledMod) && (
-                                            <div className="mt-2 text-[10px] px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-medium rounded-lg flex items-center gap-1.5 backdrop-blur-md">
-                                                <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-ping" />
-                                                <span>
-                                                    ✓ {t('configEditor.map.autoLaunchConfig', 'Launch configuration will be set automatically')} (-MapModID={matchedInstalledMod?.id || getModdedMapByMapArg(dropdownValue, 'ASA')?.mapModId})
+                                            <div className="mt-2 text-xs px-2.5 py-1.5 bg-black/75 border border-emerald-400/30 text-emerald-300 font-medium rounded-[6px] flex items-center gap-2 font-mono tabular-nums">
+                                                <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full shrink-0" />
+                                                <span className="truncate">
+                                                    {t('configEditor.map.autoLaunchConfig', 'Launch configuration set automatically')} (-MapModID={matchedInstalledMod?.id || getModdedMapByMapArg(dropdownValue, 'ASA')?.mapModId})
                                                 </span>
                                             </div>
                                         )}
@@ -1773,35 +1716,35 @@ const ConfigInput = memo(({
                                 </>
                             ) : (
                                 <>
-                                    {/* Custom/Fallback Map Card design */}
-                                    <div className="absolute inset-0 bg-[#121225] flex items-center justify-center">
-                                        <div className="absolute inset-0 opacity-10 bg-radial-gradient from-amber-500 to-transparent" />
-                                        <MapPin className="w-12 h-12 text-amber-500/20" />
+                                    {/* Custom/Fallback Map Card */}
+                                    <div className="absolute inset-0 bg-[var(--bg-deep)] flex items-center justify-center">
+                                        <MapPin className="w-10 h-10 text-[var(--text-muted)] opacity-30" strokeWidth={1.5} />
                                     </div>
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-transparent" />
 
-                                    {/* Header badge */}
                                     <div className="absolute top-3 right-3 z-10">
-                                        <span className="text-[9px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider bg-amber-500/20 border border-amber-500/50 text-amber-300 backdrop-blur-md">
+                                        <span className="text-xs px-2 py-0.5 rounded-[4px] font-medium bg-[var(--surface)] border border-[var(--border)] text-[var(--warning)]">
                                             {t('configEditor.map.customMap', 'Custom Map')}
                                         </span>
                                     </div>
 
-                                    {/* Details content */}
                                     <div className="relative p-4 z-10">
                                         <div className="flex items-center gap-2 mb-1">
-                                            <span className="text-lg">✏️</span>
-                                            <h4 className="font-bold text-white text-base leading-tight font-mono">{value || t('configEditor.map.customMap', 'Custom Map')}</h4>
+                                            <Pencil className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                            <h4 className="font-medium text-[var(--text-primary)] text-base leading-tight font-mono">
+                                                {value || t('configEditor.map.customMap', 'Custom Map')}
+                                            </h4>
                                         </div>
-                                        <p className="text-xs text-slate-400 leading-normal">
-                                            {value ? t('configEditor.map.customLoaded', 'Custom mod or unofficial map loaded via launch argument.') : t('configEditor.map.selectOrSpecify', 'Please select a map or specify a custom map identifier.')}
+                                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                            {value
+                                                ? t('configEditor.map.customLoaded', 'Custom mod or unofficial map loaded via launch argument')
+                                                : t('configEditor.map.selectOrSpecify', 'Select a map or specify a custom map identifier')}
                                         </p>
                                     </div>
                                 </>
                             )}
                         </div>
 
-                        {fieldDescription && <div className="mt-2.5 text-xs text-slate-400">{fieldDescription}</div>}
+                        {fieldDescription && <div className="mt-3 text-xs text-[var(--text-secondary)]">{fieldDescription}</div>}
                     </div>
                 );
             }
@@ -1813,24 +1756,28 @@ const ConfigInput = memo(({
                     <select
                         value={dropdownValue}
                         onChange={(e) => handleDropdownSelect(e.target.value)}
-                        className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl px-4 py-3 text-[var(--text-primary)] focus:outline-none focus:border-violet-500 focus:shadow-[0_0_15px_rgba(139,92,246,0.2)] cursor-pointer transition-all hover:border-[var(--border-hover)]"
+                        className={cn(fieldInputClass, 'cursor-pointer')}
                     >
                         {field.options?.map(opt => (
-                            <option key={opt.value} value={opt.value} className="bg-[var(--card-background)] text-[var(--text-primary)]">{optionLabel(t, field.key, opt)}</option>
+                            <option key={opt.value} value={opt.value} className="bg-[var(--card-background)] text-[var(--text-primary)]">
+                                {optionLabel(t, field.key, opt)}
+                            </option>
                         ))}
                     </select>
                     {dropdownValue === '__CUSTOM__' && (
                         <div className="mt-3 space-y-2">
-                            <label className="text-xs font-semibold text-amber-400 uppercase tracking-wider">{t('configEditor.customValue', 'Custom Value')}</label>
+                            <label className="text-xs font-medium text-[var(--warning)] block">
+                                {t('configEditor.customValue', 'Custom value')}
+                            </label>
                             <input
                                 type="text"
                                 value={value}
                                 onChange={(e) => handleChange(e.target.value)}
-                                className="w-full bg-[var(--input-background)] border border-amber-500/40 rounded-xl px-4 py-3 text-[var(--text-primary)] focus:outline-none focus:border-amber-500 font-mono text-sm transition-all placeholder-[var(--text-muted)]"
+                                className={cn(fieldInputClass, 'font-mono border-[var(--warning)]/40 focus:border-[var(--warning)]')}
                             />
                         </div>
                     )}
-                    {fieldDescription && <div className="mt-2 text-sm text-[var(--text-secondary)]">{fieldDescription}</div>}
+                    {fieldDescription && <div className="mt-2 text-xs text-[var(--text-secondary)]">{fieldDescription}</div>}
                 </div>
             );
         }
@@ -1845,7 +1792,7 @@ const ConfigInput = memo(({
                         fieldKey={field.key}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1859,7 +1806,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1873,7 +1820,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1887,7 +1834,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1901,7 +1848,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1915,7 +1862,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1929,7 +1876,7 @@ const ConfigInput = memo(({
                         onChange={(val: string) => handleChange(val)}
                     />
                     {fieldDescription && (
-                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1 italic">
+                        <div className="mt-2 text-xs text-[var(--text-muted)] px-1">
                             {fieldDescription}
                         </div>
                     )}
@@ -1954,17 +1901,17 @@ const ConfigInput = memo(({
                         <NumberInput
                             value={value}
                             onValueChange={(n) => handleChange(String(n))}
-                            className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl px-4 py-3 text-[var(--text-primary)] focus:outline-none focus:border-orange-500 font-mono transition-all placeholder-[var(--text-muted)]"
+                            className={cn(fieldInputClass, 'font-mono tabular-nums')}
                         />
                     ) : (
                         <input
                             type="text"
                             value={value}
                             onChange={(e) => handleChange(e.target.value)}
-                            className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl px-4 py-3 text-[var(--text-primary)] focus:outline-none focus:border-orange-500 font-mono transition-all placeholder-[var(--text-muted)]"
+                            className={cn(fieldInputClass, 'font-mono')}
                         />
                     )}
-                    {fieldDescription && <div className="mt-2 text-sm text-[var(--text-secondary)]">{fieldDescription}</div>}
+                    {fieldDescription && <div className="mt-2 text-xs text-[var(--text-secondary)]">{fieldDescription}</div>}
                 </div>
             );
     }
@@ -2375,7 +2322,9 @@ export default function ConfigEditor() {
             rawGameChanged: payload.overwriteGame && payload.gameString !== savedRawText.game,
         });
         if (changes.length === 0) {
-            toast(t('configEditor.saveDialog.noChanges', 'No changes to save'), { icon: 'ℹ️' });
+            toast(t('configEditor.saveDialog.noChanges', 'No changes to save'), {
+                icon: <Info className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.5} />,
+            });
             return;
         }
         setPendingSave({ payload, changes });
@@ -2565,13 +2514,26 @@ export default function ConfigEditor() {
             toast.success(t('configEditor.toasts.saveSuccess'));
             toast((toastItem) => (
                 <div className="flex items-center gap-3 w-full">
-                    <AlertTriangle className="w-5 h-5 text-orange-500 shrink-0" />
-                    <span className="font-medium text-slate-200 flex-1">{t('configEditor.toasts.restartRequired')}</span>
-                    <button onClick={() => toast.dismiss(toastItem.id)} className="p-1 hover:bg-white/10 rounded-md transition-colors shrink-0">
-                        <X className="w-4 h-4 text-slate-400 hover:text-white" />
+                    <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0" strokeWidth={1.5} />
+                    <span className="font-medium text-xs text-[var(--text-primary)] flex-1">{t('configEditor.toasts.restartRequired')}</span>
+                    <button
+                        type="button"
+                        onClick={() => toast.dismiss(toastItem.id)}
+                        className="p-1 hover:bg-[var(--surface-hover)] rounded-[6px] transition-colors shrink-0 cursor-pointer"
+                    >
+                        <X className="w-4 h-4 text-[var(--text-muted)] hover:text-[var(--text-primary)]" strokeWidth={1.5} />
                     </button>
                 </div>
-            ), { duration: 10000, icon: null, style: { background: '#1e1e3a', border: '1px solid #f97316', maxWidth: '450px' } });
+            ), {
+                duration: 10000,
+                icon: null,
+                style: {
+                    background: 'var(--surface)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--warning)',
+                    maxWidth: '450px',
+                },
+            });
 
         } catch (err) {
             console.error(err);
@@ -2810,24 +2772,36 @@ export default function ConfigEditor() {
         };
     }, [isResizing]);
 
+    const viewTabs: Array<{ id: typeof viewMode; label: string; icon: LucideIcon }> = [
+        { id: 'visual', label: t('configEditor.tabs.visual'), icon: Sliders },
+        { id: 'gus', label: t('configEditor.tabs.gus'), icon: FileText },
+        { id: 'game', label: t('configEditor.tabs.game'), icon: FileText },
+        { id: 'levels', label: t('configEditor.tabs.levels'), icon: GraduationCap },
+        { id: 'stats', label: t('configEditor.tabs.stats'), icon: BarChart3 },
+        { id: 'anti-cheat', label: t('configEditor.tabs.antiCheat'), icon: Shield },
+        { id: 'advanced', label: t('configEditor.tabs.advanced'), icon: Sliders },
+    ];
+
     return (
-        <div className="h-full flex flex-col glass-panel rounded-2xl overflow-hidden border border-[var(--border)] shadow-2xl">
+        <div className="h-full flex flex-col rounded-[12px] overflow-hidden border border-[var(--border)] bg-[var(--bg-primary)]">
             {/* Header */}
-            <div className="p-6 border-b border-[var(--border)] flex flex-col gap-5 bg-[var(--surface)]">
-                <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-4 flex-1 flex-wrap">
-                        <h2 className="text-2xl font-bold text-[var(--text-primary)] flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/30">
-                                <Sliders className="w-5 h-5 text-white" />
+            <div className="px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 flex-1 flex-wrap min-w-0">
+                        <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-[8px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shrink-0">
+                                <Sliders className="w-4 h-4" strokeWidth={1.5} />
                             </div>
-                            <span className="text-[var(--text-primary)]">{t('configEditor.title')}</span>
-                        </h2>
+                            <h2 className="text-lg font-medium tracking-tight text-[var(--text-primary)]">
+                                {t('configEditor.title')}
+                            </h2>
+                        </div>
 
                         <div className="w-56">
                             <ServerSelect
                                 value={selectedServerId}
                                 onChange={(id) => setSelectedServerId(id)}
-                                accentColor="purple"
+                                accentColor="sky"
                             />
                         </div>
 
@@ -2839,124 +2813,79 @@ export default function ConfigEditor() {
                         />
 
                         <button
+                            type="button"
                             onClick={() => setShowPresetHub(true)}
-                            className="px-3.5 py-2 bg-gradient-to-r from-violet-500/15 to-purple-500/15 hover:from-violet-500/25 hover:to-purple-500/25 text-violet-600 dark:text-violet-300 border border-violet-500/30 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
-                            title={t('configEditor.templateHubTitle', 'Server Templates Hub: Export or import complete server presets')}
+                            className="h-9 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium flex items-center gap-2 transition-colors duration-150 ease-unslop cursor-pointer"
+                            title={t('configEditor.templateHubTitle', 'Server Templates Hub: Export or import server presets')}
                         >
-                            <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                            <Layers className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
                             <span>{t('configEditor.templateHub', 'Template Hub')}</span>
                         </button>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 shrink-0">
                         <a
                             href="https://ark.wiki.gg/wiki/Server_configuration"
                             target="_blank"
                             rel="noreferrer"
-                            className="px-4 py-2 bg-[var(--surface-hover)] border border-[var(--border)] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-violet-500/50 text-sm flex items-center gap-2 transition-all hover:shadow-md cursor-pointer"
+                            className="h-9 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium flex items-center gap-2 transition-colors duration-150 ease-unslop cursor-pointer"
                         >
-                            <ExternalLink className="w-4 h-4" /> {t('configEditor.buttons.wiki')}
+                            <ExternalLink className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                            <span>{t('configEditor.buttons.wiki')}</span>
                         </a>
                         <button
+                            type="button"
                             onClick={handleSave}
                             disabled={isLoading}
-                            className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold rounded-xl shadow-lg shadow-violet-500/30 hover:shadow-violet-500/50 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none cursor-pointer"
+                            className="h-9 flex items-center gap-2 px-4 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] text-xs font-medium rounded-[8px] transition-[background-color,opacity,transform] duration-150 ease-unslop active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
-                            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                            {t('configEditor.buttons.save')}
+                            {isLoading ? (
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.5} />
+                            ) : (
+                                <Save className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                            )}
+                            <span>{t('configEditor.buttons.save')}</span>
                         </button>
                     </div>
                 </div>
 
-                {/* Navigation Tabs - Modern Pill Style */}
-                <div className="flex items-center gap-2 bg-[var(--surface-hover)] p-2 rounded-2xl self-start border border-[var(--border)] max-w-full overflow-x-auto scrollbar-thin">
-                    <button
-                        onClick={() => switchViewMode('visual')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'visual'
-                                ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-lg shadow-violet-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <Sliders className="w-4 h-4" /> {t('configEditor.tabs.visual')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('gus')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'gus'
-                                ? "bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-lg shadow-blue-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <FileText className="w-4 h-4" /> {t('configEditor.tabs.gus')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('game')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'game'
-                                ? "bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-lg shadow-purple-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <FileText className="w-4 h-4" /> {t('configEditor.tabs.game')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('levels')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'levels'
-                                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <GraduationCap className="w-4 h-4" /> {t('configEditor.tabs.levels')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('stats')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'stats'
-                                ? "bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-lg shadow-amber-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <BarChart3 className="w-4 h-4" /> {t('configEditor.tabs.stats')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('anti-cheat')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'anti-cheat'
-                                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <Shield className="w-4 h-4" /> {t('configEditor.tabs.antiCheat')}
-                    </button>
-                    <button
-                        onClick={() => switchViewMode('advanced')}
-                        className={cn(
-                            "px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex items-center gap-2 flex-shrink-0 cursor-pointer",
-                            viewMode === 'advanced'
-                                ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/30"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
-                        )}
-                    >
-                        <Sliders className="w-4 h-4" /> {t('configEditor.tabs.advanced')}
-                    </button>
+                {/* Navigation Tabs */}
+                <div
+                    role="tablist"
+                    aria-label={t('configEditor.title')}
+                    className="flex items-center gap-1 bg-[var(--bg-primary)] p-1 rounded-[10px] self-start border border-[var(--border)] max-w-full overflow-x-auto scrollbar-thin"
+                >
+                    {viewTabs.map(({ id, label, icon: TabIcon }) => {
+                        const isActive = viewMode === id;
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                onClick={() => switchViewMode(id)}
+                                className={cn(
+                                    'h-8 px-3 rounded-[6px] text-xs font-medium transition-colors duration-150 ease-unslop flex items-center gap-2 shrink-0 cursor-pointer border',
+                                    isActive
+                                        ? 'bg-[var(--surface-active)] text-[var(--text-primary)] border-[var(--border-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] border-transparent'
+                                )}
+                            >
+                                <TabIcon className={cn('w-4 h-4 shrink-0', isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]')} strokeWidth={1.5} />
+                                <span>{label}</span>
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
 
             {/* Validation Banner */}
             {conflicts.length > 0 && viewMode === 'visual' && (
-                <div className="bg-orange-500/10 border-b border-orange-500/20 px-6 py-3 flex flex-col gap-2">
+                <div className="bg-[var(--surface)] border-b border-[var(--warning)]/30 px-6 py-3 flex flex-col gap-2">
                     {conflicts.map((issue, idx) => (
-                        <div key={idx} className="flex items-start gap-3 text-sm">
-                            <AlertTriangle className="w-4 h-4 text-orange-500 mt-0.5 shrink-0" />
-                            <span className="text-orange-300">{issue.message}</span>
+                        <div key={idx} className="flex items-start gap-2.5 text-xs">
+                            <AlertTriangle className="w-4 h-4 text-[var(--warning)] mt-0.5 shrink-0" strokeWidth={1.5} />
+                            <span className="text-[var(--text-primary)] leading-relaxed">{issue.message}</span>
                         </div>
                     ))}
                 </div>
@@ -2965,11 +2894,11 @@ export default function ConfigEditor() {
             {/* Main Content */}
             <div className="flex-1 flex overflow-hidden relative">
                 {viewMode === 'anti-cheat' ? (
-                    <div className="w-full h-full overflow-y-auto bg-[var(--card-background)]">
+                    <div className="w-full h-full overflow-y-auto bg-[var(--bg-primary)]">
                         <AntiCheatDashboard serverId={selectedServerId} />
                     </div>
                 ) : viewMode === 'advanced' ? (
-                    <div className="w-full h-full overflow-y-auto bg-[var(--card-background)] p-8">
+                    <div className="w-full h-full overflow-y-auto bg-[var(--bg-primary)] p-6">
                         <AdvancedConfigDashboard serverId={selectedServerId} />
                     </div>
                 ) : viewMode === 'visual' ? (
@@ -2977,8 +2906,8 @@ export default function ConfigEditor() {
                         {/* Sidebar */}
                         <div
                             className={cn(
-                                "bg-[var(--surface)] border-r border-[var(--border)] overflow-y-auto relative transition-all duration-300",
-                                isSidebarCollapsed && "w-0"
+                                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-y-auto relative transition-[width] duration-200 ease-unslop flex flex-col',
+                                isSidebarCollapsed && 'w-0 overflow-hidden border-r-0'
                             )}
                             style={{ width: isSidebarCollapsed ? 0 : `${sidebarWidth}px` }}
                         >
@@ -2986,7 +2915,7 @@ export default function ConfigEditor() {
                                 <>
                                     <div className="p-4 border-b border-[var(--border)]">
                                         <div className="relative">
-                                            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" />
+                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
                                             <input
                                                 type="text"
                                                 placeholder={t('configEditor.placeholders.searchSettings')}
@@ -2995,23 +2924,25 @@ export default function ConfigEditor() {
                                                     setSearchQuery(e.target.value);
                                                     setSearchScope(null);
                                                 }}
-                                                className="w-full bg-[var(--input-background)] border border-[var(--input-border)] rounded-xl pl-11 pr-10 py-3 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-violet-500 focus:shadow-[0_0_15px_rgba(139,92,246,0.2)] transition-all"
+                                                className="w-full h-9 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] pl-9 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors duration-150 ease-unslop"
                                             />
                                             {searchQuery && (
                                                 <button
+                                                    type="button"
                                                     onClick={() => {
                                                         setSearchQuery('');
                                                         setSearchScope(null);
                                                     }}
-                                                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer transition-colors duration-150 ease-unslop"
                                                     title={t('common.clear', 'Clear')}
+                                                    aria-label={t('common.clear', 'Clear')}
                                                 >
-                                                    <X className="w-3.5 h-3.5" />
+                                                    <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                 </button>
                                             )}
                                         </div>
                                         {searchResults && (
-                                            <p className="text-[11px] text-[var(--text-muted)] mt-2 px-1">
+                                            <p className="text-xs text-[var(--text-muted)] mt-2 px-1 tabular-nums">
                                                 {t('configEditor.search.resultsSummary', {
                                                     defaultValue: '{{count}} settings found in {{tabs}} tabs',
                                                     count: searchResults.results.reduce((n, r) => n + r.group.fields.length, 0),
@@ -3020,17 +2951,16 @@ export default function ConfigEditor() {
                                             </p>
                                         )}
                                     </div>
-                                    <div className="p-3 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
+                                    <div className="p-3 space-y-6 overflow-y-auto flex-1 custom-scrollbar">
                                         {([
-                                            { source: 'GameUserSettings' as const, heading: t('configEditor.sidebar.gus', 'GameUserSettings.ini (GUS)'), activeClass: "bg-violet-500/15 border-violet-500/30 text-violet-400 shadow-[inset_3px_0_0_0_#8b5cf6]" },
-                                            { source: 'Game' as const, heading: t('configEditor.sidebar.gameIni', 'Game.ini Settings'), activeClass: "bg-indigo-500/15 border-indigo-500/30 text-indigo-400 shadow-[inset_3px_0_0_0_#6366f1]" }
-                                        ]).map(({ source, heading, activeClass }) => (
-                                            <div key={source} className="flex flex-col gap-1.5 text-left">
-                                                <h3 className="text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest px-3 mb-1">{heading}</h3>
+                                            { source: 'GameUserSettings' as const, heading: t('configEditor.sidebar.gus', 'GameUserSettings.ini') },
+                                            { source: 'Game' as const, heading: t('configEditor.sidebar.gameIni', 'Game.ini') }
+                                        ]).map(({ source, heading }) => (
+                                            <div key={source} className="flex flex-col gap-0.5 text-left">
+                                                <h3 className="text-xs font-medium text-[var(--text-muted)] px-3 mb-2 font-mono">{heading}</h3>
                                                 {categories
                                                     .filter(c => c.groups.some(g => g.source === source))
                                                     .map(({ category, info }) => {
-                                                        // While searching, each tab shows how many of its parameters match
                                                         const matchCount = searchResults?.countByTab.get(`${category}:${source}`) ?? 0;
                                                         const isActive = searchResults
                                                             ? searchScope?.category === category && searchScope.source === source
@@ -3038,10 +2968,10 @@ export default function ConfigEditor() {
                                                         return (
                                                             <button
                                                                 key={`${category}-${source}`}
+                                                                type="button"
                                                                 disabled={!!searchResults && matchCount === 0}
                                                                 onClick={() => {
                                                                     if (searchResults) {
-                                                                        // Narrow results to this tab (click again to show all tabs)
                                                                         setSearchScope(isActive ? null : { category, source });
                                                                         return;
                                                                     }
@@ -3049,16 +2979,19 @@ export default function ConfigEditor() {
                                                                     setActiveFileFilter(source);
                                                                 }}
                                                                 className={cn(
-                                                                    "w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all duration-300 border text-left group cursor-pointer disabled:opacity-30 disabled:cursor-default",
+                                                                    'w-full h-9 flex items-center gap-2.5 px-3 rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop border text-left cursor-pointer disabled:opacity-30 disabled:cursor-default',
                                                                     isActive
-                                                                        ? activeClass
-                                                                        : "bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                                                                        ? 'bg-[var(--surface-active)] border-[var(--border-hover)] text-[var(--text-primary)] shadow-[inset_2px_0_0_0_var(--accent)]'
+                                                                        : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                                                                 )}
                                                             >
-                                                                <span className="text-base group-hover:scale-110 transition-transform duration-300">{info.icon}</span>
-                                                                <span className="flex-1">{t(`configEditor.categories.${category}`, { defaultValue: info.label })}</span>
+                                                                <CategoryIcon
+                                                                    category={category}
+                                                                    className={isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}
+                                                                />
+                                                                <span className="flex-1 truncate">{t(`configEditor.categories.${category}`, { defaultValue: info.label })}</span>
                                                                 {searchResults && matchCount > 0 && (
-                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300">{matchCount}</span>
+                                                                    <span className="text-xs font-mono tabular-nums text-[var(--accent)]">{matchCount}</span>
                                                                 )}
                                                             </button>
                                                         );
@@ -3071,8 +3004,8 @@ export default function ConfigEditor() {
                                     {/* Resize Handle */}
                                     <div
                                         className={cn(
-                                            "absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-violet-500/50 transition-colors z-10",
-                                            isResizing && "bg-violet-500"
+                                            'absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[var(--accent)]/40 transition-colors duration-150 z-10',
+                                            isResizing && 'bg-[var(--accent)]'
                                         )}
                                         onMouseDown={startResizing}
                                     />
@@ -3082,53 +3015,57 @@ export default function ConfigEditor() {
 
                         {/* Collapse/Expand Button */}
                         <button
+                            type="button"
                             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                            className="absolute top-20 left-0 z-20 w-7 h-10 bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:bg-violet-600 hover:border-violet-500 hover:text-white transition-all shadow-lg flex items-center justify-center rounded-r-xl cursor-pointer"
+                            aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                            className="absolute top-16 left-0 z-20 w-6 h-9 bg-[var(--surface)] border border-l-0 border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 ease-unslop flex items-center justify-center rounded-r-[8px] cursor-pointer"
                             style={{ marginLeft: isSidebarCollapsed ? '0px' : `${sidebarWidth}px` }}
                         >
-                            {isSidebarCollapsed ? '›' : '‹'}
+                            {isSidebarCollapsed ? (
+                                <ChevronRight className="w-4 h-4" strokeWidth={1.5} />
+                            ) : (
+                                <ChevronLeft className="w-4 h-4" strokeWidth={1.5} />
+                            )}
                         </button>
 
                         {/* Editor Area */}
-                        <div className="flex-1 overflow-y-auto bg-[var(--card-background)] p-6 scrollbar-thin scrollbar-thumb-[var(--border)] scrollbar-track-transparent">
+                        <div className="flex-1 overflow-y-auto bg-[var(--bg-primary)] p-6 custom-scrollbar">
                             {isLoading && !configs.GameUserSettings.size ? (
                                 <div className="flex items-center justify-center h-full">
-                                    <div className="flex flex-col items-center gap-4">
-                                        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/30 animate-pulse">
-                                            <Loader2 className="w-6 h-6 text-white animate-spin" />
+                                    <div className="flex flex-col items-center gap-3">
+                                        <div className="w-10 h-10 rounded-[10px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)]">
+                                            <Loader2 className="w-5 h-5 animate-spin" strokeWidth={1.5} />
                                         </div>
-                                        <span className="text-[var(--text-secondary)] text-sm font-medium">{t('configEditor.loading')}</span>
+                                        <span className="text-[var(--text-secondary)] text-xs font-medium">{t('configEditor.loading')}</span>
                                     </div>
                                 </div>
                             ) : filteredGroups.length > 0 ? (
-                                <div className="space-y-10 max-w-4xl mx-auto">
+                                <div className="space-y-8 max-w-4xl mx-auto">
                                     {activeCategory === 'server' && activeFileFilter === 'GameUserSettings' && !searchQuery && (
                                         <PlatformSelector serverId={selectedServerId} />
                                     )}
                                     {filteredGroups.map((group, idx) => (
-                                        <div key={idx} className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500" style={{ animationDelay: `${idx * 50}ms` }}>
-                                            {/* Section Header with dynamic gradient decoration */}
-                                            <div className="flex items-center gap-3 pb-3 border-b border-[var(--border)] relative">
-                                                <div className={cn(
-                                                    "absolute bottom-0 left-0 w-24 h-px bg-gradient-to-r to-transparent",
-                                                    categories.find(c => c.category === activeCategory)?.info.color.replace('from-', 'from-').replace('to-', 'to-') || "from-cyan-500"
-                                                )}></div>
-                                                <h3 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">{t(`configEditor.groups.${groupTitleKey(group.title)}.title`, { defaultValue: group.title })}</h3>
-                                                <span className={cn(
-                                                    "text-xs px-2.5 py-1 rounded-full border font-medium",
-                                                    group.source === 'GameUserSettings'
-                                                        ? "border-blue-500/40 text-blue-400 bg-blue-500/10"
-                                                        : "border-purple-500/40 text-purple-400 bg-purple-500/10"
-                                                )}>
-                                                    {group.source === 'GameUserSettings' ? 'INI' : 'GAME'}
-                                                </span>
-                                                {searchResults && (
-                                                    <span className="text-xs px-2.5 py-1 rounded-full border border-[var(--border)] text-[var(--text-secondary)]">
-                                                        {CATEGORY_INFO[group.category]?.icon} {t(`configEditor.categories.${group.category}`, { defaultValue: CATEGORY_INFO[group.category]?.label ?? group.category })}
+                                        <section key={idx} className="space-y-4">
+                                            {/* Section Header */}
+                                            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    <h3 className="text-base font-medium text-[var(--text-primary)] truncate">
+                                                        {t(`configEditor.groups.${groupTitleKey(group.title)}.title`, { defaultValue: group.title })}
+                                                    </h3>
+                                                </div>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    {searchResults && (
+                                                        <span className="text-xs px-2 py-0.5 rounded-[4px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)] flex items-center gap-1.5">
+                                                            <CategoryIcon category={group.category} className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                                            <span>{t(`configEditor.categories.${group.category}`, { defaultValue: CATEGORY_INFO[group.category]?.label ?? group.category })}</span>
+                                                        </span>
+                                                    )}
+                                                    <span className="font-mono text-xs px-2 py-0.5 rounded-[4px] bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)]">
+                                                        {group.source === 'GameUserSettings' ? 'GameUserSettings.ini' : 'Game.ini'}
                                                     </span>
-                                                )}
+                                                </div>
                                             </div>
-                                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4 items-start">
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                                                 {group.fields.map((field) => (
                                                     <ConfigInput
                                                         key={`${field.section}.${field.key}`}
@@ -3146,79 +3083,85 @@ export default function ConfigEditor() {
                                                     />
                                                 ))}
                                             </div>
-                                        </div>
+                                        </section>
                                     ))}
                                 </div>
                             ) : (
-                                <div className="flex flex-col items-center justify-center h-full text-slate-500">
-                                    <div className="relative mb-6">
-                                        <div className="absolute inset-0 bg-slate-500/10 blur-2xl rounded-full"></div>
-                                        <Search className="w-16 h-16 opacity-30 relative z-10" />
+                                <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)] space-y-3">
+                                    <div className="w-12 h-12 rounded-[12px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
+                                        <Search className="w-5 h-5 text-[var(--text-muted)]" strokeWidth={1.5} />
                                     </div>
-                                    <p className="text-lg font-medium text-slate-400">{t('configEditor.emptyState.title')}</p>
-                                    <p className="text-sm text-slate-500 mt-1">{t('configEditor.emptyState.description', { query: searchQuery })}</p>
+                                    <div className="text-center">
+                                        <p className="text-sm font-medium text-[var(--text-primary)]">{t('configEditor.emptyState.title')}</p>
+                                        <p className="text-xs text-[var(--text-secondary)] mt-1">{t('configEditor.emptyState.description', { query: searchQuery })}</p>
+                                    </div>
                                 </div>
                             )}
                         </div>
                     </>
                 ) : viewMode === 'levels' ? (
-                    <div className="flex-1 overflow-y-auto p-6 bg-gradient-to-br from-slate-900/30 to-slate-950/50">
-                        <div className="max-w-2xl mx-auto space-y-8">
-                            <div className="bg-gradient-to-br from-slate-800/50 to-slate-800/30 rounded-2xl p-8 border border-slate-700/50 shadow-xl backdrop-blur-sm">
-                                <div className="flex items-center gap-3 mb-4">
-                                    <div className="relative">
-                                        <div className="absolute inset-0 bg-emerald-500/30 blur-lg rounded-full"></div>
-                                        <GraduationCap className="w-8 h-8 text-emerald-400 relative z-10" />
+                    <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
+                        <div className="max-w-3xl mx-auto space-y-6">
+                            <div className="bg-[var(--surface)] rounded-[12px] p-6 border border-[var(--border)]">
+                                <div className="flex items-center gap-3 mb-2">
+                                    <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-deep)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shrink-0">
+                                        <GraduationCap className="w-4 h-4" strokeWidth={1.5} />
                                     </div>
-                                    <h2 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-teal-400 bg-clip-text text-transparent">
-                                        {t('configEditor.levelsGenerator.title')}
-                                    </h2>
+                                    <div>
+                                        <h2 className="text-base font-medium text-[var(--text-primary)]">
+                                            {t('configEditor.levelsGenerator.title')}
+                                        </h2>
+                                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                                            {t('configEditor.levelsGenerator.subtitle')}
+                                        </p>
+                                    </div>
                                 </div>
-                                <p className="text-slate-400 mb-8">{t('configEditor.levelsGenerator.subtitle')}</p>
 
-                                <div className="grid gap-8 md:grid-cols-2">
+                                <div className="grid gap-6 md:grid-cols-2 mt-6">
                                     {/* Dino Levels */}
-                                    <div className="space-y-4">
-                                        <label className="block text-sm font-semibold text-slate-200">{t('configEditor.levelsGenerator.dinoLevelLabel')}</label>
-                                        <div className="flex gap-4">
-                                            <NumberInput
-                                                integer
-                                                value={customDinoLevel}
-                                                onValueChange={setCustomDinoLevel}
-                                                className="w-full bg-slate-900/80 backdrop-blur-sm border border-slate-600/50 rounded-xl px-4 py-3 text-white focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 outline-none shadow-inner transition-all font-mono text-lg"
-                                                min={1}
-                                            />
-                                        </div>
+                                    <div className="space-y-3 bg-[var(--bg-deep)] p-4 rounded-[10px] border border-[var(--border)]">
+                                        <label className="block text-xs font-medium text-[var(--text-primary)]">
+                                            {t('configEditor.levelsGenerator.dinoLevelLabel')}
+                                        </label>
+                                        <NumberInput
+                                            integer
+                                            value={customDinoLevel}
+                                            onValueChange={setCustomDinoLevel}
+                                            className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none transition-colors duration-150 ease-unslop font-mono text-base tabular-nums"
+                                            min={1}
+                                        />
                                         <button
+                                            type="button"
                                             onClick={() => applyDinoLevel(customDinoLevel)}
-                                            className="w-full px-4 py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white rounded-xl font-semibold transition-all duration-300 shadow-lg shadow-emerald-500/25 hover:shadow-emerald-500/40 border border-emerald-400/20"
+                                            className="w-full h-9 px-4 bg-[var(--button-primary)] hover:bg-[var(--button-primary-hover)] text-[var(--button-primary-text)] rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
                                         >
                                             {t('configEditor.levelsGenerator.applyDinoLevel')}
                                         </button>
-                                        <p className="text-xs text-slate-400 bg-slate-800/30 rounded-lg px-3 py-2 border border-slate-700/30">
+                                        <p className="text-xs text-[var(--text-muted)] font-mono tabular-nums">
                                             {t('configEditor.levelsGenerator.dinoLevelReset', { offset: (customDinoLevel / 30).toFixed(1) })}
                                         </p>
                                     </div>
 
                                     {/* Player Levels */}
-                                    <div className="space-y-4">
-                                        <label className="block text-sm font-semibold text-slate-200">{t('configEditor.levelsGenerator.playerLevelLabel')}</label>
-                                        <div className="flex gap-4">
-                                            <NumberInput
-                                                integer
-                                                value={customPlayerLevel}
-                                                onValueChange={setCustomPlayerLevel}
-                                                min={1}
-                                                className="flex-1 bg-slate-900/80 backdrop-blur-sm border border-slate-600/50 rounded-xl px-4 py-3 text-white focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500/50 outline-none shadow-inner transition-all font-mono text-lg"
-                                            />
-                                        </div>
+                                    <div className="space-y-3 bg-[var(--bg-deep)] p-4 rounded-[10px] border border-[var(--border)]">
+                                        <label className="block text-xs font-medium text-[var(--text-primary)]">
+                                            {t('configEditor.levelsGenerator.playerLevelLabel')}
+                                        </label>
+                                        <NumberInput
+                                            integer
+                                            value={customPlayerLevel}
+                                            onValueChange={setCustomPlayerLevel}
+                                            min={1}
+                                            className="w-full h-10 bg-[var(--input-background)] border border-[var(--input-border)] rounded-[8px] px-3 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none transition-colors duration-150 ease-unslop font-mono text-base tabular-nums"
+                                        />
                                         <button
+                                            type="button"
                                             onClick={() => applyPlayerLevel(customPlayerLevel)}
-                                            className="w-full px-4 py-3 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white rounded-xl font-semibold transition-all duration-300 shadow-lg shadow-sky-500/25 hover:shadow-sky-500/40 border border-sky-400/20"
+                                            className="w-full h-9 px-4 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)] hover:border-[var(--border-hover)] rounded-[8px] text-xs font-medium transition-colors duration-150 ease-unslop cursor-pointer"
                                         >
                                             {t('configEditor.levelsGenerator.generateXpRamp')}
                                         </button>
-                                        <p className="text-xs text-slate-400 bg-slate-800/30 rounded-lg px-3 py-2 border border-slate-700/30">
+                                        <p className="text-xs text-[var(--text-muted)] tabular-nums">
                                             {t('configEditor.levelsGenerator.playerLevelDescription', { level: customPlayerLevel })}
                                         </p>
                                     </div>
@@ -3226,18 +3169,29 @@ export default function ConfigEditor() {
                             </div>
 
                             {/* Info Section */}
-                            <div className="bg-gradient-to-br from-slate-800/40 to-slate-800/20 rounded-xl p-5 border border-slate-700/40 backdrop-blur-sm">
-                                <h3 className="text-sm font-semibold text-slate-200 mb-3 flex items-center gap-2">{t('configEditor.levelsGenerator.howItWorks')}</h3>
-                                <ul className="text-xs text-slate-400 space-y-2">
-                                    <li className="flex items-start gap-2"><span className="text-emerald-400">•</span> <span>{t('configEditor.levelsGenerator.howItWorksDino')}</span></li>
-                                    <li className="flex items-start gap-2"><span className="text-sky-400">•</span> <span>{t('configEditor.levelsGenerator.howItWorksPlayer')}</span></li>
-                                    <li>• {t('configEditor.levelsGenerator.howItWorksSave')}</li>
+                            <div className="bg-[var(--surface)] rounded-[12px] p-5 border border-[var(--border)]">
+                                <h3 className="text-xs font-medium text-[var(--text-primary)] mb-3">
+                                    {t('configEditor.levelsGenerator.howItWorks')}
+                                </h3>
+                                <ul className="text-xs text-[var(--text-secondary)] space-y-2">
+                                    <li className="flex items-start gap-2">
+                                        <span className="text-[var(--text-muted)]">·</span>
+                                        <span>{t('configEditor.levelsGenerator.howItWorksDino')}</span>
+                                    </li>
+                                    <li className="flex items-start gap-2">
+                                        <span className="text-[var(--text-muted)]">·</span>
+                                        <span>{t('configEditor.levelsGenerator.howItWorksPlayer')}</span>
+                                    </li>
+                                    <li className="flex items-start gap-2">
+                                        <span className="text-[var(--text-muted)]">·</span>
+                                        <span>{t('configEditor.levelsGenerator.howItWorksSave')}</span>
+                                    </li>
                                 </ul>
                             </div>
                         </div>
                     </div>
                 ) : viewMode === 'stats' ? (
-                    <div className="flex-1 overflow-y-auto p-6">
+                    <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
                         <div className="max-w-4xl mx-auto">
                             <StatMultiplierEditor
                                 getValue={getValue}
@@ -3245,17 +3199,16 @@ export default function ConfigEditor() {
                             />
                         </div>
                     </div>
-
-
                 ) : (
-                    <div className="flex-1 overflow-hidden relative p-4 bg-[#0f0f0f]">
+                    <div className="flex-1 overflow-hidden relative p-4 bg-[var(--bg-deep)]">
                         <div className="absolute top-6 right-8 z-10">
                             <button
+                                type="button"
                                 onClick={() => copyToClipboard(viewMode === 'gus' ? rawText.gus : rawText.game)}
-                                className="flex items-center gap-2 px-3 py-1.5 bg-[#252526] hover:bg-[#333] text-slate-300 rounded-md border border-[#3e3e3e] shadow-sm transition-all text-sm font-medium"
+                                className="h-8 flex items-center gap-2 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[6px] border border-[var(--border)] transition-colors duration-150 ease-unslop text-xs font-medium cursor-pointer"
                             >
-                                {copied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
-                                {t('configEditor.buttons.copy')}
+                                {copied ? <Check className="w-4 h-4 text-[var(--success)]" strokeWidth={1.5} /> : <Copy className="w-4 h-4" strokeWidth={1.5} />}
+                                <span>{t('configEditor.buttons.copy')}</span>
                             </button>
                         </div>
                         <CodeEditor
@@ -3269,7 +3222,7 @@ export default function ConfigEditor() {
                                     [fileKey]: val
                                 }));
                             }}
-                            className="h-full shadow-2xl"
+                            className="h-full"
                         />
                     </div>
                 )}

@@ -204,7 +204,6 @@
     "autoSaves": "Auto-Saves",
     "aiAssistant": "AI Assistant",
     "tribeLogs": "Tribe Logs",
-    "upnp": "UPnP Port Forwarding",
     "serverOrganization": "Server Organization",
     "wiki": "Wiki Guide",
     "boostManager": "Boost Manager",
@@ -3765,20 +3764,6 @@
     "searchPlaceholder": "Search tribe logs...",
     "noEntries": "No tribe log entries found for this server.",
     "noEntriesDesc": "Tribe logs will appear here after events occur in-game"
-  },
-  "upnp": {
-    "title": "ASE UPnP Port Forwarding",
-    "subtitle": "Automatically configure your router for server access",
-    "gateway": "UPnP IGD Gateway Status",
-    "gatewayAddr": "Gateway Local Address",
-    "externalIp": "External Public IP",
-    "status": "UPnP IGD Status",
-    "available": "IGD Mappings Available",
-    "clickDiscover": "Click \"Discover Gateway\" to broadcast and listen for UPnP Router announcements.",
-    "results": "Forwarding Results",
-    "forwarded": "Forwarded",
-    "portForward": "Port Forwarding",
-    "remove": "Remove"
   },
   "exportProfile": {
     "noSelection": "Please select at least one server profile to export.",

@@ -118,25 +118,27 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
         <div className="space-y-4">
             {/* Header */}
             <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-white/70">
-                    <FileText className="w-4 h-4" />
+                <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                     <span className="text-sm font-medium">{t('advancedModInput.title', 'Bulk Mod ID Import')}</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                     <button
+                        type="button"
                         onClick={handlePasteFromClipboard}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/60 hover:text-white hover:bg-white/10 text-xs transition-all"
+                        className="flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] text-xs font-medium transition-colors cursor-pointer"
                         title={t('advancedModInput.pasteTooltip', 'Paste from clipboard')}
                     >
-                        <Clipboard className="w-3 h-3" />
+                        <Clipboard className="w-3.5 h-3.5" strokeWidth={1.5} />
                         {t('common.paste', 'Paste')}
                     </button>
                     <button
+                        type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/60 hover:text-white hover:bg-white/10 text-xs transition-all"
+                        className="flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-hover)] text-xs font-medium transition-colors cursor-pointer"
                         title={t('advancedModInput.fileTooltip', 'Import from .txt file')}
                     >
-                        <FileUp className="w-3 h-3" />
+                        <FileUp className="w-3.5 h-3.5" strokeWidth={1.5} />
                         {t('common.file', 'File')}
                     </button>
                     <input
@@ -157,17 +159,17 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
                 placeholder={t('advancedModInput.placeholder', "Paste mod IDs or CurseForge URLs (comma, newline, or space separated)\n\nExamples:\n123456789\nhttps://www.curseforge.com/ark-survival-ascended/mods/mymod/files/987654")}
                 className={cn(
                     "w-full h-32 px-4 py-3 rounded-xl",
-                    "bg-white/5 border border-white/10",
-                    "text-white placeholder-white/30",
-                    "font-mono text-sm",
-                    "focus:outline-none focus:border-orange-500/50 focus:ring-1 focus:ring-orange-500/30",
-                    "resize-none transition-all"
+                    "bg-[var(--input-background)] border border-[var(--input-border)]",
+                    "text-[var(--text-primary)] placeholder-[var(--text-muted)]",
+                    "font-mono text-sm tabular-nums",
+                    "focus:outline-none focus:border-[var(--game-accent)]",
+                    "resize-none transition-colors"
                 )}
             />
 
             {/* URL hint */}
-            <div className="flex items-center gap-1.5 text-white/30 text-xs">
-                <Link className="w-3 h-3" />
+            <div className="flex items-center gap-1.5 text-[var(--text-muted)] text-xs">
+                <Link className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span>{t('advancedModInput.urlHint', 'Supports CurseForge URLs — mod IDs are extracted automatically')}</span>
             </div>
 
@@ -226,14 +228,14 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
 
             {/* Error List */}
             {errors.length > 0 && (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                    <div className="text-amber-400 text-sm font-medium mb-2">{t('advancedModInput.validationIssues', 'Validation Issues:')}</div>
-                    <ul className="text-amber-400/70 text-xs space-y-1">
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25">
+                    <div className="text-amber-600 dark:text-amber-400 text-sm font-medium mb-2">{t('advancedModInput.validationIssues', 'Validation Issues')}</div>
+                    <ul className="text-amber-700 dark:text-amber-300/80 text-xs space-y-1">
                         {errors.slice(0, 5).map((error, i) => (
                             <li key={i}>• {error}</li>
                         ))}
                         {errors.length > 5 && (
-                            <li className="text-amber-400/50">{t('advancedModInput.andMore', { count: errors.length - 5, defaultValue: `...and ${errors.length - 5} more` })}</li>
+                            <li className="text-amber-600/70 dark:text-amber-400/70">{t('advancedModInput.andMore', { count: errors.length - 5, defaultValue: `and ${errors.length - 5} more` })}</li>
                         )}
                     </ul>
                 </div>
@@ -241,19 +243,19 @@ export const AdvancedModInput: React.FC<AdvancedModInputProps> = ({
 
             {/* Preview */}
             {parsedIds.length > 0 && (
-                <div className="p-3 rounded-lg bg-white/5 border border-white/10">
-                    <div className="text-white/50 text-xs mb-2">{t('advancedModInput.previewTitle', 'Mod IDs to import (order preserved):')}</div>
+                <div className="p-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)]">
+                    <div className="text-[var(--text-muted)] text-xs mb-2">{t('advancedModInput.previewTitle', 'Mod IDs to import (order preserved)')}</div>
                     <div className="flex flex-wrap gap-1.5">
                         {parsedIds.slice(0, 10).map((id, i) => (
                             <span
                                 key={i}
-                                className="px-2 py-0.5 rounded bg-white/10 text-white/80 text-xs font-mono"
+                                className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] text-xs font-mono tabular-nums"
                             >
                                 {id}
                             </span>
                         ))}
                         {parsedIds.length > 10 && (
-                            <span className="px-2 py-0.5 rounded bg-white/5 text-white/50 text-xs">
+                            <span className="px-2 py-0.5 rounded bg-[var(--surface-hover)] text-[var(--text-muted)] text-xs font-mono tabular-nums">
                                 {t('advancedModInput.plusMore', { count: parsedIds.length - 10, defaultValue: `+${parsedIds.length - 10} more` })}
                             </span>
                         )}

@@ -207,7 +207,6 @@
     "autoSaves": "자동 저장 기록",
     "aiAssistant": "AI 어시스턴트",
     "tribeLogs": "부족 로그",
-    "upnp": "UPnP 포트 매핑",
     "serverOrganization": "서버 정리 및 정렬",
     "wiki": "사용자 가이드",
     "boostManager": "부스트 관리자",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "부족 기록 검색...",
     "noEntries": "이 서버에 대한 부족 로그 항목이 없습니다.",
     "noEntriesDesc": "게임 내에서 이벤트가 발생한 후 부족 로그가 여기에 표시됩니다"
-  },
-  "upnp": {
-    "title": "ASE UPnP 포트 포워딩",
-    "subtitle": "서버 액세스를 위해 라우터를 자동으로 구성",
-    "gateway": "UPnP IGD 게이트웨이 상태",
-    "gatewayAddr": "게이트웨이 로컬 주소",
-    "externalIp": "외부 공용 IP",
-    "status": "UPnP IGD 상태",
-    "available": "IGD 매핑 사용 가능",
-    "clickDiscover": "UPnP 라우터 공지를 방송하고 들으려면 \"게이트웨이 검색\"을 클릭하세요.",
-    "results": "결과 전달",
-    "forwarded": "전달됨",
-    "portForward": "포트 포워딩",
-    "remove": "제거"
   },
   "exportProfile": {
     "noSelection": "내보낼 서버 프로필을 하나 이상 선택하세요.",

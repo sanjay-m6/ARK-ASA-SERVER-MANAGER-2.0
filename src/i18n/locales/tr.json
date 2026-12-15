@@ -207,7 +207,6 @@
     "autoSaves": "Otomatik Kayıtlar",
     "aiAssistant": "AI Asistanı",
     "tribeLogs": "Kabile Logları",
-    "upnp": "UPnP Port Eşleştirme",
     "serverOrganization": "Gruplama ve Sıralama",
     "wiki": "Kullanım Kılavuzu",
     "boostManager": "Destek Yöneticisi",
@@ -3507,20 +3506,6 @@
     "searchPlaceholder": "Kabile kayıtlarını ara...",
     "noEntries": "Bu sunucu için kabile günlüğü girişi bulunamadı.",
     "noEntriesDesc": "Kabile günlükleri, oyun içi olaylar meydana geldikten sonra burada görünecek"
-  },
-  "upnp": {
-    "title": "ASE UPnP Bağlantı Noktası Yönlendirme",
-    "subtitle": "Yönlendiricinizi sunucu erişimi için otomatik olarak yapılandırın",
-    "gateway": "UPnP IGD Ağ Geçidi Durumu",
-    "gatewayAddr": "Ağ Geçidi Yerel Adresi",
-    "externalIp": "Harici Genel IP",
-    "status": "UPnP IGD Durumu",
-    "available": "IGD Eşlemeleri Mevcut",
-    "clickDiscover": "UPnP Router duyurularını yayınlamak ve dinlemek için \"Ağ Geçidini Keşfet\"e tıklayın.",
-    "results": "Sonuçların İletilmesi",
-    "forwarded": "İletilen",
-    "portForward": "Bağlantı Noktası Yönlendirme",
-    "remove": ""
   },
   "exportProfile": {
     "noSelection": "Kaldır Lütfen dışa aktarılacak en az bir sunucu profili seçin.",
