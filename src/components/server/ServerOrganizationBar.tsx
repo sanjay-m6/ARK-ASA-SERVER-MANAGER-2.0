@@ -59,28 +59,31 @@ export default function ServerOrganizationBar({
 
   return (
     <div className={cn("space-y-3", className)}>
-      <div className="bg-[var(--surface)] p-2.5 rounded-xl border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-        {/* Category Pills */}
+      <div className="bg-[var(--surface)] px-3 py-2.5 rounded-xl border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+        {/* Category Filters */}
         <div className="flex items-center gap-2 flex-wrap overflow-x-auto py-0.5 max-w-full">
-          <div className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] border-r border-[var(--border)] mr-1 shrink-0">
-            <Filter className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+          <div className="flex items-center gap-2 px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] border-r border-[var(--border)] mr-1 shrink-0">
+            <Filter className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span>{t('serverOrgBar.categories', 'Categories')}</span>
           </div>
 
           <button
+            type="button"
             onClick={() => handleFolderSelect(null)}
             className={cn(
-              "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer",
+              "flex items-center gap-2 h-8 px-3 rounded-[8px] text-xs font-medium transition-colors shrink-0 cursor-pointer border",
               activeFolderId === null
-                ? "bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold border border-sky-400/30"
-                : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)]"
+                ? "bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/35"
+                : "bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border)]"
             )}
           >
-            <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Layers className="w-4 h-4 shrink-0" strokeWidth={1.5} />
             <span>{t('serverOrgBar.allServers', 'All Servers')}</span>
             <span className={cn(
-              "ml-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono tabular-nums leading-none",
-              activeFolderId === null ? "bg-slate-950/20 text-slate-950" : "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+              "ml-0.5 px-1.5 py-0.5 rounded-[4px] text-xs font-mono tabular-nums leading-none border",
+              activeFolderId === null
+                ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/25"
+                : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]"
             )}>
               {serversCount}
             </span>
@@ -91,20 +94,23 @@ export default function ServerOrganizationBar({
             const nodeCount = folder.serverIds?.length || 0;
             return (
               <button
+                type="button"
                 key={folder.id}
                 onClick={() => handleFolderSelect(folder.id)}
                 className={cn(
-                  "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer border",
+                  "flex items-center gap-2 h-8 px-3 rounded-[8px] text-xs font-medium transition-colors shrink-0 cursor-pointer border",
                   isSelected
-                    ? "bg-sky-500/15 text-sky-400 border-sky-500/40 font-semibold"
-                    : "bg-[var(--bg-primary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border)]"
+                    ? "bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/35"
+                    : "bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border)]"
                 )}
               >
-                <FolderOpen className="w-3.5 h-3.5" style={{ color: folder.color || '#38bdf8' }} strokeWidth={1.5} />
+                <FolderOpen className="w-4 h-4 shrink-0" style={{ color: folder.color || '#38bdf8' }} strokeWidth={1.5} />
                 <span>{folder.name}</span>
                 <span className={cn(
-                  "ml-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono tabular-nums leading-none",
-                  isSelected ? "bg-sky-500/20 text-sky-300" : "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                  "ml-0.5 px-1.5 py-0.5 rounded-[4px] text-xs font-mono tabular-nums leading-none border",
+                  isSelected
+                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/25"
+                    : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]"
                 )}>
                   {nodeCount}
                 </span>
@@ -116,11 +122,12 @@ export default function ServerOrganizationBar({
         {/* Direct Action Controls */}
         <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={() => navigate('/tools/organization')}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 hover:border-sky-500/40 text-sky-400 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+            className="flex items-center gap-2 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
             title={t('serverOrgBar.openPage', 'Open full Server Organization page')}
           >
-            <Folder className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <Folder className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span>{t('sidebar.serverOrganization', 'Server Organization')}</span>
           </button>
         </div>
