@@ -1492,12 +1492,24 @@ impl AseDiscordBridgeService {
 
             while running.load(Ordering::Relaxed) {
                 let token = {
-                    let config_guard = config_arc.lock().await;
+                    let mut config_guard = config_arc.lock().await;
+                    if config_guard.is_none() {
+                        if let Some(state) = app_handle.try_state::<crate::AppState>() {
+                            if let Some(loaded) = state.ase_discord_bridge.load_config_from_db() {
+                                if loaded.enabled && !loaded.bot_token.trim().is_empty() {
+                                    *config_guard = Some(loaded);
+                                }
+                            }
+                        }
+                    }
                     match config_guard.as_ref() {
-                        Some(c) if c.enabled && !c.bot_token.is_empty() => c.bot_token.clone(),
+                        Some(c) if c.enabled && !c.bot_token.trim().is_empty() => {
+                            c.bot_token.trim().to_string()
+                        }
                         _ => {
-                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                            continue;
+                            log::info!("🔌 [ASE Discord] No enabled config with bot token; stopping gateway runner.");
+                            running.store(false, Ordering::SeqCst);
+                            break;
                         }
                     }
                 };
@@ -1609,36 +1621,49 @@ impl AseDiscordBridgeService {
     async fn start_live_updates_loop(&self) {
         log::info!("🔄 Discord Live Updates loop started");
 
-        // Auto-load config from DB if not already in memory
-        if self.get_config().await.is_none() {
-            log::info!("[Discord] No config in memory, attempting DB auto-load...");
-            if let Some(loaded) = self.load_config_from_db() {
-                if loaded.enabled {
-                    log::info!(
-                        "[Discord] Auto-loaded config for cluster {}",
-                        loaded.cluster_id
-                    );
-                    
-                    // Also load rate limit config for this cluster
-                    if let Some((max_msgs, window_secs)) = self.load_rate_limit_config(loaded.cluster_id) {
+        // Auto-load config from DB if not already in memory, and stop cleanly if disabled/unconfigured
+        let active_cfg = match self.get_config().await {
+            Some(cfg) => Some(cfg),
+            None => {
+                log::info!("[Discord] No config in memory, attempting DB auto-load...");
+                if let Some(loaded) = self.load_config_from_db() {
+                    if loaded.enabled && !loaded.bot_token.trim().is_empty() {
                         log::info!(
-                            "[Discord] Loaded rate limit config: {} messages per {} seconds",
-                            max_msgs, window_secs
+                            "[Discord] Auto-loaded config for cluster {}",
+                            loaded.cluster_id
                         );
-                        let mut limiter = self.rate_limiter.lock().await;
-                        limiter.update_config(max_msgs, window_secs);
+
+                        // Also load rate limit config for this cluster
+                        if let Some((max_msgs, window_secs)) =
+                            self.load_rate_limit_config(loaded.cluster_id)
+                        {
+                            log::info!(
+                                "[Discord] Loaded rate limit config: {} messages per {} seconds",
+                                max_msgs,
+                                window_secs
+                            );
+                            let mut limiter = self.rate_limiter.lock().await;
+                            limiter.update_config(max_msgs, window_secs);
+                        }
+
+                        self.configure(loaded.clone()).await;
+                        Some(loaded)
+                    } else {
+                        Some(loaded)
                     }
-                    
-                    self.configure(loaded).await;
                 } else {
-                    log::info!(
-                        "[Discord] Auto-loaded config but bridge is disabled, stopping loop"
-                    );
-                    return;
+                    None
                 }
-            } else {
-                log::warn!("[Discord] No bridge config found in DB, live updates loop idle");
             }
+        };
+
+        let is_valid_active = active_cfg
+            .as_ref()
+            .is_some_and(|c| c.enabled && !c.bot_token.trim().is_empty());
+        if !is_valid_active {
+            log::info!("[Discord] ASE bridge not enabled or missing bot token; stopping idle live updates loop");
+            self.stop();
+            return;
         }
 
         loop {

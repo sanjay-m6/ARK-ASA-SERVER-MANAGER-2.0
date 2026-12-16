@@ -508,6 +508,8 @@ CREATE TABLE IF NOT EXISTS ase_discord_bridge_config (
     show_tribe_names INTEGER DEFAULT 1,
     show_playtime INTEGER DEFAULT 1,
     admin_channel_id TEXT DEFAULT '',
+    admin_role_ids TEXT DEFAULT '[]',
+    moderator_role_ids TEXT DEFAULT '[]',
     notifications_channel_id TEXT DEFAULT '',
     notify_player_join_leave INTEGER DEFAULT 1,
     notify_server_crashes INTEGER DEFAULT 1,
@@ -517,6 +519,7 @@ CREATE TABLE IF NOT EXISTS ase_discord_bridge_config (
     notify_performance_alerts INTEGER DEFAULT 1,
     notify_mod_watchdog INTEGER DEFAULT 1,
     notify_anti_cheat INTEGER DEFAULT 1,
+    status_update_interval INTEGER DEFAULT 60,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (cluster_id) REFERENCES ase_clusters(id) ON DELETE CASCADE

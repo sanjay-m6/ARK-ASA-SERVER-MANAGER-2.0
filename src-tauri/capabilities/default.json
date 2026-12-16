@@ -22,6 +22,7 @@
     "shell:default",
     "updater:default",
     "process:default",
+    "notification:default",
     "server-org:allow-add-server-to-folder",
     "server-org:allow-archive-server",
     "server-org:allow-assign-server-priority",

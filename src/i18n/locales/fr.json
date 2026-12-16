@@ -419,6 +419,10 @@
       "updateRequired": "Nouvelle mise à jour disponible ! Cliquez pour installer.",
       "move": "Déplacer le serveur"
     },
+    "actions": {
+      "changeFolder": "Changer",
+      "moveFolderTooltip": "Changer le nom du dossier ou déplacer le serveur"
+    },
     "emptyState": {
       "title": "Aucun serveur installé",
       "description": "Vous n'avez pas encore créé de serveur ARK. Cliquez sur le bouton ci-dessous pour commencer."
@@ -502,7 +506,9 @@
       "loading": "Conducting visibility diagnostics...",
       "diagnosticsFailed": "Diagnostics System Offline",
       "systemLabel": "PANNEAU DE DIAGNOSTIC",
-      "visibility": "Statut de visibilité :",
+      "visibility": "Statut de visibilité",
+      "troubleshoot": "Dépannage",
+      "hideTroubleshoot": "Masquer le guide",
       "wanUnavailable": "Public IP queries blocked",
       "updateMode": "Mode de mise à jour SteamCMD",
       "startingUpdate": "Démarrage du processus de wrapper SteamCMD...",
@@ -539,6 +545,32 @@
     },
     "status": {
       "updateAvailable": "Mise à jour disponible"
+    },
+    "labels": {
+      "appVersion": "Version de l'app",
+      "autoUpdate": "Mise à jour auto",
+      "busy": "Occupé",
+      "clickToRename": "Cliquer pour renommer",
+      "connecting": "Connexion",
+      "delay": "Délai :",
+      "dragToReorder": "Glisser pour réorganiser",
+      "exportProfile": "Exporter le profil",
+      "exportProfileTooltip": "Exporter la configuration du serveur sélectionné en JSON",
+      "grid": "Grille",
+      "gridViewTooltip": "Vue grille",
+      "latestPublicBuild": "Dernière build publique :",
+      "list": "Liste",
+      "listViewTooltip": "Vue liste",
+      "map": "Carte",
+      "moreOptions": "Plus d'options",
+      "openConsole": "Ouvrir la console",
+      "openFolderOnDisk": "Ouvrir le dossier réel du serveur sur le disque :\n{{path}}",
+      "priority": "Priorité :",
+      "profile": "Profil :",
+      "renameProfile": "Renommer le profil du serveur",
+      "serverBuild": "Build serveur",
+      "templates": "Modèles & Préréglages",
+      "templatesTooltip": "Modèles & Préréglages : exporter, importer et appliquer taux, INI et modpacks"
     }
   },
   "configEditor": {
@@ -1530,6 +1562,7 @@
   },
   "scheduler": {
     "title": "Planificateur de tâches",
+    "remindersButton": "Rappels et alertes OS",
     "subtitle": "Configurez des cycles de maintenance entièrement automatiques pour vous éviter les redémarrages manuels, les sauvegardes et les mises à jour",
     "createTask": "Créer un nouveau plan de maintenance",
     "editTask": "Modifier le plan de maintenance",
@@ -2436,7 +2469,8 @@
       "updates": "Mises à jour",
       "language": "Langue",
       "appearance": "Apparence et thème",
-      "startup": "Démarrage et récupération"
+      "startup": "Démarrage et récupération",
+      "notifications": "Notifications"
     },
     "saved": "Paramètres enregistrés avec succès !",
     "saveFailed": "Échec de l'enregistrement des paramètres",
@@ -3728,5 +3762,82 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "Tous les serveurs",
+    "categories": "Catégories",
+    "openPage": "Ouvrir la page d'organisation des serveurs"
+  },
+  "topBar": {
+    "notifications": "Notifications",
+    "markAllRead": "Tout marquer comme lu",
+    "markAllReadShort": "Tout lire",
+    "clearNotifications": "Effacer l'historique",
+    "manageNotifications": "Notifications et rappels planifiés"
+  },
+  "notifications": {
+    "settings": {
+      "title": "Notifications globales et alertes système natives",
+      "subtitle": "Recevez des notifications natives du système même lorsque l'application est réduite dans la zone de notification.",
+      "osReady": "OS prêt",
+      "testButton": "Envoyer une alerte test",
+      "sending": "Envoi...",
+      "testSent": "Notification de test envoyée au système et au centre de notifications",
+      "summarySent": "Résumé quotidien envoyé",
+      "masterTitle": "Activer le système de notifications global",
+      "masterDesc": "Contrôle toutes les alertes d'événements, les notifications en arrière-plan, les rappels et le résumé quotidien.",
+      "nativeOsTitle": "Notifications natives du bureau (y compris zone de notification)",
+      "nativeOsDesc": "Envoie les alertes directement depuis le service d'arrière-plan Rust même si la fenêtre est réduite.",
+      "trayOnlyTitle": "Bannières OS uniquement si réduit ou en arrière-plan",
+      "trayOnlyDesc": "Évite les doublons lorsque la fenêtre est active ; notifie toujours lorsque l'application est réduite.",
+      "inAppTitle": "Alertes intégrées et fil global",
+      "inAppDesc": "Affiche les notifications dans l'application et met à jour la cloche en haut.",
+      "soundTitle": "Son de notification",
+      "soundDesc": "Autoriser le son des notifications système."
+    },
+    "summary": {
+      "title": "Résumé quotidien des rappels planifiés",
+      "subtitle": "Recevez un bilan quotidien résumant les serveurs en ligne, les plantages, les sauvegardes 24h et vos rappels du jour.",
+      "sendNow": "Envoyer le résumé maintenant",
+      "enableTitle": "Activer le résumé quotidien automatique",
+      "enableDesc": "S'exécute automatiquement en arrière-plan même si la fenêtre est réduite.",
+      "timeTitle": "Heure d'envoi quotidienne",
+      "lastSent": "Dernier envoi : {{date}}",
+      "notSentYet": "Heure locale planifiée",
+      "previewLabel": "Aperçu du résumé quotidien en direct"
+    },
+    "categories": {
+      "title": "Déclencheurs d'événements",
+      "subtitle": "Choisissez quels événements globaux génèrent des notifications.",
+      "crashes": "Plantages serveur et récupération automatique Watchdog",
+      "crashesDesc": "Alerte prioritaire si un serveur s'arrête de façon inattendue ou déclenche la protection anti-boucle.",
+      "lifecycle": "Serveurs en ligne, dépassement de démarrage et routines",
+      "lifecycleDesc": "Avertit lorsque les serveurs passent en ligne, expirent ou terminent une routine planifiée.",
+      "backups": "Sauvegardes automatiques et manuelles",
+      "backupsDesc": "Notifie lorsqu'une sauvegarde réussit ou échoue.",
+      "updates": "Mises à jour de l'application et Steam / Mods",
+      "updatesDesc": "Avertit lorsqu'une mise à jour du gestionnaire ou des serveurs est disponible.",
+      "reminders": "Rappels et résumé quotidien planifié",
+      "remindersDesc": "Envoie vos rappels planifiés et le bilan quotidien de la flotte."
+    },
+    "quietHours": {
+      "title": "Heures silencieuses",
+      "subtitle": "Désactive les notifications système non critiques pendant cette plage horaire tout en les conservant dans l'historique.",
+      "enable": "Activer les heures silencieuses",
+      "start": "De",
+      "end": "À"
+    },
+    "severity": {
+      "info": "Information",
+      "warning": "Avertissement important"
+    },
+    "reminders": {
+      "title": "Rappels planifiés",
+      "subtitle": "Créez des rappels quotidiens, hebdomadaires, périodiques ou ponctuels exécutés en arrière-plan et inclus dans le résumé quotidien.",
+      "addButton": "Nouveau rappel",
+      "quickTemplates": "Modèles rapides :",
+      "emptyTitle": "Aucun rappel configuré",
+      "emptyDesc": "Ajoutez un rappel ou utilisez un modèle rapide ci-dessus."
+    }
   }
 }

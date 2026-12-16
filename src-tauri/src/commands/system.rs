@@ -429,14 +429,18 @@ pub async fn request_admin_privileges(app: tauri::AppHandle) -> Result<(), Strin
         };
 
         if launched {
-            // Release all WebView2 windows first so the elevated instance starts without
-            // EBWebView / SQLite lock conflicts while waiting on --wait-pid.
+            // Bypass minimize-to-tray CloseRequested handler and release all WebView2 windows
+            // first so the elevated instance starts without EBWebView / SQLite lock conflicts.
+            crate::request_force_exit();
             let windows = app.webview_windows();
             for (_, window) in windows {
-                let _ = window.close();
+                let _ = window.destroy();
             }
 
             tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            crate::utils::single_instance::cleanup_active_runtime(
+                &crate::utils::single_instance::default_runtime_dir(),
+            );
             app.exit(0);
             Ok(())
         } else {

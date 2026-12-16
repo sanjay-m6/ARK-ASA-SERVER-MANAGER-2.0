@@ -1554,6 +1554,23 @@ impl ProcessManager {
                             "server-status-change",
                             ServerStatusEvent::from_signed_id(id, "startup_timeout"),
                         );
+                        let server_name = get_server_name(&monitor_handle, id);
+                        let source = if id < 0 { "ASE" } else { "ASA" };
+                        let route = if id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+                        crate::services::notifications::NotificationService::dispatch(
+                            &monitor_handle,
+                            crate::services::notifications::NotificationDispatch {
+                                title: &format!("Startup Timeout — {}", server_name),
+                                message: "Server exceeded configured startup timeout and was halted.",
+                                category: "server",
+                                severity: "critical",
+                                source,
+                                server_id: Some(id.abs()),
+                                server_name: Some(server_name),
+                                action_route: Some(route),
+                                force_os_notification: false,
+                            },
+                        );
                     }
                 }
 
@@ -1575,6 +1592,23 @@ impl ProcessManager {
                                         println!("  ✅ DB Updated: Server {} -> {}", id, status);
                                         if status == "online" {
                                             let app_handle_clone = monitor_handle.clone();
+                                            let online_name = get_server_name(&monitor_handle, id);
+                                            let online_src = if id < 0 { "ASE" } else { "ASA" };
+                                            let online_route = if id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+                                            crate::services::notifications::NotificationService::dispatch(
+                                                &monitor_handle,
+                                                crate::services::notifications::NotificationDispatch {
+                                                    title: &format!("Server Online — {}", online_name),
+                                                    message: "Server is online and ready for players.",
+                                                    category: "server",
+                                                    severity: "success",
+                                                    source: online_src,
+                                                    server_id: Some(id.abs()),
+                                                    server_name: Some(online_name),
+                                                    action_route: Some(online_route),
+                                                    force_os_notification: false,
+                                                },
+                                            );
                                             tauri::async_runtime::spawn(async move {
                                                 crate::services::scheduler::SchedulerService::run_online_tasks(&app_handle_clone, id).await;
                                             });
@@ -3006,6 +3040,21 @@ impl ProcessManager {
                                         let _ = app_handle.emit(
                                             "server-status-change",
                                             ServerStatusEvent::from_signed_id(server_id, "online"),
+                                        );
+                                        let online_name = get_server_name(&app_handle, server_id);
+                                        crate::services::notifications::NotificationService::dispatch(
+                                            &app_handle,
+                                            crate::services::notifications::NotificationDispatch {
+                                                title: &format!("Server Online — {}", online_name),
+                                                message: "Server is online and accepting connections.",
+                                                category: "server",
+                                                severity: "success",
+                                                source: if server_id < 0 { "ASE" } else { "ASA" },
+                                                server_id: Some(server_id.abs()),
+                                                server_name: Some(online_name),
+                                                action_route: Some(if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string()),
+                                                force_os_notification: false,
+                                            },
                                         );
                                         
                                         // Update DB immediately

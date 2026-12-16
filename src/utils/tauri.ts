@@ -1563,5 +1563,96 @@ export async function syncOfficialMaps(
     return await invoke('sync_official_maps', { force });
 }
 
+// ============================================================================
+// Global Notifications, Tray Alerts & Scheduled Reminders
+// ============================================================================
+
+export async function getNotificationPreferences(): Promise<import('../types/notifications').NotificationPreferences> {
+    return await invoke('get_notification_preferences');
+}
+
+export async function saveNotificationPreferences(
+    preferences: import('../types/notifications').NotificationPreferences
+): Promise<import('../types/notifications').NotificationPreferences> {
+    return await invoke('save_notification_preferences', { preferences });
+}
+
+export async function getNotifications(
+    limit = 80
+): Promise<import('../types/notifications').AppNotification[]> {
+    return await invoke('get_notifications', { limit });
+}
+
+export async function markNotificationRead(notificationId: number): Promise<void> {
+    return await invoke('mark_notification_read', { notificationId });
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+    return await invoke('mark_all_notifications_read');
+}
+
+export async function clearNotifications(): Promise<void> {
+    return await invoke('clear_notifications');
+}
+
+export async function emitGlobalNotification(params: {
+    title: string;
+    message: string;
+    category?: string;
+    severity?: string;
+    source?: string;
+    serverId?: number | null;
+    serverName?: string | null;
+    actionRoute?: string | null;
+}): Promise<import('../types/notifications').AppNotification | null> {
+    return await invoke('emit_global_notification', {
+        title: params.title,
+        message: params.message,
+        category: params.category ?? null,
+        severity: params.severity ?? null,
+        source: params.source ?? null,
+        serverId: params.serverId ?? null,
+        serverName: params.serverName ?? null,
+        actionRoute: params.actionRoute ?? null,
+    });
+}
+
+export async function sendTestNotification(): Promise<import('../types/notifications').AppNotification | null> {
+    return await invoke('send_test_notification');
+}
+
+export async function previewDailySummary(): Promise<import('../types/notifications').DailySummarySnapshot> {
+    return await invoke('preview_daily_summary');
+}
+
+export async function triggerDailySummaryNow(): Promise<import('../types/notifications').AppNotification | null> {
+    return await invoke('trigger_daily_summary_now');
+}
+
+export async function getReminders(): Promise<import('../types/notifications').AppReminder[]> {
+    return await invoke('get_reminders');
+}
+
+export async function createReminder(
+    request: import('../types/notifications').CreateReminderRequest
+): Promise<import('../types/notifications').AppReminder> {
+    return await invoke('create_reminder', { request });
+}
+
+export async function updateReminder(
+    id: number,
+    request: import('../types/notifications').CreateReminderRequest
+): Promise<import('../types/notifications').AppReminder> {
+    return await invoke('update_reminder', { id, request });
+}
+
+export async function toggleReminder(id: number, enabled: boolean): Promise<void> {
+    return await invoke('toggle_reminder', { id, enabled });
+}
+
+export async function deleteReminder(id: number): Promise<void> {
+    return await invoke('delete_reminder', { id });
+}
+
 
 

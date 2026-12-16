@@ -1,5 +1,19 @@
 import { useState, useEffect } from 'react';
-import { Settings, Eye, EyeOff, CheckCircle, XCircle, Loader2, ChevronDown, BookOpen, ExternalLink, Copy, Shield, Hash, Server as ServerIcon } from 'lucide-react';
+import {
+    Settings,
+    Eye,
+    EyeOff,
+    CheckCircle,
+    XCircle,
+    Loader2,
+    ChevronDown,
+    BookOpen,
+    ExternalLink,
+    Copy,
+    Shield,
+    Hash,
+    Server as ServerIcon,
+} from 'lucide-react';
 import { cn } from '../../../utils/helpers';
 import {
     saveAseDiscordBridgeConfig,
@@ -11,6 +25,7 @@ import {
 import toast from 'react-hot-toast';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useTranslation, Trans } from 'react-i18next';
+import { canEnableDiscordBridge, normalizeDiscordBridgeConfig } from '../../../utils/discordBridge';
 
 interface DiscordBridgeSettingsProps {
     clusterId: number;
@@ -66,7 +81,9 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
     }, [clusterId]);
 
     const handleTestConnection = async () => {
-        if (!config.bot_token || !config.channel_id) {
+        const token = config.bot_token.trim();
+        const channelId = config.channel_id.trim();
+        if (!token || !channelId) {
             toast.error(t('discord.tokenAndChannelReq'));
             return;
         }
@@ -74,10 +91,18 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
         setIsTesting(true);
         setConnectionStatus('idle');
         try {
-            const result = await testAseDiscordBridgeConnection(config.bot_token, config.channel_id);
+            const result = await testAseDiscordBridgeConnection(token, channelId);
             setConnectionStatus('success');
-            setConnectionMessage(result ? t('ase.discordBridge.connSuccess', 'Connection successful') : t('ase.discordBridge.connFailed', 'Connection failed'));
-            toast.success(result ? t('ase.discordBridge.connSuccess', 'Connection successful') : t('ase.discordBridge.connFailed', 'Connection failed'));
+            setConnectionMessage(
+                result
+                    ? t('ase.discordBridge.connSuccess', 'Connection successful')
+                    : t('ase.discordBridge.connFailed', 'Connection failed')
+            );
+            toast.success(
+                result
+                    ? t('ase.discordBridge.connSuccess', 'Connection successful')
+                    : t('ase.discordBridge.connFailed', 'Connection failed')
+            );
         } catch (error) {
             setConnectionStatus('error');
             setConnectionMessage(String(error));
@@ -88,12 +113,19 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
     };
 
     const handleSave = async () => {
+        const payload = normalizeDiscordBridgeConfig({
+            ...config,
+            cluster_id: clusterId,
+        });
+        if (payload.enabled && !canEnableDiscordBridge(payload)) {
+            toast.error(t('discordHub.tokenRequiredStart', 'Bot Token is required to start Discord Bridge'));
+            return;
+        }
+
         setIsSaving(true);
         try {
-            await saveAseDiscordBridgeConfig({
-                ...config,
-                cluster_id: clusterId,
-            });
+            await saveAseDiscordBridgeConfig(payload);
+            setConfig(payload);
             toast.success(t('discord.settingsSaved'));
         } catch (error) {
             console.error(error);
@@ -105,32 +137,36 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
     };
 
     return (
-        <div className="bg-slate-900/50 rounded-xl border border-amber-500/30 p-6 space-y-6">
+        <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] p-6 space-y-6">
             {/* Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                    <div className="p-2 bg-amber-500/10 rounded-lg">
-                        <Settings className="w-5 h-5 text-amber-400" />
+                    <div className="p-2 bg-amber-500/10 border border-amber-500/25 rounded-lg">
+                        <Settings className="w-5 h-5 text-amber-400" strokeWidth={1.5} />
                     </div>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h3 className="text-lg font-medium text-white">{t('discord.title')}</h3>
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            <h3 className="text-base font-semibold text-[var(--text-primary)]">{t('discord.title')}</h3>
+                            <span className="px-2 py-0.5 rounded text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/25">
                                 {t('discord.native')}
                             </span>
                         </div>
-                        <p className="text-sm text-slate-400">{t('discord.connectSubtitle', { clusterName })}</p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                            {t('discord.connectSubtitle', { clusterName })}
+                        </p>
                     </div>
                 </div>
 
                 {/* Enable Toggle */}
                 <div className="flex items-center gap-3">
-                    <div className={cn(
-                        "px-2.5 py-1 rounded-full text-xs font-medium border",
-                        config.enabled
-                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                            : "bg-slate-800 text-slate-400 border-slate-700"
-                    )}>
+                    <div
+                        className={cn(
+                            'px-2.5 py-1 rounded-full text-xs font-medium border',
+                            config.enabled
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                                : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] border-[var(--border)]'
+                        )}
+                    >
                         {config.enabled ? t('common.active') : t('common.disabled', 'Disabled')}
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer">
@@ -140,41 +176,57 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                             onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
                             className="sr-only peer"
                         />
-                        <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-amber-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+                        <div className="w-11 h-6 bg-[var(--surface-active)] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:bg-amber-500" />
                     </label>
                 </div>
             </div>
 
             {/* Setup Guide */}
-            <div className="border border-slate-700/50 rounded-lg overflow-hidden">
+            <div className="border border-[var(--border)] rounded-xl overflow-hidden bg-[var(--bg-primary)]">
                 <button
+                    type="button"
                     onClick={() => setShowGuide(!showGuide)}
-                    className="w-full flex items-center justify-between p-4 bg-slate-800/30 hover:bg-slate-800/50 transition-colors text-left"
+                    className="w-full flex items-center justify-between p-4 hover:bg-[var(--surface-hover)] transition-colors text-left cursor-pointer"
                 >
                     <div className="flex items-center gap-3">
-                        <BookOpen className="w-4 h-4 text-amber-400" />
-                        <span className="text-sm font-medium text-slate-200">{t('discord.setupGuideTitle')}</span>
+                        <BookOpen className="w-4 h-4 text-amber-400" strokeWidth={1.5} />
+                        <span className="text-sm font-medium text-[var(--text-primary)]">
+                            {t('discord.setupGuideTitle')}
+                        </span>
                     </div>
-                    <ChevronDown className={cn(
-                        "w-4 h-4 text-slate-400 transition-transform duration-200",
-                        showGuide && "rotate-180"
-                    )} />
+                    <ChevronDown
+                        className={cn(
+                            'w-4 h-4 text-[var(--text-muted)] transition-transform duration-150',
+                            showGuide && 'rotate-180'
+                        )}
+                        strokeWidth={1.5}
+                    />
                 </button>
 
                 {showGuide && (
-                    <div className="p-4 pt-2 space-y-4 border-t border-slate-700/50 animate-in fade-in slide-in-from-top-2 duration-200">
-
+                    <div className="p-4 pt-3 space-y-4 border-t border-[var(--border)]">
                         {/* Step 1 */}
                         <div className="flex gap-3">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">{t('discord.step1')}</div>
+                            <div className="shrink-0 w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center text-xs font-semibold tabular-nums">
+                                {t('discord.step1')}
+                            </div>
                             <div className="space-y-1.5">
-                                <p className="text-sm font-medium text-white">{t('discord.step1Title')}</p>
-                                <p className="text-xs text-slate-400">
+                                <p className="text-sm font-medium text-[var(--text-primary)]">
+                                    {t('discord.step1Title')}
+                                </p>
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     <Trans
                                         i18nKey="discord.step1Desc"
                                         components={{
-                                            1: <span onClick={() => openUrl('https://discord.com/developers/applications')} className="text-amber-400 hover:text-amber-300 cursor-pointer inline-flex items-center gap-1">Discord Developer Portal <ExternalLink className="w-3 h-3" /></span>,
-                                            2: <span className="text-white font-medium" />
+                                            1: (
+                                                <span
+                                                    onClick={() => openUrl('https://discord.com/developers/applications')}
+                                                    className="text-amber-400 hover:text-amber-300 cursor-pointer inline-flex items-center gap-1"
+                                                >
+                                                    Discord Developer Portal <ExternalLink className="w-3 h-3" />
+                                                </span>
+                                            ),
+                                            2: <span className="text-[var(--text-primary)] font-medium" />,
                                         }}
                                     />
                                 </p>
@@ -183,20 +235,25 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
 
                         {/* Step 2 */}
                         <div className="flex gap-3">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">{t('discord.step2')}</div>
+                            <div className="shrink-0 w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center text-xs font-semibold tabular-nums">
+                                {t('discord.step2')}
+                            </div>
                             <div className="space-y-1.5">
-                                <p className="text-sm font-medium text-white flex items-center gap-1.5"><Copy className="w-3.5 h-3.5 text-amber-400" /> {t('discord.step2Title')}</p>
-                                <p className="text-xs text-slate-400">
+                                <p className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <Copy className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />{' '}
+                                    {t('discord.step2Title')}
+                                </p>
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     <Trans
                                         i18nKey="discord.step2Desc"
                                         components={{
-                                            1: <span className="text-white font-medium" />,
-                                            2: <span className="text-white font-medium" />,
-                                            3: <span className="text-white font-medium" />
+                                            1: <span className="text-[var(--text-primary)] font-medium" />,
+                                            2: <span className="text-[var(--text-primary)] font-medium" />,
+                                            3: <span className="text-[var(--text-primary)] font-medium" />,
                                         }}
                                     />
                                 </p>
-                                <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded text-[11px] text-amber-300">
+                                <div className="p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-lg text-xs text-amber-300">
                                     {t('discord.step2Warning')}
                                 </div>
                             </div>
@@ -204,65 +261,136 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
 
                         {/* Step 3 */}
                         <div className="flex gap-3">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">{t('discord.step3')}</div>
+                            <div className="shrink-0 w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center text-xs font-semibold tabular-nums">
+                                {t('discord.step3')}
+                            </div>
                             <div className="space-y-1.5">
-                                <p className="text-sm font-medium text-white flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-amber-400" /> {t('discord.step3Title')}</p>
-                                <p className="text-xs text-slate-400">
+                                <p className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <Shield className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />{' '}
+                                    {t('discord.step3Title')}
+                                </p>
+                                <p className="text-xs text-[var(--text-secondary)]">
                                     <Trans
                                         i18nKey="discord.step3Desc"
                                         components={{
-                                            1: <span className="text-white font-medium" />,
-                                            2: <span className="text-white font-medium" />
+                                            1: <span className="text-[var(--text-primary)] font-medium" />,
+                                            2: <span className="text-[var(--text-primary)] font-medium" />,
                                         }}
                                     />
                                 </p>
                                 <div className="flex flex-wrap gap-2 pt-1">
-                                    <span className="px-2 py-0.5 bg-amber-500/10 text-amber-300 text-[11px] rounded border border-amber-500/20">{t('discord.step3Intents1')}</span>
-                                    <span className="px-2 py-0.5 bg-amber-500/10 text-amber-300 text-[11px] rounded border border-amber-500/20">{t('discord.step3Intents2')}</span>
+                                    <span className="px-2 py-0.5 bg-amber-500/10 text-amber-300 text-xs rounded border border-amber-500/25">
+                                        {t('discord.step3Intents1')}
+                                    </span>
+                                    <span className="px-2 py-0.5 bg-amber-500/10 text-amber-300 text-xs rounded border border-amber-500/25">
+                                        {t('discord.step3Intents2')}
+                                    </span>
                                 </div>
                             </div>
                         </div>
 
                         {/* Step 4 */}
                         <div className="flex gap-3">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">{t('discord.step4')}</div>
+                            <div className="shrink-0 w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center text-xs font-semibold tabular-nums">
+                                {t('discord.step4')}
+                            </div>
                             <div className="space-y-1.5">
-                                <p className="text-sm font-medium text-white flex items-center gap-1.5"><ServerIcon className="w-3.5 h-3.5 text-amber-400" /> {t('discord.step4Title')}</p>
-                                <p className="text-xs text-slate-400">
-                                    <Trans i18nKey="discord.step4Desc" components={{ 1: <span className="text-white font-medium" /> }} />
+                                <p className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <ServerIcon className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />{' '}
+                                    {t('discord.step4Title')}
                                 </p>
-                                <div className="space-y-1.5 text-xs text-slate-400">
-                                    <p><Trans i18nKey="discord.step4Scopes" components={{ 1: <span className="text-white" />, 2: <span className="text-amber-300" /> }} /></p>
-                                    <p><Trans i18nKey="discord.step4Perms" components={{ 1: <span className="text-white" /> }} /></p>
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                    <Trans
+                                        i18nKey="discord.step4Desc"
+                                        components={{ 1: <span className="text-[var(--text-primary)] font-medium" /> }}
+                                    />
+                                </p>
+                                <div className="space-y-1.5 text-xs text-[var(--text-secondary)]">
+                                    <p>
+                                        <Trans
+                                            i18nKey="discord.step4Scopes"
+                                            components={{
+                                                1: <span className="text-[var(--text-primary)]" />,
+                                                2: <span className="text-amber-300" />,
+                                            }}
+                                        />
+                                    </p>
+                                    <p>
+                                        <Trans
+                                            i18nKey="discord.step4Perms"
+                                            components={{ 1: <span className="text-[var(--text-primary)]" /> }}
+                                        />
+                                    </p>
                                     <div className="flex flex-wrap gap-1.5 pl-3 pt-0.5">
-                                        {(t('discord.step4PermsList', { returnObjects: true }) as unknown as string).split('\n').map((item, i) => (
-                                            <span key={i} className="px-1.5 py-0.5 bg-slate-800 text-slate-300 text-[10px] rounded">{item}</span>
-                                        ))}
+                                        {(t('discord.step4PermsList', { returnObjects: true }) as unknown as string)
+                                            .split('\n')
+                                            .map((item, i) => (
+                                                <span
+                                                    key={i}
+                                                    className="px-1.5 py-0.5 bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)] text-xs rounded"
+                                                >
+                                                    {item}
+                                                </span>
+                                            ))}
                                     </div>
-                                    <p><Trans i18nKey="discord.step4GenUrl" components={{ 1: <span className="text-white" /> }} /></p>
+                                    <p>
+                                        <Trans
+                                            i18nKey="discord.step4GenUrl"
+                                            components={{ 1: <span className="text-[var(--text-primary)]" /> }}
+                                        />
+                                    </p>
                                 </div>
                             </div>
                         </div>
 
                         {/* Step 5 */}
                         <div className="flex gap-3">
-                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold">{t('discord.step5')}</div>
+                            <div className="shrink-0 w-6 h-6 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center text-xs font-semibold tabular-nums">
+                                {t('discord.step5')}
+                            </div>
                             <div className="space-y-1.5">
-                                <p className="text-sm font-medium text-white flex items-center gap-1.5"><Hash className="w-3.5 h-3.5 text-amber-400" /> {t('discord.step5Title')}</p>
-                                <p className="text-xs text-slate-400">
-                                    <Trans i18nKey="discord.step5Desc" components={{ 1: <span className="text-white font-medium" /> }} />
+                                <p className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <Hash className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.5} />{' '}
+                                    {t('discord.step5Title')}
                                 </p>
-                                <div className="space-y-1 text-xs text-slate-400">
-                                    <p><Trans i18nKey="discord.step5ServerId" components={{ 1: <span className="text-white" />, 2: <span className="text-amber-300" /> }} /></p>
-                                    <p><Trans i18nKey="discord.step5ChannelId" components={{ 1: <span className="text-white" />, 2: <span className="text-amber-300" /> }} /></p>
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                    <Trans
+                                        i18nKey="discord.step5Desc"
+                                        components={{ 1: <span className="text-[var(--text-primary)] font-medium" /> }}
+                                    />
+                                </p>
+                                <div className="space-y-1 text-xs text-[var(--text-secondary)]">
+                                    <p>
+                                        <Trans
+                                            i18nKey="discord.step5ServerId"
+                                            components={{
+                                                1: <span className="text-[var(--text-primary)]" />,
+                                                2: <span className="text-amber-300" />,
+                                            }}
+                                        />
+                                    </p>
+                                    <p>
+                                        <Trans
+                                            i18nKey="discord.step5ChannelId"
+                                            components={{
+                                                1: <span className="text-[var(--text-primary)]" />,
+                                                2: <span className="text-amber-300" />,
+                                            }}
+                                        />
+                                    </p>
                                 </div>
                             </div>
                         </div>
 
                         {/* Done */}
-                        <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-xs text-emerald-300 flex items-start gap-2">
-                            <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                            <span><Trans i18nKey="discord.guideDone" components={{ 1: <span className="font-medium" /> }} /></span>
+                        <div className="p-3 bg-emerald-500/10 border border-emerald-500/25 rounded-lg text-xs text-emerald-300 flex items-start gap-2">
+                            <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                            <span>
+                                <Trans
+                                    i18nKey="discord.guideDone"
+                                    components={{ 1: <span className="font-medium" /> }}
+                                />
+                            </span>
                         </div>
                     </div>
                 )}
@@ -270,9 +398,8 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
 
             {/* Configuration Fields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Bot Token */}
                 <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                         {t('discord.botToken')}
                     </label>
                     <div className="relative">
@@ -283,24 +410,34 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                             onMouseDown={(e) => e.stopPropagation()}
                             onKeyDown={(e) => e.stopPropagation()}
                             placeholder={t('ase.discordBridge.tokenPlaceholder', 'Enter your Discord bot token')}
-                            className="w-full px-4 py-2.5 pr-12 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent select-text cursor-text"
+                            className="w-full px-3.5 py-2.5 pr-12 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                         />
                         <button
                             type="button"
                             onClick={() => setShowToken(!showToken)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
-                            {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            {showToken ? <EyeOff className="w-4 h-4" strokeWidth={1.5} /> : <Eye className="w-4 h-4" strokeWidth={1.5} />}
                         </button>
                     </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                        <Trans i18nKey="discord.createBotLink" components={{ 1: <span onClick={() => openUrl('https://discord.com/developers/applications')} className="text-amber-400 hover:underline cursor-pointer" /> }} defaults="Create a bot at <1>Discord Developer Portal</1>" />
+                    <p className="text-xs text-[var(--text-muted)] mt-1">
+                        <Trans
+                            i18nKey="discord.createBotLink"
+                            components={{
+                                1: (
+                                    <span
+                                        onClick={() => openUrl('https://discord.com/developers/applications')}
+                                        className="text-amber-400 hover:underline cursor-pointer"
+                                    />
+                                ),
+                            }}
+                            defaults="Create a bot at <1>Discord Developer Portal</1>"
+                        />
                     </p>
                 </div>
 
-                {/* Guild ID */}
                 <div>
-                    <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                         {t('discord.guildId')}
                     </label>
                     <input
@@ -310,13 +447,12 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         onMouseDown={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                         placeholder="e.g., 123456789012345678"
-                        className="w-full px-4 py-2.5 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent select-text cursor-text"
+                        className="w-full px-3.5 py-2.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                     />
                 </div>
 
-                {/* Channel ID */}
                 <div>
-                    <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                         {t('discord.channelId')}
                     </label>
                     <input
@@ -326,15 +462,14 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         onMouseDown={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                         placeholder="e.g., 987654321098765432"
-                        className="w-full px-4 py-2.5 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent select-text cursor-text"
+                        className="w-full px-3.5 py-2.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                     />
                 </div>
 
-                {/* Admin Channel ID */}
                 <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-slate-300 mb-1.5 flex items-center gap-2">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5 flex items-center gap-2">
                         {t('discord.adminChannelId', 'Admin Command Channel ID')}
-                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                        <span className="px-2 py-0.5 rounded text-xs bg-amber-500/10 text-amber-400 border border-amber-500/25">
                             {t('ase.discordBridge.safeSecure', 'Safe & Secure')}
                         </span>
                     </label>
@@ -345,10 +480,12 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         onMouseDown={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                         placeholder={t('ase.discordBridge.adminChannelPlaceholder', 'Channel ID for Admin Commands (!restart, !kick)')}
-                        className="w-full px-4 py-2.5 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent select-text cursor-text"
+                        className="w-full px-3.5 py-2.5 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                     />
-                    <p className="text-xs text-slate-500 mt-1">
-                        {t('ase.discordBridge.commandsLike', 'Commands like')} <code>!kick</code> {t('ase.discordBridge.and', 'and')} <code>!restart</code> {t('ase.discordBridge.onlyThisChannel', 'will ONLY work in this channel.')}
+                    <p className="text-xs text-[var(--text-muted)] mt-1">
+                        {t('ase.discordBridge.commandsLike', 'Commands like')} <code>!kick</code>{' '}
+                        {t('ase.discordBridge.and', 'and')} <code>!restart</code>{' '}
+                        {t('ase.discordBridge.onlyThisChannel', 'will ONLY work in this channel.')}
                     </p>
                 </div>
             </div>
@@ -362,17 +499,17 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         onChange={(e) => setConfig({ ...config, game_to_discord: e.target.checked })}
                         className="sr-only"
                     />
-                    <div className={cn(
-                        "w-5 h-5 rounded border flex items-center justify-center transition-colors",
-                        config.game_to_discord
-                            ? "bg-amber-500 border-amber-500"
-                            : "bg-slate-800 border-slate-600 group-hover:border-slate-500"
-                    )}>
-                        {config.game_to_discord && <CheckCircle className="w-3.5 h-3.5 text-white" />}
+                    <div
+                        className={cn(
+                            'w-5 h-5 rounded border flex items-center justify-center transition-colors',
+                            config.game_to_discord
+                                ? 'bg-amber-500 border-amber-400 text-slate-950'
+                                : 'bg-[var(--input-background)] border-[var(--input-border)] group-hover:border-[var(--border-hover)]'
+                        )}
+                    >
+                        {config.game_to_discord && <CheckCircle className="w-3.5 h-3.5" />}
                     </div>
-                    <span className="text-sm text-slate-300 flex items-center gap-1">
-                        {t('discord.gameToDiscord')}
-                    </span>
+                    <span className="text-sm text-[var(--text-primary)]">{t('discord.gameToDiscord')}</span>
                 </label>
 
                 <label className="flex items-center gap-2 cursor-pointer group">
@@ -382,26 +519,26 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         onChange={(e) => setConfig({ ...config, discord_to_game: e.target.checked })}
                         className="sr-only"
                     />
-                    <div className={cn(
-                        "w-5 h-5 rounded border flex items-center justify-center transition-colors",
-                        config.discord_to_game
-                            ? "bg-amber-500 border-amber-500"
-                            : "bg-slate-800 border-slate-600 group-hover:border-slate-500"
-                    )}>
-                        {config.discord_to_game && <CheckCircle className="w-3.5 h-3.5 text-white" />}
+                    <div
+                        className={cn(
+                            'w-5 h-5 rounded border flex items-center justify-center transition-colors',
+                            config.discord_to_game
+                                ? 'bg-amber-500 border-amber-400 text-slate-950'
+                                : 'bg-[var(--input-background)] border-[var(--input-border)] group-hover:border-[var(--border-hover)]'
+                        )}
+                    >
+                        {config.discord_to_game && <CheckCircle className="w-3.5 h-3.5" />}
                     </div>
-                    <span className="text-sm text-slate-300 flex items-center gap-1">
-                        {t('discord.discordToGame')}
-                    </span>
+                    <span className="text-sm text-[var(--text-primary)]">{t('discord.discordToGame')}</span>
                 </label>
             </div>
 
             {/* Live Server List */}
-            <div className="space-y-4 pt-4 border-t border-slate-700/50">
+            <div className="space-y-4 pt-4 border-t border-[var(--border)]">
                 <div className="flex items-center justify-between">
                     <div>
-                        <h4 className="text-sm font-semibold text-white">{t('discord.statusPanel')}</h4>
-                        <p className="text-xs text-slate-400">{t('discord.statusPanelDesc')}</p>
+                        <h4 className="text-sm font-semibold text-[var(--text-primary)]">{t('discord.statusPanel')}</h4>
+                        <p className="text-xs text-[var(--text-secondary)]">{t('discord.statusPanelDesc')}</p>
                     </div>
                     <label className="flex items-center gap-2 cursor-pointer">
                         <input
@@ -410,22 +547,26 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                             onChange={(e) => setConfig({ ...config, server_list_enabled: e.target.checked })}
                             className="sr-only"
                         />
-                        <div className={cn(
-                            "w-9 h-5 rounded-full transition-colors relative",
-                            config.server_list_enabled ? "bg-amber-500" : "bg-slate-700"
-                        )}>
-                            <div className={cn(
-                                "absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform",
-                                config.server_list_enabled && "translate-x-4"
-                            )} />
+                        <div
+                            className={cn(
+                                'w-9 h-5 rounded-full transition-colors relative',
+                                config.server_list_enabled ? 'bg-amber-500' : 'bg-[var(--surface-active)]'
+                            )}
+                        >
+                            <div
+                                className={cn(
+                                    'absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform',
+                                    config.server_list_enabled && 'translate-x-4'
+                                )}
+                            />
                         </div>
                     </label>
                 </div>
 
                 {config.server_list_enabled && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="md:col-span-2">
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                 {t('discord.channelId')}
                             </label>
                             <input
@@ -435,11 +576,11 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                                 onMouseDown={(e) => e.stopPropagation()}
                                 onKeyDown={(e) => e.stopPropagation()}
                                 placeholder={t('discord.statusChannelPlaceholder', 'Channel ID for Status Panel (can be same as chat)')}
-                                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 select-text cursor-text"
+                                className="w-full px-3 py-2 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                             />
                         </div>
                         <div className="md:col-span-2">
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                 {t('discord.messageId')}
                             </label>
                             <div className="flex gap-2">
@@ -448,11 +589,12 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                                     value={config.server_list_message_id}
                                     readOnly
                                     placeholder={t('discord.messageIdPlaceholder')}
-                                    className="w-full px-3 py-2 bg-slate-900/50 border border-slate-800 rounded-lg text-sm text-slate-500 cursor-not-allowed"
+                                    className="w-full px-3 py-2 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-sm font-mono text-[var(--text-muted)] cursor-not-allowed"
                                 />
                                 <button
+                                    type="button"
                                     onClick={() => setConfig({ ...config, server_list_message_id: '' })}
-                                    className="px-3 py-1 bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs text-slate-400 rounded border border-slate-700 transition"
+                                    className="px-3 py-1 bg-[var(--surface-hover)] hover:bg-rose-500/15 hover:text-rose-400 text-xs text-[var(--text-secondary)] rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
                                     title={t('ase.discordBridge.resetTitle', 'Reset to force new message')}
                                 >
                                     {t('ase.discordBridge.reset', 'Reset')}
@@ -464,11 +606,11 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
             </div>
 
             {/* Live Player List */}
-            <div className="space-y-4 pt-4 border-t border-slate-700/50">
+            <div className="space-y-4 pt-4 border-t border-[var(--border)]">
                 <div className="flex items-center justify-between">
                     <div>
-                        <h4 className="text-sm font-semibold text-white">{t('discord.playerList')}</h4>
-                        <p className="text-xs text-slate-400">{t('discord.playerListDesc')}</p>
+                        <h4 className="text-sm font-semibold text-[var(--text-primary)]">{t('discord.playerList')}</h4>
+                        <p className="text-xs text-[var(--text-secondary)]">{t('discord.playerListDesc')}</p>
                     </div>
                     <label className="flex items-center gap-2 cursor-pointer">
                         <input
@@ -477,22 +619,26 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                             onChange={(e) => setConfig({ ...config, player_list_enabled: e.target.checked })}
                             className="sr-only"
                         />
-                        <div className={cn(
-                            "w-9 h-5 rounded-full transition-colors relative",
-                            config.player_list_enabled ? "bg-amber-500" : "bg-slate-700"
-                        )}>
-                            <div className={cn(
-                                "absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform",
-                                config.player_list_enabled && "translate-x-4"
-                            )} />
+                        <div
+                            className={cn(
+                                'w-9 h-5 rounded-full transition-colors relative',
+                                config.player_list_enabled ? 'bg-amber-500' : 'bg-[var(--surface-active)]'
+                            )}
+                        >
+                            <div
+                                className={cn(
+                                    'absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform',
+                                    config.player_list_enabled && 'translate-x-4'
+                                )}
+                            />
                         </div>
                     </label>
                 </div>
 
                 {config.player_list_enabled && (
-                    <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-200">
-                        <div className="">
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                    <div className="space-y-4">
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                 {t('discord.channelId')}
                             </label>
                             <input
@@ -502,25 +648,24 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                                 onMouseDown={(e) => e.stopPropagation()}
                                 onKeyDown={(e) => e.stopPropagation()}
                                 placeholder={t('discord.playerChannelPlaceholder', 'Channel ID for Player List')}
-                                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-700 rounded-lg text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 select-text cursor-text"
+                                className="w-full px-3 py-2 bg-[var(--input-background)] border border-[var(--input-border)] rounded-lg text-sm font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-amber-500 select-text cursor-text"
                             />
                         </div>
 
-                        {/* Optional Toggles */}
                         <div className="flex gap-4">
                             <label className="flex items-center gap-2 cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={config.show_tribe_names}
                                     onChange={(e) => setConfig({ ...config, show_tribe_names: e.target.checked })}
-                                    className="rounded border-slate-700 bg-slate-800 text-amber-550 focus:ring-amber-500"
+                                    className="rounded accent-amber-500"
                                 />
-                                <span className="text-xs text-slate-300">{t('discord.showTribes')}</span>
+                                <span className="text-xs text-[var(--text-secondary)]">{t('discord.showTribes')}</span>
                             </label>
                         </div>
 
-                        <div className="">
-                            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                        <div>
+                            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
                                 {t('discord.messageId')}
                             </label>
                             <div className="flex gap-2">
@@ -529,11 +674,12 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                                     value={config.player_list_message_id}
                                     readOnly
                                     placeholder={t('discord.messageIdPlaceholder')}
-                                    className="w-full px-3 py-2 bg-slate-900/50 border border-slate-800 rounded-lg text-sm text-slate-500 cursor-not-allowed"
+                                    className="w-full px-3 py-2 bg-[var(--bg-primary)] border border-[var(--border)] rounded-lg text-sm font-mono text-[var(--text-muted)] cursor-not-allowed"
                                 />
                                 <button
+                                    type="button"
                                     onClick={() => setConfig({ ...config, player_list_message_id: '' })}
-                                    className="px-3 py-1 bg-slate-800 hover:bg-red-500/20 hover:text-red-400 text-xs text-slate-400 rounded border border-slate-700 transition"
+                                    className="px-3 py-1 bg-[var(--surface-hover)] hover:bg-rose-500/15 hover:text-rose-400 text-xs text-[var(--text-secondary)] rounded-lg border border-[var(--border)] transition-colors cursor-pointer"
                                     title={t('ase.discordBridge.resetTitle', 'Reset to force new message')}
                                 >
                                     {t('ase.discordBridge.reset', 'Reset')}
@@ -546,22 +692,27 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
 
             {/* Connection Status */}
             {connectionStatus !== 'idle' && (
-                <div className={cn(
-                    "flex items-center gap-2 p-3 rounded-lg",
-                    connectionStatus === 'success' ? "bg-emerald-500/10 text-emerald-400" : "bg-red-500/10 text-red-400"
-                )}>
-                    {connectionStatus === 'success' ? (
-                        <CheckCircle className="w-5 h-5" />
-                    ) : (
-                        <XCircle className="w-5 h-5" />
+                <div
+                    className={cn(
+                        'flex items-center gap-2 p-3 rounded-lg border text-sm',
+                        connectionStatus === 'success'
+                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                            : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
                     )}
-                    <span className="text-sm">{connectionMessage}</span>
+                >
+                    {connectionStatus === 'success' ? (
+                        <CheckCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                    ) : (
+                        <XCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                    )}
+                    <span>{connectionMessage}</span>
                 </div>
             )}
 
             {/* Actions */}
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-700/50">
+            <div className="flex flex-wrap justify-end gap-2.5 pt-4 border-t border-[var(--border)]">
                 <button
+                    type="button"
                     onClick={async () => {
                         if (!config.bot_token) {
                             toast.error(t('discord.enterTokenFirst'));
@@ -576,27 +727,29 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
                         }
                     }}
                     disabled={!config.bot_token}
-                    className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-amber-500/20"
+                    className="flex items-center gap-2 px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-amber-500/25 cursor-pointer"
                 >
-                    <ExternalLink className="w-4 h-4" />
+                    <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
                     <span>{t('discord.generateInvite')}</span>
                 </button>
                 <button
+                    type="button"
                     onClick={handleTestConnection}
                     disabled={isTesting || !config.bot_token || !config.channel_id}
-                    className="flex items-center gap-2 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex items-center gap-2 px-4 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                     {isTesting ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
-                        <Settings className="w-4 h-4" />
+                        <Settings className="w-4 h-4" strokeWidth={1.5} />
                     )}
                     <span>{t('discord.testConnection')}</span>
                 </button>
                 <button
+                    type="button"
                     onClick={handleSave}
                     disabled={isSaving}
-                    className="flex items-center gap-2 px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-semibold transition-colors disabled:opacity-50"
+                    className="flex items-center gap-2 px-5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                 >
                     {isSaving && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>{t('common.saveSettings', 'Save Settings')}</span>

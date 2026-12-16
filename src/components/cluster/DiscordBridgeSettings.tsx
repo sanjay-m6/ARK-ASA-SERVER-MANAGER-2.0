@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { Settings, Eye, EyeOff, CheckCircle, XCircle, Loader2, ChevronDown, BookOpen, ExternalLink, Copy, Shield, Hash, Server as ServerIcon } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import {
@@ -11,6 +11,7 @@ import {
 import toast from 'react-hot-toast';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useTranslation, Trans } from 'react-i18next';
+import { canEnableDiscordBridge, normalizeDiscordBridgeConfig } from '../../utils/discordBridge';
 
 interface DiscordBridgeSettingsProps {
     clusterId: number;
@@ -47,23 +48,28 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
     const [connectionMessage, setConnectionMessage] = useState('');
     const [showGuide, setShowGuide] = useState(false);
 
-    const loadConfig = useCallback(async () => {
-        try {
-            const existingConfig = await getDiscordBridgeConfig(clusterId);
-            if (existingConfig) {
-                setConfig(existingConfig);
+    useEffect(() => {
+        let active = true;
+        const fetchConfig = async () => {
+            try {
+                const existingConfig = await getDiscordBridgeConfig(clusterId);
+                if (existingConfig && active) {
+                    setConfig(existingConfig);
+                }
+            } catch (error) {
+                console.error('Failed to load Discord config:', error);
             }
-        } catch (error) {
-            console.error('Failed to load Discord config:', error);
-        }
+        };
+        fetchConfig();
+        return () => {
+            active = false;
+        };
     }, [clusterId]);
 
-    useEffect(() => {
-        loadConfig();
-    }, [loadConfig]);
-
     const handleTestConnection = async () => {
-        if (!config.bot_token || !config.channel_id) {
+        const token = config.bot_token.trim();
+        const channelId = config.channel_id.trim();
+        if (!token || !channelId) {
             toast.error(t('discord.tokenAndChannelReq'));
             return;
         }
@@ -71,7 +77,7 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
         setIsTesting(true);
         setConnectionStatus('idle');
         try {
-            const result = await testDiscordConnection(config.bot_token, config.channel_id);
+            const result = await testDiscordConnection(token, channelId);
             setConnectionStatus('success');
             setConnectionMessage(result);
             toast.success(result);
@@ -85,12 +91,19 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
     };
 
     const handleSave = async () => {
+        const payload = normalizeDiscordBridgeConfig({
+            ...config,
+            cluster_id: clusterId,
+        });
+        if (payload.enabled && !canEnableDiscordBridge(payload)) {
+            toast.error(t('discordHub.tokenRequiredStart', 'Bot Token is required to start Discord Bridge'));
+            return;
+        }
+
         setIsSaving(true);
         try {
-            await saveDiscordBridgeConfig({
-                ...config,
-                cluster_id: clusterId,
-            });
+            await saveDiscordBridgeConfig(payload);
+            setConfig(payload);
             toast.success(t('discord.settingsSaved'));
         } catch (error) {
             console.error(error);

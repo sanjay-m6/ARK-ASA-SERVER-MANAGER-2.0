@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { RoutinesPanel } from '../components/scheduler/RoutinesPanel';
 import {
@@ -21,6 +22,7 @@ import {
     Check,
     Clock,
     Calendar,
+    Bell,
     X,
     Info
 } from 'lucide-react';
@@ -147,7 +149,7 @@ function CustomDropdown({
 
 export default function Scheduler() {
     const { t } = useTranslation();
-    
+
     const getTaskTypeLabel = (labelKey: string) => {
         if (labelKey === 'scheduler.boostStart') return t('scheduler.boostStart', 'Boost Event Start');
         if (labelKey === 'scheduler.boostEnd') return t('scheduler.boostEnd', 'Boost Event End');
@@ -156,6 +158,7 @@ export default function Scheduler() {
     };
 
     const { servers, setServers, activeServer } = useServerStore();
+    const navigate = useNavigate();
     const [selectedServerId, setSelectedServerId] = useState<number | null>(() => activeServer?.id || null);
 
     useEffect(() => {
@@ -263,11 +266,11 @@ export default function Scheduler() {
         const now = new Date();
         const midnight = new Date(now);
         midnight.setHours(0, 0, 0, 0);
-        
+
         const intervalMs = (intervalHours <= 0 ? 24 : intervalHours) * 60 * 60 * 1000;
         let targetMs = midnight.getTime();
         const thresholdMs = now.getTime() + 60 * 1000;
-        
+
         while (targetMs <= thresholdMs) {
             targetMs += intervalMs;
         }
@@ -618,14 +621,24 @@ export default function Scheduler() {
                     ) : undefined
                 }
                 actions={
-                    servers.length > 0 ? (
-                        <ServerSelect
-                            value={selectedServerId}
-                            onChange={setSelectedServerId}
-                            accentColor="sky"
-                            className="w-56"
-                        />
-                    ) : undefined
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => navigate('/settings?tab=notifications')}
+                            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+                        >
+                            <Bell className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.5} />
+                            <span>{t('scheduler.remindersButton', 'Reminders & OS Alerts')}</span>
+                        </button>
+                        {servers.length > 0 && (
+                            <ServerSelect
+                                value={selectedServerId}
+                                onChange={setSelectedServerId}
+                                accentColor="sky"
+                                className="w-56"
+                            />
+                        )}
+                    </div>
                 }
             />
 

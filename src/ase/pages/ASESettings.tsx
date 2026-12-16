@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { Settings, FolderOpen, Save, ExternalLink, Shield, Terminal, FileText, Search, Copy, Check, X, RefreshCw, Trash2, Palette } from 'lucide-react';
+import { Settings, FolderOpen, Save, ExternalLink, Shield, Terminal, FileText, Search, Copy, Check, X, RefreshCw, Trash2, Palette, Bell } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
@@ -10,9 +11,11 @@ import { cn } from '../../utils/helpers';
 import FirewallSettings from '../../components/settings/FirewallSettings';
 import AppearanceSettings from '../../components/settings/AppearanceSettings';
 import LanguageSettings from '../../components/settings/LanguageSettings';
+import NotificationSettings from '../../components/settings/NotificationSettings';
 
 export default function ASESettings() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { t } = useTranslation();
   const [defaultInstallPath, setDefaultInstallPath] = useState('');
   const [steamcmdPath, setSteamcmdPath] = useState('');
@@ -20,7 +23,20 @@ export default function ASESettings() {
   const [aseUserConfigFolder, setAseUserConfigFolder] = useState('');
   const [discordToken, setDiscordToken] = useState('');
   const [discordClientId, setDiscordClientId] = useState('');
-  const [activeTab, setActiveTab] = useState<'general' | 'appearance' | 'language' | 'api' | 'firewall'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'appearance' | 'notifications' | 'language' | 'api' | 'firewall'>(() => {
+    const tp = searchParams.get('tab');
+    if (tp === 'general' || tp === 'appearance' || tp === 'notifications' || tp === 'language' || tp === 'api' || tp === 'firewall') {
+      return tp;
+    }
+    return 'general';
+  });
+
+  useEffect(() => {
+    const tp = searchParams.get('tab');
+    if (tp === 'general' || tp === 'appearance' || tp === 'notifications' || tp === 'language' || tp === 'api' || tp === 'firewall') {
+      setActiveTab(tp);
+    }
+  }, [searchParams]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Log Viewer state
@@ -94,7 +110,7 @@ export default function ASESettings() {
     loadSettings();
   }, []);
 
-  const handleSave = async () => { 
+  const handleSave = async () => {
     try {
       await invoke('set_setting', { key: 'ase_install_path', value: defaultInstallPath });
       await invoke('set_setting', { key: 'ase_steamcmd_path', value: steamcmdPath });
@@ -102,7 +118,7 @@ export default function ASESettings() {
       await invoke('set_setting', { key: 'ase_discord_bot_token', value: discordToken });
       await invoke('set_setting', { key: 'ase_discord_client_id', value: discordClientId });
       await invoke('set_setting', { key: 'ase_user_config_folder', value: aseUserConfigFolder });
-      toast.success(t('ase.settings.saved', 'ASE settings saved successfully')); 
+      toast.success(t('ase.settings.saved', 'ASE settings saved successfully'));
     } catch (err) {
       console.error(t('ase.settings.saveFailed', 'Failed to save ASE settings'), err);
       toast.error(t('ase.settings.saveFailed', 'Failed to save ASE settings'));
@@ -133,8 +149,8 @@ export default function ASESettings() {
         </div>
 
         {(activeTab === 'general' || activeTab === 'api') && (
-          <button 
-            onClick={handleSave} 
+          <button
+            onClick={handleSave}
             className="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-white rounded-xl text-sm font-semibold flex items-center gap-2 transition-all shadow-lg shadow-amber-500/20 focus:outline-none"
           >
             <Save className="w-4 h-4" />
@@ -168,6 +184,20 @@ export default function ASESettings() {
           <span className="relative z-10 flex items-center gap-2">
             <Palette className="w-4 h-4" />
             {t('settings.tabs.appearance', 'Appearance & Theme')}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('notifications')}
+          className={cn(
+            "flex items-center gap-2.5 px-6 py-2.5 rounded-xl text-sm font-medium transition-all duration-300 relative overflow-hidden",
+            activeTab === 'notifications'
+              ? "text-amber-300 bg-slate-800/80 shadow-[0_2px_10px_rgba(0,0,0,0.2)] border border-slate-700/50"
+              : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
+          )}
+        >
+          <span className="relative z-10 flex items-center gap-2">
+            <Bell className="w-4 h-4" />
+            {t('settings.tabs.notifications', 'Notifications')}
           </span>
         </button>
         <button
@@ -211,6 +241,8 @@ export default function ASESettings() {
         </div>
       ) : activeTab === 'appearance' ? (
         <AppearanceSettings />
+      ) : activeTab === 'notifications' ? (
+        <NotificationSettings />
       ) : activeTab === 'language' ? (
         <LanguageSettings />
       ) : activeTab === 'general' ? (
@@ -221,15 +253,15 @@ export default function ASESettings() {
               <label className="block mb-4">
                 <span className="text-sm text-slate-300 mb-1 block">{t('ase.settings.defaultInstallPath', 'Default Install Path')}</span>
                 <div className="flex gap-2">
-                  <input 
-                    type="text" 
-                    value={defaultInstallPath} 
-                    onChange={e => setDefaultInstallPath(e.target.value)} 
-                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30" 
+                  <input
+                    type="text"
+                    value={defaultInstallPath}
+                    onChange={e => setDefaultInstallPath(e.target.value)}
+                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30"
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => handleSelectFolder(setDefaultInstallPath, 'Select Default Install Path')} 
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFolder(setDefaultInstallPath, 'Select Default Install Path')}
                     className="px-3 py-3 bg-slate-800/50 hover:bg-slate-700/50 border border-white/10 rounded-xl text-slate-400 hover:text-white transition-colors focus:outline-none"
                   >
                     <FolderOpen className="w-4 h-4" />
@@ -239,15 +271,15 @@ export default function ASESettings() {
               <label className="block">
                 <span className="text-sm text-slate-300 mb-1 block">{t('ase.settings.steamcmdPath', 'SteamCMD Path')}</span>
                 <div className="flex gap-2">
-                  <input 
-                    type="text" 
-                    value={steamcmdPath} 
-                    onChange={e => setSteamcmdPath(e.target.value)} 
-                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30" 
+                  <input
+                    type="text"
+                    value={steamcmdPath}
+                    onChange={e => setSteamcmdPath(e.target.value)}
+                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30"
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => handleSelectFolder(setSteamcmdPath, 'Select SteamCMD Path')} 
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFolder(setSteamcmdPath, 'Select SteamCMD Path')}
                     className="px-3 py-3 bg-slate-800/50 hover:bg-slate-700/50 border border-white/10 rounded-xl text-slate-400 hover:text-white transition-colors focus:outline-none"
                   >
                     <FolderOpen className="w-4 h-4" />
@@ -258,24 +290,24 @@ export default function ASESettings() {
                 <span className="text-sm text-slate-300 mb-1 block">{t('ase.settings.userConfigFolder', 'User Config Folder')}</span>
                 <p className="text-xs text-slate-500 mb-2">{t('ase.settings.userConfigDesc', 'Point to a custom folder containing your server INI files (GameUserSettings.ini, Game.ini). When set, configs are read/written from here instead of the server install directory.')}</p>
                 <div className="flex gap-2">
-                  <input 
-                    type="text" 
-                    value={aseUserConfigFolder} 
-                    onChange={e => setAseUserConfigFolder(e.target.value)} 
+                  <input
+                    type="text"
+                    value={aseUserConfigFolder}
+                    onChange={e => setAseUserConfigFolder(e.target.value)}
                     placeholder={t('ase.settings.notSet', 'Not set — using default server install path')}
-                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30 placeholder-slate-500" 
+                    className="flex-1 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30 placeholder-slate-500"
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => handleSelectFolder(setAseUserConfigFolder, 'Select User Config Folder')} 
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFolder(setAseUserConfigFolder, 'Select User Config Folder')}
                     className="px-3 py-3 bg-slate-800/50 hover:bg-slate-700/50 border border-white/10 rounded-xl text-slate-400 hover:text-white transition-colors focus:outline-none"
                   >
                     <FolderOpen className="w-4 h-4" />
                   </button>
                   {aseUserConfigFolder && (
-                    <button 
-                      type="button" 
-                      onClick={() => setAseUserConfigFolder('')} 
+                    <button
+                      type="button"
+                      onClick={() => setAseUserConfigFolder('')}
                       className="px-3 py-3 bg-slate-800/50 hover:bg-red-500/10 border border-white/10 hover:border-red-500/20 rounded-xl text-slate-400 hover:text-red-400 transition-all focus:outline-none"
                       title={t('settings.customSteamcmdPath.clear', 'Clear and use default')}
                     >
@@ -296,13 +328,12 @@ export default function ASESettings() {
               <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider mb-4">{t('common.general', 'General')}</h3>
               <div className="flex items-center justify-between py-3">
                 <span className="text-sm text-slate-300">{t('ase.settings.autoUpdate', 'Auto-update servers on startup')}</span>
-                <button 
-                  onClick={() => setAutoUpdate(!autoUpdate)} 
-                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-all focus:outline-none ${
-                    autoUpdate 
-                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
+                <button
+                  onClick={() => setAutoUpdate(!autoUpdate)}
+                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-all focus:outline-none ${autoUpdate
+                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                       : 'bg-slate-500/10 text-slate-400 border border-slate-500/20'
-                  }`}
+                    }`}
                 >
                   {autoUpdate ? 'Enabled' : 'Disabled'}
                 </button>
@@ -355,9 +386,9 @@ export default function ASESettings() {
         <div className="space-y-6 animate-in slide-in-from-left-4 duration-300">
           <div className="glass-panel rounded-2xl p-6 space-y-6">
             <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider">{t('ase.settings.apiIntegrations', 'API Integrations')}</h3>
-            
+
             {/* Steam Web API Key Navigation Link */}
-            <div 
+            <div
               onClick={() => navigate('/settings')}
               className="group bg-slate-800/20 hover:bg-amber-500/[0.02] border border-white/5 hover:border-amber-500/30 rounded-2xl p-5 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-300 cursor-pointer"
             >
@@ -384,22 +415,22 @@ export default function ASESettings() {
 
             <label className="block mt-4 mb-4">
               <span className="text-sm text-slate-300 mb-1 block">{t('ase.settings.discordToken', 'Discord Bot Token (ASE)')}</span>
-              <input 
-                type="password" 
-                value={discordToken} 
-                onChange={e => setDiscordToken(e.target.value)} 
+              <input
+                type="password"
+                value={discordToken}
+                onChange={e => setDiscordToken(e.target.value)}
                 placeholder={t('ase.settings.discordTokenPlaceholder', 'Enter Discord Bot Token...')}
-                className="w-full px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30" 
+                className="w-full px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30"
               />
             </label>
             <label className="block">
               <span className="text-sm text-slate-300 mb-1 block">{t('ase.settings.discordClientId', 'Discord Client ID (ASE)')}</span>
-              <input 
-                type="text" 
-                value={discordClientId} 
-                onChange={e => setDiscordClientId(e.target.value)} 
+              <input
+                type="text"
+                value={discordClientId}
+                onChange={e => setDiscordClientId(e.target.value)}
                 placeholder={t('ase.settings.discordClientIdPlaceholder', 'Enter Discord Client ID...')}
-                className="w-full px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30" 
+                className="w-full px-4 py-3 bg-slate-800/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-amber-500/30"
               />
               <p className="text-xs text-slate-500 mt-2">{t('ase.settings.discordNote', 'Required for advanced Discord integration (e.g. cross-chat, status updates). Leave empty if not using Discord features for ASE.')}</p>
             </label>
@@ -438,7 +469,7 @@ export default function ASESettings() {
                     className="w-full pl-9 pr-4 py-2 bg-slate-950/40 border border-slate-800 focus:border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 focus:ring-slate-700 transition-all"
                   />
                   {logSearch && (
-                    <button 
+                    <button
                       onClick={() => setLogSearch('')}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
                     >
@@ -446,7 +477,7 @@ export default function ASESettings() {
                     </button>
                   )}
                 </div>
-                
+
                 <button
                   onClick={loadLogContent}
                   disabled={logLoading}
@@ -455,7 +486,7 @@ export default function ASESettings() {
                 >
                   <RefreshCw className={cn("w-4 h-4", logLoading && "animate-spin")} />
                 </button>
-                
+
                 <button
                   onClick={handleCopyLog}
                   title={t('common.copy', 'Copy')}
@@ -463,7 +494,7 @@ export default function ASESettings() {
                 >
                   {isCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                 </button>
-                
+
                 <button
                   onClick={() => {
                     setIsViewLogOpen(false);
@@ -487,10 +518,10 @@ export default function ASESettings() {
                 <div className="space-y-0.5">
                   {(() => {
                     const lines = logContent.split('\n');
-                    const filtered = lines.filter(line => 
+                    const filtered = lines.filter(line =>
                       !logSearch || line.toLowerCase().includes(logSearch.toLowerCase())
                     );
-                    
+
                     if (filtered.length === 0) {
                       return (
                         <div className="text-slate-500 text-center py-12">
@@ -520,7 +551,7 @@ export default function ASESettings() {
                 </div>
               )}
             </div>
-            
+
             {/* Footer / Status bar */}
             <div className="px-6 py-4 bg-slate-900/60 border-t border-slate-800 text-xs text-slate-500 flex justify-between items-center">
               <span>

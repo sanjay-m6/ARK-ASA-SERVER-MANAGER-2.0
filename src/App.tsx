@@ -11,6 +11,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import i18n from './i18n'; // Initialize i18n
 import { initializeInstallListeners } from './stores/installStore';
 import { initializeAseModListeners } from './ase/stores/aseModStore';
+import { initializeNotificationListeners } from './stores/notificationStore';
 import { useGameStore } from './stores/gameStore';
 import { useThemeStore } from './stores/themeStore';
 
@@ -161,9 +162,19 @@ function App() {
             }
         }).catch(() => { });
 
-        // Initialize global Tauri installation event listeners
+        // Initialize global Tauri installation & notification event listeners
         initializeInstallListeners();
         initializeAseModListeners();
+        initializeNotificationListeners();
+
+        const handleTrayNav = (evt: Event) => {
+            const customEvt = evt as CustomEvent<string>;
+            if (typeof customEvt.detail === 'string' && customEvt.detail.startsWith('/')) {
+                router.navigate(customEvt.detail);
+            }
+        };
+        window.addEventListener('tray-navigate', handleTrayNav);
+        return () => window.removeEventListener('tray-navigate', handleTrayNav);
     }, []);
 
     // Check admin status once after entering app - warning only, never blocking

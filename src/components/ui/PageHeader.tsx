@@ -29,15 +29,15 @@ export function PageHeader({
     return (
         <header
             className={cn(
-                'flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]',
+                'flex flex-col xl:flex-row xl:flex-wrap xl:items-center justify-between gap-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]',
                 className
             )}
         >
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1 basis-[420px]">
                 {Icon && (
                     <div
                         className={cn(
-                            'w-10 h-10 rounded-lg border flex items-center justify-center shrink-0',
+                            'w-10 h-10 rounded-[8px] border flex items-center justify-center shrink-0',
                             tokens.accentSoftBg,
                             tokens.accentBorder,
                             tokens.accentText
@@ -46,7 +46,7 @@ export function PageHeader({
                         <Icon className="w-5 h-5" strokeWidth={1.5} />
                     </div>
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2.5 flex-wrap">
                         <h1 className="text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] leading-tight">
                             {title}
@@ -54,7 +54,7 @@ export function PageHeader({
                         {meta}
                     </div>
                     {subtitle && (
-                        <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug max-w-3xl">
+                        <p className="text-sm text-[var(--text-secondary)] mt-1 leading-snug max-w-2xl">
                             {subtitle}
                         </p>
                     )}
@@ -62,7 +62,7 @@ export function PageHeader({
             </div>
 
             {actions && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 xl:justify-end">
                     {actions}
                 </div>
             )}

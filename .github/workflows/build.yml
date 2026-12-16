@@ -111,42 +111,31 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### 🆕 New Features, UI Rework & Bug Fixes in v5.0.0
-            - **🎨 Complete Graphite UI Rework & Smoothness Overhaul**:
-              - Unified the entire app around a calm Graphite neutral ramp (`#0f0f10` / `#141415` / `#19191b` Dark & `#fafafa` / `#ffffff` Arctic Light) with engine-keyed accents (ASA Sky `#0ea5e9` / ASE Amber `#f59e0b`) and standardized `PageHeader`, `FilterTabs`, `StatTile`, `StatusBadge`, and `BottomBar` telemetry dock.
-              - Completely reworked **Server Manager** organization UI, **ASA & ASE Config Editors** (visual editors, raw INI, stat/level/dino/loot/crafting editors, preset hub), and **ASA & ASE Mod Managers** (clean discovery cards, theme-safe photo scrims, lightbox carousel, drag-and-drop load order, download queue drawer, and conflict/update tools).
-              - Stripped heavy gradient/glow noise, decorative emojis, and `animate-pulse` / spring jitter, replacing them with `cubic-bezier(0.22, 1, 0.36, 1)` motion and `tabular-nums` alignment for fast, smooth interaction.
-            - **🚀 Major New Server Management Features**:
-              - **Cloud Backup Engine (`S3`, `Google Drive`, `Dropbox`, `Backblaze B2`, `FTP`)**: Configure, test connections, upload, browse, and restore backups powered by OpenDAL (`CloudBackupPanel`).
-              - **Save Inspector**: Inspect `.arkprofile` player files, Steam IDs, character/tribe names, timestamps, and sizes directly from live saves and backups (`SaveInspectorPanel`).
-              - **Rates Boost Profiles**: Save and toggle reusable ASA/ASE multiplier profiles (`XP`, `Taming`, `Harvest`, `Mating`, `Hatch`, `Mature`) in SQLite.
-              - **Remote Web Panel**: Built-in companion web UI with configurable port, LAN access toggle, and API token authentication (`WebPanelSettings`).
-              - **Single-Instance Window Lock & Windows UAC Alignment**: Focuses the existing window on duplicate launches (`single_instance.rs`) and streamlines Windows administrator elevation.
-            - **🐛 Bug Fixes & Cleanup**:
-              - Fixed unreadable dark-text-on-dark-toast contrast in **Arctic Light** mode, moved toast notifications below the header bar (`top: 116`) so top-right controls stay unobstructed, and deduplicated the startup standard-user elevation toast.
-              - Fixed React hook ordering (`set-state-in-effect` / `exhaustive-deps`) and TypeScript lint issues in `ServerPresetModal`, ASE config editors, `main.tsx`, and `App.tsx`.
-              - Completely removed legacy **UPnP Port Forwarding** (`UPnPPanel`, `ASEUPnPPanel`, Rust `upnp` commands, and `igd-next` crate) in favor of reliable manual port forwarding and built-in Firewall rules.
+            ### 🆕 New Features, UI Improvements & Bug Fixes in v5.1.0
+            - **🔔 Global Notification Center & Scheduled Reminders**:
+              - Added native OS desktop notifications (`tauri-plugin-notification`) with background tray delivery, an in-app TopBar notification bell drawer (`notificationStore.ts`, `NotificationSettings.tsx`), category filters, quiet hours, recurring/one-time reminders, and automated daily server summaries wired into Guardian, Scheduler, Backups, Routines, Process Manager, and Updater alerts.
+            - **🎨 Discord Hub & Server Organization UI Overhaul**:
+              - Reworked **Discord Hub**, **Discord Control Panel**, **ASE Discord Bridge Settings**, and **ASA/ASE Server Organization** to match the unified Graphite Design System (`PageHeader`, `FilterTabs`, `StatTile`, `StatusBadge`), eliminating header clutter and expanding English/French translations.
+              - Fixed **Server Manager** card Settings dropdown clipping behind the sticky bulk actions bar using a portal-based dropdown (`ActionDropdown.tsx`) and tightened Grid/List header layout (`PageHeader.tsx`).
+            - **🐛 Critical Bug Fixes & Build Cleanup**:
+              - **Administrator Launch Stability (`single_instance.rs`, `main.rs`, `lib.rs`)**: Fixed immediate open-and-close behavior during elevated/single-instance handoffs so launching as Administrator focuses cleanly.
+              - **Discord Bridge Config & Toggle Fix (`DiscordHub.tsx`, `commands/discord.rs`, `ase/commands/discord.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `schema.sql`, `db/mod.rs`)**: Fixed the unconfigured `Stop Bot` + `"Bot Token is required to start Discord Bridge"` deadlock, stopped unconditional startup of unconfigured bridges, fixed missing `ase_discord_bridge_config` columns & migrations, and fixed `test_ase_discord_bridge_connection` service routing.
+              - **Toolchain & Warning Cleanup (`Cargo.toml`, `package.json`)**: Aligned `@tauri-apps/plugin-notification` with `tauri-plugin-notification` (`2.3.3`) and removed unused Rust dependencies (`embed-resource`, `ini`, `scraper`, `cron`, `rar`, `unrar`).
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.0.0 — Complete Graphite UI Rework, Cloud Backup Engine, Save Inspector & Remote Web Panel</summary>
+
+            - **🎨 Unified Graphite Design System**: Reworked Server Manager, ASA & ASE Config Editors, and Mod Managers around Graphite neutrals with engine-keyed ASA Sky / ASE Amber accents and `BottomBar` telemetry.
+            - **🚀 New Management Features**: Added **Cloud Backup Engine (`S3`, `Google Drive`, `Dropbox`, `Backblaze B2`, `FTP`)**, **Save Inspector**, **Rates Boost Profiles**, **Remote Web Panel**, and single-instance UAC improvements.
+            - **🐛 Fixes**: Fixed Arctic Light toast readability, header toast overlap, React hook ordering issues, and removed legacy UPnP port forwarding.
+            </details>
             <details>
             <summary>v4.6.37 — Fix 2% Update Deadlock, MaxDifficulty Casing, Same-PC Readiness & Gray Launch Window</summary>
 
             - **🔧 Fix Server Updates Stalling at 2%**: Fixed reentrant `state.db` deadlock in `stop_server_with_reason` -> `kill_processes_on_ports_for_server_with_pids`, added 8s timeouts on OS checks, and 30s pre-update stop waits.
             - **⚙️ Fix `MaxDifficulty=True` Lowercase Drift**: Normalized `True`/`False` booleans on start, fixed ASE `?bDisableAntiSpeedHack=True`, and added conflict warnings.
             - **🖥️ Same-PC Host + Play Readiness & Gray Launch Window**: Added RAM/drive telemetry, Steam client folder import guard, loopback `open 127.0.0.1` helper, and Linux `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `#0a0d14` boot shell.
-            </details>
-            <details>
-            <summary>v4.6.36 — Official ASA Map Catalog, Genuine Steam Artwork, Folder Rename Hardening & SteamCMD Updater Overhaul</summary>
-
-            - **🗺️ Official ASA Map Catalog & Automatic DLC Discovery**: Bundled Steam Store artwork for all 12 official maps, reclassified DLCs, and added automatic Steam DLC discovery + **Sync Official Maps**.
-            - **📁 Server Folder Rename & Storage Relocation (`move_server`)**: Hardened same-volume atomic renames, NTFS case-only renames, cross-drive checks, and independent Base Directory / Folder Name inputs.
-            - **🔧 SteamCMD Updater Hangs & Watchdogs**: Scoped cleanup to managed SteamCMD paths, added 360s disk/log stall watchdogs, and fixed ASE AppID `376030` updates.
-            </details>
-            <details>
-            <summary>v4.6.35 — Official Event Mods Fix, Server Cloning Hardening, Raw INI Persistence & Community Maps</summary>
-
-            - **🐛 Fixed Official Event Mod IDs & Legacy `-activeevent=` Handling**: Preserved official CurseForge event mods in `-mods=` and stripped legacy ASE flags at ASA launch.
-            - **🛡️ Cloned Server & Raw INI Fixes**: Hardened `clone_server` / `clone_ase_server` port/PID isolation, Guardian stop synchronization, and raw INI overwrite persistence across tab switches.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

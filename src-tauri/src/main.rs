@@ -34,14 +34,29 @@ fn main() {
     }
 
     // Enforce single instance BEFORE writing app.lock / startup.log or opening SQLite/WebView2.
-    let app_data_dir = get_app_data_dir();
+    let app_data_dir = ark_server_manager_lib::utils::single_instance::default_runtime_dir();
+    let is_elevated = ark_server_manager_lib::utils::admin_check::is_app_elevated();
     let _single_instance_guard = match ark_server_manager_lib::utils::single_instance::try_acquire(
         &app_data_dir,
         wait_pid,
+        is_elevated,
     ) {
         Ok(Some(guard)) => Some(guard),
         Ok(None) => {
-            // Existing primary instance acknowledged focus request; exit duplicate cleanly.
+            // Existing primary instance acknowledged focus request; record handoff and exit cleanly.
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(app_data_dir.join("handoff.log"))
+                .and_then(|mut f| {
+                    writeln!(
+                        f,
+                        "[{}] Secondary launch (pid={}, elevated={}) focused existing primary instance.",
+                        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                        std::process::id(),
+                        is_elevated
+                    )
+                });
             return;
         }
         Err(e) => {
@@ -125,7 +140,9 @@ fn main() {
     let result = panic::catch_unwind(|| {
         if let Err(e) = ark_server_manager_lib::run(safe_mode) {
             log::error!("Tauri Application Error: {}", e);
-            panic!("Tauri init failed: {}", e);
+            if !ark_server_manager_lib::was_startup_dialog_shown() {
+                panic!("Tauri init failed: {}", e);
+            }
         }
     });
 
@@ -196,27 +213,12 @@ fn setup_logging() -> PathBuf {
 }
 
 fn cleanup_lock_file() {
-    let mut path = get_app_data_dir();
-    path.push("app.lock");
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
+    let app_dir = ark_server_manager_lib::utils::single_instance::default_runtime_dir();
+    ark_server_manager_lib::utils::single_instance::cleanup_active_runtime(&app_dir);
 }
 
 fn get_app_data_dir() -> PathBuf {
-    if let Ok(app_data) = env::var("APPDATA") {
-        let mut path = PathBuf::from(app_data);
-        path.push("asa-manager");
-        let _ = std::fs::create_dir_all(&path);
-        path
-    } else if let Ok(home) = env::var("HOME") {
-        let mut path = PathBuf::from(home);
-        path.push(".asa-manager");
-        let _ = std::fs::create_dir_all(&path);
-        path
-    } else {
-        PathBuf::from(".")
-    }
+    ark_server_manager_lib::utils::single_instance::default_runtime_dir()
 }
 
 #[cfg(windows)]

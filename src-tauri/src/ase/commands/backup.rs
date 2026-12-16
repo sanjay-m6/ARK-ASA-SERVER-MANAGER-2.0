@@ -10,91 +10,120 @@ pub async fn create_ase_backup(server_id: i64, state: State<'_, AppState>) -> Re
         Err(_) => 20,
     };
 
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let (ase_server_name, inserted_id) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    let install_path: String = conn.query_row(
-        "SELECT install_path FROM ase_servers WHERE id = ?1",
-        [server_id], |row| row.get(0),
-    ).map_err(|e| format!("Server not found: {}", e))?;
+        let ase_name: String = conn.query_row(
+            "SELECT name FROM ase_servers WHERE id = ?1",
+            [server_id],
+            |row| row.get(0),
+        ).unwrap_or_else(|_| format!("ASE Server {}", server_id));
 
-    let saved_dir = PathBuf::from(&install_path)
-        .join("ShooterGame").join("Saved");
-    let saved_arks = saved_dir.join("SavedArks");
-    let config_subdir = crate::platform::Platform::server_config_subdir(Path::new(&install_path), "ASE");
-    let config_dir = saved_dir.join("Config").join(config_subdir);
+        let install_path: String = conn.query_row(
+            "SELECT install_path FROM ase_servers WHERE id = ?1",
+            [server_id], |row| row.get(0),
+        ).map_err(|e| format!("Server not found: {}", e))?;
 
-    if !saved_arks.exists() {
-        return Err("SavedArks directory not found — server may not have been started yet".to_string());
-    }
+        let saved_dir = PathBuf::from(&install_path)
+            .join("ShooterGame").join("Saved");
+        let saved_arks = saved_dir.join("SavedArks");
+        let config_subdir = crate::platform::Platform::server_config_subdir(Path::new(&install_path), "ASE");
+        let config_dir = saved_dir.join("Config").join(config_subdir);
 
-    // Create backups directory
-    let backup_base = PathBuf::from(&install_path).join("Backups");
-    if !backup_base.exists() {
-        std::fs::create_dir_all(&backup_base).map_err(|e| e.to_string())?;
-    }
+        if !saved_arks.exists() {
+            return Err("SavedArks directory not found — server may not have been started yet".to_string());
+        }
 
-    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let backup_name = format!("ase_backup_{}", timestamp);
-    let backup_path = backup_base.join(&backup_name);
-    std::fs::create_dir_all(&backup_path).map_err(|e| e.to_string())?;
+        // Create backups directory
+        let backup_base = PathBuf::from(&install_path).join("Backups");
+        if !backup_base.exists() {
+            std::fs::create_dir_all(&backup_base).map_err(|e| e.to_string())?;
+        }
 
-    // Copy SavedArks
-    let dest_arks = backup_path.join("SavedArks");
-    copy_dir_recursive(&saved_arks, &dest_arks)?;
+        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+        let backup_name = format!("ase_backup_{}", timestamp);
+        let backup_path = backup_base.join(&backup_name);
+        std::fs::create_dir_all(&backup_path).map_err(|e| e.to_string())?;
 
-    // Copy config files
-    if config_dir.exists() {
-        let dest_config = backup_path.join("Config");
-        std::fs::create_dir_all(&dest_config).map_err(|e| e.to_string())?;
-        for entry in std::fs::read_dir(&config_dir).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            if entry.path().extension().map_or(false, |e| e == "ini") {
-                std::fs::copy(entry.path(), dest_config.join(entry.file_name()))
-                    .map_err(|e| e.to_string())?;
+        // Copy SavedArks
+        let dest_arks = backup_path.join("SavedArks");
+        copy_dir_recursive(&saved_arks, &dest_arks)?;
+
+        // Copy config files
+        if config_dir.exists() {
+            let dest_config = backup_path.join("Config");
+            std::fs::create_dir_all(&dest_config).map_err(|e| e.to_string())?;
+            for entry in std::fs::read_dir(&config_dir).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                if entry.path().extension().map_or(false, |e| e == "ini") {
+                    std::fs::copy(entry.path(), dest_config.join(entry.file_name()))
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
-    }
 
-    // Calculate total size
-    let size_bytes = dir_size(&backup_path);
-    let backup_path_str = backup_path.to_string_lossy().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+        // Calculate total size
+        let size_bytes = dir_size(&backup_path);
+        let backup_path_str = backup_path.to_string_lossy().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
 
-    conn.execute(
-        "INSERT INTO ase_backups (server_id, path, size_bytes, created_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![server_id, backup_path_str, size_bytes as i64, now],
-    ).map_err(|e| e.to_string())?;
-
-    // Prune old backups if count exceeds backup_quantity
-    if backup_qty > 0 {
-        let mut stmt = conn.prepare(
-            "SELECT id, path FROM ase_backups WHERE server_id = ?1 ORDER BY created_at DESC"
+        conn.execute(
+            "INSERT INTO ase_backups (server_id, path, size_bytes, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![server_id, backup_path_str, size_bytes as i64, now],
         ).map_err(|e| e.to_string())?;
 
-        let mut existing_backups = Vec::new();
-        let mut rows = stmt.query([server_id]).map_err(|e| e.to_string())?;
-        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            existing_backups.push((
-                row.get::<_, i64>(0).map_err(|e| e.to_string())?,
-                row.get::<_, String>(1).map_err(|e| e.to_string())?,
-            ));
-        }
+        let new_id = conn.last_insert_rowid();
 
-        if existing_backups.len() > backup_qty as usize {
-            let to_delete = &existing_backups[backup_qty as usize..];
-            for (id, path) in to_delete {
-                let backup_dir = PathBuf::from(path);
-                if backup_dir.exists() {
-                    let _ = std::fs::remove_dir_all(&backup_dir);
+        // Prune old backups if count exceeds backup_quantity
+        if backup_qty > 0 {
+            let mut stmt = conn.prepare(
+                "SELECT id, path FROM ase_backups WHERE server_id = ?1 ORDER BY created_at DESC"
+            ).map_err(|e| e.to_string())?;
+
+            let mut existing_backups = Vec::new();
+            let mut rows = stmt.query([server_id]).map_err(|e| e.to_string())?;
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                existing_backups.push((
+                    row.get::<_, i64>(0).map_err(|e| e.to_string())?,
+                    row.get::<_, String>(1).map_err(|e| e.to_string())?,
+                ));
+            }
+
+            if existing_backups.len() > backup_qty as usize {
+                let to_delete = &existing_backups[backup_qty as usize..];
+                for (id, path) in to_delete {
+                    let backup_dir = PathBuf::from(path);
+                    if backup_dir.exists() {
+                        let _ = std::fs::remove_dir_all(&backup_dir);
+                    }
+                    let _ = conn.execute("DELETE FROM ase_backups WHERE id = ?1", [*id]);
                 }
-                let _ = conn.execute("DELETE FROM ase_backups WHERE id = ?1", [*id]);
             }
         }
-    }
+
+        (ase_name, (new_id, backup_path_str, size_bytes, now))
+    };
+
+    let (inserted_id, backup_path_str, size_bytes, now) = inserted_id;
+    let size_mb = size_bytes as f64 / 1024.0 / 1024.0;
+    crate::services::notifications::NotificationService::dispatch(
+        &state.app_handle,
+        crate::services::notifications::NotificationDispatch {
+            title: &format!("Backup Completed — {}", ase_server_name),
+            message: &format!("ASE backup created ({:.2} MB)", size_mb),
+            category: "backup",
+            severity: "success",
+            source: "ASE",
+            server_id: Some(server_id),
+            server_name: Some(ase_server_name),
+            action_route: Some("/ase/backups".to_string()),
+            force_os_notification: false,
+        },
+    );
 
     Ok(AseBackup {
-        id: conn.last_insert_rowid(),
+        id: inserted_id,
         server_id,
         path: backup_path_str,
         size_bytes,

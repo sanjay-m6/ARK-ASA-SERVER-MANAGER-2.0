@@ -89,11 +89,36 @@ pub async fn test_ase_discord_webhook(
 
 
 
+fn normalize_ase_config(mut config: AseDiscordBridgeConfig) -> AseDiscordBridgeConfig {
+    config.bot_token = config.bot_token.trim().to_string();
+    config.guild_id = config.guild_id.trim().to_string();
+    config.channel_id = config.channel_id.trim().to_string();
+    config.server_list_channel_id = config.server_list_channel_id.trim().to_string();
+    config.server_list_message_id = config.server_list_message_id.trim().to_string();
+    config.player_list_channel_id = config.player_list_channel_id.trim().to_string();
+    config.player_list_message_id = config.player_list_message_id.trim().to_string();
+    config.admin_channel_id = config.admin_channel_id.trim().to_string();
+    config.notifications_channel_id = config.notifications_channel_id.trim().to_string();
+    config.admin_role_ids = crate::commands::discord::clean_role_ids(config.admin_role_ids);
+    config.moderator_role_ids = crate::commands::discord::clean_role_ids(config.moderator_role_ids);
+    if config.status_update_interval == 0 {
+        config.status_update_interval = 60;
+    }
+    config
+}
+
 #[tauri::command]
 pub async fn save_ase_discord_bridge_config(
     state: State<'_, AppState>,
     config: AseDiscordBridgeConfig,
 ) -> Result<(), String> {
+    let config = normalize_ase_config(config);
+
+    if config.enabled && config.bot_token.is_empty() {
+        state.ase_discord_bridge.stop();
+        return Err("Bot Token is required to enable Discord Bridge".to_string());
+    }
+
     // 1. Save to Database
     {
         let cx_db = state.db.lock().map_err(|e| e.to_string())?;
@@ -115,6 +140,9 @@ pub async fn save_ase_discord_bridge_config(
             ));
         }
 
+        crate::commands::discord::ensure_discord_bridge_table_schema(&conn, true)
+            .map_err(|e| e.to_string())?;
+
         // Check if config exists for this cluster
         let exists: i32 = conn
             .query_row(
@@ -123,60 +151,6 @@ pub async fn save_ase_discord_bridge_config(
                 |row| row.get(0),
             )
             .unwrap_or(0);
-
-        // Ensure columns exist (Migrations)
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN admin_channel_id TEXT DEFAULT ''",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN admin_role_ids TEXT DEFAULT '[]'",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN moderator_role_ids TEXT DEFAULT '[]'",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notifications_channel_id TEXT DEFAULT ''",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_player_join_leave INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_server_crashes INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_server_recovery INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_scheduled_restarts INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_backup_completion INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_performance_alerts INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE discord_bridge_config ADD COLUMN notify_mod_watchdog INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE ase_discord_bridge_config ADD COLUMN notify_anti_cheat INTEGER DEFAULT 1",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE ase_discord_bridge_config ADD COLUMN status_update_interval INTEGER DEFAULT 60",
-            [],
-        );
 
         let admin_roles_json = serde_json::to_string(&config.admin_role_ids).unwrap_or_else(|_| "[]".to_string());
         let mod_roles_json = serde_json::to_string(&config.moderator_role_ids).unwrap_or_else(|_| "[]".to_string());
@@ -302,6 +276,10 @@ pub async fn get_ase_discord_bridge_config(
     // 1. Try Memory First
     if let Some(cfg) = state.ase_discord_bridge.get_config().await {
         if cfg.cluster_id == cluster_id {
+            let mut cfg = normalize_ase_config(cfg);
+            if cfg.bot_token.is_empty() {
+                cfg.enabled = false;
+            }
             return Ok(Some(cfg));
         }
     }
@@ -310,6 +288,9 @@ pub async fn get_ase_discord_bridge_config(
     let result: Result<AseDiscordBridgeConfig, rusqlite::Error> = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
+
+        crate::commands::discord::ensure_discord_bridge_table_schema(&conn, true)
+            .map_err(|e| e.to_string())?;
 
         conn.query_row(
             "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
@@ -336,21 +317,23 @@ pub async fn get_ase_discord_bridge_config(
                     .unwrap_or_default();
 
                 let interval: u64 = row.get::<_, Option<i64>>(27)?.unwrap_or(60) as u64;
+                let bot_token: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+                let raw_enabled = row.get::<_, i32>(1)? != 0;
 
-                Ok(AseDiscordBridgeConfig {
+                Ok(normalize_ase_config(AseDiscordBridgeConfig {
                     cluster_id: row.get(0)?,
-                    enabled: row.get::<_, i32>(1)? != 0,
-                    bot_token: row.get(2)?,
-                    guild_id: row.get(3)?,
-                    channel_id: row.get(4)?,
+                    enabled: raw_enabled && !bot_token.trim().is_empty(),
+                    bot_token,
+                    guild_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    channel_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
                     game_to_discord: row.get::<_, i32>(5)? != 0,
                     discord_to_game: row.get::<_, i32>(6)? != 0,
                     server_list_enabled: row.get::<_, i32>(7)? != 0,
-                    server_list_channel_id: row.get(8)?,
-                    server_list_message_id: row.get(9)?,
+                    server_list_channel_id: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    server_list_message_id: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
                     player_list_enabled: row.get::<_, i32>(10)? != 0,
-                    player_list_channel_id: row.get(11)?,
-                    player_list_message_id: row.get(12)?,
+                    player_list_channel_id: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                    player_list_message_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
                     show_tribe_names: row.get::<_, i32>(13)? != 0,
                     show_playtime: row.get::<_, i32>(14)? != 0,
                     admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
@@ -366,7 +349,7 @@ pub async fn get_ase_discord_bridge_config(
                     notify_mod_watchdog: row.get::<_, i32>(25)? != 0,
                     notify_anti_cheat: row.get::<_, i32>(26)? != 0,
                     status_update_interval: if interval == 0 { 60 } else { interval },
-                })
+                }))
             },
         )
     };
@@ -385,12 +368,30 @@ pub async fn get_ase_discord_bridge_config(
 /// Start the Discord Bridge manually
 #[tauri::command]
 pub async fn start_ase_discord_bridge(state: State<'_, AppState>) -> Result<(), String> {
+    let active_cfg = state
+        .ase_discord_bridge
+        .get_config()
+        .await
+        .or_else(|| state.ase_discord_bridge.load_config_from_db());
+
+    let Some(cfg) = active_cfg else {
+        state.ase_discord_bridge.stop();
+        return Err("Bot Token is required to start Discord Bridge".to_string());
+    };
+    if cfg.bot_token.trim().is_empty() {
+        state.ase_discord_bridge.stop();
+        return Err("Bot Token is required to start Discord Bridge".to_string());
+    }
+    if !cfg.enabled {
+        let mut enabled_cfg = cfg;
+        enabled_cfg.enabled = true;
+        state.ase_discord_bridge.configure(enabled_cfg).await;
+    }
+
     if !state.ase_discord_bridge.is_running() {
         state.ase_discord_bridge.clone().start();
-        Ok(())
-    } else {
-        Ok(()) // Already running
     }
+    Ok(())
 }
 
 /// Stop the Discord Bridge manually
@@ -409,7 +410,7 @@ pub async fn test_ase_discord_bridge_connection(
     channel_id: String,
 ) -> Result<String, String> {
     state
-        .discord_bridge
+        .ase_discord_bridge
         .test_connection_with_credentials(&bot_token, &channel_id)
         .await
 }

@@ -10,8 +10,8 @@ export default function ServerOrganizationModal({ isOpen, onClose }: Props) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[999] bg-black/80 flex items-center justify-center p-3 sm:p-6">
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl w-full max-w-7xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl relative z-[1000]">
+    <div className="fixed inset-0 z-[999] bg-black/70 flex items-center justify-center p-3 sm:p-6">
+      <div className="bg-[var(--surface)] border border-[var(--border-hover)] rounded-2xl w-full max-w-7xl max-h-[92vh] flex flex-col overflow-hidden shadow-xl relative z-[1000]">
         {/* Header */}
         <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between bg-[var(--bg-deep)] shrink-0">
           <div className="flex items-center gap-3">

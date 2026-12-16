@@ -26,7 +26,8 @@ export async function createServerFolder(request: {
 }
 
 export async function getAllFolders(): Promise<ServerFolder[]> {
-  return await invoke('plugin:server-org|get_all_folders');
+  const result = await invoke<ServerFolder[] | null>('plugin:server-org|get_all_folders');
+  return Array.isArray(result) ? result : [];
 }
 
 export async function getFolderHierarchy(folderId: number): Promise<ServerFolder> {
@@ -67,7 +68,8 @@ export async function removeServerFromFolder(serverId: number, folderId: number)
 }
 
 export async function getServerFolders(serverId: number): Promise<ServerFolder[]> {
-  return await invoke('plugin:server-org|get_server_folders', { serverId });
+  const result = await invoke<ServerFolder[] | null>('plugin:server-org|get_server_folders', { serverId });
+  return Array.isArray(result) ? result : [];
 }
 
 // ============================================================================
@@ -95,7 +97,8 @@ export async function isServerArchived(serverId: number): Promise<boolean> {
 }
 
 export async function getArchivedServers(): Promise<ServerArchive[]> {
-  return await invoke('plugin:server-org|get_archived_servers');
+  const result = await invoke<ServerArchive[] | null>('plugin:server-org|get_archived_servers');
+  return Array.isArray(result) ? result : [];
 }
 
 // ============================================================================

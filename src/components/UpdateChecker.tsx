@@ -6,11 +6,11 @@ import { emit } from '@tauri-apps/api/event';
 import { useTauriEvent } from '../hooks/useTauriEvent';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
-import { Download, X, RefreshCw, AlertCircle, Clock, Rocket, ExternalLink, Archive } from 'lucide-react';
+import { Download, X, RefreshCw, AlertCircle, Clock, Rocket, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useServerStore } from '../stores/serverStore';
 import { useAseServerStore } from '../ase/stores/aseServerStore';
-import { getSetting } from '../utils/tauri';
+import { getSetting, emitGlobalNotification } from '../utils/tauri';
 import {
     addUpdateHistory,
     updateLastCheck,
@@ -39,6 +39,7 @@ export interface UpdateCheckResult {
 // Singleton state for cross-component access
 let lastCheckResult: UpdateCheckResult = { available: false, update: null, error: null };
 let checkInProgress = false;
+let lastNotifiedVersion = '';
 
 // Helpers to manage check lock with timeout
 const acquireCheckLock = () => {
@@ -60,27 +61,27 @@ const releaseCheckLock = () => {
 // Detect signature mismatch errors
 function isSignatureError(errorMsg: string): boolean {
     return errorMsg.includes('different key') ||
-           errorMsg.includes('signature') ||
-           errorMsg.includes('Signature verification failed');
+        errorMsg.includes('signature') ||
+        errorMsg.includes('Signature verification failed');
 }
 
 // Detect transient/network errors worth retrying
 function isTransientError(errorMsg: string): boolean {
     return errorMsg.includes('network') ||
-           errorMsg.includes('timeout') ||
-           errorMsg.includes('ETIMEDOUT') ||
-           errorMsg.includes('ECONNRESET') ||
-           errorMsg.includes('fetch') ||
-           errorMsg.includes('Could not fetch a valid release JSON');
+        errorMsg.includes('timeout') ||
+        errorMsg.includes('ETIMEDOUT') ||
+        errorMsg.includes('ECONNRESET') ||
+        errorMsg.includes('fetch') ||
+        errorMsg.includes('Could not fetch a valid release JSON');
 }
 
 // Detect elevation / permission errors
 function isElevationError(errorMsg: string): boolean {
     return errorMsg.includes('Access is denied') ||
-           errorMsg.includes('Permission denied') ||
-           errorMsg.includes('elevation') ||
-           errorMsg.includes('requires administrator') ||
-           errorMsg.includes('0x80070005');
+        errorMsg.includes('Permission denied') ||
+        errorMsg.includes('elevation') ||
+        errorMsg.includes('requires administrator') ||
+        errorMsg.includes('0x80070005');
 }
 
 // Retry helper with exponential backoff
@@ -117,14 +118,9 @@ async function withRetry<T>(
 
 // Build the direct download URL for the latest release installer
 function getInstallerDownloadUrl(version: string): string {
-    const tag = version.startsWith('v') ? version : `v${version}`;
-    return `https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/download/${tag}/ARK.Server.Manager_${version}_x64-setup.exe`;
-}
-
-// Build the portable ZIP download URL
-function getPortableDownloadUrl(version: string): string {
-    const tag = version.startsWith('v') ? version : `v${version}`;
-    return `https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/download/${tag}/ASA-Server-Manager-Portable.zip`;
+    const cleanVer = version.replace(/^v/i, '');
+    const tag = `v${cleanVer}`;
+    return `https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/download/${tag}/ARK.Server.Manager_${cleanVer}_x64-setup.exe`;
 }
 
 // Open a URL in the user's browser
@@ -163,6 +159,17 @@ export async function manualCheckForUpdates(): Promise<UpdateCheckResult> {
             };
             // Notify UI to show banner
             await emit('update-found', lastCheckResult.update);
+            if (lastNotifiedVersion !== update.version) {
+                lastNotifiedVersion = update.version;
+                emitGlobalNotification({
+                    title: `App Update v${update.version} Available`,
+                    message: 'A new release of ARK Server Manager is ready to review.',
+                    category: 'update',
+                    severity: 'info',
+                    source: 'global',
+                    actionRoute: '/settings?tab=updates',
+                }).catch(() => { });
+            }
         } else {
             lastCheckResult = {
                 available: false,
@@ -174,7 +181,7 @@ export async function manualCheckForUpdates(): Promise<UpdateCheckResult> {
         const errorMsg = err instanceof Error ? err.message : String(err);
         const isReleaseJsonError = errorMsg.includes('Could not fetch a valid release JSON');
         const isDev = (import.meta as any).env?.DEV;
-        
+
         if (isDev) {
             if (isReleaseJsonError) {
                 console.warn('Update check: Remote release JSON not configured or reachable (expected in development).');
@@ -209,14 +216,14 @@ export default function UpdateChecker() {
     const { t } = useTranslation();
     const [updateAvailable, setUpdateAvailable] = useState<{ version: string; body: string } | null>(null);
     const [updateObj, setUpdateObj] = useState<Awaited<ReturnType<typeof check>> | null>(null);
-    
+
     // UI States: 'hidden' | 'prompt' | 'downloading' | 'ready'
     const [uiState, setUiState] = useState<'hidden' | 'prompt' | 'downloading' | 'ready'>('hidden');
     const [downloadProgress, setDownloadProgress] = useState(0);
     const [error, setError] = useState<string | null>(null);
     const [isSignatureMismatch, setIsSignatureMismatch] = useState(false);
     const [isElevationIssue, setIsElevationIssue] = useState(false);
-    
+
     const [settingsRevision, setSettingsRevision] = useState(0); // Used to trigger interval restart
     const [currentAppVersion, setCurrentAppVersion] = useState<string>('');
 
@@ -233,7 +240,7 @@ export default function UpdateChecker() {
     const notifyUsersOfUpdate = async (newVersion: string) => {
         try {
             console.log(`[UPDATER] Broadcasting update warning to all users for version v${newVersion}...`);
-            
+
             // 1. Broadcast to ASA servers
             const asaServers = useServerStore.getState().servers;
             for (const s of asaServers) {
@@ -298,8 +305,8 @@ export default function UpdateChecker() {
     };
 
     const downloadAndInstall = useCallback(async (
-        updater?: Awaited<ReturnType<typeof check>> | null, 
-        info?: {version: string} | null, 
+        updater?: Awaited<ReturnType<typeof check>> | null,
+        info?: { version: string } | null,
         silent: boolean = false
     ) => {
         // Use refs as fallback to prevent stale closure reads
@@ -338,8 +345,8 @@ export default function UpdateChecker() {
                     console.error('[UPDATER] Failed to re-fetch updater object:', refetchErr);
                     // If re-fetch fails, offer direct download instead of dead-ending
                     setError(
-                        t('updateChecker.refetchFailed', 
-                          'Could not initialize the auto-updater. Please download the update manually.')
+                        t('updateChecker.refetchFailed',
+                            'Could not initialize the auto-updater. Please download the update manually.')
                     );
                     setUiState('prompt');
                     setIsSignatureMismatch(true); // triggers manual download button
@@ -387,13 +394,13 @@ export default function UpdateChecker() {
             const errorMsg = err instanceof Error ? err.message : String(err);
             const sigError = isSignatureError(errorMsg);
             const elevError = isElevationError(errorMsg);
-            
+
             setIsSignatureMismatch(sigError);
             setIsElevationIssue(elevError);
 
             let friendlyMsg: string;
             if (sigError) {
-                friendlyMsg = t('updateChecker.signatureError', 
+                friendlyMsg = t('updateChecker.signatureError',
                     'The update signature does not match. This usually means the update was signed with a different key. Please download the latest version manually from GitHub Releases.');
             } else if (elevError) {
                 friendlyMsg = t('updateChecker.elevationError',
@@ -491,7 +498,7 @@ export default function UpdateChecker() {
             const errorMsg = err instanceof Error ? err.message : String(err);
             const isReleaseJsonError = errorMsg.includes('Could not fetch a valid release JSON');
             const isDev = (import.meta as any).env?.DEV;
-            
+
             if (isDev) {
                 if (isReleaseJsonError) {
                     console.warn('Update check: Remote release JSON not configured or reachable (expected in development).');
@@ -550,12 +557,8 @@ export default function UpdateChecker() {
         }
     };
 
-    const handlePortableDownload = async () => {
-        if (updateAvailable) {
-            await openUrl(getPortableDownloadUrl(updateAvailable.version));
-        } else {
-            await openReleasesPage();
-        }
+    const handleReleasesDownload = async () => {
+        await openReleasesPage();
     };
 
     // Listen for settings changes to restart interval
@@ -697,11 +700,12 @@ export default function UpdateChecker() {
                                             <span>{t('updateChecker.downloadInstaller', 'Download Installer')}</span>
                                         </button>
                                         <button
-                                            onClick={handlePortableDownload}
+                                            type="button"
+                                            onClick={handleReleasesDownload}
                                             className="flex items-center gap-1.5 h-8 px-3 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors text-xs font-medium cursor-pointer"
                                         >
-                                            <Archive className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                            <span>{t('updateChecker.downloadPortable', 'Portable ZIP')}</span>
+                                            <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('updateChecker.openReleases', 'Release Page')}</span>
                                         </button>
                                     </div>
                                 )}

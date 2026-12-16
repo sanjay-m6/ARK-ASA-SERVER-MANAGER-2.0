@@ -8,6 +8,7 @@ import {
     Stethoscope, Server as ServerIcon
 } from 'lucide-react';
 import PageHeader from '../components/ui/PageHeader';
+import ActionDropdown from '../components/ui/ActionDropdown';
 import StatusBadge from '../components/ui/StatusBadge';
 import { getEngineTheme } from '../utils/gameTheme';
 import { useServerStore } from '../stores/serverStore';
@@ -43,7 +44,6 @@ import ServerOrganizationBar from '../components/server/ServerOrganizationBar';
 import { usePublicIP } from '../hooks/usePublicIP';
 import serverBrowserGuide from '../assets/server_browser_guide.png';
 
-import versionData from '../version.json';
 import { NumberInput } from '../components/ui/NumberInput';
 
 interface ServerLogEvent {
@@ -58,11 +58,11 @@ export default function ServerManager() {
     const engineTokens = getEngineTheme('ASA');
     const { data: publicIp } = usePublicIP();
     const getServerDisplayIp = (ip?: string | null) => (ip && ip !== "0.0.0.0" && ip !== "127.0.0.1") ? ip : (publicIp || "0.0.0.0");
-    const { 
-        servers, 
-        setServers, 
-        removeServer, 
-        updateServerStatus, 
+    const {
+        servers,
+        setServers,
+        removeServer,
+        updateServerStatus,
         refreshServers,
         serverVersions,
         latestPublicVersion,
@@ -76,7 +76,6 @@ export default function ServerManager() {
     const [expandedConsoles, setExpandedConsoles] = useState<Record<number, boolean>>({});
     const [showUpdateConsole, setShowUpdateConsole] = useState<Record<number, boolean>>({});
     const consoleRefs = useRef<Record<number, HTMLDivElement | null>>({});
-    const [appVersion] = useState<string>(versionData.version);
     const [cloneModalServer, setCloneModalServer] = useState<Server | null>(null);
     const [deleteConfirmServer, setDeleteConfirmServer] = useState<Server | null>(null);
     const [deleteSaveInfo, setDeleteSaveInfo] = useState<ServerSaveInfo | null>(null);
@@ -163,13 +162,13 @@ export default function ServerManager() {
     };
     const [selectedServers, setSelectedServers] = useState<number[]>([]);
     const [showGuide, setShowGuide] = useState(false);
-    
+
     // Move Server State
     const [showMoveDialog, setShowMoveDialog] = useState(false);
     const [moveServerTarget, setMoveServerTarget] = useState<Server | null>(null);
     const [moveServerPath, setMoveServerPath] = useState<string>('');
     const [isBulkMove, setIsBulkMove] = useState(false);
-    
+
     // UI QoL State
     const { customizations, updateServerCustomization } = useServerOrganizationStore();
     const [editingServerId, setEditingServerId] = useState<number | null>(null);
@@ -296,7 +295,7 @@ export default function ServerManager() {
 
     // Startup Progress State
     const [startupProgress, setStartupProgress] = useState<Record<number, { elapsed: number, confirmed: boolean }>>({});
-    
+
     // Move Progress State
     const [moveProgress, setMoveProgress] = useState<Record<number, { status: string, progress: number }>>({});
 
@@ -413,7 +412,7 @@ export default function ServerManager() {
         try {
             const server = servers.find(s => s.id === serverId);
             if (!server) return;
-            
+
             if (server.status !== 'stopped' && server.status !== 'crashed') {
                 toast.error(t('serverManager.move.mustBeStopped', 'Server must be stopped before moving or changing folder.'));
                 return;
@@ -484,7 +483,7 @@ export default function ServerManager() {
                 }
 
                 toast.loading(t('serverManager.move.startedBulk', { count: selectedServers.length, defaultValue: `Moving ${selectedServers.length} servers...` }), { id: 'bulk-move' });
-                
+
                 let successCount = 0;
                 for (const serverId of selectedServers) {
                     try {
@@ -501,13 +500,13 @@ export default function ServerManager() {
                         toast.error(String(err) || t('serverManager.move.bulkFailedOne', { defaultValue: 'Failed to move a server.' }));
                     }
                 }
-                
+
                 if (successCount > 0) {
                     toast.success(t('serverManager.move.bulkSuccess', { count: successCount, defaultValue: `Successfully moved ${successCount} servers!` }), { id: 'bulk-move' });
                 } else {
                     toast.dismiss('bulk-move');
                 }
-                
+
                 refreshServers();
                 setSelectedServers([]);
             } catch (error) {
@@ -518,9 +517,9 @@ export default function ServerManager() {
             const toastId = `move-server-${moveServerTarget.id}`;
             try {
                 toast.loading(t('serverManager.move.started', 'Moving / renaming server folder...'), { id: toastId });
-                
+
                 await moveServer(moveServerTarget.id, finalPath, false);
-                
+
                 toast.success(t('serverManager.move.success', 'Server folder updated successfully!'), { id: toastId });
                 refreshServers();
             } catch (error) {
@@ -1079,7 +1078,7 @@ export default function ServerManager() {
             // Validate that all selected servers are stopped
             const selectedServerObjs = servers.filter(s => selectedServers.includes(s.id));
             const runningServers = selectedServerObjs.filter(s => s.status !== 'stopped' && s.status !== 'crashed');
-            
+
             if (runningServers.length > 0) {
                 toast.error(t('serverManager.move.bulkMustBeStopped', 'All selected servers must be stopped before moving.'));
                 return;
@@ -1143,45 +1142,40 @@ export default function ServerManager() {
         return <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', dotTone)} aria-hidden="true" />;
     };
 
-    const renderActionToolbar = (server: Server, dropdownDirection: 'up' | 'down') => {
+    const renderActionToolbar = (server: Server, dropdownDirection: 'up' | 'down' = 'down') => {
         const isStoppedOrCrashed = server.status === 'stopped' || server.status === 'crashed';
         const isRunningOrOnline = server.status === 'running' || server.status === 'online';
         const isOutdated = isServerOutdated(server.id);
         const isStopLocked = server.status !== 'stopped' && server.status !== 'crashed';
 
-        const menuWrapClass =
-            dropdownDirection === 'up'
-                ? 'absolute bottom-full right-0 pb-1.5 z-50 opacity-0 invisible group-hover/{grp}:opacity-100 group-hover/{grp}:visible transition-opacity duration-150'
-                : 'absolute top-full right-0 pt-1.5 z-50 opacity-0 invisible group-hover/{grp}:opacity-100 group-hover/{grp}:visible transition-opacity duration-150';
-        const startMenuWrapClass =
-            dropdownDirection === 'up'
-                ? 'absolute bottom-full left-0 pb-1.5 z-50 opacity-0 invisible group-hover/start:opacity-100 group-hover/start:visible transition-opacity duration-150'
-                : 'absolute top-full left-0 pt-1.5 z-50 opacity-0 invisible group-hover/start:opacity-100 group-hover/start:visible transition-opacity duration-150';
-
         return (
             <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex flex-wrap items-center gap-1.5 no-collapse shrink-0"
+                className="flex flex-wrap items-center gap-2 no-collapse min-w-0"
             >
                 {/* Run / Stop primary split control */}
                 {isStoppedOrCrashed ? (
                     <div className="flex items-center gap-1.5">
-                        <div className="relative group/start">
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleStartServer(server.id);
-                                }}
-                                className="flex items-center gap-1.5 h-8 px-3 bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border border-emerald-500/30 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
-                                title={t('serverManager.tooltips.start', 'Start Server')}
-                            >
-                                <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
-                                <span>{t('serverManager.buttons.start', 'Start')}</span>
-                                <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.5} />
-                            </button>
-
-                            <div className={startMenuWrapClass}>
+                        <ActionDropdown
+                            align="left"
+                            preferredDirection={dropdownDirection}
+                            trigger={() => (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleStartServer(server.id);
+                                    }}
+                                    className="flex items-center gap-1.5 h-8 px-3 bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-[#4cc38a] border border-emerald-500/30 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                                    title={t('serverManager.tooltips.start', 'Start Server')}
+                                >
+                                    <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
+                                    <span>{t('serverManager.buttons.start', 'Start')}</span>
+                                    <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.5} />
+                                </button>
+                            )}
+                        >
+                            {({ close }) => (
                                 <div className="w-56 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
                                     <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
                                         {t('serverManager.actions.launchOptions', 'Launch Options')}
@@ -1190,6 +1184,7 @@ export default function ServerManager() {
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
+                                            close();
                                             handleStartServer(server.id);
                                         }}
                                         className="w-full text-left px-2.5 py-2 hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
@@ -1206,6 +1201,7 @@ export default function ServerManager() {
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
+                                            close();
                                             handleStartServerNoMods(server.id);
                                         }}
                                         className="w-full text-left px-2.5 py-2 hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
@@ -1223,6 +1219,7 @@ export default function ServerManager() {
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
+                                            close();
                                             handleOpenCrashDoctor(server, e);
                                         }}
                                         className="w-full text-left px-2.5 py-2 hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
@@ -1237,8 +1234,8 @@ export default function ServerManager() {
                                         </div>
                                     </button>
                                 </div>
-                            </div>
-                        </div>
+                            )}
+                        </ActionDropdown>
 
                         {server.status === 'crashed' && (
                             <button
@@ -1256,26 +1253,33 @@ export default function ServerManager() {
                         )}
                     </div>
                 ) : isRunningOrOnline ? (
-                    <div className="relative group/stop">
-                        <button
-                            type="button"
-                            onClick={() => setTimedShutdownServer(server)}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-rose-500/12 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/30 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
-                            title={t('dashboard.stopOptions', 'Stop / Shutdown Options')}
-                        >
-                            <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
-                            <span>{t('common.stop', 'Stop')}</span>
-                            <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.5} />
-                        </button>
-
-                        <div className={menuWrapClass.replace(/\{grp\}/g, 'stop')}>
+                    <ActionDropdown
+                        align="left"
+                        preferredDirection={dropdownDirection}
+                        trigger={() => (
+                            <button
+                                type="button"
+                                onClick={() => setTimedShutdownServer(server)}
+                                className="flex items-center gap-1.5 h-8 px-3 bg-rose-500/12 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/30 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                                title={t('dashboard.stopOptions', 'Stop / Shutdown Options')}
+                            >
+                                <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
+                                <span>{t('common.stop', 'Stop')}</span>
+                                <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.5} />
+                            </button>
+                        )}
+                    >
+                        {({ close }) => (
                             <div className="w-56 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
                                 <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
                                     {t('serverManager.actions.shutdownOptions', 'Shutdown Options')}
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => setTimedShutdownServer(server)}
+                                    onClick={() => {
+                                        close();
+                                        setTimedShutdownServer(server);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
                                 >
                                     <Timer className="w-4 h-4 text-amber-500 shrink-0" strokeWidth={1.5} />
@@ -1288,7 +1292,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleStopServer(server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleStopServer(server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
                                 >
                                     <Square className="w-4 h-4 shrink-0" strokeWidth={1.5} />
@@ -1300,8 +1307,8 @@ export default function ServerManager() {
                                     </div>
                                 </button>
                             </div>
-                        </div>
-                    </div>
+                        )}
+                    </ActionDropdown>
                 ) : (
                     <span
                         className="flex items-center gap-1.5 h-8 px-3 rounded-[8px] bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-medium"
@@ -1313,25 +1320,37 @@ export default function ServerManager() {
                 )}
 
                 {/* Secondary Action Cluster */}
-                <div className="flex items-center gap-0.5 p-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px]">
+                <div className="inline-flex items-center h-8 px-0.5 gap-0.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px]">
                     {/* Restart */}
-                    <div className="relative group/restart">
-                        <button
-                            type="button"
-                            disabled={server.status === 'stopped'}
-                            className="w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors cursor-pointer"
-                            title={t('serverManager.tooltips.restartOptions', 'Restart Options')}
-                        >
-                            <RotateCw className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-                        <div className={menuWrapClass.replace(/\{grp\}/g, 'restart')}>
+                    <ActionDropdown
+                        align="right"
+                        preferredDirection={dropdownDirection}
+                        trigger={({ toggle }) => (
+                            <button
+                                type="button"
+                                disabled={server.status === 'stopped'}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggle();
+                                }}
+                                className="w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors cursor-pointer"
+                                title={t('serverManager.tooltips.restartOptions', 'Restart Options')}
+                            >
+                                <RotateCw className="w-4 h-4" strokeWidth={1.5} />
+                            </button>
+                        )}
+                    >
+                        {({ close }) => (
                             <div className="w-56 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
                                 <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
                                     {t('serverManager.actions.restartControl', 'Restart Control')}
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => handleRestartServer(server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleRestartServer(server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <RotateCw className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1339,7 +1358,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleRestartServer(server.id, true)}
+                                    onClick={() => {
+                                        close();
+                                        handleRestartServer(server.id, true);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                     title={t('dashboard.restartWipeDinosTooltip', 'Gracefully restart the server and wipe all wild dinosaurs')}
                                 >
@@ -1348,7 +1370,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleHardcoreRetry(server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleHardcoreRetry(server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                     title={t('serverManager.tooltips.deepRepair')}
                                 >
@@ -1357,7 +1382,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleOpenCrashDoctor(server)}
+                                    onClick={() => {
+                                        close();
+                                        handleOpenCrashDoctor(server);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                     title={t('serverManager.labels.crashDoctorTooltip2', 'Diagnose crash logs and run 1-click map recovery')}
                                 >
@@ -1365,8 +1393,8 @@ export default function ServerManager() {
                                     <span>{t('serverManager.actions.crashDoctorDiag', 'Crash Doctor')}</span>
                                 </button>
                             </div>
-                        </div>
-                    </div>
+                        )}
+                    </ActionDropdown>
 
                     {/* Console Window */}
                     <button
@@ -1380,34 +1408,41 @@ export default function ServerManager() {
                     </button>
 
                     {/* Update Dropdown */}
-                    <div className="relative group/update">
-                        <button
-                            type="button"
-                            onClick={() => handleUpdateServer(server.id)}
-                            className={cn(
-                                'relative w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer',
-                                isOutdated
-                                    ? 'bg-amber-500/12 text-amber-500 hover:bg-amber-500/20'
-                                    : updateOnStart
-                                        ? 'text-emerald-500 hover:bg-[var(--surface-hover)]'
-                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-                            )}
-                            title={isOutdated ? t('serverManager.tooltips.updateRequired', 'New update available. Click to install.') : t('serverManager.tooltips.update', 'Update Server')}
-                        >
-                            <Download className="w-4 h-4" strokeWidth={1.5} />
-                            {isOutdated && (
-                                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
-                            )}
-                        </button>
-
-                        <div className={menuWrapClass.replace(/\{grp\}/g, 'update')}>
+                    <ActionDropdown
+                        align="right"
+                        preferredDirection={dropdownDirection}
+                        trigger={() => (
+                            <button
+                                type="button"
+                                onClick={() => handleUpdateServer(server.id)}
+                                className={cn(
+                                    'relative w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer',
+                                    isOutdated
+                                        ? 'bg-amber-500/12 text-amber-500 hover:bg-amber-500/20'
+                                        : updateOnStart
+                                            ? 'text-emerald-500 hover:bg-[var(--surface-hover)]'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                                )}
+                                title={isOutdated ? t('serverManager.tooltips.updateRequired', 'New update available. Click to install.') : t('serverManager.tooltips.update', 'Update Server')}
+                            >
+                                <Download className="w-4 h-4" strokeWidth={1.5} />
+                                {isOutdated && (
+                                    <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                                )}
+                            </button>
+                        )}
+                    >
+                        {({ close }) => (
                             <div className="w-60 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
                                 <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
                                     {t('serverManager.actions.steamCmdUpdates', 'SteamCMD Updates')}
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => handleUpdateServer(server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleUpdateServer(server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <Download className="w-4 h-4 text-sky-400 shrink-0" strokeWidth={1.5} />
@@ -1443,27 +1478,38 @@ export default function ServerManager() {
                                     />
                                 </label>
                             </div>
-                        </div>
-                    </div>
+                        )}
+                    </ActionDropdown>
 
                     {/* More / Settings Dropdown */}
-                    <div className="relative group/settings">
-                        <button
-                            type="button"
-                            className="w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
-                            title={t('serverManager.labels.moreOptions', 'More Options')}
-                        >
-                            <Settings className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-
-                        <div className={menuWrapClass.replace(/\{grp\}/g, 'settings')}>
+                    <ActionDropdown
+                        align="right"
+                        preferredDirection={dropdownDirection}
+                        trigger={({ toggle }) => (
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggle();
+                                }}
+                                className="w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                                title={t('serverManager.labels.moreOptions', 'More Options')}
+                            >
+                                <Settings className="w-4 h-4" strokeWidth={1.5} />
+                            </button>
+                        )}
+                    >
+                        {({ close }) => (
                             <div className="w-56 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
                                 <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
                                     {t('serverManager.actions.managementConfig', 'Management & Config')}
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => navigate('/config', { state: { serverId: server.id } })}
+                                    onClick={() => {
+                                        close();
+                                        navigate('/config', { state: { serverId: server.id } });
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <Settings className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1471,7 +1517,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => navigate('/config', { state: { serverId: server.id, initialMode: 'gus' } })}
+                                    onClick={() => {
+                                        close();
+                                        navigate('/config', { state: { serverId: server.id, initialMode: 'gus' } });
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <FileText className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1479,7 +1528,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={(e) => handleSyncFromIni(server.id, e)}
+                                    onClick={(e) => {
+                                        close();
+                                        handleSyncFromIni(server.id, e);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                     title={t('serverManager.labels.syncTooltip', 'Sync Max Players, Server IP, RCON and Ports from GameUserSettings.ini or Beacon')}
                                 >
@@ -1488,7 +1540,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => navigate('/tools/files', { state: { initialPath: server.installPath } })}
+                                    onClick={() => {
+                                        close();
+                                        navigate('/tools/files', { state: { initialPath: server.installPath } });
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <FolderOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1498,6 +1553,7 @@ export default function ServerManager() {
                                     type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
+                                        close();
                                         handleMoveServer(server.id);
                                     }}
                                     disabled={isStopLocked}
@@ -1509,7 +1565,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => openCloneModal(server)}
+                                    onClick={() => {
+                                        close();
+                                        openCloneModal(server);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <Copy className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1517,7 +1576,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleOpenPresetModal('export', server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleOpenPresetModal('export', server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <Layers className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
@@ -1525,7 +1587,10 @@ export default function ServerManager() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handleClearModCache(server.id)}
+                                    onClick={() => {
+                                        close();
+                                        handleClearModCache(server.id);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-[var(--surface-hover)] text-amber-600 dark:text-amber-400 rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <RefreshCw className="w-4 h-4 shrink-0" strokeWidth={1.5} />
@@ -1534,76 +1599,70 @@ export default function ServerManager() {
                                 <div className="border-t border-[var(--border)] my-1" />
                                 <button
                                     type="button"
-                                    onClick={() => handleInitiateDeleteServer(server)}
+                                    onClick={() => {
+                                        close();
+                                        handleInitiateDeleteServer(server);
+                                    }}
                                     className="w-full text-left px-2.5 py-2 text-xs hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 font-medium cursor-pointer"
                                 >
                                     <Trash2 className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                                     <span>{t('serverManager.actions.deleteServer', 'Delete Server')}</span>
                                 </button>
                             </div>
-                        </div>
-                    </div>
+                        )}
+                    </ActionDropdown>
                 </div>
             </div>
         );
     };
 
-    const renderNameAndProfile = (server: Server, compact = false) => (
-        <div className="min-w-0 flex-1 space-y-1.5">
-            {editingServerId === server.id ? (
-                <div className="flex items-center gap-2 no-collapse" onClick={(e) => e.stopPropagation()}>
-                    <input
-                        type="text"
-                        value={editServerName}
-                        onChange={(e) => setEditServerName(e.target.value)}
-                        onKeyDown={(e) => handleRenameKeyDown(e, server)}
-                        onBlur={() => handleRenameSave(server)}
-                        autoFocus
-                        className="h-8 bg-[var(--bg-deep)] border border-sky-500 rounded-[8px] px-2.5 text-sm font-medium text-[var(--text-primary)] focus:outline-none w-full max-w-[260px]"
-                    />
-                    <button
-                        type="button"
-                        onClick={() => handleRenameSave(server)}
-                        className="w-8 h-8 bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 rounded-[8px] shrink-0 cursor-pointer flex items-center justify-center"
-                    >
-                        <Check className="w-4 h-4" strokeWidth={1.5} />
-                    </button>
-                </div>
-            ) : (
-                <div className="flex items-center flex-wrap gap-2 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0 group/title">
-                        <h3
-                            className={cn(
-                                'font-medium text-[var(--text-primary)] group-hover/title:text-sky-400 transition-colors truncate cursor-pointer',
-                                compact ? 'text-base' : 'text-lg'
-                            )}
-                            onClick={(e) => handleRenameStart(server, e)}
-                            onDoubleClick={(e) => handleRenameStart(server, e)}
-                            title={t('serverManager.labels.clickToRename', 'Click to rename')}
-                        >
-                            {customizations.get(server.id)?.displayName || server.name}
-                        </h3>
+    const renderNameAndProfile = (server: Server, compact = false) => {
+        const displayName = customizations.get(server.id)?.displayName || server.name;
+        return (
+            <div className="min-w-0 flex-1 space-y-2">
+                {editingServerId === server.id ? (
+                    <div className="flex items-center gap-2 no-collapse" onClick={(e) => e.stopPropagation()}>
+                        <input
+                            type="text"
+                            value={editServerName}
+                            onChange={(e) => setEditServerName(e.target.value)}
+                            onKeyDown={(e) => handleRenameKeyDown(e, server)}
+                            onBlur={() => handleRenameSave(server)}
+                            autoFocus
+                            className="h-8 bg-[var(--bg-deep)] border border-sky-500 rounded-[8px] px-2.5 text-sm font-medium text-[var(--text-primary)] focus:outline-none w-full max-w-[260px]"
+                        />
                         <button
                             type="button"
-                            onClick={(e) => handleRenameStart(server, e)}
-                            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[6px] transition-colors shrink-0 cursor-pointer"
-                            title={t('serverManager.labels.renameProfile', 'Rename Server Profile')}
+                            onClick={() => handleRenameSave(server)}
+                            className="w-8 h-8 bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 rounded-[8px] shrink-0 cursor-pointer flex items-center justify-center"
                         >
-                            <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <Check className="w-4 h-4" strokeWidth={1.5} />
                         </button>
                     </div>
+                ) : (
+                    <div className="flex items-center flex-wrap gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 group/title">
+                            <h3
+                                className={cn(
+                                    'font-medium text-[var(--text-primary)] group-hover/title:text-sky-400 transition-colors truncate cursor-pointer leading-snug',
+                                    compact ? 'text-base' : 'text-base sm:text-lg'
+                                )}
+                                onClick={(e) => handleRenameStart(server, e)}
+                                onDoubleClick={(e) => handleRenameStart(server, e)}
+                                title={t('serverManager.labels.clickToRename', 'Click to rename')}
+                            >
+                                {displayName}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={(e) => handleRenameStart(server, e)}
+                                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] rounded-[6px] transition-colors shrink-0 cursor-pointer"
+                                title={t('serverManager.labels.renameProfile', 'Rename Server Profile')}
+                            >
+                                <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            </button>
+                        </div>
 
-                    {/* Profile + Explorer link */}
-                    <div className="flex items-center gap-1.5 min-w-0 no-collapse" onClick={(e) => e.stopPropagation()}>
-                        <button
-                            type="button"
-                            onClick={(e) => handleRenameStart(server, e)}
-                            className="inline-flex items-center gap-1.5 h-6 px-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-[6px] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono cursor-pointer transition-colors max-w-[200px] truncate"
-                            title={t('serverManager.labels.renameProfilePath', { path: server.installPath, defaultValue: `Click to rename profile | Server Path: ${server.installPath}` })}
-                        >
-                            <FolderOpen className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                            <span className="truncate">{t('serverManager.labels.profile', 'Profile:')} {customizations.get(server.id)?.displayName || server.name}</span>
-                        </button>
                         {server.installPath && (
                             <button
                                 type="button"
@@ -1616,66 +1675,63 @@ export default function ServerManager() {
                                         toast.error(t('dashboard.cannotOpenFolder', { error: String(err), defaultValue: `Cannot open folder: ${err}` }));
                                     }
                                 }}
-                                className="w-6 h-6 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[6px] transition-colors shrink-0 cursor-pointer flex items-center justify-center"
+                                className="inline-flex items-center gap-1.5 h-6 px-2 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[6px] transition-colors shrink-0 cursor-pointer no-collapse text-xs"
                                 title={t('serverManager.labels.openFolderOnDisk', { path: server.installPath, defaultValue: `Open real server folder on disk:\n${server.installPath}` })}
                             >
-                                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <FolderOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                                <ExternalLink className="w-3 h-3 shrink-0 opacity-75" strokeWidth={1.5} />
+                            </button>
+                        )}
+
+                        <StatusBadge status={server.status} label={getServerStatusLabel(server)} />
+
+                        {startupProgress[server.id]?.confirmed && (server.status === 'running' || server.status === 'starting') && (
+                            <Check className="w-4 h-4 text-emerald-500 shrink-0" strokeWidth={1.75} />
+                        )}
+
+                        {(server.status === 'running' || server.status === 'starting' || server.status === 'startup_timeout') && (
+                            <button
+                                type="button"
+                                onClick={(e) => handleForceStop(server.id, e)}
+                                className="h-6 px-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/25 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1 no-collapse cursor-pointer"
+                                title={t('serverManager.tooltips.forceStop')}
+                            >
+                                <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <span>{server.status === 'starting' ? t('serverManager.buttons.cancel') : t('serverManager.buttons.forceStop')}</span>
                             </button>
                         )}
                     </div>
+                )}
 
-                    <StatusBadge status={server.status} label={getServerStatusLabel(server)} />
-
-                    {startupProgress[server.id]?.confirmed && (server.status === 'running' || server.status === 'starting') && (
-                        <Check className="w-4 h-4 text-emerald-500 shrink-0" strokeWidth={1.75} />
+                {/* Metadata row */}
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-[var(--text-secondary)]">
+                    <span className="inline-flex items-center gap-1.5 truncate max-w-full" title={t('serverManager.labels.map', 'Map')}>
+                        <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                        <span className="truncate">{server.config.mapName}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 font-mono tabular-nums" title={t('common.port', 'Port')}>
+                        <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                        <span>{t('serverManager.portInfo', { port: server.ports.gamePort, defaultValue: `Port ${server.ports.gamePort}` })}</span>
+                    </span>
+                    {serverVersions[server.id] && (
+                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[var(--text-muted)] max-w-full truncate" title={t('serverManager.labels.serverBuild', 'Server Build')}>
+                            <GitBranch className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                            <span className="truncate">{serverVersions[server.id]}</span>
+                        </span>
                     )}
-
-                    {(server.status === 'running' || server.status === 'starting' || server.status === 'startup_timeout') && (
-                        <button
-                            type="button"
-                            onClick={(e) => handleForceStop(server.id, e)}
-                            className="h-6 px-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/25 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1 no-collapse cursor-pointer"
-                            title={t('serverManager.tooltips.forceStop')}
+                    {isServerOutdated(server.id) && (
+                        <span
+                            className="inline-flex items-center gap-1.5 h-6 px-2 bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 rounded-[6px] text-xs font-medium"
+                            title={t('serverManager.tooltips.updateAvailable', 'New version available on Steam')}
                         >
-                            <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            <span>{server.status === 'starting' ? t('serverManager.buttons.cancel') : t('serverManager.buttons.forceStop')}</span>
-                        </button>
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                            <span>{t('serverManager.status.updateAvailable', 'Update Available')}</span>
+                        </span>
                     )}
                 </div>
-            )}
-
-            {/* Metadata row */}
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[6px] text-xs text-[var(--text-secondary)] truncate" title={t('serverManager.labels.map', 'Map')}>
-                    <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                    <span className="truncate">{server.config.mapName}</span>
-                </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[6px] text-xs text-[var(--text-secondary)] font-mono tabular-nums" title={t('common.port', 'Port')}>
-                    <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                    <span>{t('serverManager.portInfo', { port: server.ports.gamePort, defaultValue: `Port ${server.ports.gamePort}` })}</span>
-                </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[6px] text-xs text-[var(--text-secondary)] font-mono tabular-nums" title={t('serverManager.labels.appVersion', 'App Version')}>
-                    <Shield className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                    <span>v{appVersion}</span>
-                </div>
-                {serverVersions[server.id] && (
-                    <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[6px] text-xs text-[var(--text-secondary)] font-mono tabular-nums max-w-full truncate" title={t('serverManager.labels.serverBuild', 'Server Build')}>
-                        <GitBranch className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
-                        <span className="truncate">{serverVersions[server.id]}</span>
-                    </div>
-                )}
-                {isServerOutdated(server.id) && (
-                    <div
-                        className="flex items-center gap-1.5 px-2.5 py-1 bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 rounded-[6px] text-xs font-medium"
-                        title={t('serverManager.tooltips.updateAvailable', 'New version available on Steam')}
-                    >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-                        <span>{t('serverManager.status.updateAvailable', 'Update Available')}</span>
-                    </div>
-                )}
             </div>
-        </div>
-    );
+        );
+    };
 
     const renderAutomationToggle = (
         checked: boolean,
@@ -2148,7 +2204,7 @@ export default function ServerManager() {
         );
     };
 
-    const renderGridCard = (server: Server, index: number, provided: any, snapshot: any) => {
+    const renderGridCard = (server: Server, _index: number, provided: any, snapshot: any) => {
         const isSelected = selectedServers.includes(server.id);
         return (
             <div
@@ -2156,7 +2212,7 @@ export default function ServerManager() {
                 {...provided.draggableProps}
                 style={{
                     ...provided.draggableProps.style,
-                    zIndex: snapshot.isDragging ? 100 : (orderedServers.length - index) * 10
+                    zIndex: snapshot.isDragging ? 100 : undefined,
                 }}
                 className={cn(
                     'bg-[var(--surface)] border rounded-xl p-5 relative group flex flex-col transition-colors duration-150 cursor-pointer hover:z-30 z-10',
@@ -2168,8 +2224,8 @@ export default function ServerManager() {
                 )}
                 onClick={(e) => toggleCollapse(server.id, e)}
             >
-                <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2.5 pt-0.5 shrink-0">
+                <div className="flex items-start justify-between gap-3 mb-4">
+                    <div className="flex items-center gap-2 h-6 shrink-0">
                         <div
                             {...provided.dragHandleProps}
                             className="flex items-center justify-center w-5 h-5 cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors no-collapse shrink-0"
@@ -2201,14 +2257,22 @@ export default function ServerManager() {
 
                     {renderNameAndProfile(server, true)}
 
-                    <div className="text-[var(--text-muted)] pt-1 shrink-0">
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setCollapsedServers(prev => ({ ...prev, [server.id]: !prev[server.id] }));
+                        }}
+                        className="w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors shrink-0 cursor-pointer no-collapse"
+                        aria-label={collapsedServers[server.id] ? t('common.expandAll', 'Expand') : t('common.collapseAll', 'Collapse')}
+                    >
                         {collapsedServers[server.id] ? <ChevronDown className="w-4 h-4" strokeWidth={1.5} /> : <ChevronUp className="w-4 h-4" strokeWidth={1.5} />}
-                    </div>
+                    </button>
                 </div>
 
                 {/* Action Footer Pod */}
                 <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between gap-2 no-collapse mt-auto">
-                    {renderActionToolbar(server, 'up')}
+                    {renderActionToolbar(server, 'down')}
                 </div>
 
                 <ServerTimedShutdownBanner serverId={server.id} className="mt-3" />
@@ -2242,9 +2306,9 @@ export default function ServerManager() {
                 title={t('serverManager.title', 'Server Manager')}
                 subtitle={t('serverManager.subtitle', 'Deploy, configure, and manage your ARK servers')}
                 meta={
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                         {latestPublicVersion && (
-                            <span className="px-2 py-0.5 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+                            <span className="inline-flex items-center h-7 px-2.5 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
                                 {t('serverManager.labels.latestPublicBuild', 'Latest public build:')} {latestPublicVersion}
                             </span>
                         )}
@@ -2252,7 +2316,7 @@ export default function ServerManager() {
                             type="button"
                             onClick={() => setShowGuide(!showGuide)}
                             className={cn(
-                                'w-8 h-8 rounded-[8px] border flex items-center justify-center transition-colors cursor-pointer',
+                                'w-7 h-7 rounded-[6px] border flex items-center justify-center transition-colors cursor-pointer shrink-0',
                                 showGuide
                                     ? cn(engineTokens.accentSoftBg, engineTokens.accentBorder, engineTokens.accentText)
                                     : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
@@ -2266,33 +2330,33 @@ export default function ServerManager() {
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
                         {/* View Mode Switcher */}
-                        <div className="inline-flex items-center bg-[var(--bg-deep)] p-0.5 rounded-[8px] border border-[var(--border)]">
+                        <div className="inline-flex items-center h-9 bg-[var(--bg-deep)] p-[3px] gap-0.5 rounded-[8px] border border-[var(--border)]">
                             <button
                                 type="button"
                                 onClick={() => toggleViewMode('grid')}
                                 className={cn(
-                                    'flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border',
+                                    'flex items-center gap-1.5 h-7 px-2.5 rounded-[5px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border',
                                     viewMode === 'grid'
                                         ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-[var(--border-hover)]'
                                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-transparent'
                                 )}
                                 title={t('serverManager.labels.gridViewTooltip', 'Grid view')}
                             >
-                                <LayoutGrid className={cn('w-4 h-4', viewMode === 'grid' && engineTokens.accentText)} strokeWidth={1.5} />
+                                <LayoutGrid className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
                                 <span>{t('serverManager.labels.grid', 'Grid')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => toggleViewMode('list')}
                                 className={cn(
-                                    'flex items-center gap-1.5 h-8 px-2.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border',
+                                    'flex items-center gap-1.5 h-7 px-2.5 rounded-[5px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border',
                                     viewMode === 'list'
                                         ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-[var(--border-hover)]'
                                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-transparent'
                                 )}
                                 title={t('serverManager.labels.listViewTooltip', 'List view')}
                             >
-                                <LayoutList className={cn('w-4 h-4', viewMode === 'list' && engineTokens.accentText)} strokeWidth={1.5} />
+                                <LayoutList className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
                                 <span>{t('serverManager.labels.list', 'List')}</span>
                             </button>
                         </div>
@@ -2416,9 +2480,9 @@ export default function ServerManager() {
 
             {/* Bulk Actions Bar */}
             {servers.length > 0 && (
-                <div className="sticky top-3 z-20 flex flex-col lg:flex-row items-start lg:items-center justify-between bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 gap-3">
-                    <label className="flex items-center gap-2.5 text-sm text-[var(--text-primary)] cursor-pointer select-none">
-                        <div className="relative flex items-center justify-center w-5 h-5">
+                <div className="sticky top-3 z-20 flex flex-col xl:flex-row items-start xl:items-center justify-between bg-[var(--surface)] border border-[var(--border)] rounded-xl p-3 gap-3">
+                    <label className="flex items-center gap-2.5 text-sm text-[var(--text-primary)] cursor-pointer select-none whitespace-nowrap shrink-0 px-1">
+                        <div className="relative flex items-center justify-center w-5 h-5 shrink-0">
                             <input
                                 type="checkbox"
                                 checked={servers.length > 0 && selectedServers.length === servers.length}
@@ -2434,97 +2498,95 @@ export default function ServerManager() {
                                 {servers.length > 0 && selectedServers.length === servers.length && <Check className="w-3 h-3 stroke-[2.5]" />}
                             </div>
                         </div>
-                        <span className="font-medium text-sm text-[var(--text-primary)] tabular-nums">
+                        <span className="font-medium text-xs sm:text-sm text-[var(--text-primary)] tabular-nums whitespace-nowrap">
                             {selectedServers.length > 0
                                 ? t('serverManager.buttons.selectedCount', { count: selectedServers.length })
                                 : t('serverManager.buttons.selectAll')}
                         </span>
                     </label>
 
-                    <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto">
-                        <button
-                            type="button"
-                            onClick={handleBulkStart}
-                            disabled={selectedServers.length === 0}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-emerald-500/12 text-[var(--text-secondary)] hover:text-emerald-500 border border-[var(--border)] hover:border-emerald-500/30 rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                        >
-                            <Play className="w-3.5 h-3.5 text-emerald-500" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.startSelected')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleStartAll}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium cursor-pointer"
-                        >
-                            <Play className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.startAll')}</span>
-                        </button>
-
-                        <div className="w-px h-4 bg-[var(--border)] hidden sm:block mx-0.5" />
-
-                        <button
-                            type="button"
-                            onClick={handleBulkUpdateSelected}
-                            disabled={selectedServers.length === 0}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                            title={t('serverManager.labels.updateSelectedTooltip', 'Update selected servers concurrently in parallel')}
-                        >
-                            <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.updateSelected', 'Update Selected')}</span>
-                        </button>
-                        {servers.some(s => isServerOutdated(s.id)) && (
+                    <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:justify-end">
+                        {/* Lifecycle Cluster */}
+                        <div className="flex flex-wrap items-center gap-1.5">
                             <button
                                 type="button"
-                                onClick={handleUpdateAllOutdated}
-                                className="flex items-center gap-1.5 h-8 px-3 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 border border-amber-500/30 rounded-[8px] transition-colors text-xs font-medium cursor-pointer"
-                                title={t('serverManager.labels.updateOutdatedTooltip', 'Update all outdated servers simultaneously in parallel')}
+                                onClick={handleBulkStart}
+                                disabled={selectedServers.length === 0}
+                                className="group flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-emerald-500/12 text-[var(--text-secondary)] hover:text-emerald-500 border border-[var(--border)] hover:border-emerald-500/30 rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
                             >
-                                <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                <span>{t('serverManager.buttons.updateOutdated', 'Update Outdated')}</span>
+                                <Play className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-emerald-500 transition-colors shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.startSelected')}</span>
                             </button>
-                        )}
+                            <button
+                                type="button"
+                                onClick={handleStartAll}
+                                className="group flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium cursor-pointer whitespace-nowrap"
+                            >
+                                <Play className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-sky-400 transition-colors shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.startAll')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleBulkStop}
+                                disabled={selectedServers.length === 0}
+                                className="group flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/30 rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                            >
+                                <Square className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-rose-400 transition-colors shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.stopSelected', 'Stop Selected')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleStopAll}
+                                className="group flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/30 rounded-[8px] transition-colors text-xs font-medium cursor-pointer whitespace-nowrap"
+                            >
+                                <Square className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-rose-400 transition-colors shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.stopAll', 'Stop All')}</span>
+                            </button>
+                        </div>
 
-                        <div className="w-px h-4 bg-[var(--border)] hidden sm:block mx-0.5" />
-
-                        <button
-                            type="button"
-                            onClick={handleBulkStop}
-                            disabled={selectedServers.length === 0}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/30 rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                        >
-                            <Square className="w-3.5 h-3.5 text-rose-400" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.stopSelected', 'Stop Selected')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleStopAll}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border)] hover:border-rose-500/30 rounded-[8px] transition-colors text-xs font-medium cursor-pointer"
-                        >
-                            <Square className="w-3.5 h-3.5 text-rose-400" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.stopAll', 'Stop All')}</span>
-                        </button>
-
-                        <div className="w-px h-4 bg-[var(--border)] hidden sm:block mx-0.5" />
-
-                        <button
-                            type="button"
-                            onClick={handleBulkMoveServers}
-                            disabled={selectedServers.length === 0}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                        >
-                            <FolderInput className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                            <span>{t('serverManager.buttons.moveSelected', 'Move Selected')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(e) => handleExportProfile(undefined, e)}
-                            disabled={selectedServers.length === 0 && servers.length === 0}
-                            className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                            title={t('serverManager.labels.exportProfileTooltip', 'Export selected server configuration profile to JSON')}
-                        >
-                            <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                            <span>{t('serverManager.labels.exportProfile', 'Export Profile')}</span>
-                        </button>
+                        {/* Maintenance & Profile Cluster */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={handleBulkUpdateSelected}
+                                disabled={selectedServers.length === 0}
+                                className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                                title={t('serverManager.labels.updateSelectedTooltip', 'Update selected servers concurrently in parallel')}
+                            >
+                                <Download className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.updateSelected', 'Update Selected')}</span>
+                            </button>
+                            {servers.some(s => isServerOutdated(s.id)) && (
+                                <button
+                                    type="button"
+                                    onClick={handleUpdateAllOutdated}
+                                    className="flex items-center gap-1.5 h-8 px-3 bg-amber-500/12 hover:bg-amber-500/20 text-amber-500 border border-amber-500/30 rounded-[8px] transition-colors text-xs font-medium cursor-pointer whitespace-nowrap"
+                                    title={t('serverManager.labels.updateOutdatedTooltip', 'Update all outdated servers simultaneously in parallel')}
+                                >
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                                    <span>{t('serverManager.buttons.updateOutdated', 'Update Outdated')}</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleBulkMoveServers}
+                                disabled={selectedServers.length === 0}
+                                className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                            >
+                                <FolderInput className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.buttons.moveSelected', 'Move Selected')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(e) => handleExportProfile(undefined, e)}
+                                disabled={selectedServers.length === 0 && servers.length === 0}
+                                className="flex items-center gap-1.5 h-8 px-3 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer whitespace-nowrap"
+                                title={t('serverManager.labels.exportProfileTooltip', 'Export selected server configuration profile to JSON')}
+                            >
+                                <Download className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                                <span>{t('serverManager.labels.exportProfile', 'Export Profile')}</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
@@ -2578,7 +2640,7 @@ export default function ServerManager() {
                                                         {...provided.draggableProps}
                                                         style={{
                                                             ...provided.draggableProps.style,
-                                                            zIndex: snapshot.isDragging ? 100 : (orderedServers.length - index) * 10
+                                                            zIndex: snapshot.isDragging ? 100 : undefined,
                                                         }}
                                                         className={cn(
                                                             'bg-[var(--surface)] border rounded-xl p-5 relative group transition-colors duration-150 cursor-pointer hover:z-30 z-10',
@@ -2590,48 +2652,69 @@ export default function ServerManager() {
                                                         )}
                                                         onClick={(e) => toggleCollapse(server.id, e)}
                                                     >
-                                                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pr-7">
-                                                            <div className="flex items-start gap-3 flex-1 min-w-0">
-                                                                <div
-                                                                    {...provided.dragHandleProps}
-                                                                    className="flex items-center justify-center w-5 h-5 mt-1 cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors no-collapse shrink-0"
-                                                                    onClick={(e) => e.stopPropagation()}
-                                                                    title={t('serverManager.labels.dragToReorder', 'Drag to reorder')}
-                                                                >
-                                                                    <GripVertical className="w-4 h-4" strokeWidth={1.5} />
-                                                                </div>
+                                                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                                                            <div className="flex items-start justify-between gap-3 flex-1 min-w-0">
+                                                                <div className="flex items-start gap-3 flex-1 min-w-0">
+                                                                    <div className="flex items-center gap-2 h-6 shrink-0">
+                                                                        <div
+                                                                            {...provided.dragHandleProps}
+                                                                            className="flex items-center justify-center w-5 h-5 cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors no-collapse shrink-0"
+                                                                            onClick={(e) => e.stopPropagation()}
+                                                                            title={t('serverManager.labels.dragToReorder', 'Drag to reorder')}
+                                                                        >
+                                                                            <GripVertical className="w-4 h-4" strokeWidth={1.5} />
+                                                                        </div>
 
-                                                                <label className="relative flex items-center justify-center w-5 h-5 mt-1 cursor-pointer no-collapse shrink-0" onClick={(e) => e.stopPropagation()}>
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={isSelected}
-                                                                        onChange={() => handleSelectServer(server.id)}
-                                                                        className="sr-only"
-                                                                    />
-                                                                    <div className={cn(
-                                                                        'w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors',
-                                                                        isSelected
-                                                                            ? 'bg-sky-500 border-sky-500 text-slate-950'
-                                                                            : 'border-[var(--border)] bg-[var(--bg-deep)] hover:border-sky-500/50'
-                                                                    )}>
-                                                                        {isSelected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                                                                        <label className="relative flex items-center justify-center w-5 h-5 cursor-pointer no-collapse shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isSelected}
+                                                                                onChange={() => handleSelectServer(server.id)}
+                                                                                className="sr-only"
+                                                                            />
+                                                                            <div className={cn(
+                                                                                'w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors',
+                                                                                isSelected
+                                                                                    ? 'bg-sky-500 border-sky-500 text-slate-950'
+                                                                                    : 'border-[var(--border)] bg-[var(--bg-deep)] hover:border-sky-500/50'
+                                                                            )}>
+                                                                                {isSelected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                                                                            </div>
+                                                                        </label>
+
+                                                                        {renderStatusDot(server.status)}
                                                                     </div>
-                                                                </label>
 
-                                                                <div className="mt-2 shrink-0">
-                                                                    {renderStatusDot(server.status)}
+                                                                    {renderNameAndProfile(server, false)}
                                                                 </div>
 
-                                                                {renderNameAndProfile(server, false)}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setCollapsedServers(prev => ({ ...prev, [server.id]: !prev[server.id] }));
+                                                                    }}
+                                                                    className="xl:hidden w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors shrink-0 cursor-pointer no-collapse"
+                                                                    aria-label={collapsedServers[server.id] ? t('common.expandAll', 'Expand') : t('common.collapseAll', 'Collapse')}
+                                                                >
+                                                                    {collapsedServers[server.id] ? <ChevronDown className="w-4 h-4" strokeWidth={1.5} /> : <ChevronUp className="w-4 h-4" strokeWidth={1.5} />}
+                                                                </button>
                                                             </div>
 
-                                                            <div className="self-start xl:self-center">
+                                                            <div className="flex items-center justify-between xl:justify-end gap-3 pt-3 border-t border-[var(--border)] xl:pt-0 xl:border-t-0 shrink-0 no-collapse">
                                                                 {renderActionToolbar(server, 'down')}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setCollapsedServers(prev => ({ ...prev, [server.id]: !prev[server.id] }));
+                                                                    }}
+                                                                    className="hidden xl:flex w-7 h-7 rounded-[6px] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] items-center justify-center transition-colors shrink-0 cursor-pointer no-collapse"
+                                                                    aria-label={collapsedServers[server.id] ? t('common.expandAll', 'Expand') : t('common.collapseAll', 'Collapse')}
+                                                                >
+                                                                    {collapsedServers[server.id] ? <ChevronDown className="w-4 h-4" strokeWidth={1.5} /> : <ChevronUp className="w-4 h-4" strokeWidth={1.5} />}
+                                                                </button>
                                                             </div>
-                                                        </div>
-
-                                                        <div className="absolute right-5 top-5 text-[var(--text-muted)]">
-                                                            {collapsedServers[server.id] ? <ChevronDown className="w-4 h-4" strokeWidth={1.5} /> : <ChevronUp className="w-4 h-4" strokeWidth={1.5} />}
                                                         </div>
 
                                                         <ServerTimedShutdownBanner serverId={server.id} className="mt-3" />

@@ -75,6 +75,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
 
   const [clusters, setClusters] = useState<{ id: number; name: string }[]>([]);
   const [activeClusterId, setActiveClusterId] = useState<number | null>(propClusterId ?? null);
+  const effectiveClusterId = propClusterId ?? activeClusterId;
   const [servers, setServers] = useState<ServerHealth[]>([]);
   const [players, setPlayers] = useState<PlayerInfo[]>([]);
   const [bridgeStatus, setBridgeStatus] = useState<DiscordBridgeStatus | null>(null);
@@ -82,104 +83,102 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
 
-  // Load clusters on mount if not provided as a prop
   useEffect(() => {
-    if (propClusterId) {
-      setActiveClusterId(propClusterId);
-    } else {
-      const fetcher = isAse ? getAseClusters() : getClusters();
-      fetcher
-        .then((fetched) => {
-          setClusters(fetched);
-          if (fetched.length > 0) {
-            setActiveClusterId(fetched[0].id);
-          } else {
-            setLoading(false);
-          }
-        })
-        .catch((err) => {
-          console.error('Failed to load clusters:', err);
+    if (propClusterId) return;
+    let active = true;
+    const fetcher = isAse ? getAseClusters() : getClusters();
+    fetcher
+      .then((fetched) => {
+        if (!active) return;
+        setClusters(fetched);
+        if (fetched.length > 0) {
+          setActiveClusterId(fetched[0].id);
+        } else {
           setLoading(false);
-        });
-    }
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Failed to load clusters:', err);
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [propClusterId, isAse]);
 
-  // Fetch server health data
-  const fetchServerHealth = async () => {
-    if (activeClusterId === null) return;
+  const fetchServerHealth = useCallback(async () => {
+    if (effectiveClusterId === null) return;
     try {
       const result = await invoke<ServerHealth[]>('get_cluster_servers_health', {
-        clusterId: activeClusterId,
+        clusterId: effectiveClusterId,
         isAse,
       });
       setServers(result);
     } catch (err) {
       console.error('Failed to fetch server health:', err);
     }
-  };
+  }, [effectiveClusterId, isAse]);
 
-  // Fetch player list
-  const fetchPlayers = async (serverId?: number) => {
-    if (activeClusterId === null) return;
+  const fetchPlayers = useCallback(async (serverId?: number) => {
+    if (effectiveClusterId === null) return;
     try {
       const result = await invoke<PlayerInfo[]>('get_active_players', {
         serverId: serverId ?? null,
-        clusterId: activeClusterId,
+        clusterId: effectiveClusterId,
         isAse,
       });
       setPlayers(result);
     } catch (err) {
       console.error('Failed to fetch players:', err);
     }
-  };
+  }, [effectiveClusterId, isAse]);
 
-  // Fetch bridge status
-  const fetchBridgeStatus = async () => {
-    if (activeClusterId === null) return;
+  const fetchBridgeStatus = useCallback(async () => {
+    if (effectiveClusterId === null) return;
     try {
       const result = await invoke<DiscordBridgeStatus>(
         'get_discord_bridge_status',
-        { clusterId: activeClusterId, isAse }
+        { clusterId: effectiveClusterId, isAse }
       );
       setBridgeStatus(result);
     } catch (err) {
       console.error('Failed to fetch bridge status:', err);
     }
-  };
+  }, [effectiveClusterId, isAse]);
 
-  // Initialize and set up auto-refresh
   useEffect(() => {
-    if (activeClusterId === null) return;
+    if (effectiveClusterId === null) return;
+    let cancelled = false;
     const init = async () => {
-      setLoading(true);
       await Promise.all([fetchServerHealth(), fetchPlayers(), fetchBridgeStatus()]);
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     };
 
-    init();
+    void init();
 
-    const interval = autoRefresh ? setInterval(init, 5000) : null;
+    const interval = autoRefresh ? setInterval(() => { void init(); }, 5000) : null;
     return () => {
+      cancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, [activeClusterId, autoRefresh]);
+  }, [effectiveClusterId, autoRefresh, fetchServerHealth, fetchPlayers, fetchBridgeStatus]);
 
-  // Listen for real-time events safely
-  useTauriEvent('server-health-update', useCallback(async (_payload: any) => {
+  useTauriEvent('server-health-update', useCallback(async () => {
     await fetchServerHealth();
-  }, [activeClusterId]));
+  }, [fetchServerHealth]));
 
-  useTauriEvent('player-joined', useCallback(async (_payload: any) => {
+  useTauriEvent('player-joined', useCallback(async () => {
     await fetchPlayers();
-  }, [activeClusterId]));
+  }, [fetchPlayers]));
 
-  useTauriEvent('player-left', useCallback(async (_payload: any) => {
+  useTauriEvent('player-left', useCallback(async () => {
     await fetchPlayers();
-  }, [activeClusterId]));
+  }, [fetchPlayers]));
 
-  useTauriEvent('discord-command-executed', useCallback(async (_payload: any) => {
+  useTauriEvent('discord-command-executed', useCallback(async () => {
     await fetchBridgeStatus();
-  }, [activeClusterId]));
+  }, [fetchBridgeStatus]));
 
   const handleStartServer = async (serverId: number) => {
     try {
@@ -304,7 +303,10 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
               type="checkbox"
               checked={autoRefresh}
               onChange={(e) => setAutoRefresh(e.target.checked)}
-              className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
+              className={cn(
+                'w-4 h-4 rounded cursor-pointer',
+                isAse ? 'accent-amber-500' : 'accent-sky-500'
+              )}
             />
             <span>{t('discordControlPanel.autoRefresh', 'Auto-refresh (5s)')}</span>
           </label>
@@ -323,7 +325,10 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
 
       <PageHeader
         title={t('discordControlPanel.title', 'Discord Control Panel')}
-        subtitle={t('discordControlPanel.subtitle', 'Real-time ASA server and cluster management')}
+        subtitle={t('discordControlPanel.subtitle', {
+          defaultValue: 'Real-time {{engine}} server and cluster management',
+          engine,
+        })}
         icon={Radio}
         engine={engine}
         actions={
@@ -333,7 +338,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
                 {t('discordControlPanel.activeCluster', 'Active Cluster:')}
               </span>
               <select
-                value={activeClusterId ?? ''}
+                value={effectiveClusterId ?? ''}
                 onChange={(e) => setActiveClusterId(Number(e.target.value))}
                 className="h-9 bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg px-3 text-xs font-medium focus:outline-none focus:border-[var(--border-hover)]"
               >

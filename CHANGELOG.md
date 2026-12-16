@@ -5,6 +5,34 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] — 2026-12-17
+
+### New Features
+- **Global Notification Center & Scheduled Reminders (`notifications.rs`, `notificationStore.ts`, `NotificationSettings.tsx`, `TopBar.tsx`)**:
+  - Added native OS desktop notifications (`tauri-plugin-notification` `2.3.3`) with system tray support even when minimized to tray, notification category filters (crashes, lifecycle, backups, updates, reminders), configurable quiet hours, and persistent SQLite notification & reminder history (`app_notifications`, `app_reminders`).
+  - Added recurring and one-time reminder scheduling plus daily server summary notifications integrated across Guardian alerts, Scheduler tasks, Backups, Routines, Process Manager, and app update notifications (`UpdateChecker.tsx`).
+
+### UI & UX Improvements
+- **Discord Hub, Control Panel & Cluster Bridge UI Rework (`DiscordHub.tsx`, `DiscordControlPanel.tsx`, `ASEDiscordBridgeSettings.tsx`)**:
+  - Unified all Discord management surfaces to the Graphite Design System using `PageHeader`, `FilterTabs`, `StatTile`, `StatusBadge`, and engine-keyed ASA Sky / ASE Amber tokens with balanced card spacing and full dark/light theme parity.
+- **ASE & ASA Server Organization Overhaul (`ASEServerOrganization.tsx`, `ServerOrganization.tsx`, `ServerOrganizationModal.tsx`)**:
+  - Reworked folder/layout organization views and modals for clean responsiveness and consistent Graphite visual hierarchy.
+- **Server Manager Header & Action Dropdown Layering (`ServerManager.tsx`, `ActionDropdown.tsx`, `PageHeader.tsx`)**:
+  - Fixed header action bar layout and rendered card Settings dropdowns in a high-z-index portal so action menus never clip behind the sticky bulk actions bar.
+- **Localization (`en.json`, `fr.json`)**:
+  - Expanded English and French translations for the notification center, reminders manager, Discord Hub, Server Manager, and server organization views.
+
+### Bug Fixes & Cleanup
+- **Fixed Immediate Open-and-Close on Administrator Relaunch (`main.rs`, `lib.rs`, `single_instance.rs`)**:
+  - Fixed elevated single-instance handoff so non-ready/windowless launches are replaced cleanly when running as Administrator.
+- **Fixed Discord Bridge Config, ASE Schema & `Stop Bot` Deadlock (`commands/discord.rs`, `ase/commands/discord.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `db/mod.rs`, `schema.sql`, `discordBridge.ts`)**:
+  - Fixed `Stop Bot` appearing active on unconfigured startup (and rejecting clicks with `"Bot Token is required to start Discord Bridge"`) by gating auto-start on valid tokens, exiting idle gateway/update loops cleanly, allowing stop without a token, and updating UI active state only after save/start succeed.
+  - Added `admin_role_ids`, `moderator_role_ids`, and `status_update_interval` migrations to `ase_discord_bridge_config`, replaced mis-targeted `ALTER TABLE` statements, and routed `test_ase_discord_bridge_connection` to `state.ase_discord_bridge`.
+- **Dependency Alignment & Rust Warning Cleanup (`Cargo.toml`, `package.json`)**:
+  - Pinned `@tauri-apps/plugin-notification` (`2.3.3`) to match `tauri-plugin-notification` (`2.3.3`) and removed unused Rust crates (`embed-resource`, `ini`, `scraper`, `cron`, `rar`, `unrar`).
+
+---
+
 ## [5.0.0] — 2026-12-15
 
 ### Major UI Rework & Smoothness Overhaul

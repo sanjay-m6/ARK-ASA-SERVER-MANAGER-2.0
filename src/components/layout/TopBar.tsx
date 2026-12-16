@@ -1,13 +1,15 @@
 import { useEffect, useState, useCallback, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { getVersion } from '@tauri-apps/api/app';
-import { Copy, Bell, Loader2, AlertCircle, RefreshCw, ChevronDown, Plus, Server, Users, Check, Info, Globe } from 'lucide-react';
+import { Copy, Bell, Loader2, AlertCircle, RefreshCw, ChevronDown, Plus, Server, Users, Check, Info, Globe, AlertTriangle, Database, Clock, CalendarCheck, Trash2, CheckCheck, Settings as SettingsIcon } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { cn } from '../../utils/helpers';
 import { useServerStore } from '../../stores/serverStore';
 import { useAseServerStore } from '../../ase/stores/aseServerStore';
 import { useInstallStore } from '../../stores/installStore';
 import { useGameStore } from '../../stores/gameStore';
+import { useNotificationStore } from '../../stores/notificationStore';
 import { usePublicIP } from '../../hooks/usePublicIP';
 import { UpdateInfo, manualCheckForUpdates } from '../UpdateChecker';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
@@ -30,10 +32,17 @@ export default function TopBar() {
     const servers = isASE ? aseServers : asaServers;
     const activeServer = isASE ? activeAseServer : activeAsaServer;
     const { t, i18n } = useTranslation();
+    const navigate = useNavigate();
+    const notifications = useNotificationStore((s) => s.notifications);
+    const markRead = useNotificationStore((s) => s.markRead);
+    const markAllRead = useNotificationStore((s) => s.markAllRead);
+    const clearAllNotifications = useNotificationStore((s) => s.clearAll);
     const [appVersion, setAppVersion] = useState<string>('');
     const [updateAvailable, setUpdateAvailable] = useState<UpdateInfo | null>(null);
     const [isChecking, setIsChecking] = useState(false);
     const [isOverviewOpen, setIsOverviewOpen] = useState(false);
+    const unreadNotifs = notifications.filter((n) => !n.isRead).length;
+    const totalUnreadCount = unreadNotifs + (updateAvailable ? 1 : 0);
 
     const currentLang = supportedLanguages.find(
         (l) => l.code === i18n.language || i18n.language?.startsWith(l.code)
@@ -429,7 +438,7 @@ export default function TopBar() {
                                                         onClick={async () => {
                                                             await i18n.changeLanguage(lang.code);
                                                             localStorage.setItem('ark_sm_language', lang.code);
-                                                            setSetting('app_language', lang.code).catch(() => {});
+                                                            setSetting('app_language', lang.code).catch(() => { });
                                                             toast.success(
                                                                 t('settings.language.languageChanged', {
                                                                     defaultValue: 'Language changed to {{language}}',
@@ -468,9 +477,9 @@ export default function TopBar() {
                     )}
                 </Menu>
 
-                {/* Notifications */}
+                {/* Global Notification Center */}
                 <Menu as="div" className="relative">
-                    {({ open }) => (
+                    {({ open, close }) => (
                         <>
                             <Menu.Button
                                 className={cn(
@@ -482,8 +491,19 @@ export default function TopBar() {
                                 aria-label={t('topBar.notifications', 'Notifications')}
                             >
                                 <Bell className="w-4 h-4" strokeWidth={1.5} />
-                                {updateAvailable && (
-                                    <span className={cn('absolute top-2 right-2 w-1.5 h-1.5 rounded-full', engineTokens.dot)} />
+                                {totalUnreadCount > 0 && (
+                                    <span
+                                        className={cn(
+                                            'absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-mono tabular-nums font-semibold text-white flex items-center justify-center',
+                                            notifications.some((n) => !n.isRead && n.severity === 'critical')
+                                                ? 'bg-rose-500'
+                                                : isASE
+                                                    ? 'bg-amber-500'
+                                                    : 'bg-sky-500'
+                                        )}
+                                    >
+                                        {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                                    </span>
                                 )}
                             </Menu.Button>
                             <Transition
@@ -495,38 +515,65 @@ export default function TopBar() {
                                 leaveFrom="transform opacity-100 translate-y-0"
                                 leaveTo="transform opacity-0 translate-y-1"
                             >
-                                <Menu.Items className="absolute right-0 mt-2 w-80 origin-top-right rounded-xl bg-[var(--surface)] border border-[var(--border-hover)] shadow-xl focus:outline-none overflow-hidden z-50">
-                                    <div className="px-4 py-3 bg-[var(--bg-deep)] border-b border-[var(--border)] flex justify-between items-center">
-                                        <h3 className="font-medium text-[var(--text-primary)] text-xs">{t('topBar.notifications', 'Notifications')}</h3>
-                                        <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
-                                            {updateAvailable ? '1' : '0'}
-                                        </span>
+                                <Menu.Items className="absolute right-0 mt-2 w-96 max-w-[92vw] origin-top-right rounded-xl bg-[var(--surface)] border border-[var(--border-hover)] shadow-xl focus:outline-none overflow-hidden z-50">
+                                    <div className="px-4 py-2.5 bg-[var(--bg-deep)] border-b border-[var(--border)] flex justify-between items-center gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <h3 className="font-medium text-[var(--text-primary)] text-xs">
+                                                {t('topBar.notifications', 'Notifications')}
+                                            </h3>
+                                            <span className="px-1.5 py-0.5 rounded-[4px] bg-[var(--surface)] border border-[var(--border)] text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                                                {totalUnreadCount}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            {unreadNotifs > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => markAllRead()}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                                                    title={t('topBar.markAllRead', 'Mark all as read')}
+                                                >
+                                                    <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    <span>{t('topBar.markAllReadShort', 'Mark read')}</span>
+                                                </button>
+                                            )}
+                                            {notifications.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => clearAllNotifications()}
+                                                    className="p-1.5 rounded-[6px] text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                                                    title={t('topBar.clearNotifications', 'Clear history')}
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div className="max-h-72 overflow-y-auto">
-                                        {updateAvailable ? (
+                                    <div className="max-h-80 overflow-y-auto theme-scrollbar">
+                                        {updateAvailable && (
                                             <Menu.Item>
                                                 {({ active }) => (
                                                     <div
                                                         className={cn(
-                                                            'p-4 border-b border-[var(--border)] transition-colors cursor-pointer',
+                                                            'p-3.5 border-b border-[var(--border)] transition-colors cursor-pointer',
                                                             active && 'bg-[var(--surface-hover)]'
                                                         )}
                                                         onClick={handleUpdateClick}
                                                     >
                                                         <div className="flex items-start gap-3">
-                                                            <div className={cn('p-2 rounded-[8px] border', engineTokens.accentSoftBg, engineTokens.accentBorder, engineTokens.accentText)}>
+                                                            <div className={cn('p-2 rounded-[8px] border shrink-0', engineTokens.accentSoftBg, engineTokens.accentBorder, engineTokens.accentText)}>
                                                                 <Bell className="w-4 h-4" strokeWidth={1.5} />
                                                             </div>
                                                             <div className="flex-1 min-w-0">
-                                                                <h4 className="font-medium text-[var(--text-primary)] text-sm leading-tight">
+                                                                <h4 className="font-medium text-[var(--text-primary)] text-xs leading-tight">
                                                                     {t('topBar.newVersionAvailable', { defaultValue: 'Version {{version}} available', version: updateAvailable.version })}
                                                                 </h4>
-                                                                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-1 mb-3">
+                                                                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-1 mb-2.5">
                                                                     {updateAvailable.body || t('topBar.newUpdateBody', 'Download and install the latest application release')}
                                                                 </p>
                                                                 <button
                                                                     type="button"
-                                                                    className={cn('w-full h-8 text-xs rounded-[6px] cursor-pointer transition-colors', engineTokens.primaryButton)}
+                                                                    className={cn('w-full h-7 text-xs rounded-[6px] cursor-pointer transition-colors', engineTokens.primaryButton)}
                                                                 >
                                                                     {t('topBar.reviewAndUpdate', 'Review update')}
                                                                 </button>
@@ -535,7 +582,85 @@ export default function TopBar() {
                                                     </div>
                                                 )}
                                             </Menu.Item>
-                                        ) : (
+                                        )}
+
+                                        {notifications.length > 0 ? (
+                                            notifications.slice(0, 25).map((item) => {
+                                                const CategoryIcon =
+                                                    item.category === 'crash'
+                                                        ? AlertTriangle
+                                                        : item.category === 'backup'
+                                                            ? Database
+                                                            : item.category === 'summary'
+                                                                ? CalendarCheck
+                                                                : item.category === 'reminder'
+                                                                    ? Clock
+                                                                    : item.category === 'server'
+                                                                        ? Server
+                                                                        : Bell;
+                                                const iconClass =
+                                                    item.severity === 'critical'
+                                                        ? 'text-rose-500 bg-rose-500/10 border-rose-500/25'
+                                                        : item.severity === 'warning'
+                                                            ? 'text-amber-500 bg-amber-500/10 border-amber-500/25'
+                                                            : item.severity === 'success'
+                                                                ? 'text-emerald-500 bg-emerald-500/10 border-emerald-500/25'
+                                                                : cn(engineTokens.accentText, engineTokens.accentSoftBg, engineTokens.accentBorder);
+                                                const timeStr = (() => {
+                                                    const dt = new Date(item.createdAt);
+                                                    return Number.isNaN(dt.getTime())
+                                                        ? ''
+                                                        : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                                                })();
+
+                                                return (
+                                                    <Menu.Item key={item.id}>
+                                                        {({ active }) => (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    if (!item.isRead) markRead(item.id);
+                                                                    if (item.actionRoute) {
+                                                                        navigate(item.actionRoute);
+                                                                    }
+                                                                    close();
+                                                                }}
+                                                                className={cn(
+                                                                    'w-full text-left p-3.5 border-b border-[var(--border)] transition-colors cursor-pointer flex items-start gap-3',
+                                                                    active ? 'bg-[var(--surface-hover)]' : item.isRead ? 'opacity-75' : 'bg-[var(--bg-deep)]/40'
+                                                                )}
+                                                            >
+                                                                <div className={cn('p-1.5 rounded-[7px] border shrink-0 mt-0.5', iconClass)}>
+                                                                    <CategoryIcon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                                </div>
+                                                                <div className="min-w-0 flex-1">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                                                            {item.title}
+                                                                        </span>
+                                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                                            {timeStr && (
+                                                                                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                                                                                    {timeStr}
+                                                                                </span>
+                                                                            )}
+                                                                            {!item.isRead && (
+                                                                                <span className={cn('w-1.5 h-1.5 rounded-full', engineTokens.dot)} />
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                    {item.message && (
+                                                                        <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-0.5 leading-snug">
+                                                                            {item.message}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                            </button>
+                                                        )}
+                                                    </Menu.Item>
+                                                );
+                                            })
+                                        ) : !updateAvailable ? (
                                             <div className="p-6 text-center flex flex-col items-center justify-center text-[var(--text-muted)]">
                                                 <Bell className="w-6 h-6 opacity-40 mb-2" strokeWidth={1.5} />
                                                 <p className="text-sm font-medium text-[var(--text-primary)]">{t('topBar.allCaughtUp', 'No notifications')}</p>
@@ -545,7 +670,20 @@ export default function TopBar() {
                                                     </p>
                                                 )}
                                             </div>
-                                        )}
+                                        ) : null}
+                                    </div>
+                                    <div className="px-3 py-2 bg-[var(--bg-deep)] border-t border-[var(--border)] flex items-center justify-between">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                close();
+                                                navigate(isASE ? '/ase/settings?tab=notifications' : '/settings?tab=notifications');
+                                            }}
+                                            className="w-full h-8 px-2.5 rounded-[6px] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                        >
+                                            <SettingsIcon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                            <span>{t('topBar.manageNotifications', 'Notifications & Scheduled Reminders')}</span>
+                                        </button>
                                     </div>
                                 </Menu.Items>
                             </Transition>

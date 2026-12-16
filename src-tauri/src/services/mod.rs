@@ -16,6 +16,7 @@ pub mod ini_sync;
 pub mod mod_scraper;
 pub mod network;
 pub mod official_maps;
+pub mod notifications;
 pub mod player_intelligence;
 pub mod plugin_manager;
 pub mod process_manager;

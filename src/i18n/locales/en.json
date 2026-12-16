@@ -2660,6 +2660,7 @@
   },
   "scheduler": {
     "title": "Scheduler",
+    "remindersButton": "Reminders & OS Alerts",
     "subtitle": "Automate server tasks and maintenance",
     "createTask": "Create Task",
     "editTask": "Edit Task",
@@ -3866,7 +3867,8 @@
       "updates": "Updates",
       "language": "Language",
       "appearance": "Appearance & Theme",
-      "startup": "Startup & Recovery"
+      "startup": "Startup & Recovery",
+      "notifications": "Notifications"
     },
     "saved": "Settings saved successfully!",
     "saveFailed": "Failed to save settings",
@@ -7072,7 +7074,7 @@
       "linked": "Linked",
       "step3Title": "Server Guild ID",
       "step3Desc": "In Discord: Right click your server icon → <b>Copy Server ID</b>. Enter it into the Bot Credentials tab.",
-      "guildLinked": "Guild ID Linked ✓",
+      "guildLinked": "Edit Guild ID",
       "enterGuild": "Enter Guild ID →",
       "invited": "Invited",
       "step4Desc": "Click <b>Authorize Bot</b> to grant permissions and add the bot to your Discord server in 1 click.",
@@ -7083,7 +7085,7 @@
       "runSetup": "Run 1-Click Setup"
     },
     "explorer": {
-      "title": "Interactive Discord Channel Explorer (`📁 ARK SERVER MANAGER`)",
+      "title": "Interactive Discord Channel Explorer",
       "desc": "Click any channel on the left to simulate and preview exactly how your live dashboards, alerts, and cross-chat look in Discord:",
       "forceSync": "Force Sync Discord Embeds",
       "fiveChannels": "5 Channels",
@@ -8249,7 +8251,11 @@
     "selectServerInstance": "Select a server instance to edit settings",
     "serverSwitcher": "Server Switcher",
     "upToDate": "Version v{{version}} is up to date.",
-    "zero": "None"
+    "zero": "None",
+    "markAllRead": "Mark all as read",
+    "markAllReadShort": "Mark read",
+    "clearNotifications": "Clear history",
+    "manageNotifications": "Notifications & Scheduled Reminders"
   },
   "ase": {
     "advanced": {
@@ -11196,6 +11202,71 @@
       "days": "Pick at least one day",
       "configKey": "Fill in the key and section of every config change",
       "eventChanges": "Add at least one config change for the event"
+    }
+  },
+  "notifications": {
+    "settings": {
+      "title": "Global Notifications & Native OS Alerts",
+      "subtitle": "Receive native desktop notifications even when minimized to the system tray, plus in-app alerts across ASA and ASE.",
+      "osReady": "OS Ready",
+      "testButton": "Send test notification",
+      "sending": "Sending...",
+      "testSent": "Test notification dispatched to OS and notification center",
+      "summarySent": "Daily summary notification sent",
+      "masterTitle": "Enable global notification system",
+      "masterDesc": "Controls all event alerts, tray notifications, scheduled reminders, and daily summaries.",
+      "nativeOsTitle": "Native OS desktop notifications (including System Tray)",
+      "nativeOsDesc": "Delivers alerts directly via the Rust background service so notifications fire even when minimized to tray.",
+      "trayOnlyTitle": "Only fire OS banners while minimized or unfocused",
+      "trayOnlyDesc": "Avoid redundant OS popups while actively viewing the manager window; always notifies when hidden in tray.",
+      "inAppTitle": "In-app toast alerts & center feed",
+      "inAppDesc": "Show toast popups and update the top-bar notification center.",
+      "soundTitle": "Notification sound",
+      "soundDesc": "Allow OS toast audio cues when alerts arrive."
+    },
+    "summary": {
+      "title": "Scheduled Daily Reminder Summary",
+      "subtitle": "Receive a daily OS + in-app digest summarizing online servers, crashes, 24h backups, and today’s reminders.",
+      "sendNow": "Send daily summary now",
+      "enableTitle": "Enable daily summary notification",
+      "enableDesc": "Runs reliably via the background scheduler even when hidden in tray.",
+      "timeTitle": "Daily delivery time",
+      "lastSent": "Last sent: {{date}}",
+      "notSentYet": "Scheduled local time",
+      "previewLabel": "Live Daily Summary Preview"
+    },
+    "categories": {
+      "title": "Event Triggers",
+      "subtitle": "Choose which global manager events generate notifications.",
+      "crashes": "Server crashes & Watchdog auto-recovery",
+      "crashesDesc": "Instant high-priority alert if a server terminates unexpectedly or triggers crash loop protection.",
+      "lifecycle": "Server online, startup timeout & scheduled routines",
+      "lifecycleDesc": "Alerts when servers finish booting online, time out during startup, or finish automated routines.",
+      "backups": "Automated & manual backups",
+      "backupsDesc": "Notify when world/config backups finish or encounter an error.",
+      "updates": "App releases & Steam/Mod updates",
+      "updatesDesc": "Alert when new manager releases or server/mod updates are available.",
+      "reminders": "Reminders & scheduled daily summary",
+      "remindersDesc": "Deliver scheduled maintenance reminders and the daily fleet status digest."
+    },
+    "quietHours": {
+      "title": "Quiet Hours",
+      "subtitle": "Suppress non-critical OS banners during quiet hours while still recording every alert inside the global feed. Critical crashes always notify.",
+      "enable": "Enable quiet hours",
+      "start": "From",
+      "end": "Until"
+    },
+    "severity": {
+      "info": "Info",
+      "warning": "Important Warning"
+    },
+    "reminders": {
+      "title": "Scheduled Reminders",
+      "subtitle": "Create recurring daily, weekly, interval, or one-time maintenance reminders that fire in the background and appear in your daily summary.",
+      "addButton": "New reminder",
+      "quickTemplates": "Quick templates:",
+      "emptyTitle": "No reminders configured",
+      "emptyDesc": "Add a reminder or pick a quick template above to receive background OS alerts and daily summary items even when minimized to tray."
     }
   }
 }

@@ -168,9 +168,12 @@ export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serv
                         </span>
                         <div className="flex items-center gap-2 mt-0.5">
                             <span className="text-xs font-medium text-[var(--text-primary)]">
-                                {t('serverManager.statusBar.visibility', 'Visibility')}:
+                                {t('serverManager.statusBar.visibility', 'Visibility').replace(/[\s:\u00a0]+$/, '')}:
                             </span>
-                            <StatusBadge status={currentStatus} />
+                            <StatusBadge
+                                status={currentStatus}
+                                label={t(`serverManager.serverStatus.${currentStatus.toLowerCase()}`, currentStatus)}
+                            />
                         </div>
                     </div>
                 </div>

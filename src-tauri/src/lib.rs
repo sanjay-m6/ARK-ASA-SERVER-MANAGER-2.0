@@ -23,9 +23,23 @@ use services::steamcmd::SteamCmdService;
 use services::scheduler::SchedulerService;
 use services::cross_chat::CrossChatService;
 use services::mod_watchdog::ModWatchdogService;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use sysinfo::System;
 use tauri::{Manager, Emitter};
+
+static FORCE_EXIT: AtomicBool = AtomicBool::new(false);
+static STARTUP_DIALOG_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Mark shutdown as intentional so `CloseRequested` bypasses minimize-to-tray interception.
+pub fn request_force_exit() {
+    FORCE_EXIT.store(true, Ordering::SeqCst);
+}
+
+/// Returns true if a startup error or runtime prerequisite dialog has already been presented.
+pub fn was_startup_dialog_shown() -> bool {
+    STARTUP_DIALOG_SHOWN.load(Ordering::SeqCst)
+}
 
 pub struct AppState {
     pub db: Mutex<Database>,
@@ -45,8 +59,26 @@ pub struct AppState {
     pub mod_watchdog: Arc<ModWatchdogService>,
 }
 
+fn show_main_window_and_focus(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        #[cfg(windows)]
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SetForegroundWindow, ShowWindow, SW_RESTORE,
+                };
+                ShowWindow(hwnd.0 as _, SW_RESTORE);
+                SetForegroundWindow(hwnd.0 as _);
+            }
+        }
+    }
+}
+
 fn setup_system_tray(app: &mut tauri::App) -> bool {
-    use tauri::menu::{Menu, MenuItem};
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let app_handle = app.handle().clone();
@@ -57,6 +89,21 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
             return false;
         }
     };
+    let notifs_i = match MenuItem::with_id(&app_handle, "notifications", "Notifications & Reminders", true, None::<&str>) {
+        Ok(item) => item,
+        Err(e) => {
+            eprintln!("⚠️ Failed to create tray Notifications item: {}", e);
+            return false;
+        }
+    };
+    let summary_i = match MenuItem::with_id(&app_handle, "daily_summary", "Send Daily Summary Now", true, None::<&str>) {
+        Ok(item) => item,
+        Err(e) => {
+            eprintln!("⚠️ Failed to create tray Summary item: {}", e);
+            return false;
+        }
+    };
+    let separator_i = PredefinedMenuItem::separator(&app_handle).ok();
     let quit_i = match MenuItem::with_id(&app_handle, "quit", "Quit", true, None::<&str>) {
         Ok(item) => item,
         Err(e) => {
@@ -64,7 +111,11 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
             return false;
         }
     };
-    let menu = match Menu::with_items(&app_handle, &[&show_i, &quit_i]) {
+    let menu = match &separator_i {
+        Some(sep) => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &summary_i, sep, &quit_i]),
+        None => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &summary_i, &quit_i]),
+    };
+    let menu = match menu {
         Ok(m) => m,
         Err(e) => {
             eprintln!("⚠️ Failed to build tray menu: {}", e);
@@ -72,15 +123,28 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
         }
     };
 
-    let mut builder = TrayIconBuilder::new()
+    let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .on_menu_event(|app: &tauri::AppHandle, event| match event.id.as_ref() {
-            "quit" => app.exit(0),
+            "quit" => {
+                request_force_exit();
+                crate::utils::single_instance::cleanup_active_runtime(
+                    &crate::utils::single_instance::default_runtime_dir(),
+                );
+                app.exit(0);
+            }
             "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                show_main_window_and_focus(app);
+            }
+            "notifications" => {
+                show_main_window_and_focus(app);
+                let _ = app.emit("navigate-to", "/settings?tab=notifications");
+            }
+            "daily_summary" => {
+                let h = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::services::notifications::NotificationService::trigger_daily_summary(&h, true).await;
+                });
             }
             _ => {}
         })
@@ -92,10 +156,7 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                show_main_window_and_focus(app);
             }
         });
 
@@ -129,7 +190,10 @@ fn is_another_manager_running() -> bool {
             return false;
         }
         let pname = proc_info.name().to_string_lossy().to_lowercase();
-        pname == my_name || pname.contains("asa-server-manager")
+        pname == my_name
+            || pname.contains("asa-server-manager")
+            || pname.contains("ark server manager")
+            || pname.contains("ark.server.manager")
     })
 }
 
@@ -182,8 +246,10 @@ fn build_main_window_attempt(
         let _ = existing.destroy();
     }
 
+    // Keep the native HWND hidden until WebView2 finishes initializing so failed
+    // attempts never flash open and immediately close on Windows.
     let mut cfg = base_cfg.clone();
-    cfg.visible = !start_minimized;
+    cfg.visible = false;
 
     let mut builder = tauri::webview::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
     if let Some(dir) = data_dir_override {
@@ -201,12 +267,132 @@ fn build_main_window_attempt(
     Ok(window)
 }
 
+#[cfg(windows)]
+fn parse_webview2_pv_from_reg_output(stdout: &str) -> bool {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.to_ascii_lowercase().starts_with("pv") {
+            continue;
+        }
+        if let Some(ver) = trimmed.split_whitespace().last() {
+            if !ver.is_empty() && ver != "0.0.0.0" && ver.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn is_webview2_runtime_available() -> bool {
+    use crate::platform::CommandNoWindowExt;
+
+    const WEBVIEW2_REG_KEYS: &[&str] = &[
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        r"HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        r"HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+    ];
+
+    for key in WEBVIEW2_REG_KEYS {
+        let mut cmd = std::process::Command::new("reg");
+        cmd.no_window().args(["query", key, "/v", "pv"]);
+        if let Ok(output) = cmd.output() {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                if parse_webview2_pv_from_reg_output(&text) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Fallback: inspect standard EdgeWebView Application directories directly
+    let base_vars = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"];
+    for var in base_vars {
+        if let Ok(base) = std::env::var(var) {
+            let app_dir = std::path::PathBuf::from(base)
+                .join("Microsoft")
+                .join("EdgeWebView")
+                .join("Application");
+            if let Ok(entries) = std::fs::read_dir(&app_dir) {
+                for entry in entries.flatten() {
+                    if entry.path().join("msedgewebview2.exe").exists() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(windows)]
+fn ensure_webview2_runtime_available() -> tauri::Result<()> {
+    if is_webview2_runtime_available() {
+        return Ok(());
+    }
+
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_TOPMOST, MB_YESNO, SW_SHOW,
+    };
+
+    let title: Vec<u16> = OsStr::new("ARK Server Manager - WebView2 Runtime Required")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let body_text = "Microsoft Edge WebView2 Runtime was not found on this PC.\n\n\
+This commonly happens when running a standalone/direct download instead of the setup installer.\n\n\
+Click Yes to open Microsoft's official WebView2 Runtime download page, or run the ARK Server Manager setup installer.";
+    let body: Vec<u16> = OsStr::new(body_text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    STARTUP_DIALOG_SHOWN.store(true, Ordering::SeqCst);
+    let choice = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_TOPMOST,
+        )
+    };
+    if choice == IDYES {
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+        let url: Vec<u16> = OsStr::new("https://go.microsoft.com/fwlink/p/?LinkId=2124703")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOW,
+            );
+        }
+    }
+
+    Err(tauri::Error::AssetNotFound(
+        "Microsoft Edge WebView2 Runtime is not installed".into(),
+    ))
+}
+
 fn create_main_window_resilient(
     app: &mut tauri::App,
     start_minimized: bool,
     disable_gpu: bool,
     is_admin: bool,
 ) -> tauri::Result<()> {
+    #[cfg(windows)]
+    ensure_webview2_runtime_available()?;
+
     let base_cfg = app
         .config()
         .app
@@ -236,7 +422,7 @@ fn create_main_window_resilient(
     };
 
     // Attempt 1: Standard primary WebView2 data directory (preserves user localStorage).
-    match build_main_window_attempt(
+    let first_err = match build_main_window_attempt(
         app,
         &base_cfg,
         start_minimized,
@@ -247,68 +433,87 @@ fn create_main_window_resilient(
             log::info!("Main window initialized with primary WebView profile.");
             return Ok(());
         }
-        Err(first_err) => {
-            eprintln!(
-                "⚠️ Primary WebView initialization failed (admin={}): {}. Retrying with isolated recovery profile...",
-                is_admin, first_err
-            );
-            log::warn!(
-                "Primary WebView initialization failed (admin={}): {}",
-                is_admin, first_err
-            );
+        Err(err) => err,
+    };
 
-            // Attempt 2: Isolated WebView2 user data folder (handles Medium-vs-High IL EBWebView ACL/lock conflicts
-            // and restricted Administrator token sandbox/GPU initialization failures on Windows).
-            let safe_args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --disable-gpu --no-sandbox";
-            let isolated_sub = if is_admin { "webview2-elevated" } else { "webview2-recovery" };
-            let isolated_dir = local_data_root.join(isolated_sub);
-            if ensure_writable_dir(&isolated_dir) {
-                clean_stale_webview_locks(&isolated_dir);
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                if build_main_window_attempt(
-                    app,
-                    &base_cfg,
-                    start_minimized,
-                    Some(isolated_dir.clone()),
-                    Some(safe_args),
-                )
-                .is_ok()
-                {
-                    log::info!("Main window recovered using isolated profile {:?}.", isolated_dir);
-                    return Ok(());
-                }
-            }
+    eprintln!(
+        "⚠️ Primary WebView initialization failed (admin={}): {}. Retrying with isolated recovery profile...",
+        is_admin, first_err
+    );
+    log::warn!(
+        "Primary WebView initialization failed (admin={}): {}",
+        is_admin, first_err
+    );
 
-            // Attempt 3: Emergency writable temp profile if %LOCALAPPDATA% is blocked/read-only under UAC.
-            let temp_dir = std::env::temp_dir().join(format!("ark-server-manager-webview-{}", std::process::id()));
-            if ensure_writable_dir(&temp_dir) {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                if build_main_window_attempt(
-                    app,
-                    &base_cfg,
-                    start_minimized,
-                    Some(temp_dir.clone()),
-                    Some(safe_args),
-                )
-                .is_ok()
-                {
-                    log::info!("Main window recovered using emergency temp profile {:?}.", temp_dir);
-                    return Ok(());
-                }
-            }
+    let gpu_safe_args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --disable-gpu";
+    let no_sandbox_args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --disable-gpu --no-sandbox";
 
-            let detail = format!(
-                "Failed to open application window (admin={}). WebView2 could not initialize at '{}'. Error: {}\n\nTry:\n1. Installing/repairing Microsoft Edge WebView2 Runtime\n2. Checking Task Manager for stuck msedgewebview2.exe processes\n3. Launching with --disable-gpu",
-                is_admin,
-                local_data_root.display(),
-                first_err
-            );
-            log::error!("{}", detail);
-            #[cfg(windows)]
-            show_startup_error_dialog("ASA Server Manager - Startup Error", &detail);
-            Err(first_err)
+    let isolated_sub = if is_admin { "webview2-elevated" } else { "webview2-recovery" };
+    let isolated_dir = local_data_root.join(isolated_sub);
+    if ensure_writable_dir(&isolated_dir) {
+        clean_stale_webview_locks(&isolated_dir);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        // Attempt 2: Isolated WebView2 user data folder (resolves Medium-vs-High IL EBWebView ACL/lock conflicts)
+        if build_main_window_attempt(
+            app,
+            &base_cfg,
+            start_minimized,
+            Some(isolated_dir.clone()),
+            Some(gpu_safe_args),
+        )
+        .is_ok()
+        {
+            log::info!("Main window recovered using isolated profile {:?}.", isolated_dir);
+            return Ok(());
+        }
+
+        // Attempt 3: Isolated profile with --no-sandbox for restrictive Administrator token policies
+        clean_stale_webview_locks(&isolated_dir);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if build_main_window_attempt(
+            app,
+            &base_cfg,
+            start_minimized,
+            Some(isolated_dir.clone()),
+            Some(no_sandbox_args),
+        )
+        .is_ok()
+        {
+            log::info!("Main window recovered using isolated no-sandbox profile {:?}.", isolated_dir);
+            return Ok(());
         }
     }
+
+    // Attempt 4: Emergency writable temp profile if %LOCALAPPDATA% is blocked/read-only under UAC.
+    let temp_dir = std::env::temp_dir().join(format!("ark-server-manager-webview-{}", std::process::id()));
+    if ensure_writable_dir(&temp_dir) {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if build_main_window_attempt(
+            app,
+            &base_cfg,
+            start_minimized,
+            Some(temp_dir.clone()),
+            Some(no_sandbox_args),
+        )
+        .is_ok()
+        {
+            log::info!("Main window recovered using emergency temp profile {:?}.", temp_dir);
+            return Ok(());
+        }
+    }
+
+    let detail = format!(
+        "Failed to open application window (admin={}). WebView2 could not initialize at '{}'. Error: {}\n\nTry:\n1. Installing/repairing Microsoft Edge WebView2 Runtime\n2. Checking Task Manager for stuck msedgewebview2.exe processes\n3. Launching with --disable-gpu",
+        is_admin,
+        local_data_root.display(),
+        first_err
+    );
+    log::error!("{}", detail);
+    STARTUP_DIALOG_SHOWN.store(true, Ordering::SeqCst);
+    #[cfg(windows)]
+    show_startup_error_dialog("ASA Server Manager - Startup Error", &detail);
+    Err(first_err)
 }
 
 #[cfg(windows)]
@@ -337,33 +542,45 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(crate::commands::server_organization::init())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let app_handle = window.app_handle().clone();
-                let state = match app_handle.try_state::<AppState>() {
-                    Some(s) => s,
-                    None => return,
-                };
-                
-                let minimize_to_tray = {
-                    if let Ok(db_guard) = state.db.lock() {
-                        if let Ok(conn) = db_guard.get_connection() {
-                            conn.query_row(
-                                "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
-                                [],
-                                |row| row.get::<_, String>(0)
-                            ).map(|v| v == "true").unwrap_or(false)
-                        } else { false }
-                    } else { false }
-                };
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if FORCE_EXIT.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let app_handle = window.app_handle().clone();
+                    let state = match app_handle.try_state::<AppState>() {
+                        Some(s) => s,
+                        None => return,
+                    };
 
-                if minimize_to_tray {
-                    let _ = window.hide();
-                    api.prevent_close();
-                } else {
-                    println!("🚪 Application closing — keeping running server processes active in background...");
+                    let minimize_to_tray = {
+                        if let Ok(db_guard) = state.db.lock() {
+                            if let Ok(conn) = db_guard.get_connection() {
+                                conn.query_row(
+                                    "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
+                                    [],
+                                    |row| row.get::<_, String>(0)
+                                ).map(|v| v == "true").unwrap_or(false)
+                            } else { false }
+                        } else { false }
+                    };
+
+                    if minimize_to_tray {
+                        let _ = window.hide();
+                        api.prevent_close();
+                    } else {
+                        println!("🚪 Application closing — keeping running server processes active in background...");
+                    }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    if window.label() == "main" {
+                        crate::utils::single_instance::set_window_ready(false);
+                    }
+                }
+                _ => {}
             }
         })
         .setup(move |app| {
@@ -422,19 +639,11 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             // Build the Native System Tray icon (non-fatal if shell tray is temporarily unavailable)
             let tray_ready = setup_system_tray(app);
 
-            // Check if we should start minimized (only minimize if a tray icon is actually available)
+            // Only start minimized to tray when explicitly invoked with `--minimized` / `-m`
+            // (e.g., Windows boot autostart). Manual / Administrator launches always open visible.
             let args: Vec<String> = std::env::args().collect();
             let disable_gpu = args.iter().any(|arg| arg == "--disable-gpu");
-            let requested_minimized = args.iter().any(|arg| arg == "--minimized" || arg == "-m")
-                || {
-                    if let Ok(conn) = db.get_connection() {
-                        conn.query_row(
-                            "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
-                            [],
-                            |row| row.get::<_, String>(0)
-                        ).map(|v| v == "true").unwrap_or(false)
-                    } else { false }
-                };
+            let requested_minimized = args.iter().any(|arg| arg == "--minimized" || arg == "-m");
 
             let start_minimized = requested_minimized && tray_ready;
             if requested_minimized && !tray_ready {
@@ -446,6 +655,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
 
             // Build the main WebView window programmatically with elevated/lock recovery fallback
             create_main_window_resilient(app, start_minimized, disable_gpu, is_admin)?;
+            crate::utils::single_instance::set_window_ready(true);
 
             // Wire secondary-instance IPC wake-up to unminimize, show, and focus main window
             let focus_handle = app.handle().clone();
@@ -456,7 +666,34 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         let _ = window.unminimize();
                         let _ = window.show();
                         let _ = window.set_focus();
+                        #[cfg(windows)]
+                        if let Ok(hwnd) = window.hwnd() {
+                            unsafe {
+                                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                                    SetForegroundWindow, ShowWindow, SW_RESTORE,
+                                };
+                                ShowWindow(hwnd.0 as _, SW_RESTORE);
+                                SetForegroundWindow(hwnd.0 as _);
+                            }
+                        }
                     }
+                });
+            });
+
+            // Wire elevated takeover handler so an Administrator launch cleanly replaces a standard-user instance
+            let shutdown_handle = app.handle().clone();
+            crate::utils::single_instance::set_shutdown_handler(move || {
+                request_force_exit();
+                crate::utils::single_instance::set_window_ready(false);
+                let h = shutdown_handle.clone();
+                let _ = shutdown_handle.run_on_main_thread(move || {
+                    for (_, window) in h.webview_windows() {
+                        let _ = window.destroy();
+                    }
+                    crate::utils::single_instance::cleanup_active_runtime(
+                        &crate::utils::single_instance::default_runtime_dir(),
+                    );
+                    h.exit(0);
                 });
             });
 
@@ -466,6 +703,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             sys.refresh_memory();
 
             let app_handle = app.handle().clone();
+            crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&app_handle);
 
             // Initialize all services
             let file_watcher = FileWatcherService::new(app_handle.clone());
@@ -517,8 +755,16 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 scheduler.start();
                 anti_cheat.load_configs_from_db();
                 anti_cheat.start();
-                discord_bridge.start();
-                ase_discord_bridge.start();
+                if let Some(cfg) = discord_bridge.load_config_from_db() {
+                    if cfg.enabled && !cfg.bot_token.trim().is_empty() {
+                        discord_bridge.clone().start();
+                    }
+                }
+                if let Some(cfg) = ase_discord_bridge.load_config_from_db() {
+                    if cfg.enabled && !cfg.bot_token.trim().is_empty() {
+                        ase_discord_bridge.clone().start();
+                    }
+                }
                 rcon_service.spawn_heartbeat(app_handle.clone());
                 mod_watchdog.start_worker();
                 let cross_chat_restore = cross_chat.clone();
@@ -1007,6 +1253,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
 
             // Check and install SteamCMD (supports custom path override)
             let app_handle = app.handle().clone();
+            crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&app_handle);
             tauri::async_runtime::spawn(async move {
                 // Resolve custom SteamCMD path from DB if configured
                 let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {
@@ -1045,6 +1292,22 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             // System commands
+            // System commands
+            commands::notifications::get_notification_preferences,
+            commands::notifications::save_notification_preferences,
+            commands::notifications::get_notifications,
+            commands::notifications::mark_notification_read,
+            commands::notifications::mark_all_notifications_read,
+            commands::notifications::clear_notifications,
+            commands::notifications::emit_global_notification,
+            commands::notifications::send_test_notification,
+            commands::notifications::preview_daily_summary,
+            commands::notifications::trigger_daily_summary_now,
+            commands::notifications::get_reminders,
+            commands::notifications::create_reminder,
+            commands::notifications::update_reminder,
+            commands::notifications::toggle_reminder,
+            commands::notifications::delete_reminder,
             commands::system::get_system_info,
             commands::system::get_install_system_specs,
             commands::system::check_app_update,
@@ -1505,5 +1768,29 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
               commands::boost::activate_ase_boost_profile,
               commands::boost::deactivate_ase_boost_profile,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                crate::utils::single_instance::set_window_ready(false);
+                crate::utils::single_instance::cleanup_active_runtime(
+                    &crate::utils::single_instance::default_runtime_dir(),
+                );
+            }
+        });
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod startup_unit_tests {
+    use super::parse_webview2_pv_from_reg_output;
+
+    #[test]
+    fn parses_valid_webview2_registry_versions() {
+        let valid = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}\r\n    pv    REG_SZ    131.0.2903.112\r\n";
+        assert!(parse_webview2_pv_from_reg_output(valid));
+
+        let empty_ver = "    pv    REG_SZ    0.0.0.0\r\n";
+        assert!(!parse_webview2_pv_from_reg_output(empty_ver));
+        assert!(!parse_webview2_pv_from_reg_output("ERROR: The system was unable to find the specified registry key or value."));
+    }
 }

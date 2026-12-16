@@ -671,6 +671,21 @@ impl GuardianService {
             }));
 
             self.log_crash(server_id, &server_name, reason, false).await;
+            let action_route = if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+            crate::services::notifications::NotificationService::dispatch(
+                &app_handle,
+                crate::services::notifications::NotificationDispatch {
+                    title: &format!("Server Crashed — {}", server_name),
+                    message: reason,
+                    category: "crash",
+                    severity: "critical",
+                    source: if server_id < 0 { "ASE" } else { "ASA" },
+                    server_id: Some(server_id.abs()),
+                    server_name: Some(server_name.clone()),
+                    action_route: Some(action_route),
+                    force_os_notification: false,
+                },
+            );
             return false;
         }
 
@@ -774,6 +789,21 @@ impl GuardianService {
                     "type": "crash_loop_prevented",
                     "message": format!("Crash loop detected! Auto-restart disabled for '{}' to prevent system degradation.", server_name)
                 }));
+                let action_route = if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+                crate::services::notifications::NotificationService::dispatch(
+                    &app_handle,
+                    crate::services::notifications::NotificationDispatch {
+                        title: &format!("Crash Loop Detected — {}", server_name),
+                        message: &format!("Auto-restart paused for '{}' after repeated crashes in {}m.", server_name, window_mins),
+                        category: "crash",
+                        severity: "critical",
+                        source: if server_id < 0 { "ASE" } else { "ASA" },
+                        server_id: Some(server_id.abs()),
+                        server_name: Some(server_name.clone()),
+                        action_route: Some(action_route),
+                        force_os_notification: false,
+                    },
+                );
             }
             return false;
         }
@@ -805,6 +835,22 @@ impl GuardianService {
             "is_ase": server_id < 0,
             "server_type": if server_id < 0 { "ASE" } else { "ASA" }
         }));
+
+        let action_route = if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+        crate::services::notifications::NotificationService::dispatch(
+            &app_handle,
+            crate::services::notifications::NotificationDispatch {
+                title: &format!("Auto-Restarting — {}", server_name),
+                message: &format!("Unexpected exit ({}); Guardian Watchdog is restarting the server.", reason),
+                category: "crash",
+                severity: "warning",
+                source: if server_id < 0 { "ASE" } else { "ASA" },
+                server_id: Some(server_id.abs()),
+                server_name: Some(server_name.clone()),
+                action_route: Some(action_route),
+                force_os_notification: false,
+            },
+        );
 
         let h = app_handle.clone();
         if server_id < 0 {
@@ -863,6 +909,20 @@ impl GuardianService {
                         "🛡️ Guardian Watchdog: ASE auto-restart failed for server {} after {} attempts: {}",
                         real_id, AUTO_RESTART_MAX_ATTEMPTS, err
                     );
+                    crate::services::notifications::NotificationService::dispatch(
+                        &h,
+                        crate::services::notifications::NotificationDispatch {
+                            title: &format!("Auto-Restart Failed — {}", server_name),
+                            message: &err,
+                            category: "crash",
+                            severity: "critical",
+                            source: "ASE",
+                            server_id: Some(real_id),
+                            server_name: Some(server_name.clone()),
+                            action_route: Some("/ase/servers".to_string()),
+                            force_os_notification: false,
+                        },
+                    );
                 }
             });
         } else {
@@ -914,6 +974,20 @@ impl GuardianService {
                     println!(
                         "🛡️ Guardian Watchdog: ASA auto-restart failed for server {} after {} attempts: {}",
                         server_id, AUTO_RESTART_MAX_ATTEMPTS, err
+                    );
+                    crate::services::notifications::NotificationService::dispatch(
+                        &h,
+                        crate::services::notifications::NotificationDispatch {
+                            title: &format!("Auto-Restart Failed — {}", server_name),
+                            message: &err,
+                            category: "crash",
+                            severity: "critical",
+                            source: "ASA",
+                            server_id: Some(server_id),
+                            server_name: Some(server_name.clone()),
+                            action_route: Some("/servers".to_string()),
+                            force_os_notification: false,
+                        },
                     );
                 }
             });

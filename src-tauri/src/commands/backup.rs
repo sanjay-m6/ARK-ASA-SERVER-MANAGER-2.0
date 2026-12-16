@@ -162,6 +162,21 @@ pub async fn create_backup(
             let backup_type_str = backup_type.clone();
             let err_msg = e.clone();
             tauri::async_runtime::spawn(async move {
+                crate::services::notifications::NotificationService::dispatch(
+                    &app_handle,
+                    crate::services::notifications::NotificationDispatch {
+                        title: &format!("Backup Failed — {}", name_clone),
+                        message: &format!("{} backup failed: {}", backup_type_str, err_msg),
+                        category: "backup",
+                        severity: "critical",
+                        source: "ASA",
+                        server_id: Some(server_id),
+                        server_name: Some(name_clone.clone()),
+                        action_route: Some("/backups".to_string()),
+                        force_os_notification: false,
+                    },
+                );
+
                 crate::services::discord::send_discord_webhook(
                     &app_handle,
                     "backupCompletion",
@@ -230,6 +245,21 @@ pub async fn create_backup(
         } else {
             format!("{:.2} MB", size_mb)
         };
+
+        crate::services::notifications::NotificationService::dispatch(
+            &app_handle,
+            crate::services::notifications::NotificationDispatch {
+                title: &format!("Backup Completed — {}", name_clone),
+                message: &format!("{} backup created ({})", backup_type_str, size_str),
+                category: "backup",
+                severity: "success",
+                source: "ASA",
+                server_id: Some(server_id),
+                server_name: Some(name_clone.clone()),
+                action_route: Some("/backups".to_string()),
+                force_os_notification: false,
+            },
+        );
 
         crate::services::discord::send_discord_webhook(
             &app_handle,

@@ -162,31 +162,25 @@ impl Database {
         // Official maps cache migration
         Self::run_official_maps_migration(conn)?;
 
+        // Global notifications and scheduled reminders migration
+        Self::run_notifications_migration(conn)?;
+
         Ok(())
     }
 
     fn run_discord_bridge_config_migration(conn: &Connection) -> Result<()> {
-        let mut stmt = conn.prepare("PRAGMA table_info(discord_bridge_config)")?;
-        let columns: Vec<String> = stmt
-            .query_map([], |row| row.get::<_, String>(1))?
-            .filter_map(|r| r.ok())
-            .collect();
+        crate::commands::discord::ensure_discord_bridge_table_schema(conn, false)?;
+        crate::commands::discord::ensure_discord_bridge_table_schema(conn, true)?;
 
-        if !columns.contains(&"admin_role_ids".to_string()) {
-            let _ = conn.execute("ALTER TABLE discord_bridge_config ADD COLUMN admin_role_ids TEXT DEFAULT '[]'", []);
-        }
-        if !columns.contains(&"moderator_role_ids".to_string()) {
-            let _ = conn.execute("ALTER TABLE discord_bridge_config ADD COLUMN moderator_role_ids TEXT DEFAULT '[]'", []);
-        }
-        if !columns.contains(&"status_update_interval".to_string()) {
-            let _ = conn.execute("ALTER TABLE discord_bridge_config ADD COLUMN status_update_interval INTEGER DEFAULT 60", []);
-        }
-        if !columns.contains(&"notifications_channel_id".to_string()) {
-            let _ = conn.execute("ALTER TABLE discord_bridge_config ADD COLUMN notifications_channel_id TEXT DEFAULT ''", []);
-        }
-        if !columns.contains(&"admin_channel_id".to_string()) {
-            let _ = conn.execute("ALTER TABLE discord_bridge_config ADD COLUMN admin_channel_id TEXT DEFAULT ''", []);
-        }
+        // Repair any corrupted rows marked enabled without a bot token
+        let _ = conn.execute(
+            "UPDATE discord_bridge_config SET enabled = 0 WHERE enabled = 1 AND TRIM(COALESCE(bot_token, '')) = ''",
+            [],
+        );
+        let _ = conn.execute(
+            "UPDATE ase_discord_bridge_config SET enabled = 0 WHERE enabled = 1 AND TRIM(COALESCE(bot_token, '')) = ''",
+            [],
+        );
 
         Ok(())
     }
@@ -406,6 +400,22 @@ impl Database {
             ("windows_startup_shortcut", "false"),
             ("loop_prevention_max_crashes", "3"),
             ("loop_prevention_time_window_mins", "15"),
+            ("notif_global_enabled", "true"),
+            ("notif_native_os_enabled", "true"),
+            ("notif_tray_only", "false"),
+            ("notif_in_app_enabled", "true"),
+            ("notif_sound_enabled", "true"),
+            ("notif_cat_crashes", "true"),
+            ("notif_cat_lifecycle", "true"),
+            ("notif_cat_backups", "true"),
+            ("notif_cat_updates", "true"),
+            ("notif_cat_reminders", "true"),
+            ("notif_daily_summary_enabled", "true"),
+            ("notif_daily_summary_time", "09:00"),
+            ("notif_daily_summary_last_sent_date", ""),
+            ("notif_quiet_hours_enabled", "false"),
+            ("notif_quiet_hours_start", "23:00"),
+            ("notif_quiet_hours_end", "07:00"),
         ];
 
         for &(key, val) in &defaults {
@@ -1934,6 +1944,46 @@ impl Database {
                 size TEXT NOT NULL DEFAULT 'Large (~10 GB)',
                 source TEXT NOT NULL DEFAULT 'steam_dlc',
                 last_synced_at TEXT
+            );"
+        )?;
+        Ok(())
+    }
+
+    fn run_notifications_migration(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS app_notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'system',
+                severity TEXT NOT NULL DEFAULT 'info',
+                source TEXT NOT NULL DEFAULT 'global',
+                server_id INTEGER,
+                server_name TEXT,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                action_route TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_app_notifications_created ON app_notifications(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_app_notifications_unread ON app_notifications(is_read);
+
+            CREATE TABLE IF NOT EXISTS app_reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL DEFAULT '',
+                schedule_type TEXT NOT NULL DEFAULT 'daily',
+                remind_at_time TEXT NOT NULL DEFAULT '09:00',
+                days_of_week TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
+                remind_at_datetime TEXT,
+                interval_minutes INTEGER NOT NULL DEFAULT 60,
+                severity TEXT NOT NULL DEFAULT 'info',
+                server_id INTEGER,
+                server_type TEXT NOT NULL DEFAULT 'global',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                notify_native_os INTEGER NOT NULL DEFAULT 1,
+                include_in_daily_summary INTEGER NOT NULL DEFAULT 1,
+                last_triggered_at TEXT,
+                created_at TEXT NOT NULL
             );"
         )?;
         Ok(())

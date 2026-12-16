@@ -169,6 +169,9 @@ impl SchedulerService {
 
         // 7. Scheduled routines (opening hours, maintenance, events)
         crate::services::routines::process_due_routines(app_handle, time).await;
+
+        // 8. Global Reminders & Daily Summary Native OS Notifications
+        crate::services::notifications::NotificationService::process_scheduled_tick(app_handle, time).await;
     }
 
     async fn process_ase_tasks(app_handle: &AppHandle, time: DateTime<Local>) {

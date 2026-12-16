@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useBlocker, useSearchParams } from 'react-router-dom';
-import { Save, Key, Lock, CheckCircle, AlertCircle, ExternalLink, RefreshCw, Download, Clock, History, Undo2, Globe, Trash2, Bot, FolderOpen, FileText, Search, Copy, Check, Terminal, X, Cpu, Loader2, Eye, EyeOff, Shield, Zap, Palette, Settings as SettingsIcon } from 'lucide-react';
+import { Save, Key, Lock, CheckCircle, AlertCircle, ExternalLink, RefreshCw, Download, Clock, History, Undo2, Globe, Trash2, Bot, FolderOpen, FileText, Search, Copy, Check, Terminal, X, Cpu, Loader2, Eye, EyeOff, Shield, Zap, Palette, Bell, Settings as SettingsIcon } from 'lucide-react';
 import PageHeader from '../components/ui/PageHeader';
 import FilterTabs from '../components/ui/FilterTabs';
 import { getSetting, setSetting, getAllServers } from '../utils/tauri';
@@ -14,6 +14,7 @@ import StartupSettings from '../components/settings/StartupSettings';
 import AppearanceSettings from '../components/settings/AppearanceSettings';
 import LanguageSettings from '../components/settings/LanguageSettings';
 import WebPanelSettings from '../components/settings/WebPanelSettings';
+import NotificationSettings from '../components/settings/NotificationSettings';
 import { manualCheckForUpdates } from '../components/UpdateChecker';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
@@ -82,13 +83,13 @@ export default function Settings() {
     useEffect(() => {
         invoke<string>('get_steamcmd_dir')
             .then(setResolvedSteamcmdPath)
-            .catch(() => {});
+            .catch(() => { });
     }, [customSteamcmdPath]);
 
     const [searchParams] = useSearchParams();
-    const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup' | 'web_panel'>(() => {
+    const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup' | 'notifications' | 'web_panel'>(() => {
         const tabParam = searchParams.get('tab');
-        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'web_panel') {
+        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'notifications' || tabParam === 'web_panel') {
             return tabParam;
         }
         return 'api';
@@ -96,7 +97,7 @@ export default function Settings() {
 
     useEffect(() => {
         const tabParam = searchParams.get('tab');
-        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'web_panel') {
+        if (tabParam === 'api' || tabParam === 'appearance' || tabParam === 'firewall' || tabParam === 'updates' || tabParam === 'language' || tabParam === 'startup' || tabParam === 'notifications' || tabParam === 'web_panel') {
             setActiveTab(tabParam);
         }
     }, [searchParams]);
@@ -230,7 +231,7 @@ export default function Settings() {
             if (lmBaseUrl) setLmStudioBaseUrl(lmBaseUrl);
             if (lmModel) setLmStudioModel(lmModel);
             if (lmApiKey) setLmStudioApiKey(lmApiKey);
-            
+
             setGlobalAutoStartEnabled(gasEnabled === 'true');
             setGlobalBootDelay(gbDelay || '0');
             setStartMinimizedToTray(minTray === 'true');
@@ -383,8 +384,8 @@ export default function Settings() {
         // Notify UpdateChecker to restart interval
         window.dispatchEvent(new Event('update-settings-changed'));
 
-        toast.success(newValue 
-            ? t('settings.updatesTab.autoEnabled', 'Automatic updates enabled') 
+        toast.success(newValue
+            ? t('settings.updatesTab.autoEnabled', 'Automatic updates enabled')
             : t('settings.updatesTab.autoDisabled', 'Automatic updates disabled')
         );
     };
@@ -419,7 +420,7 @@ export default function Settings() {
         if (!window.confirm(t('settings.integrations.confirmRollback', { version, defaultValue: `Are you sure you want to roll back to v${version}? This will restart the application.` }))) {
             return;
         }
-        
+
         const rollbackToast = toast.loading(t('settings.integrations.rollbackStarting', { version, defaultValue: `Initiating rollback to v${version}... Downloading installer.` }));
         try {
             await invoke('rollback_to_version', { version });
@@ -433,7 +434,7 @@ export default function Settings() {
         if (!window.confirm(t('settings.integrations.confirmUninstall', 'Are you sure you want to uninstall the application? This will terminate the Server Manager and run the uninstaller.'))) {
             return;
         }
-        
+
         try {
             await invoke('uninstall_application');
         } catch (error) {
@@ -631,8 +632,8 @@ export default function Settings() {
                                 {isSaving
                                     ? t('common.saving', 'Saving')
                                     : isDirty && !autoSaveEnabled
-                                    ? t('settings.saveUnsaved', 'Save changes')
-                                    : t('common.saveSettings', 'Save settings')}
+                                        ? t('settings.saveUnsaved', 'Save changes')
+                                        : t('common.saveSettings', 'Save settings')}
                             </span>
                         </button>
                     </div>
@@ -646,6 +647,7 @@ export default function Settings() {
                     { id: 'firewall', label: t('settings.tabs.firewall', 'Firewall'), icon: Shield },
                     { id: 'updates', label: t('settings.tabs.updates', 'Updates'), icon: RefreshCw },
                     { id: 'startup', label: t('settings.tabs.startup', 'Startup'), icon: Zap },
+                    { id: 'notifications', label: t('settings.tabs.notifications', 'Notifications'), icon: Bell },
                     { id: 'language', label: t('settings.tabs.language', 'Language'), icon: Globe },
                     { id: 'web_panel', label: t('settings.tabs.webPanel', 'Web remote'), icon: Terminal },
                 ]}
@@ -1231,7 +1233,7 @@ export default function Settings() {
                                                 type="text"
                                                 value={lmStudioBaseUrl}
                                                 onChange={(e) => setLmStudioBaseUrl(e.target.value)}
-                                                onBlur={() => setSetting('lmstudio_base_url', lmStudioBaseUrl).catch(() => {})}
+                                                onBlur={() => setSetting('lmstudio_base_url', lmStudioBaseUrl).catch(() => { })}
                                                 placeholder="http://localhost:1234/v1"
                                                 className="w-full pl-10 pr-4 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
                                             />
@@ -1248,7 +1250,7 @@ export default function Settings() {
                                                 type={showLmStudioKey ? 'text' : 'password'}
                                                 value={lmStudioApiKey}
                                                 onChange={(e) => setLmStudioApiKey(e.target.value)}
-                                                onBlur={() => setSetting('lmstudio_api_key', lmStudioApiKey).catch(() => {})}
+                                                onBlur={() => setSetting('lmstudio_api_key', lmStudioApiKey).catch(() => { })}
                                                 placeholder={t('settings.integrations.apiTokenPlaceholder', 'Leave blank for local server')}
                                                 className="w-full pl-10 pr-11 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
                                             />
@@ -1272,7 +1274,7 @@ export default function Settings() {
                                             type="text"
                                             value={lmStudioModel}
                                             onChange={(e) => setLmStudioModel(e.target.value)}
-                                            onBlur={() => setSetting('lmstudio_model', lmStudioModel).catch(() => {})}
+                                            onBlur={() => setSetting('lmstudio_model', lmStudioModel).catch(() => { })}
                                             placeholder={t('settings.integrations.modelPlaceholder', 'Auto-detect or enter model id')}
                                             list="lmstudio-models"
                                             className="flex-1 px-3.5 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] transition-colors"
@@ -1402,7 +1404,7 @@ export default function Settings() {
                                         </p>
                                     </div>
                                 </div>
-                                
+
                                 <button
                                     type="button"
                                     onClick={handleAutoUpdateToggle}
@@ -1446,7 +1448,7 @@ export default function Settings() {
                                                 isSelected
                                                     ? channel.id === 'release' ? 'bg-sky-500/10 border-sky-500/40 text-[var(--text-primary)]'
                                                         : channel.id === 'beta' ? 'bg-amber-500/10 border-amber-500/40 text-[var(--text-primary)]'
-                                                        : 'bg-red-500/10 border-red-500/40 text-[var(--text-primary)]'
+                                                            : 'bg-red-500/10 border-red-500/40 text-[var(--text-primary)]'
                                                     : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
                                             )}
                                         >
@@ -1667,6 +1669,8 @@ export default function Settings() {
                     setSilentHeadlessStartup={setSilentHeadlessStartup}
                 />
 
+            ) : activeTab === 'notifications' ? (
+                <NotificationSettings />
             ) : activeTab === 'language' ? (
                 <LanguageSettings />
             ) : activeTab === 'web_panel' ? (
@@ -1690,15 +1694,15 @@ export default function Settings() {
                                     {autoSaveEnabled
                                         ? (autoSaveStatus === 'saving' ? t('settings.autoSaving', 'Saving changes') : t('settings.autoSaveActive', 'Auto-save enabled'))
                                         : isDirty
-                                        ? t('settings.unsavedChanges', 'Unsaved changes')
-                                        : t('settings.allSaved', 'Preferences saved')}
+                                            ? t('settings.unsavedChanges', 'Unsaved changes')
+                                            : t('settings.allSaved', 'Preferences saved')}
                                 </span>
                                 <span className="text-xs text-[var(--text-muted)] block">
                                     {autoSaveEnabled
                                         ? t('settings.autoSaveNotice', 'Changes save automatically')
                                         : isDirty
-                                        ? t('settings.unsavedChangesDesc', 'Save to apply changes')
-                                        : t('settings.savedNotice', 'Up to date')}
+                                            ? t('settings.unsavedChangesDesc', 'Save to apply changes')
+                                            : t('settings.savedNotice', 'Up to date')}
                                 </span>
                             </div>
                         </div>
@@ -1733,8 +1737,8 @@ export default function Settings() {
                                     {isSaving
                                         ? t('common.saving', 'Saving')
                                         : (isDirty && !autoSaveEnabled)
-                                        ? t('settings.saveUnsavedShort', 'Save changes')
-                                        : t('common.saveSettings', 'Saved')}
+                                            ? t('settings.saveUnsavedShort', 'Save changes')
+                                            : t('common.saveSettings', 'Saved')}
                                 </span>
                             </button>
                         </div>

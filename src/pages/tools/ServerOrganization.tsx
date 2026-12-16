@@ -453,7 +453,8 @@ export default function ServerOrganization() {
                           <h5 className="text-xs font-medium text-[var(--text-muted)] mb-2.5">{t('serverOrganization.folders.assignedNodes', 'Assigned Nodes')}</h5>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                             {servers.map(server => {
-                              const isAssigned = snapshot?.servers.find((s: any) => s.id === server.id)?.folderIds?.includes(folder.id);
+                              const snapServer = snapshot?.servers?.find((s: any) => s.id === server.id);
+                              const isAssigned = snapServer?.folderIds?.includes(folder.id);
                               return (
                                 <div
                                   key={server.id}
@@ -466,7 +467,7 @@ export default function ServerOrganization() {
                                     <Server className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
                                     <div className="truncate">
                                       <span className="text-xs font-medium text-[var(--text-primary)]">
-                                        {snapshot?.servers.find((s: any) => s.id === server.id)?.customization?.displayName || server.name}
+                                        {snapshot?.servers?.find((s: any) => s.id === server.id)?.customization?.displayName || server.name}
                                       </span>
                                       <span className="text-xs text-[var(--text-muted)] ml-1.5">({t(`logs.serverStatus.${server.status}`, { defaultValue: server.status })})</span>
                                     </div>
@@ -521,7 +522,7 @@ export default function ServerOrganization() {
                   </p>
 
                   <div className="space-y-2">
-                    {snapshot?.servers.map((server: any, idx: number) => (
+                    {(snapshot?.servers || []).map((server: any, idx: number) => (
                       <div key={server.id} className="p-2.5 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">{idx + 1}.</span>
@@ -541,7 +542,7 @@ export default function ServerOrganization() {
                           </button>
                           <button
                             onClick={() => handleMoveOrder(server.id, 'down')}
-                            disabled={idx === snapshot.servers.length - 1}
+                            disabled={idx === (snapshot?.servers?.length || 1) - 1}
                             className="h-6 w-6 flex items-center justify-center hover:bg-[var(--surface-hover)] rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
                             aria-label="Move down"
                           >
@@ -564,7 +565,7 @@ export default function ServerOrganization() {
                 <h3 className="text-xs font-semibold text-[var(--text-muted)]">{t('serverOrganization.custom.selectNode', 'Select Server Node')}</h3>
                 <div className="space-y-2">
                   {servers.map(server => {
-                    const cust = snapshot?.servers.find((s: any) => s.id === server.id)?.customization;
+                    const cust = snapshot?.servers?.find((s: any) => s.id === server.id)?.customization;
                     const isSelected = selectedCustomServer === server.id;
 
                     return (

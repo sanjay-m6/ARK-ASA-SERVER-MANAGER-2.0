@@ -14,6 +14,7 @@ pub mod file_manager;
 pub mod firewall;
 pub mod import;
 pub mod mods;
+pub mod notifications;
 pub mod player;
 pub mod plugin;
 pub mod rcon;

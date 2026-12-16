@@ -298,6 +298,26 @@ pub fn start(app: AppHandle, routine: Routine) -> Result<(), String> {
         };
         log::info!("📋 [Routine] '{}' finished: {}{}", routine.name, status, error.as_deref().map(|e| format!(" ({})", e)).unwrap_or_default());
         update_run_record(&app, routine.id, status, error.as_deref(), routine.run_once && status == "success");
+        if status == "success" || status == "failed" {
+            let msg = match &error {
+                Some(err) => format!("Routine '{}' failed: {}", routine.name, err),
+                None => format!("Routine '{}' completed ({} steps).", routine.name, routine.steps.len()),
+            };
+            crate::services::notifications::NotificationService::dispatch(
+                &app,
+                crate::services::notifications::NotificationDispatch {
+                    title: &format!("Routine {}: {}", if status == "success" { "Completed" } else { "Failed" }, routine.name),
+                    message: &msg,
+                    category: "server",
+                    severity: if status == "success" { "success" } else { "warning" },
+                    source: &routine.server_type,
+                    server_id: Some(routine.server_id),
+                    server_name: None,
+                    action_route: Some(if is_ase_type(&routine.server_type) { "/ase/scheduler" } else { "/scheduler" }.to_string()),
+                    force_os_notification: false,
+                },
+            );
+        }
         emit(&app, &routine, routine.steps.len(), String::new(), status, error);
     });
     Ok(())
