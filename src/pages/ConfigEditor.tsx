@@ -2783,9 +2783,9 @@ export default function ConfigEditor() {
     ];
 
     return (
-        <div className="h-full flex flex-col rounded-[12px] overflow-hidden border border-[var(--border)] bg-[var(--bg-primary)]">
+        <div className="h-full min-h-0 flex flex-col rounded-[12px] overflow-hidden border border-[var(--border)] bg-[var(--bg-primary)]">
             {/* Header */}
-            <div className="px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
+            <div className="shrink-0 px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-3 flex-1 flex-wrap min-w-0">
                         <div className="flex items-center gap-3">
@@ -2881,7 +2881,7 @@ export default function ConfigEditor() {
 
             {/* Validation Banner */}
             {conflicts.length > 0 && viewMode === 'visual' && (
-                <div className="bg-[var(--surface)] border-b border-[var(--warning)]/30 px-6 py-3 flex flex-col gap-2">
+                <div className="shrink-0 bg-[var(--surface)] border-b border-[var(--warning)]/30 px-6 py-3 flex flex-col gap-2">
                     {conflicts.map((issue, idx) => (
                         <div key={idx} className="flex items-start gap-2.5 text-xs">
                             <AlertTriangle className="w-4 h-4 text-[var(--warning)] mt-0.5 shrink-0" strokeWidth={1.5} />
@@ -2892,7 +2892,7 @@ export default function ConfigEditor() {
             )}
 
             {/* Main Content */}
-            <div className="flex-1 flex overflow-hidden relative">
+            <div className="flex-1 min-h-0 flex overflow-hidden relative">
                 {viewMode === 'anti-cheat' ? (
                     <div className="w-full h-full overflow-y-auto bg-[var(--bg-primary)]">
                         <AntiCheatDashboard serverId={selectedServerId} />
@@ -2906,14 +2906,14 @@ export default function ConfigEditor() {
                         {/* Sidebar */}
                         <div
                             className={cn(
-                                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-y-auto relative transition-[width] duration-200 ease-unslop flex flex-col',
+                                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-hidden h-full min-h-0 shrink-0 relative transition-[width] duration-200 ease-unslop flex flex-col',
                                 isSidebarCollapsed && 'w-0 overflow-hidden border-r-0'
                             )}
                             style={{ width: isSidebarCollapsed ? 0 : `${sidebarWidth}px` }}
                         >
                             {!isSidebarCollapsed && (
                                 <>
-                                    <div className="p-4 border-b border-[var(--border)]">
+                                    <div className="shrink-0 p-4 border-b border-[var(--border)]">
                                         <div className="relative">
                                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
                                             <input
@@ -2951,7 +2951,7 @@ export default function ConfigEditor() {
                                             </p>
                                         )}
                                     </div>
-                                    <div className="p-3 space-y-6 overflow-y-auto flex-1 custom-scrollbar">
+                                    <div className="p-3 space-y-6 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
                                         {([
                                             { source: 'GameUserSettings' as const, heading: t('configEditor.sidebar.gus', 'GameUserSettings.ini') },
                                             { source: 'Game' as const, heading: t('configEditor.sidebar.gameIni', 'Game.ini') }
@@ -3029,7 +3029,7 @@ export default function ConfigEditor() {
                         </button>
 
                         {/* Editor Area */}
-                        <div className="flex-1 overflow-y-auto bg-[var(--bg-primary)] p-6 custom-scrollbar">
+                        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--bg-primary)] p-6 custom-scrollbar">
                             {isLoading && !configs.GameUserSettings.size ? (
                                 <div className="flex items-center justify-center h-full">
                                     <div className="flex flex-col items-center gap-3">
@@ -3100,7 +3100,7 @@ export default function ConfigEditor() {
                         </div>
                     </>
                 ) : viewMode === 'levels' ? (
-                    <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
+                    <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
                         <div className="max-w-3xl mx-auto space-y-6">
                             <div className="bg-[var(--surface)] rounded-[12px] p-6 border border-[var(--border)]">
                                 <div className="flex items-center gap-3 mb-2">
@@ -3191,7 +3191,7 @@ export default function ConfigEditor() {
                         </div>
                     </div>
                 ) : viewMode === 'stats' ? (
-                    <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
+                    <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[var(--bg-primary)] custom-scrollbar">
                         <div className="max-w-4xl mx-auto">
                             <StatMultiplierEditor
                                 getValue={getValue}
@@ -3200,7 +3200,7 @@ export default function ConfigEditor() {
                         </div>
                     </div>
                 ) : (
-                    <div className="flex-1 overflow-hidden relative p-4 bg-[var(--bg-deep)]">
+                    <div className="flex-1 min-h-0 overflow-hidden relative p-4 bg-[var(--bg-deep)]">
                         <div className="absolute top-6 right-8 z-10">
                             <button
                                 type="button"

@@ -248,18 +248,50 @@ impl IniParser {
             normalized_crlf.push_str("\r\n");
         }
 
-        // Atomic write via temp file
-        let tmp_path = path.with_extension("tmp");
+        // Atomic write via unique per-write temp file so concurrent saves never collide on `.tmp`
+        let unique_suffix = format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "config.ini".to_string());
+        let tmp_path = path.with_file_name(format!("{}.{}", file_name, unique_suffix));
         let write_result = (|| -> std::io::Result<()> {
             let mut file = std::fs::File::create(&tmp_path)?;
             file.write_all(normalized_crlf.as_bytes())?;
-            file.flush()?;
+            file.sync_all()?;
             drop(file);
-            if std::fs::rename(&tmp_path, path).is_ok() {
-                return Ok(());
+            if let Err(rename_err) = std::fs::rename(&tmp_path, path) {
+                // On Windows, rename can fail if target is temporarily locked/existing on some filesystems
+                #[cfg(windows)]
+                {
+                    let backup_ok = if path.exists() {
+                        let bak_path = path.with_file_name(format!("{}.{}.bak", file_name, unique_suffix));
+                        if std::fs::rename(path, &bak_path).is_ok() {
+                            if std::fs::rename(&tmp_path, path).is_ok() {
+                                let _ = std::fs::remove_file(&bak_path);
+                                return Ok(());
+                            }
+                            let _ = std::fs::rename(&bak_path, path);
+                        }
+                        false
+                    } else {
+                        false
+                    };
+                    if backup_ok {
+                        return Ok(());
+                    }
+                }
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(rename_err);
             }
-            let _ = std::fs::remove_file(&tmp_path);
-            std::fs::write(path, normalized_crlf.as_bytes())
+            Ok(())
         })();
 
         // Restore Read-Only attribute if it was originally set
@@ -764,5 +796,46 @@ Message=true\r
             "Struct/array literals must remain untouched"
         );
         assert!(normalized.contains("[MessageOfTheDay]\r\nMessage=true\r\n"));
+    }
+
+    #[test]
+    fn test_atomic_write_preserves_false_zero_empty_unknown_and_leaves_no_tmp() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "asm_atomic_ini_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let target = tmp_dir.join("GameUserSettings.ini");
+
+        let content = "\
+[ServerSettings]
+ServerPVE=False
+DifficultyOffset=0
+ServerPassword=
+CustomUnknownKey=KeepMe123
+[/Script/ShooterGame.ShooterGameMode]
+ConfigOverrideItemMaxQuantity=(ItemClassString=\"A\")
+ConfigOverrideItemMaxQuantity=(ItemClassString=\"B\")
+";
+        IniParser::write_string_to_file_utf8(&target, content).unwrap();
+        let read_back = IniParser::read_file_to_string(&target).unwrap();
+        assert!(read_back.contains("ServerPVE=False"));
+        assert!(read_back.contains("DifficultyOffset=0"));
+        assert!(read_back.contains("ServerPassword="));
+        assert!(read_back.contains("CustomUnknownKey=KeepMe123"));
+        assert_eq!(read_back.matches("ConfigOverrideItemMaxQuantity=").count(), 2);
+
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&tmp_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "No .tmp file should remain after atomic write");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

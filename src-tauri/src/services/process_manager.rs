@@ -201,7 +201,7 @@ fn run_command_output_with_timeout(
 }
 
 /// Checks whether a running OS PID is an ARK server executable before sending termination signals.
-fn is_ark_pid(pid: u32) -> bool {
+pub(crate) fn is_ark_pid(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
         if let Some(task_out) = run_command_output_with_timeout(
@@ -233,7 +233,7 @@ fn is_ark_pid(pid: u32) -> bool {
 }
 
 /// Verifies `pid` belongs to an ARK server executable and terminates its process tree with bounded timeout.
-fn kill_ark_pid_if_verified(pid: u32, server_id: i64, context_label: &str) -> bool {
+pub(crate) fn kill_ark_pid_if_verified(pid: u32, server_id: i64, context_label: &str) -> bool {
     if !is_ark_pid(pid) {
         println!(
             "  🛡️ [{}] PID {} for server {} is NOT an ARK server. Skipping termination to protect external processes.",
@@ -262,7 +262,7 @@ fn kill_ark_pid_if_verified(pid: u32, server_id: i64, context_label: &str) -> bo
 }
 
 /// Waits up to `max_wait` for any killed OS PIDs to leave the process table and release file locks.
-fn wait_for_pids_exit(pids: &[u32], max_wait: std::time::Duration) {
+pub(crate) fn wait_for_pids_exit(pids: &[u32], max_wait: std::time::Duration) {
     let candidates: Vec<u32> = pids.iter().copied().filter(|&p| p > 4).collect();
     if candidates.is_empty() {
         return;
@@ -1580,8 +1580,10 @@ impl ProcessManager {
                         "server-status-change",
                         ServerStatusEvent::from_signed_id(id, status.as_str()),
                     );
-                    // Update DB status to persist "online" vs "running"
-                    if let Some(state) = monitor_handle.try_state::<AppState>() {
+                    // Update DB status to persist "online" vs "running" in a tight lock scope.
+                    // Never call get_server_name() or NotificationService::dispatch() while holding
+                    // `state.db.lock()` (non-reentrant std::sync::Mutex -> guaranteed self-deadlock!).
+                    let (db_updated, online_server_name) = if let Some(state) = monitor_handle.try_state::<AppState>() {
                         if let Ok(db) = state.db.lock() {
                             if let Ok(conn) = db.get_connection() {
                                 match conn.execute(
@@ -1589,41 +1591,62 @@ impl ProcessManager {
                                     rusqlite::params![status, id],
                                 ) {
                                     Ok(_) => {
-                                        println!("  ✅ DB Updated: Server {} -> {}", id, status);
-                                        if status == "online" {
-                                            let app_handle_clone = monitor_handle.clone();
-                                            let online_name = get_server_name(&monitor_handle, id);
-                                            let online_src = if id < 0 { "ASE" } else { "ASA" };
-                                            let online_route = if id < 0 { "/ase/servers" } else { "/servers" }.to_string();
-                                            crate::services::notifications::NotificationService::dispatch(
-                                                &monitor_handle,
-                                                crate::services::notifications::NotificationDispatch {
-                                                    title: &format!("Server Online — {}", online_name),
-                                                    message: "Server is online and ready for players.",
-                                                    category: "server",
-                                                    severity: "success",
-                                                    source: online_src,
-                                                    server_id: Some(id.abs()),
-                                                    server_name: Some(online_name),
-                                                    action_route: Some(online_route),
-                                                    force_os_notification: false,
-                                                },
-                                            );
-                                            tauri::async_runtime::spawn(async move {
-                                                crate::services::scheduler::SchedulerService::run_online_tasks(&app_handle_clone, id).await;
-                                            });
-                                        }
+                                        let name = if status == "online" {
+                                            conn.query_row(
+                                                "SELECT name FROM servers WHERE id = ?1",
+                                                [id],
+                                                |row| row.get::<_, String>(0),
+                                            )
+                                            .ok()
+                                        } else {
+                                            None
+                                        };
+                                        (true, name)
                                     }
-                                    Err(e) => println!("  ❌ DB Update Failed for Server {}: {}", id, e),
+                                    Err(e) => {
+                                        println!("  ❌ DB Update Failed for Server {}: {}", id, e);
+                                        (false, None)
+                                    }
                                 }
                             } else {
                                 println!("  ❌ Failed to get DB connection for status update");
+                                (false, None)
                             }
                         } else {
                             println!("  ❌ Failed to lock DB for status update");
+                            (false, None)
                         }
                     } else {
                         println!("  ❌ Failed to get AppState for status update");
+                        (false, None)
+                    };
+
+                    if db_updated {
+                        println!("  ✅ DB Updated: Server {} -> {}", id, status);
+                        if status == "online" {
+                            let app_handle_clone = monitor_handle.clone();
+                            let online_name = online_server_name
+                                .unwrap_or_else(|| format!("Server #{}", id.abs()));
+                            let online_src = if id < 0 { "ASE" } else { "ASA" };
+                            let online_route = if id < 0 { "/ase/servers" } else { "/servers" }.to_string();
+                            crate::services::notifications::NotificationService::dispatch(
+                                &monitor_handle,
+                                crate::services::notifications::NotificationDispatch {
+                                    title: &format!("Server Online — {}", online_name),
+                                    message: "Server is online and ready for players.",
+                                    category: "server",
+                                    severity: "success",
+                                    source: online_src,
+                                    server_id: Some(id.abs()),
+                                    server_name: Some(online_name),
+                                    action_route: Some(online_route),
+                                    force_os_notification: false,
+                                },
+                            );
+                            tauri::async_runtime::spawn(async move {
+                                crate::services::scheduler::SchedulerService::run_online_tasks(&app_handle_clone, id).await;
+                            });
+                        }
                     }
                 }
 
@@ -3524,7 +3547,7 @@ impl ProcessManager {
                 println!("  📡 RCON connected, sending SaveWorld...");
                 let _ = rcon.save_world(server_id).await;
 
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
                 println!("  📡 Sending DoExit/Quit...");
                 use tauri::Manager;
@@ -3532,7 +3555,16 @@ impl ProcessManager {
                     let guard = guardian.0.lock().await;
                     guard.mark_as_stopping(server_id).await;
                 }
-                let _ = rcon.send_command(server_id, "DoExit").await;
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(8),
+                    rcon.send_shutdown_command(server_id, "DoExit"),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => println!("  ✅ DoExit dispatched for server {}", server_id),
+                    Ok(Err(e)) => println!("  ⚠️ DoExit failed for server {}: {}", server_id, e),
+                    Err(_) => println!("  ⚠️ DoExit timed out (8s) for server {}", server_id),
+                }
 
                 // Wait for process to exit naturally
                 let mut attempts = 0;

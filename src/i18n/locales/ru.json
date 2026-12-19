@@ -580,6 +580,19 @@
       "verifyFilesLaunch": "Проверка файлов перед запуском",
       "installPatchesAuto": "Автоматическая установка патчей Steam",
       "managementConfig": "Управление и настройки"
+    },
+    "labels": {
+      "latestPublicBuild": "Последняя публичная сборка:",
+      "grid": "Сетка",
+      "list": "Список",
+      "gridViewTooltip": "Вид сеткой",
+      "listViewTooltip": "Вид списком",
+      "templates": "Шаблоны и пресеты",
+      "templatesTooltip": "Экспорт, импорт и применение шаблонов и модпаков",
+      "exportProfile": "Экспорт профиля",
+      "exportProfileTooltip": "Экспортировать профиль выбранного сервера в JSON",
+      "profile": "Профиль:",
+      "serverBuild": "Сборка сервера"
     }
   },
   "configEditor": {
@@ -3843,5 +3856,17 @@
     "ultraEcoModeDesc": "Агрессивно снижает потребление памяти при простое в фоне.",
     "ecoModeActive": "Эко-режим активен",
     "enableEcoMode": "Включить эко-режим"
+  },
+  "serverOrgBar": {
+    "allServers": "Все серверы",
+    "categories": "Категории",
+    "openPage": "Открыть организацию серверов"
+  },
+  "topBar": {
+    "notifications": "Уведомления",
+    "markAllRead": "Отметить все как прочитанные",
+    "markAllReadShort": "Прочитано",
+    "clearNotifications": "Очистить историю",
+    "manageNotifications": "Уведомления и напоминания"
   }
 }

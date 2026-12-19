@@ -2,16 +2,71 @@ import { create } from 'zustand';
 import type { Server, ServerStatus } from '../types';
 import i18n from '../i18n';
 
+export type ServerOperationKind =
+    | 'idle'
+    | 'starting'
+    | 'stopping'
+    | 'restarting'
+    | 'updating'
+    | 'reconciling'
+    | 'failed';
+
+export interface ServerOperationEntry {
+    state: ServerOperationKind;
+    error?: string | null;
+    startedAt?: number;
+}
+
+const BUSY_OPERATION_STATES = new Set<ServerOperationKind>([
+    'starting',
+    'stopping',
+    'restarting',
+    'updating',
+    'reconciling',
+]);
+
+let refreshSeq = 0;
+let latestAppliedRefreshSeq = 0;
+let versionPollInFlight = false;
+
+function shallowServerEquals(a: Server, b: Server): boolean {
+    if (a === b) return true;
+    return (
+        a.id === b.id &&
+        a.name === b.name &&
+        a.status === b.status &&
+        a.ipAddress === b.ipAddress &&
+        a.installPath === b.installPath &&
+        a.autoStart === b.autoStart &&
+        a.autoStop === b.autoStop &&
+        a.intelligentMode === b.intelligentMode &&
+        a.reachability === b.reachability &&
+        a.ports?.gamePort === b.ports?.gamePort &&
+        a.ports?.queryPort === b.ports?.queryPort &&
+        a.ports?.rconPort === b.ports?.rconPort &&
+        a.config?.mapName === b.config?.mapName &&
+        a.config?.clusterId === b.config?.clusterId &&
+        a.config?.maxPlayers === b.config?.maxPlayers &&
+        a.rconConfig?.enabled === b.rconConfig?.enabled &&
+        JSON.stringify(a) === JSON.stringify(b)
+    );
+}
+
 interface ServerStore {
     servers: Server[];
     activeServer: Server | null;
     serverVersions: Record<number, string>;
     latestPublicVersion: string | null;
+    operationStates: Record<number, ServerOperationEntry>;
     setServers: (servers: Server[]) => void;
     addServer: (server: Server) => void;
     removeServer: (serverId: number) => void;
     updateServerStatus: (serverId: number, status: ServerStatus) => void;
     setActiveServer: (server: Server | null) => void;
+    beginServerOperation: (serverId: number, kind: Exclude<ServerOperationKind, 'idle' | 'failed'>) => boolean;
+    endServerOperation: (serverId: number) => void;
+    failServerOperation: (serverId: number, error: string) => void;
+    isServerBusy: (serverId: number) => boolean;
     checkReachability: (serverId: number, gamePort: number) => Promise<void>;
     refreshServers: () => Promise<void>;
     fetchServerVersion: (serverId: number, force?: boolean) => Promise<string>;
@@ -25,6 +80,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
     activeServer: null,
     serverVersions: {},
     latestPublicVersion: null,
+    operationStates: {},
 
     setServers: (servers) => set({ servers }),
 
@@ -32,20 +88,75 @@ export const useServerStore = create<ServerStore>((set, get) => ({
         servers: [...state.servers, server],
     })),
 
-    removeServer: (serverId) => set((state) => ({
-        servers: state.servers.filter((s) => s.id !== serverId),
-        activeServer: state.activeServer?.id === serverId ? null : state.activeServer,
-    })),
+    removeServer: (serverId) => set((state) => {
+        const nextOps = { ...state.operationStates };
+        delete nextOps[serverId];
+        return {
+            servers: state.servers.filter((s) => s.id !== serverId),
+            activeServer: state.activeServer?.id === serverId ? null : state.activeServer,
+            operationStates: nextOps,
+        };
+    }),
+
+    beginServerOperation: (serverId, kind) => {
+        const current = get().operationStates[serverId];
+        if (current && BUSY_OPERATION_STATES.has(current.state)) {
+            return false;
+        }
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: kind, error: null, startedAt: Date.now() },
+            },
+        }));
+        return true;
+    },
+
+    endServerOperation: (serverId) => {
+        set((state) => {
+            if (!state.operationStates[serverId] || state.operationStates[serverId].state === 'idle') {
+                return state;
+            }
+            const nextOps = { ...state.operationStates };
+            nextOps[serverId] = { state: 'idle', error: null };
+            return { operationStates: nextOps };
+        });
+    },
+
+    failServerOperation: (serverId, error) => {
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: 'failed', error, startedAt: state.operationStates[serverId]?.startedAt },
+            },
+        }));
+    },
+
+    isServerBusy: (serverId) => {
+        const entry = get().operationStates[serverId];
+        return Boolean(entry && BUSY_OPERATION_STATES.has(entry.state));
+    },
 
     updateServerStatus: (serverId, status) => {
-        set((state) => ({
-            servers: state.servers.map((server) =>
-                server.id === serverId ? { ...server, status } : server
-            ),
-            activeServer: state.activeServer?.id === serverId
-                ? { ...state.activeServer, status }
-                : state.activeServer,
-        }));
+        set((state) => {
+            const activeOp = state.operationStates[serverId]?.state;
+            // Ignore stale 'online' / 'running' flickers while this server is explicitly stopping or restarting
+            if ((activeOp === 'stopping' || activeOp === 'restarting') && (status === 'online' || status === 'running')) {
+                return state;
+            }
+            const prevServer = state.servers.find((s) => s.id === serverId);
+            if (prevServer && prevServer.status === status && state.activeServer?.id !== serverId) {
+                return state;
+            }
+            return {
+                servers: state.servers.map((server) =>
+                    server.id === serverId ? { ...server, status } : server
+                ),
+                activeServer: state.activeServer?.id === serverId
+                    ? { ...state.activeServer, status }
+                    : state.activeServer,
+            };
+        });
 
         // Persist 'online' status to DB so refreshServers reads the correct state
         if (status === 'online') {
@@ -141,9 +252,16 @@ export const useServerStore = create<ServerStore>((set, get) => ({
     },
 
     refreshServers: async () => {
+        const seq = ++refreshSeq;
         try {
             const { getAllServers } = await import('../utils/tauri');
             const freshServers = await getAllServers();
+
+            // Drop stale out-of-order responses so slower polls never overwrite newer state
+            if (seq < latestAppliedRefreshSeq) {
+                return;
+            }
+            latestAppliedRefreshSeq = seq;
 
             const savedActiveIdStr = localStorage.getItem('activeAsaServerId');
             const savedActiveId = savedActiveIdStr ? parseInt(savedActiveIdStr, 10) : null;
@@ -154,6 +272,13 @@ export const useServerStore = create<ServerStore>((set, get) => ({
                 );
                 const merged = freshServers.map(s => {
                     const currentStatus = currentStatusMap.get(s.id);
+                    const activeOp = state.operationStates[s.id]?.state;
+                    if (activeOp === 'stopping' && (s.status === 'online' || s.status === 'running' || s.status === 'starting')) {
+                        return { ...s, status: currentStatus ?? s.status };
+                    }
+                    if (activeOp === 'restarting' && (s.status === 'online' || s.status === 'running' || s.status === 'stopped')) {
+                        return { ...s, status: 'restarting' as ServerStatus };
+                    }
                     if (currentStatus === 'online' && (s.status === 'running' || s.status === 'starting')) {
                         return { ...s, status: 'online' as const };
                     }
@@ -166,7 +291,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
                     merged.some((s, i) => {
                         const prev = state.servers[i];
                         if (!prev) return true;
-                        return JSON.stringify(prev) !== JSON.stringify(s);
+                        return !shallowServerEquals(prev, s);
                     });
 
                 let newActive = state.activeServer ? merged.find(s => s.id === state.activeServer!.id) || state.activeServer : null;
@@ -194,11 +319,17 @@ export const useServerStore = create<ServerStore>((set, get) => ({
     }
 }));
 
-// Automatic background update checking every 10 minutes
+// Automatic background update checking every 10 minutes (overlap-guarded)
 if (typeof window !== 'undefined') {
     setInterval(() => {
+        if (versionPollInFlight) return;
+        versionPollInFlight = true;
         const store = useServerStore.getState();
-        store.fetchLatestPublicVersion().catch(console.error);
-        store.fetchAllServerVersions(true).catch(console.error);
+        Promise.allSettled([
+            store.fetchLatestPublicVersion(),
+            store.fetchAllServerVersions(true),
+        ]).finally(() => {
+            versionPollInFlight = false;
+        });
     }, 600000);
 }

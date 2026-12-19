@@ -30,6 +30,11 @@ import { useAseServerStore } from '../../ase/stores/aseServerStore';
 import { useInstallStore } from '../../stores/installStore';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { getEngineTheme } from '../../utils/gameTheme';
+import {
+    getServerStatusDisplayLabel,
+    getStatusTextClass,
+    summarizeServerStatuses,
+} from '../../utils/serverStatus';
 
 interface WebPanelStatusSummary {
     running: boolean;
@@ -47,6 +52,8 @@ export default function BottomBar() {
 
     const asaServers = useServerStore((s) => s.servers);
     const aseServers = useAseServerStore((s) => s.servers);
+    const asaOperationStates = useServerStore((s) => s.operationStates);
+    const aseOperationStates = useAseServerStore((s) => s.operationStates);
     const activeInstalls = useInstallStore((s) => s.activeInstalls);
     const setViewingPath = useInstallStore((s) => s.setViewingPath);
     const draftSetup = useInstallStore((s) => s.draftSetup);
@@ -56,6 +63,7 @@ export default function BottomBar() {
     const toggleInstallCenter = useInstallStore((s) => s.toggleInstallCenter);
 
     const servers = isASE ? aseServers : asaServers;
+    const operationStates = isASE ? aseOperationStates : asaOperationStates;
 
     const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
     const [livePlayers, setLivePlayers] = useState<number | null>(null);
@@ -64,15 +72,26 @@ export default function BottomBar() {
     const [appVersion, setAppVersion] = useState<string>('');
     const [isOptimizingRam, setIsOptimizingRam] = useState(false);
 
-    const runningServers = useMemo(
-        () =>
-            servers.filter((s: any) =>
-                ['running', 'online', 'starting', 'restarting', 'updating'].includes(
-                    String(s.status || '').toLowerCase()
-                )
-            ),
-        [servers]
+    const statusSummary = useMemo(
+        () => summarizeServerStatuses(servers, operationStates),
+        [servers, operationStates]
     );
+    const bottomStatusCount =
+        statusSummary.onlineCount > 0
+            ? statusSummary.onlineCount
+            : statusSummary.activeCount > 0
+                ? statusSummary.activeCount
+                : statusSummary.errorCount > 0
+                    ? statusSummary.errorCount
+                    : 0;
+    const bottomStatusLabel =
+        statusSummary.onlineCount > 0 || statusSummary.aggregateStatus === 'offline'
+            ? t('bottomBar.online', 'Online')
+            : getServerStatusDisplayLabel(t, statusSummary.aggregateStatus);
+    const bottomStatusTooltip =
+        statusSummary.onlineCount > 0 && statusSummary.activeCount > statusSummary.onlineCount
+            ? `${statusSummary.onlineCount} ${t('common.online', 'Online')}, ${statusSummary.activeCount - statusSummary.onlineCount} ${t('common.active', 'Active')}`
+            : t('bottomBar.serversTooltip', 'Open Server Manager');
 
     const fallbackPlayers = useMemo(
         () =>
@@ -232,20 +251,20 @@ export default function BottomBar() {
                     type="button"
                     onClick={() => navigate(serversPath)}
                     className="flex items-center gap-1.5 px-2 h-6 rounded-[6px] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
-                    title={t('bottomBar.serversTooltip', 'Open Server Manager')}
+                    title={bottomStatusTooltip}
                 >
                     <Server
                         className={cn(
                             'w-3.5 h-3.5',
-                            runningServers.length > 0 ? 'text-emerald-500 dark:text-[#4cc38a]' : 'text-[var(--text-muted)]'
+                            getStatusTextClass(statusSummary.aggregateStatus)
                         )}
                         strokeWidth={1.5}
                     />
                     <span className="font-mono font-medium tabular-nums text-[var(--text-primary)]">
-                        {runningServers.length}/{servers.length}
+                        {bottomStatusCount}/{servers.length}
                     </span>
                     <span className="hidden md:inline text-[var(--text-muted)]">
-                        {t('bottomBar.online', 'Online')}
+                        {bottomStatusLabel}
                     </span>
                 </button>
 

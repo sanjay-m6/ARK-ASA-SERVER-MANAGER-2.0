@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Plus, Play, Square, RotateCw, Trash2, Download, Settings, Terminal, Globe, Shield,
@@ -66,11 +66,27 @@ export default function ServerManager() {
         refreshServers,
         serverVersions,
         latestPublicVersion,
+        operationStates,
+        beginServerOperation,
+        endServerOperation,
+        failServerOperation,
         fetchServerVersion,
         fetchAllServerVersions,
         fetchLatestPublicVersion,
         isServerOutdated
     } = useServerStore();
+    const logBaselineRef = useRef<Record<number, number>>({});
+    const logPollInFlightRef = useRef<Record<number, boolean>>({});
+    const scrollRafRef = useRef<Record<number, number>>({});
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            Object.values(scrollRafRef.current).forEach((rafId) => cancelAnimationFrame(rafId));
+            scrollRafRef.current = {};
+        };
+    }, []);
     const { activeInstalls, removeInstall, setDraftOpen } = useInstallStore();
     const [serverLogs, setServerLogs] = useState<Record<number, string[]>>({});
     const [expandedConsoles, setExpandedConsoles] = useState<Record<number, boolean>>({});
@@ -618,13 +634,30 @@ export default function ServerManager() {
         }, [refreshServers])
     );
 
-    // Fetch latest public version & local server versions on mount/server changes
+    // Stable identity key so status polls & optimistic updates do not re-fetch Steam build IDs
+    const serverVersionKey = useMemo(
+        () => servers.map(s => `${s.id}:${s.installPath}`).sort().join('|'),
+        [servers]
+    );
+    const pendingLogPollKey = useMemo(
+        () =>
+            servers
+                .filter(s => s.status === 'starting' || s.status === 'running')
+                .map(s => `${s.id}:${s.installPath}`)
+                .sort()
+                .join('|'),
+        [servers]
+    );
+
+    // Fetch latest public version & local server versions only when server membership/paths change
     useEffect(() => {
         fetchLatestPublicVersion();
-        fetchAllServerVersions();
-    }, [servers]);
+        if (serverVersionKey) {
+            fetchAllServerVersions();
+        }
+    }, [serverVersionKey, fetchLatestPublicVersion, fetchAllServerVersions]);
 
-    // Subscribe to server log events safely
+    // Subscribe to server log events safely (batched rAF auto-scroll, cleaned up on unmount)
     useTauriEvent<ServerLogEvent>(
         'server_log',
         useCallback((payload) => {
@@ -644,20 +677,28 @@ export default function ServerManager() {
             if (lowerLine.includes('advertising for join')) {
                 console.log(`[Frontend] Detected startup log for server ${server_id}, forcing ONLINE status.`);
                 updateServerStatus(server_id, 'online');
-                setTimeout(() => refreshServers(), 1000);
+                refreshServers().catch(() => {});
             }
 
-            setTimeout(() => {
+            if (scrollRafRef.current[server_id]) {
+                cancelAnimationFrame(scrollRafRef.current[server_id]);
+            }
+            scrollRafRef.current[server_id] = requestAnimationFrame(() => {
+                delete scrollRafRef.current[server_id];
                 const consoleEl = consoleRefs.current[server_id];
                 if (consoleEl) {
                     consoleEl.scrollTop = consoleEl.scrollHeight;
                 }
-            }, 0);
+            });
         }, [updateServerStatus, refreshServers])
     );
 
     // Fetch initial logs for running servers
     const [logsFetched, setLogsFetched] = useState<Record<number, boolean>>({});
+
+    useEffect(() => {
+        logBaselineRef.current = logBaseline;
+    }, [logBaseline]);
 
     useEffect(() => {
         servers.forEach(server => {
@@ -667,24 +708,26 @@ export default function ServerManager() {
 
                 getServerLogs(server.id, server.installPath)
                     .then(logEvents => {
-                        // FIX: Extract 'line' from ServerLogEvent objects
+                        if (!mountedRef.current) return;
                         const logLines = logEvents.map((e: any) => e.line);
-                        setServerLogs(prev => ({
-                            ...prev,
-                            [server.id]: logLines
-                        }));
+                        setServerLogs(prev => {
+                            const existing = prev[server.id];
+                            if (
+                                existing &&
+                                existing.length === logLines.length &&
+                                existing[existing.length - 1] === logLines[logLines.length - 1]
+                            ) {
+                                return prev;
+                            }
+                            return { ...prev, [server.id]: logLines };
+                        });
 
-                        // If we started this server THIS session, record current line count as baseline
-                        // so the poll only checks NEW lines. If no baseline exists, the server was
-                        // already running from DB — check ALL lines for startup.
-                        if (logBaseline[server.id] !== undefined) {
-                            // Baseline already set by handleStartServer — update to actual line count
+                        if (logBaselineRef.current[server.id] !== undefined) {
                             setLogBaseline(prev => ({
                                 ...prev,
                                 [server.id]: logLines.length
                             }));
                         } else if (server.status === 'running' || server.status === 'starting') {
-                            // Server loaded as 'running' from DB — check all lines now
                             const hasStartupLine = logLines.some((line: string) =>
                                 line.toLowerCase().includes('advertising for join')
                             );
@@ -694,37 +737,56 @@ export default function ServerManager() {
                             }
                         }
 
-                        // Auto-scroll
-                        setTimeout(() => {
+                        if (scrollRafRef.current[server.id]) {
+                            cancelAnimationFrame(scrollRafRef.current[server.id]);
+                        }
+                        scrollRafRef.current[server.id] = requestAnimationFrame(() => {
+                            delete scrollRafRef.current[server.id];
                             const consoleEl = consoleRefs.current[server.id];
                             if (consoleEl) {
                                 consoleEl.scrollTop = consoleEl.scrollHeight;
                             }
-                        }, 100);
+                        });
                     })
                     .catch(console.error);
             }
         });
-    }, [servers, logsFetched]);
+    }, [servers, logsFetched, updateServerStatus]);
 
-    // Periodic startup detection: poll log file every 10s for 'starting' or 'running' servers
+    // Periodic startup detection: single stable interval for pending servers, overlap- & unmount-safe
     useEffect(() => {
-        const pendingServers = servers.filter(s => s.status === 'starting' || s.status === 'running');
-        if (pendingServers.length === 0) return;
+        if (!pendingLogPollKey) return;
+        let cancelled = false;
+        const targets = pendingLogPollKey.split('|').map(entry => {
+            const sep = entry.indexOf(':');
+            return {
+                id: Number(entry.slice(0, sep)),
+                installPath: entry.slice(sep + 1),
+            };
+        });
 
         const pollInterval = setInterval(() => {
-            pendingServers.forEach(server => {
-                if (server.status !== 'starting' && server.status !== 'running') return;
+            if (cancelled || document.visibilityState !== 'visible') return;
+            targets.forEach(server => {
+                if (logPollInFlightRef.current[server.id]) return;
+                logPollInFlightRef.current[server.id] = true;
                 getServerLogs(server.id, server.installPath)
                     .then(logEvents => {
+                        if (cancelled || !mountedRef.current) return;
                         const logLines = logEvents.map((e: any) => e.line);
-                        setServerLogs(prev => ({
-                            ...prev,
-                            [server.id]: logLines
-                        }));
+                        setServerLogs(prev => {
+                            const existing = prev[server.id];
+                            if (
+                                existing &&
+                                existing.length === logLines.length &&
+                                existing[existing.length - 1] === logLines[logLines.length - 1]
+                            ) {
+                                return prev;
+                            }
+                            return { ...prev, [server.id]: logLines };
+                        });
 
-                        // Only check NEW lines (after the baseline from initial fetch)
-                        const baseline = logBaseline[server.id] ?? 0;
+                        const baseline = logBaselineRef.current[server.id] ?? 0;
                         const newLines = logLines.slice(baseline);
                         const hasStartupLine = newLines.some((line: string) =>
                             line.toLowerCase().includes('advertising for join')
@@ -732,65 +794,86 @@ export default function ServerManager() {
                         if (hasStartupLine) {
                             console.log(`[Frontend] Startup poll detected online for server ${server.id} (new lines after baseline ${baseline})`);
                             updateServerStatus(server.id, 'online');
-                            clearInterval(pollInterval);
                         }
                     })
-                    .catch(console.error);
+                    .catch(console.error)
+                    .finally(() => {
+                        logPollInFlightRef.current[server.id] = false;
+                    });
             });
-        }, 10000); // Check every 10 seconds
+        }, 10000);
 
-        return () => clearInterval(pollInterval);
-    }, [servers, updateServerStatus, logBaseline]);
+        return () => {
+            cancelled = true;
+            clearInterval(pollInterval);
+        };
+    }, [pendingLogPollKey, updateServerStatus]);
 
     const toggleConsole = (serverId: number) => {
         setExpandedConsoles(prev => ({ ...prev, [serverId]: !prev[serverId] }));
     };
 
     const handleStartServer = async (serverId: number, skipCheck: boolean = false) => {
+        const shouldUpdate = updateOnStart;
+        if (!beginServerOperation(serverId, shouldUpdate ? 'updating' : 'starting')) {
+            toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), {
+                id: `op-busy-${serverId}`,
+            });
+            return;
+        }
+
         if (!skipCheck) {
             const ok = await checkPortsBeforeStart(serverId);
             if (!ok) {
+                endServerOperation(serverId);
                 setPendingStartParams({ id: serverId, noMods: false });
                 return;
             }
         }
 
         try {
-            updateServerStatus(serverId, updateOnStart ? 'updating' : 'starting');
-            // Set baseline marker — will be updated to actual line count after initial fetch
+            updateServerStatus(serverId, shouldUpdate ? 'updating' : 'starting');
             setLogBaseline(prev => ({ ...prev, [serverId]: 0 }));
             setLogsFetched(prev => ({ ...prev, [serverId]: false }));
-            setExpandedConsoles(prev => ({ ...prev, [serverId]: true })); // Auto-expand console
-            setServerLogs(prev => ({ ...prev, [serverId]: [] })); // Clear old logs
+            setExpandedConsoles(prev => ({ ...prev, [serverId]: true }));
+            setServerLogs(prev => ({ ...prev, [serverId]: [] }));
 
-            await startServer(serverId, updateOnStart);
+            await startServer(serverId, shouldUpdate);
 
-            // Don't set to 'running' — keep 'starting' until STDERR/STDOUT detection confirms 'online'
-            toast.success(updateOnStart ? t('serverManager.updatingAndStarting') : t('serverManager.serverStarted'));
-            setUpdateOnStart(false); // Reset toggle
+            endServerOperation(serverId);
+            toast.success(shouldUpdate ? t('serverManager.updatingAndStarting') : t('serverManager.serverStarted'));
+            setUpdateOnStart(false);
         } catch (error: any) {
             const errorMsg = String(error);
             if (isUpdateInProgressError(error)) {
+                endServerOperation(serverId);
                 updateServerStatus(serverId, 'updating');
                 toast(errorMsg, { id: `update-status-${serverId}` });
                 return;
             }
+            failServerOperation(serverId, errorMsg);
             updateServerStatus(serverId, 'stopped');
-            // Log error to the in-app console so it persists
             setServerLogs(prev => ({
                 ...prev,
                 [serverId]: [...(prev[serverId] || []), `Startup failed: ${errorMsg}`]
             }));
-
-            // Show long-duration toast
             toast.error(errorMsg, { duration: 10000 });
+            refreshServers().catch(() => {});
         }
     };
 
     const handleStartServerNoMods = async (serverId: number, skipCheck: boolean = false) => {
+        if (!beginServerOperation(serverId, 'starting')) {
+            toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), {
+                id: `op-busy-${serverId}`,
+            });
+            return;
+        }
+
         if (!skipCheck) {
             const ok = await checkPortsBeforeStart(serverId);
             if (!ok) {
+                endServerOperation(serverId);
                 setPendingStartParams({ id: serverId, noMods: true });
                 return;
             }
@@ -803,37 +886,63 @@ export default function ServerManager() {
             setExpandedConsoles(prev => ({ ...prev, [serverId]: true }));
             setServerLogs(prev => ({ ...prev, [serverId]: [] }));
             await startServerNoMods(serverId);
-            // Don't set to 'running' — keep 'starting' until detection confirms 'online'
+            endServerOperation(serverId);
             toast.success(t('serverManager.serverStartedNoMods'));
         } catch (error) {
+            const errorMsg = String(error);
+            failServerOperation(serverId, errorMsg);
             updateServerStatus(serverId, 'stopped');
-            toast.error(t('serverManager.startFailed', { error }));
+            toast.error(t('serverManager.startFailed', { error: errorMsg }));
+            refreshServers().catch(() => {});
         }
     };
 
     const handleStopServer = async (serverId: number) => {
+        if (!beginServerOperation(serverId, 'stopping')) {
+            toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), {
+                id: `op-busy-${serverId}`,
+            });
+            return;
+        }
+
+        const toastId = `stop-server-${serverId}`;
+        toast.loading(t('serverManager.serverStopping', 'Stopping server gracefully...'), { id: toastId });
         try {
             await stopServer(serverId);
+            endServerOperation(serverId);
             updateServerStatus(serverId, 'stopped');
-            // Clear logs and collapse console on stop
             setServerLogs(prev => ({ ...prev, [serverId]: [] }));
             setExpandedConsoles(prev => ({ ...prev, [serverId]: false }));
-            toast.success(t('serverManager.serverStopped'));
+            toast.success(t('serverManager.serverStopped'), { id: toastId });
         } catch (error) {
-            toast.error(t('serverManager.stopFailed', { error }));
+            const errorMsg = String(error);
+            failServerOperation(serverId, errorMsg);
+            toast.error(t('serverManager.stopFailed', { error: errorMsg }), { id: toastId, duration: 8000 });
+            refreshServers().catch(() => {});
         }
     };
 
     const handleRestartServer = async (serverId: number, wipeDinos?: boolean) => {
+        if (!beginServerOperation(serverId, 'restarting')) {
+            toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), {
+                id: `op-busy-${serverId}`,
+            });
+            return;
+        }
+
         try {
-            updateServerStatus(serverId, 'starting');
+            updateServerStatus(serverId, 'restarting');
             setLogBaseline(prev => ({ ...prev, [serverId]: 0 }));
             setLogsFetched(prev => ({ ...prev, [serverId]: false }));
             await restartServer(serverId, wipeDinos);
-            // Don't set to 'running' — keep 'starting' until detection confirms 'online'
+            endServerOperation(serverId);
+            updateServerStatus(serverId, 'starting');
             toast.success(wipeDinos ? t('serverManager.serverRestartedWipeDinos', 'Server restart initiated with wild dino wipe') : t('serverManager.serverRestarted'));
         } catch (error) {
-            toast.error(t('serverManager.restartFailed', { error }));
+            const errorMsg = String(error);
+            failServerOperation(serverId, errorMsg);
+            toast.error(t('serverManager.restartFailed', { error: errorMsg }), { duration: 8000 });
+            refreshServers().catch(() => {});
         }
     };
 
@@ -873,7 +982,7 @@ export default function ServerManager() {
 
     const handleUpdateServer = async (serverId: number) => {
         const current = servers.find(s => s.id === serverId);
-        if (current?.status === 'updating') {
+        if (current?.status === 'updating' || !beginServerOperation(serverId, 'updating')) {
             setCollapsedServers(prev => ({ ...prev, [serverId]: false }));
             toast(
                 t('serverManager.toast.updateAlreadyInProgress', 'Server update is already in progress.'),
@@ -883,14 +992,13 @@ export default function ServerManager() {
         }
 
         try {
-            // Auto-expand the card details when starting an update
             setCollapsedServers(prev => ({ ...prev, [serverId]: false }));
 
             updateServerStatus(serverId, 'updating');
             const wasUpdated = await updateServer(serverId);
+            endServerOperation(serverId);
             updateServerStatus(serverId, 'stopped');
 
-            // Force refresh local version for this server immediately so Update Available badge vanishes!
             const newVer = await fetchServerVersion(serverId, true);
 
             if (wasUpdated === false) {
@@ -900,6 +1008,7 @@ export default function ServerManager() {
             }
         } catch (error) {
             if (isUpdateInProgressError(error)) {
+                endServerOperation(serverId);
                 updateServerStatus(serverId, 'updating');
                 toast(
                     t('serverManager.toast.updateAlreadyInProgress', 'Server update is already in progress.'),
@@ -907,9 +1016,11 @@ export default function ServerManager() {
                 );
                 return;
             }
+            failServerOperation(serverId, String(error));
             updateServerStatus(serverId, 'stopped');
             setShowUpdateConsole(prev => ({ ...prev, [serverId]: true }));
             toast.error(t('serverManager.updateFailed', { error }), { id: `update-status-${serverId}` });
+            refreshServers().catch(() => {});
         }
     };
 
@@ -1143,10 +1254,26 @@ export default function ServerManager() {
     };
 
     const renderActionToolbar = (server: Server, dropdownDirection: 'up' | 'down' = 'down') => {
-        const isStoppedOrCrashed = server.status === 'stopped' || server.status === 'crashed';
-        const isRunningOrOnline = server.status === 'running' || server.status === 'online';
+        const opEntry = operationStates[server.id];
+        const opBusy = Boolean(
+            opEntry &&
+            opEntry.state !== 'idle' &&
+            opEntry.state !== 'failed'
+        );
+        const isStoppedOrCrashed = !opBusy && (server.status === 'stopped' || server.status === 'crashed');
+        const isRunningOrOnline = !opBusy && (server.status === 'running' || server.status === 'online');
         const isOutdated = isServerOutdated(server.id);
         const isStopLocked = server.status !== 'stopped' && server.status !== 'crashed';
+        const busyLabel =
+            opEntry?.state === 'stopping'
+                ? t('serverManager.labels.stopping', 'Stopping...')
+                : opEntry?.state === 'restarting'
+                    ? t('serverManager.labels.restarting', 'Restarting...')
+                    : opEntry?.state === 'updating' || server.status === 'updating'
+                        ? t('dashboard.updating', 'Updating...')
+                        : opEntry?.state === 'starting' || server.status === 'starting'
+                            ? t('dashboard.starting', 'Starting...')
+                            : t('serverManager.labels.busy', 'Busy');
 
         return (
             <div
@@ -1311,11 +1438,11 @@ export default function ServerManager() {
                     </ActionDropdown>
                 ) : (
                     <span
-                        className="flex items-center gap-1.5 h-8 px-3 rounded-[8px] bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-medium"
-                        title={server.status === 'updating' ? t('dashboard.updating', 'Updating...') : t('dashboard.starting', 'Starting...')}
+                        className="flex items-center gap-1.5 h-8 px-3 rounded-[8px] bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-medium whitespace-nowrap"
+                        title={busyLabel}
                     >
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                        <span>{t('serverManager.labels.busy', 'Busy')}</span>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
+                        <span>{busyLabel}</span>
                     </span>
                 )}
 
@@ -2306,9 +2433,9 @@ export default function ServerManager() {
                 title={t('serverManager.title', 'Server Manager')}
                 subtitle={t('serverManager.subtitle', 'Deploy, configure, and manage your ARK servers')}
                 meta={
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                         {latestPublicVersion && (
-                            <span className="inline-flex items-center h-7 px-2.5 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                            <span className="inline-flex items-center min-h-[28px] px-2.5 py-1 rounded-[6px] bg-[var(--bg-deep)] border border-[var(--border)] text-xs font-mono tabular-nums text-[var(--text-secondary)] max-w-full leading-tight break-words">
                                 {t('serverManager.labels.latestPublicBuild', 'Latest public build:')} {latestPublicVersion}
                             </span>
                         )}

@@ -1045,6 +1045,7 @@ pub struct AseDiscordBridgeService {
     config: Arc<Mutex<Option<AseDiscordBridgeConfig>>>,
     running: Arc<AtomicBool>,
     pub gateway_running: Arc<AtomicBool>,
+    gateway_generation: Arc<AtomicU64>,
     pub rate_limiter: Arc<Mutex<RateLimiter>>,
     sent_messages: Arc<Mutex<Vec<String>>>,
     shard_manager: Arc<Mutex<Option<Arc<ShardManager>>>>,
@@ -1059,10 +1060,15 @@ impl AseDiscordBridgeService {
         Self {
             app_handle,
             player_intelligence,
-            http_client: Client::new(),
+            http_client: Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| Client::new()),
             config: Arc::new(Mutex::new(None)),
             running: Arc::new(AtomicBool::new(false)),
             gateway_running: Arc::new(AtomicBool::new(false)),
+            gateway_generation: Arc::new(AtomicU64::new(0)),
             rate_limiter: Arc::new(Mutex::new(RateLimiter::new(5, 10))),
             sent_messages: Arc::new(Mutex::new(Vec::new())),
             shard_manager: Arc::new(Mutex::new(None)),
@@ -1482,6 +1488,8 @@ impl AseDiscordBridgeService {
         let shard_manager = self.shard_manager.clone();
         let running = self.running.clone();
         let gateway_running = self.gateway_running.clone();
+        let gateway_generation = self.gateway_generation.clone();
+        let my_gen = gateway_generation.fetch_add(1, Ordering::SeqCst) + 1;
 
         tauri::async_runtime::spawn(async move {
             let intents = GatewayIntents::GUILDS
@@ -1490,7 +1498,7 @@ impl AseDiscordBridgeService {
 
             let mut backoff_secs: u64 = 5;
 
-            while running.load(Ordering::Relaxed) {
+            while running.load(Ordering::Relaxed) && gateway_generation.load(Ordering::SeqCst) == my_gen {
                 let token = {
                     let mut config_guard = config_arc.lock().await;
                     if config_guard.is_none() {
@@ -1575,7 +1583,7 @@ impl AseDiscordBridgeService {
                             log::info!("ℹ️ ASE Discord Gateway disconnected. Auto-reconnecting in {}s...", backoff_secs);
                         }
 
-                        {
+                        if gateway_generation.load(Ordering::SeqCst) == my_gen {
                             let mut sm = shard_manager.lock().await;
                             *sm = None;
                         }
@@ -1585,7 +1593,7 @@ impl AseDiscordBridgeService {
                     }
                 }
 
-                if !running.load(Ordering::Relaxed) {
+                if !running.load(Ordering::Relaxed) || gateway_generation.load(Ordering::SeqCst) != my_gen {
                     break;
                 }
 
@@ -1593,13 +1601,16 @@ impl AseDiscordBridgeService {
                 backoff_secs = (backoff_secs * 2).min(60);
             }
 
-            gateway_running.store(false, Ordering::SeqCst);
+            if gateway_generation.load(Ordering::SeqCst) == my_gen {
+                gateway_running.store(false, Ordering::SeqCst);
+            }
             log::info!("🔌 ASE Discord Gateway runner terminated.");
         });
     }
 
     /// Stop the bridge — shuts down the live serenity Gateway connection
     pub fn stop(&self) {
+        self.gateway_generation.fetch_add(1, Ordering::SeqCst);
         self.running.store(false, Ordering::SeqCst);
         self.gateway_running.store(false, Ordering::SeqCst);
 

@@ -97,8 +97,9 @@ export default function ServerOrganizationBar({
                 type="button"
                 key={folder.id}
                 onClick={() => handleFolderSelect(folder.id)}
+                title={folder.name}
                 className={cn(
-                  "flex items-center gap-2 h-8 px-3 rounded-[8px] text-xs font-medium transition-colors shrink-0 cursor-pointer border whitespace-nowrap",
+                  "flex items-center gap-2 h-8 px-3 rounded-[8px] text-xs font-medium transition-colors max-w-full min-w-0 cursor-pointer border whitespace-nowrap",
                   isSelected
                     ? "bg-sky-500/12 text-sky-600 dark:text-sky-400 border-sky-500/35"
                     : "bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border)]"
@@ -109,9 +110,9 @@ export default function ServerOrganizationBar({
                   style={folder.color ? { color: folder.color } : undefined}
                   strokeWidth={1.5}
                 />
-                <span>{folder.name}</span>
+                <span className="truncate max-w-[200px]">{folder.name}</span>
                 <span className={cn(
-                  "ml-0.5 px-1.5 py-0.5 rounded-[4px] text-xs font-mono tabular-nums leading-none border",
+                  "ml-0.5 px-1.5 py-0.5 rounded-[4px] text-xs font-mono tabular-nums leading-none border shrink-0",
                   isSelected
                     ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/25"
                     : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]"

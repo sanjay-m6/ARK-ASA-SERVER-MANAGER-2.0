@@ -31,6 +31,14 @@ pub struct RconPacket {
     pub body: String,
 }
 
+/// Outcome of sending a shutdown command (`DoExit` / `Quit`) over Source RCON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShutdownCommandResult {
+    Acknowledged(String),
+    ConnectionClosedAfterSend,
+    TimedOutAfterSend,
+}
+
 impl ArkRconClient {
     /// Connects to the RCON server and performs authentication.
     pub async fn connect(address: &str, password: &str) -> Result<Self, String> {
@@ -165,6 +173,43 @@ impl ArkRconClient {
         Ok(response_body)
     }
 
+    /// Sends a shutdown command (`DoExit` / `Quit`) with a bounded read timeout.
+    /// Treats immediate socket close/EOF *after* the packet write succeeds as a normal shutdown
+    /// acknowledgement instead of a transport failure.
+    pub async fn send_shutdown_command(
+        &mut self,
+        command: &str,
+        read_timeout: Duration,
+    ) -> Result<ShutdownCommandResult, String> {
+        if !self.buffer.is_empty() {
+            self.buffer.clear();
+        }
+
+        let id = self.get_next_id();
+        self.send_packet(id, PACKET_TYPE_EXEC_COMMAND, command)
+            .await
+            .map_err(|e| format!("Failed to send shutdown command: {}", e))?;
+
+        match timeout(read_timeout, self.read_packet()).await {
+            Ok(Ok(packet)) => Ok(ShutdownCommandResult::Acknowledged(packet.body)),
+            Ok(Err(e)) => {
+                let kind = e.kind();
+                if matches!(
+                    kind,
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::BrokenPipe
+                ) {
+                    Ok(ShutdownCommandResult::ConnectionClosedAfterSend)
+                } else {
+                    Err(format!("Unexpected error after sending shutdown command: {}", e))
+                }
+            }
+            Err(_) => Ok(ShutdownCommandResult::TimedOutAfterSend),
+        }
+    }
+
     /// Gracefully closes the underlying TCP connection
     pub async fn close(&mut self) {
         let _ = self.stream.shutdown().await;
@@ -246,5 +291,40 @@ impl ArkRconClient {
             self.next_id = 1;
         }
         id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn send_shutdown_command_treats_post_write_eof_as_success() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 256];
+            // Read the DoExit packet and immediately drop socket like UE/ARK often does
+            let _ = sock.read(&mut buf).await;
+            drop(sock);
+        });
+
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let mut client = ArkRconClient {
+            stream,
+            next_id: 1,
+            buffer: BytesMut::with_capacity(4096),
+        };
+
+        let res = client
+            .send_shutdown_command("DoExit", Duration::from_secs(2))
+            .await
+            .expect("EOF after sending DoExit must not be treated as error");
+        assert_eq!(res, ShutdownCommandResult::ConnectionClosedAfterSend);
+
+        let _ = server_task.await;
     }
 }

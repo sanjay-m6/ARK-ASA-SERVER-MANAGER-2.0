@@ -552,7 +552,8 @@
     "allServersUpToDate": "All servers are up to date!",
     "startingParallelOutdatedUpdates": "Updating {{count}} outdated server(s) in parallel...",
     "errors": {
-      "emptyName": "Server name cannot be empty."
+      "emptyName": "Server name cannot be empty.",
+      "operationInProgress": "Server operation is already in progress."
     },
     "conflicts": {
       "hardTitle": "Critical Port Conflict",
@@ -622,7 +623,13 @@
       "lanBlocked": "No Response",
       "wan": "Global Visibility",
       "wanVisible": "Publicly Accessible",
-      "wanBlocked": "Blocked / Filtered"
+      "wanBlocked": "Blocked / Filtered",
+      "rconOnly": "RCON open (A2S pending)",
+      "queryPending": "Awaiting response",
+      "wanQueryOk": "Public query OK (listing unconfirmed)",
+      "unavailable": "Unavailable",
+      "rconOpen": "RCON open",
+      "initializing": "Initializing"
     },
     "toast": {
       "nameUpdated": "Profile name updated to \"{{name}}\"",
@@ -797,8 +804,11 @@
       "unknownError": "Unknown error",
       "updateFailed": "Update Failed:",
       "updateOutdatedTooltip": "Update all outdated servers simultaneously in parallel",
-      "updateSelectedTooltip": "Update selected servers concurrently in parallel"
-    }
+      "updateSelectedTooltip": "Update selected servers concurrently in parallel",
+      "stopping": "Stopping...",
+      "restarting": "Restarting..."
+    },
+    "serverStopping": "Stopping server gracefully..."
   },
   "configEditor": {
     "title": "Config Editor",

@@ -20,16 +20,26 @@ import { setSetting } from '../../utils/tauri';
 import ServerOverviewModal from '../server/ServerOverviewModal';
 import StatusBadge from '../ui/StatusBadge';
 import { getEngineTheme } from '../../utils/gameTheme';
+import {
+    getServerStatusDisplayLabel,
+    getStatusDotClass,
+    normalizeBadgeServerStatus,
+    resolveEffectiveServerStatus,
+    summarizeServerStatuses,
+} from '../../utils/serverStatus';
 
 export default function TopBar() {
     const asaServers = useServerStore((state) => state.servers);
     const aseServers = useAseServerStore((state) => state.servers);
+    const asaOperationStates = useServerStore((state) => state.operationStates);
+    const aseOperationStates = useAseServerStore((state) => state.operationStates);
     const activeAsaServer = useServerStore((state) => state.activeServer);
     const activeAseServer = useAseServerStore((state) => state.activeServer);
     const { activeGame } = useGameStore();
     const isASE = activeGame === 'ASE';
     const engineTokens = getEngineTheme(isASE);
     const servers = isASE ? aseServers : asaServers;
+    const operationStates = isASE ? aseOperationStates : asaOperationStates;
     const activeServer = isASE ? activeAseServer : activeAsaServer;
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
@@ -55,10 +65,14 @@ export default function TopBar() {
     const getMaxPlayers = (srv: any) => srv?.config?.maxPlayers ?? srv?.maxPlayers ?? 70;
     const getPlayerCount = (srv: any) => srv?.players?.length ?? srv?.playerCount ?? 0;
 
-    const runningServers = servers.filter((s: any) =>
-        ['running', 'online', 'starting', 'updating', 'restarting', 'stopping'].includes(s.status)
-    ).length;
-    const isAnyServerRunning = runningServers > 0;
+    const statusSummary = summarizeServerStatuses(servers, operationStates);
+    const runningServers = statusSummary.activeCount;
+    const aggregateBadgeStatus = statusSummary.aggregateStatus;
+    const showAggregateBadge = aggregateBadgeStatus !== 'offline';
+    const aggregateBadgeLabel =
+        aggregateBadgeStatus === 'online'
+            ? t('topBar.online', 'Online')
+            : getServerStatusDisplayLabel(t, aggregateBadgeStatus);
 
     useEffect(() => {
         getVersion().then(setAppVersion).catch(() => setAppVersion(''));
@@ -103,9 +117,10 @@ export default function TopBar() {
         }
     };
 
-    const activeStatus = (activeServer?.status || 'stopped').toLowerCase();
-    const isActiveOnline = activeStatus === 'running' || activeStatus === 'online';
-    const isActiveBusy = activeStatus === 'starting' || activeStatus === 'updating';
+    const activeEffectiveStatus = activeServer
+        ? resolveEffectiveServerStatus(activeServer.status, operationStates[activeServer.id]?.state)
+        : 'offline';
+    const activeBadgeStatus = normalizeBadgeServerStatus(activeEffectiveStatus);
 
     return (
         <div className="flex items-center justify-between w-full h-14 bg-[var(--surface)] border-b border-[var(--border)] px-6 flex-shrink-0 z-30 relative">
@@ -140,11 +155,7 @@ export default function TopBar() {
                                 <span
                                     className={cn(
                                         'w-2 h-2 rounded-full flex-shrink-0',
-                                        isActiveOnline
-                                            ? 'bg-emerald-500'
-                                            : isActiveBusy
-                                                ? 'bg-amber-500'
-                                                : 'bg-[var(--text-muted)]'
+                                        getStatusDotClass(activeBadgeStatus)
                                     )}
                                 />
                                 <span className="text-xs font-medium text-[var(--text-primary)] max-w-[160px] truncate">
@@ -194,7 +205,10 @@ export default function TopBar() {
                                                 <span className={cn('text-xs font-medium', engineTokens.accentText)}>
                                                     {t('common.currentlyEditing', 'Editing server')}
                                                 </span>
-                                                <StatusBadge status={activeServer.status || 'stopped'} />
+                                                <StatusBadge
+                                                    status={activeBadgeStatus}
+                                                    label={getServerStatusDisplayLabel(t, activeEffectiveStatus)}
+                                                />
                                             </div>
 
                                             <div className="flex items-baseline justify-between gap-2">
@@ -246,6 +260,11 @@ export default function TopBar() {
                                             ) : (
                                                 servers.map((srv: any) => {
                                                     const isSelected = activeServer?.id === srv.id;
+                                                    const srvEffectiveStatus = resolveEffectiveServerStatus(
+                                                        srv.status,
+                                                        operationStates[srv.id]?.state
+                                                    );
+                                                    const srvBadgeStatus = normalizeBadgeServerStatus(srvEffectiveStatus);
                                                     return (
                                                         <Menu.Item key={srv.id}>
                                                             {({ active }) => (
@@ -291,7 +310,10 @@ export default function TopBar() {
                                                                         </div>
                                                                     </div>
 
-                                                                    <StatusBadge status={srv.status || 'stopped'} />
+                                                                    <StatusBadge
+                                                                        status={srvBadgeStatus}
+                                                                        label={getServerStatusDisplayLabel(t, srvEffectiveStatus)}
+                                                                    />
                                                                 </button>
                                                             )}
                                                         </Menu.Item>
@@ -377,10 +399,10 @@ export default function TopBar() {
                     </div>
                 )}
 
-                {isAnyServerRunning && (
+                {showAggregateBadge && (
                     <StatusBadge
-                        status="online"
-                        label={t('topBar.online', 'Online')}
+                        status={aggregateBadgeStatus}
+                        label={aggregateBadgeLabel}
                         className="hidden xl:inline-flex"
                     />
                 )}

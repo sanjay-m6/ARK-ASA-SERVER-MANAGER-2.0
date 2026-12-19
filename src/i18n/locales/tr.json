@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "Güncelleme Mevcut"
+    },
+    "labels": {
+      "latestPublicBuild": "Son herkese açık derleme:",
+      "grid": "Izgara",
+      "list": "Liste",
+      "gridViewTooltip": "Izgara görünümü",
+      "listViewTooltip": "Liste görünümü",
+      "templates": "Şablonlar ve Ön Ayarlar",
+      "templatesTooltip": "Şablonları, INI dosyalarını ve mod paketlerini dışa/içe aktar ve uygula",
+      "exportProfile": "Profili Dışa Aktar",
+      "exportProfileTooltip": "Seçili sunucu profilini JSON olarak dışa aktar",
+      "profile": "Profil:",
+      "serverBuild": "Sunucu derlemesi"
     }
   },
   "configEditor": {
@@ -3728,5 +3741,17 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "Tüm Sunucular",
+    "categories": "Kategoriler",
+    "openPage": "Sunucu Düzenleme sayfasını aç"
+  },
+  "topBar": {
+    "notifications": "Bildirimler",
+    "markAllRead": "Tümünü okundu olarak işaretle",
+    "markAllReadShort": "Okundu",
+    "clearNotifications": "Geçmişi temizle",
+    "manageNotifications": "Bildirimler ve Hatırlatıcılar"
   }
 }

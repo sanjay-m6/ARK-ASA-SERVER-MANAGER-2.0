@@ -1050,44 +1050,20 @@ impl AseLauncher {
             });
         }
 
-        if let Some(_pid) = pid {
-            println!("  🛑 Terminating ASE Server {} (PID {})...", server_id, _pid);
-            #[cfg(target_os = "windows")]
-            unsafe {
-                let handle = windows_sys::Win32::System::Threading::OpenProcess(
-                    windows_sys::Win32::System::Threading::PROCESS_TERMINATE | 0x00100000,
-                    0,
-                    _pid,
+        if let Some(pid) = pid {
+            println!("  🛑 Terminating ASE Server {} (PID {})...", server_id, pid);
+            if crate::services::process_manager::kill_ark_pid_if_verified(pid, -server_id, "ASE STOP") {
+                crate::services::process_manager::wait_for_pids_exit(
+                    &[pid],
+                    std::time::Duration::from_secs(10),
                 );
-                if !handle.is_null() {
-                    windows_sys::Win32::System::Threading::TerminateProcess(handle, 1);
-                    // Wait up to 10 seconds for process termination
-                    windows_sys::Win32::System::Threading::WaitForSingleObject(handle, 10000);
-                    windows_sys::Win32::Foundation::CloseHandle(handle);
-                }
-            }
-
-            // Verify with sysinfo that process is dead; if not, force kill via taskkill
-            let mut sys = sysinfo::System::new();
-            let target_pid = sysinfo::Pid::from_u32(_pid);
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
-            if sys.process(target_pid).is_some() {
-                println!("  ⚠️ PID {} still alive after TerminateProcess, running taskkill...", _pid);
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    let _ = std::process::Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &_pid.to_string()])
-                        .creation_flags(0x08000000)
-                        .output();
-                }
             }
         }
 
-        // Kill lingering processes holding ASE ports (including PeerPort port + 1)
+        // Kill lingering processes holding ASE ports (never touching other running managed servers)
         let peer_port = if port > 0 { port.saturating_add(1) } else { 0 };
         let target_ports: Vec<u16> = [port, peer_port, query_port, rcon_port].into_iter().filter(|&p| p > 0).collect();
-        crate::services::process_manager::ProcessManager::kill_processes_on_ports(&target_ports);
+        state.process_manager.kill_server_ports_safe(-server_id, &target_ports);
 
         // Wait up to 5 seconds for sockets to release
         for &p in &target_ports {
@@ -1103,6 +1079,16 @@ impl AseLauncher {
             while check_in_use() && port_wait < 10 {
                 tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
                 port_wait += 1;
+            }
+        }
+
+        // Verify the tracked PID actually exited before claiming stopped
+        if let Some(pid) = pid {
+            if crate::services::process_manager::is_ark_pid(pid) {
+                return Err(format!(
+                    "The ASE server (PID {}) is still running. Shutdown could not be confirmed.",
+                    pid
+                ));
             }
         }
 

@@ -46,6 +46,7 @@ pub struct CrashEvent {
 }
 
 /// Guardian service for monitoring and healing servers
+#[derive(Clone)]
 pub struct GuardianService {
     /// Track server process IDs
     server_pids: Arc<Mutex<HashMap<i64, u32>>>,
@@ -568,7 +569,9 @@ impl GuardianService {
                         }
 
                         // Server crashed or terminated unexpectedly - trigger self-healing auto-restart
-                        let service = self_service.lock().await;
+                        // Clone the Arc-backed handle and drop the outer mutex immediately to prevent
+                        // AB/BA lock-order inversion with `state.db.lock()` inside trigger_auto_restart_if_enabled.
+                        let service = self_service.lock().await.clone();
                         let _ = service.trigger_auto_restart_if_enabled(
                             app_handle.clone(),
                             server_id,

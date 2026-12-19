@@ -111,31 +111,35 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### 🆕 New Features, UI Improvements & Bug Fixes in v5.1.0
-            - **🔔 Global Notification Center & Scheduled Reminders**:
-              - Added native OS desktop notifications (`tauri-plugin-notification`) with background tray delivery, an in-app TopBar notification bell drawer (`notificationStore.ts`, `NotificationSettings.tsx`), category filters, quiet hours, recurring/one-time reminders, and automated daily server summaries wired into Guardian, Scheduler, Backups, Routines, Process Manager, and Updater alerts.
-            - **🎨 Discord Hub & Server Organization UI Overhaul**:
-              - Reworked **Discord Hub**, **Discord Control Panel**, **ASE Discord Bridge Settings**, and **ASA/ASE Server Organization** to match the unified Graphite Design System (`PageHeader`, `FilterTabs`, `StatTile`, `StatusBadge`), eliminating header clutter and expanding English/French translations.
-              - Fixed **Server Manager** card Settings dropdown clipping behind the sticky bulk actions bar using a portal-based dropdown (`ActionDropdown.tsx`) and tightened Grid/List header layout (`PageHeader.tsx`).
-            - **🐛 Critical Bug Fixes & Build Cleanup**:
-              - **Administrator Launch Stability (`single_instance.rs`, `main.rs`, `lib.rs`)**: Fixed immediate open-and-close behavior during elevated/single-instance handoffs so launching as Administrator focuses cleanly.
-              - **Discord Bridge Config & Toggle Fix (`DiscordHub.tsx`, `commands/discord.rs`, `ase/commands/discord.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `schema.sql`, `db/mod.rs`)**: Fixed the unconfigured `Stop Bot` + `"Bot Token is required to start Discord Bridge"` deadlock, stopped unconditional startup of unconfigured bridges, fixed missing `ase_discord_bridge_config` columns & migrations, and fixed `test_ase_discord_bridge_connection` service routing.
-              - **Toolchain & Warning Cleanup (`Cargo.toml`, `package.json`)**: Aligned `@tauri-apps/plugin-notification` with `tauri-plugin-notification` (`2.3.3`) and removed unused Rust dependencies (`embed-resource`, `ini`, `scraper`, `cron`, `rar`, `unrar`).
+            ### 🛠️ Hotfix Fixes & Improvements in v5.1.1
+            - **🐛 Critical Freeze & Deadlock Fix (ASM-001 — `process_manager.rs`, `guardian.rs`, `lib.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `notificationStore.ts`)**:
+              - Fixed the `v5.1.0` SQLite mutex self-deadlock when a server transitions to `online` by releasing `state.db.lock()` before calling `get_server_name()`, `NotificationService::dispatch()`, and `SchedulerService::run_online_tasks`.
+              - Eliminated Guardian AB/BA lock-order inversion, replaced blocking `std::thread::sleep(2s)` in async shutdown with `tokio::time::sleep`, moved Windows AUMID registration to `spawn_blocking`, added Discord HTTP timeouts (`5s` connect / `15s` request) and `gateway_generation` reconnect guards, and added notification listener deduplication/cleanup/sequence guards.
+            - **🎮 Reliable Start / Stop / Restart Controls (ASM-002 — `serverStore.ts`, `aseServerStore.ts`, `ServerManager.tsx`, `ASEServerManager.tsx`)**:
+              - Added independent per-server `operationStates`, monotonic `refreshSeq` guards, overlap-guarded version polling, and `'restarting'` status in ASE so one busy server never locks unrelated servers.
+            - **🛑 RCON `DoExit` & Graceful Shutdown Verification (ASM-003 — `ark_rcon.rs`, `rcon.rs`, `commands/server.rs`, `launcher.rs`)**:
+              - Added `send_shutdown_command` (bounded 6s timeout, clean EOF handling, no reconnect loop), `ShutdownOutcome` reporting, 8s `DoExit` timeout in `process_manager.rs`, and verified PID exit before persisting `'stopped'` (ASA & ASE).
+            - **🌐 Accurate Visibility Diagnostics (ASM-004 — `commands/server.rs`, `ServerStatusBar.tsx`)**:
+              - Separated process running, startup confirmed, RCON reachable, local/public A2S query, and external listing status so open TCP RCON ports are not misrepresented as confirmed join-list visibility.
+            - **🛡️ Config Overwrite Protection (ASM-005 — `ini_parser.rs`, `commands/config.rs`)**:
+              - Added atomic temp-file INI writes with `sync_all()` plus `CONFIG_SAVE_GENERATION` and `.meta.json` sidecar checks so shutdown snapshots never overwrite newer manual saves or external edits.
+            - **🎨 UI Layout, Status Sync & Localization (ASM-006 — `PageHeader.tsx`, `ServerOrganizationBar.tsx`, `serverStatus.ts`, `Sidebar.tsx`, `TopBar.tsx`, `BottomBar.tsx`, `TitleBar.tsx`, `StatusBadge.tsx`, `AppLayout.tsx`, `ConfigEditor.tsx`, `ASEConfigEditor.tsx`)**:
+              - Fixed the oversized French Server Manager header and toolbar overlap on narrow/portrait windows, truncated long category names with tooltips, synced Sidebar/TopBar/BottomBar/TitleBar/StatusBadge so starting `'running'` servers no longer appear as green **Online**, synced ASE `activeServer` on refresh, made the ASA/ASE Config Editor sidebars static with internal scrolling, and updated translations across 14 locales (including French `updateOutdated`).
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.1.0 — Global Notification Center & Reminders, Discord Bridge Fixes & Graphite UI Polish</summary>
+
+            - **🔔 Global Notification Center & Scheduled Reminders**: Added native OS desktop notifications (`tauri-plugin-notification`), TopBar bell drawer, category filters, quiet hours, recurring/one-time reminders, and daily summaries.
+            - **🎨 Discord Hub & Organization UI**: Unified Discord Hub, Control Panel, ASE Discord Bridge Settings, and ASA/ASE Server Organization views to the Graphite Design System with portal-based card dropdowns (`ActionDropdown.tsx`).
+            - **🐛 Fixes**: Fixed elevated single-instance handoffs, unconfigured Discord Bridge `Stop Bot` deadlock and ASE schema migrations, and aligned `plugin-notification` `2.3.3`.
+            </details>
             <details>
             <summary>v5.0.0 — Complete Graphite UI Rework, Cloud Backup Engine, Save Inspector & Remote Web Panel</summary>
 
             - **🎨 Unified Graphite Design System**: Reworked Server Manager, ASA & ASE Config Editors, and Mod Managers around Graphite neutrals with engine-keyed ASA Sky / ASE Amber accents and `BottomBar` telemetry.
             - **🚀 New Management Features**: Added **Cloud Backup Engine (`S3`, `Google Drive`, `Dropbox`, `Backblaze B2`, `FTP`)**, **Save Inspector**, **Rates Boost Profiles**, **Remote Web Panel**, and single-instance UAC improvements.
             - **🐛 Fixes**: Fixed Arctic Light toast readability, header toast overlap, React hook ordering issues, and removed legacy UPnP port forwarding.
-            </details>
-            <details>
-            <summary>v4.6.37 — Fix 2% Update Deadlock, MaxDifficulty Casing, Same-PC Readiness & Gray Launch Window</summary>
-
-            - **🔧 Fix Server Updates Stalling at 2%**: Fixed reentrant `state.db` deadlock in `stop_server_with_reason` -> `kill_processes_on_ports_for_server_with_pids`, added 8s timeouts on OS checks, and 30s pre-update stop waits.
-            - **⚙️ Fix `MaxDifficulty=True` Lowercase Drift**: Normalized `True`/`False` booleans on start, fixed ASE `?bDisableAntiSpeedHack=True`, and added conflict warnings.
-            - **🖥️ Same-PC Host + Play Readiness & Gray Launch Window**: Added RAM/drive telemetry, Steam client folder import guard, loopback `open 127.0.0.1` helper, and Linux `WEBKIT_DISABLE_DMABUF_RENDERER=1` / `#0a0d14` boot shell.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

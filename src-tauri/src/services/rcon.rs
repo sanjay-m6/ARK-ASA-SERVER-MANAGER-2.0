@@ -7,7 +7,7 @@
 // (File updated by AI - IDE sync trigger)
 
 use crate::models::{RconPlayer, RconResponse};
-use crate::services::ark_rcon::ArkRconClient;
+use crate::services::ark_rcon::{ArkRconClient, ShutdownCommandResult};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::Manager;
@@ -273,6 +273,27 @@ impl RconService {
     ) -> Result<RconResponse, String> {
         let trimmed = command.trim();
         let lower = trimmed.to_lowercase();
+        if lower == "doexit" || lower == "quit" {
+            return match self.send_shutdown_command(server_id, trimmed).await {
+                Ok(ShutdownCommandResult::Acknowledged(body)) => Ok(RconResponse {
+                    success: true,
+                    message: "Shutdown command acknowledged".to_string(),
+                    data: Some(body),
+                }),
+                Ok(ShutdownCommandResult::ConnectionClosedAfterSend) => Ok(RconResponse {
+                    success: true,
+                    message: "Shutdown command sent (server closed RCON connection as expected)"
+                        .to_string(),
+                    data: None,
+                }),
+                Ok(ShutdownCommandResult::TimedOutAfterSend) => Ok(RconResponse {
+                    success: true,
+                    message: "Shutdown command sent (awaiting process exit)".to_string(),
+                    data: None,
+                }),
+                Err(e) => Err(e),
+            };
+        }
         let mut command_owned = trimmed.to_string();
         let mut broadcast_msg: Option<String> = None;
 
@@ -700,6 +721,65 @@ impl RconService {
     ) -> Result<RconResponse, String> {
         let command = format!("ServerChatTo {} {}", steam_id, message);
         self.send_command(server_id, &command).await
+    }
+
+    /// Sends a shutdown command (`DoExit` / `Quit`) with bounded timeout and NO auto-reconnect retry.
+    /// Removes and closes the session afterward so dead sockets are never left behind.
+    pub async fn send_shutdown_command(
+        &self,
+        server_id: i64,
+        command: &str,
+    ) -> Result<ShutdownCommandResult, String> {
+        let session_opt = {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(&server_id)
+        };
+
+        let Some(session) = session_opt else {
+            return Err("No active RCON connection for this server".to_string());
+        };
+
+        log::info!(
+            "[RCON] Sending shutdown command '{}' to server {} (no reconnect on EOF)...",
+            command,
+            server_id
+        );
+
+        let mut client = session.connection.lock().await;
+        let result = client
+            .send_shutdown_command(command, Duration::from_secs(6))
+            .await;
+        let _ = client.close().await;
+
+        match &result {
+            Ok(ShutdownCommandResult::Acknowledged(_)) => {
+                log::info!("[RCON] Shutdown command '{}' acknowledged by server {}", command, server_id);
+            }
+            Ok(ShutdownCommandResult::ConnectionClosedAfterSend) => {
+                log::info!(
+                    "[RCON] Shutdown command '{}' sent to server {}; socket closed as expected during exit",
+                    command,
+                    server_id
+                );
+            }
+            Ok(ShutdownCommandResult::TimedOutAfterSend) => {
+                log::warn!(
+                    "[RCON] Shutdown command '{}' sent to server {}; no reply within 6s (verifying process exit)",
+                    command,
+                    server_id
+                );
+            }
+            Err(e) => {
+                log::warn!(
+                    "[RCON] Shutdown command '{}' failed for server {}: {}",
+                    command,
+                    server_id,
+                    e
+                );
+            }
+        }
+
+        result
     }
 
     /// Check if connected to a server

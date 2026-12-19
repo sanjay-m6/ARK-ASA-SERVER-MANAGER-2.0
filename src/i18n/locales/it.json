@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "Aggiornamento disponibile"
+    },
+    "labels": {
+      "latestPublicBuild": "Ultima build pubblica:",
+      "grid": "Griglia",
+      "list": "Lista",
+      "gridViewTooltip": "Vista a griglia",
+      "listViewTooltip": "Vista elenco",
+      "templates": "Modelli e preset",
+      "templatesTooltip": "Esporta, importa e applica modelli e modpack",
+      "exportProfile": "Esporta profilo",
+      "exportProfileTooltip": "Esporta il profilo del server selezionato in JSON",
+      "profile": "Profilo:",
+      "serverBuild": "Build server"
     }
   },
   "configEditor": {
@@ -3728,5 +3741,17 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "Tutti i server",
+    "categories": "Categorie",
+    "openPage": "Apri organizzazione server"
+  },
+  "topBar": {
+    "notifications": "Notifiche",
+    "markAllRead": "Segna tutto come letto",
+    "markAllReadShort": "Segna letto",
+    "clearNotifications": "Cancella cronologia",
+    "manageNotifications": "Notifiche e promemoria"
   }
 }

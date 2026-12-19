@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
@@ -18,6 +18,13 @@ interface VisibilityReport {
     localIp: string;
     publicIp: string | null;
     queryPort: number;
+    processRunning?: boolean;
+    startupConfirmed?: boolean;
+    rconReachable?: boolean;
+    localQueryOk?: boolean;
+    publicQueryOk?: boolean;
+    externalListingStatus?: string;
+    readinessStage?: string;
 }
 
 export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serverType }) => {
@@ -28,28 +35,45 @@ export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serv
     const [error, setError] = useState<string | null>(null);
     const [copiedType, setCopiedType] = useState<'lan' | 'wan' | null>(null);
     const [showGuide, setShowGuide] = useState(false);
+    const inFlightRef = useRef(false);
+    const mountedRef = useRef(true);
 
-    const fetchStatus = async () => {
+    const fetchStatus = useCallback(async () => {
+        if (inFlightRef.current) return;
+        inFlightRef.current = true;
         try {
             const res = await invoke<VisibilityReport>('get_server_visibility_status', {
                 serverId,
                 serverType,
             });
+            if (!mountedRef.current) return;
             setReport(res);
             setError(null);
         } catch (err: any) {
+            if (!mountedRef.current) return;
             console.error('Failed to query visibility status:', err);
             setError(String(err));
         } finally {
-            setLoading(false);
+            inFlightRef.current = false;
+            if (mountedRef.current) {
+                setLoading(false);
+            }
         }
-    };
+    }, [serverId, serverType]);
 
     useEffect(() => {
+        mountedRef.current = true;
         fetchStatus();
-        const interval = setInterval(fetchStatus, 10000);
-        return () => clearInterval(interval);
-    }, [serverId, serverType]);
+        const interval = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                fetchStatus();
+            }
+        }, 10000);
+        return () => {
+            mountedRef.current = false;
+            clearInterval(interval);
+        };
+    }, [fetchStatus]);
 
     useTauriEvent<{ server_id: number; status: string; is_ase?: boolean; server_type?: string }>(
         'server-status-change',
@@ -59,7 +83,7 @@ export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serv
             if (payload.server_id === serverId) {
                 fetchStatus();
             }
-        }, [serverId, serverType])
+        }, [serverId, serverType, fetchStatus])
     );
 
     const handleCopy = async (text: string, type: 'lan' | 'wan') => {
@@ -111,17 +135,45 @@ export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serv
     const currentStatus = report?.status || 'stopped';
     const currentAvailability = report?.availability || 'unavailable';
 
-    const isProcessActive = currentStatus !== 'stopped' && currentStatus !== 'uninstalled';
-    const isPortBound = currentStatus === 'online' || currentAvailability === 'lan' || currentAvailability === 'global';
-    const isLanVisible = currentAvailability === 'lan' || currentAvailability === 'global' || currentStatus === 'online';
-    const isWanVisible = currentAvailability === 'global';
+    const isProcessActive =
+        report?.processRunning !== undefined
+            ? report.processRunning
+            : currentStatus !== 'stopped' && currentStatus !== 'uninstalled';
+    const isPortBound =
+        report?.localQueryOk === true ||
+        report?.rconReachable === true ||
+        report?.startupConfirmed === true ||
+        currentAvailability === 'lan' ||
+        currentAvailability === 'global';
+    const isLanVisible =
+        report?.localQueryOk !== undefined
+            ? report.localQueryOk
+            : currentAvailability === 'lan' || currentAvailability === 'global';
+    const isWanVisible =
+        report?.publicQueryOk !== undefined
+            ? report.publicQueryOk
+            : currentAvailability === 'global';
 
     const edgeColor =
-        currentAvailability === 'global'
+        isWanVisible
             ? 'bg-emerald-500'
-            : currentAvailability === 'lan'
+            : isLanVisible || report?.rconReachable
                 ? 'bg-amber-500'
                 : 'bg-[var(--border-hover)]';
+
+    const lanStepText = isLanVisible
+        ? t('serverManager.diagnostics.lanVisible', 'Responsive (A2S)')
+        : report?.rconReachable
+            ? t('serverManager.diagnostics.rconOnly', 'RCON open (A2S pending)')
+            : isProcessActive
+                ? t('serverManager.diagnostics.queryPending', 'Awaiting response')
+                : t('serverManager.diagnostics.lanBlocked', 'No response');
+
+    const wanStepText = isWanVisible
+        ? t('serverManager.diagnostics.wanQueryOk', 'Public query OK (listing unconfirmed)')
+        : isProcessActive
+            ? t('serverManager.diagnostics.wanBlocked', 'Unconfirmed / filtered')
+            : t('serverManager.diagnostics.unavailable', 'Unavailable');
 
     const diagnosticSteps = [
         {
@@ -134,21 +186,27 @@ export const ServerStatusBar: React.FC<ServerStatusBarProps> = ({ serverId, serv
         {
             title: t('serverManager.diagnostics.port', 'UDP port binding'),
             active: isPortBound,
-            text: isPortBound ? t('serverManager.diagnostics.portBound', 'Listening') : t('serverManager.diagnostics.portClosed', 'Closed'),
+            text: report?.localQueryOk
+                ? t('serverManager.diagnostics.portBound', 'Listening')
+                : report?.rconReachable
+                    ? t('serverManager.diagnostics.rconOpen', 'RCON open')
+                    : report?.startupConfirmed
+                        ? t('serverManager.diagnostics.initializing', 'Initializing')
+                        : t('serverManager.diagnostics.portClosed', 'Closed'),
             icon: Terminal,
             tone: 'positive' as const,
         },
         {
             title: t('serverManager.diagnostics.lan', 'LAN reachability'),
             active: isLanVisible,
-            text: isLanVisible ? t('serverManager.diagnostics.lanVisible', 'Responsive (A2S)') : t('serverManager.diagnostics.lanBlocked', 'No response'),
+            text: lanStepText,
             icon: Wifi,
             tone: 'warning' as const,
         },
         {
             title: t('serverManager.diagnostics.wan', 'Global visibility'),
             active: isWanVisible,
-            text: isWanVisible ? t('serverManager.diagnostics.wanVisible', 'Publicly reachable') : t('serverManager.diagnostics.wanBlocked', 'Filtered or private'),
+            text: wanStepText,
             icon: Globe,
             tone: 'engine' as const,
         },

@@ -5,6 +5,37 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.1] — 2026-12-19
+
+### Bug Fixes & Stability
+- **ASM-001 — Fixed `v5.1.0` App Freeze / Deadlock (`process_manager.rs`, `guardian.rs`, `lib.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `notificationStore.ts`)**:
+  - Dropped the non-reentrant `state.db.lock()` mutex before calling `get_server_name()`, `NotificationService::dispatch()`, and `SchedulerService::run_online_tasks` when a server transitions to `online`, eliminating the guaranteed self-deadlock that froze DB-backed commands until restart.
+  - Derived `Clone` on `GuardianService` and dropped `self_service.lock().await` before calling `trigger_auto_restart_if_enabled` to avoid AB/BA lock-order inversion.
+  - Replaced blocking `std::thread::sleep(2s)` inside async `shutdown_server` with `tokio::time::sleep`, deduplicated Windows AUMID registration into `spawn_blocking`, added `connect_timeout(5s)`/`timeout(15s)` and `gateway_generation` guards for Discord bridges, and added `initPromise` deduplication, `teardownNotificationListeners()`, retry-on-failure, and stale-response sequence guards in `notificationStore.ts`.
+- **ASM-002 — Fixed Unresponsive Start / Stop / Restart Controls (`serverStore.ts`, `aseServerStore.ts`, `ServerManager.tsx`, `ASEServerManager.tsx`, `ase.types.ts`)**:
+  - Added independent per-server `operationStates`, monotonic `refreshSeq` guards, overlap-guarded 10-minute version polling, and shallow equality checks so one busy server never locks unrelated servers.
+  - Wired per-server operation guards, immediate UI feedback, retry/reconciliation flows, and added `'restarting'` to `AseServerStatus`.
+- **ASM-003 — Fixed RCON `DoExit` & Graceful Shutdown Verification (`ark_rcon.rs`, `rcon.rs`, `commands/server.rs`, `process_manager.rs`, `ase/services/launcher.rs`)**:
+  - Added `ShutdownCommandResult` and `send_shutdown_command` (bounded 6s timeout, post-write EOF treated as success, no reconnect loop, session cleanup), routed `doexit`/`quit` through it, returned `ShutdownOutcome` from `graceful_stop`, enforced an 8s timeout on `DoExit` in `process_manager.rs`, and verified actual PID exit before persisting `'stopped'`.
+  - Replaced raw `taskkill` in `restart_server` with `kill_ark_pid_if_verified` and aligned ASE shutdown PID verification.
+- **ASM-004 — Accurate Server Visibility & Readiness Diagnostics (`commands/server.rs`, `ServerStatusBar.tsx`)**:
+  - Extended `ServerVisibilityReport` with `processRunning`, `startupConfirmed`, `rconReachable`, `localQueryOk`, `publicQueryOk`, `externalListingStatus`, and `readinessStage`, ensuring open TCP RCON ports are not reported as confirmed public A2S / join-list visibility.
+- **ASM-005 — Configuration Overwrite Protection & Atomic INI Writes (`ini_parser.rs`, `commands/config.rs`)**:
+  - Added unique temp-file atomic writes with `sync_all()` and Windows-safe backup/rename, plus `CONFIG_SAVE_GENERATION`, `PendingConfigSource` (`UserSave` vs `ShutdownGuard`), and `.meta.json` sidecar guards so shutdown snapshots never overwrite newer manual edits or externally modified files.
+- **ASM-006 — Fixed Server Manager Header Layout, Chrome Status Sync & Config Editor Sidebar (`PageHeader.tsx`, `ServerOrganizationBar.tsx`, `serverStatus.ts`, `Sidebar.tsx`, `TopBar.tsx`, `BottomBar.tsx`, `TitleBar.tsx`, `StatusBadge.tsx`, `AppLayout.tsx`, `ConfigEditor.tsx`, `ASEConfigEditor.tsx`)**:
+  - Fixed the `flex-col` + `basis-[420px]` vertical-height regression causing oversized headers and overlapping toolbars on narrow/portrait windows (e.g., `1013×1408` French) and truncated long category names with tooltips.
+  - Added `src/utils/serverStatus.ts` so `Sidebar`, `TopBar`, `BottomBar`, `TitleBar`, and `StatusBadge` no longer show initializing `'running'` servers as green **Online** (only confirmed `'online'` shows green; `'running'` shows **Starting**, and `StatusBadge` styles `'running'`/`'repairing'` as amber).
+  - Synced `activeServer` inside `useAseServerStore.refreshServers()`.
+  - Made the ASA and ASE Config Editor sidebars static with pinned search bars and independent internal scrolling via route-scoped full-height layout constraints (`isFullHeightRoute` in `AppLayout.tsx`).
+- **Compiler Warning Cleanup (`commands/config.rs`, `commands/server.rs`)**:
+  - Removed unused `apply_pending_config_saves` wrapper and redundant `None` initializers so `cargo check` passes with 0 warnings.
+
+### Localization & Regression Tests
+- **Localization (14 locales)**: Fixed French `updateOutdated` (`"Mettre à jour les obsolètes"`), added missing status/visibility/operation keys in `en.json` and `fr.json`, and backfilled missing keys across `de`, `es`, `it`, `ja`, `km`, `ko`, `pt-BR`, `ru`, `ta`, `tr`, `zh-CN`, and `zh-TW`.
+- **Tests**: Added regression unit tests for `serverStatus.ts`, `serverStore.ts`, `PageHeader.tsx`, `notificationStore.ts`, mock RCON EOF shutdown, atomic INI writes, config revision guards, and visibility diagnostics.
+
+---
+
 ## [5.1.0] — 2026-12-17
 
 ### New Features

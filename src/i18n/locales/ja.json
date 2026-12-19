@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "利用可能なアップデート"
+    },
+    "labels": {
+      "latestPublicBuild": "最新の公開ビルド:",
+      "grid": "グリッド",
+      "list": "リスト",
+      "gridViewTooltip": "グリッド表示",
+      "listViewTooltip": "リスト表示",
+      "templates": "テンプレート＆プリセット",
+      "templatesTooltip": "テンプレート、INI、MODパックのエクスポート／インポート／適用",
+      "exportProfile": "プロファイルをエクスポート",
+      "exportProfileTooltip": "選択したサーバープロファイルをJSONにエクスポート",
+      "profile": "プロファイル:",
+      "serverBuild": "サーバービルド"
     }
   },
   "configEditor": {
@@ -3728,5 +3741,17 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "すべてのサーバー",
+    "categories": "カテゴリ",
+    "openPage": "サーバー整理ページを開く"
+  },
+  "topBar": {
+    "notifications": "通知",
+    "markAllRead": "すべて既読にする",
+    "markAllReadShort": "既読",
+    "clearNotifications": "履歴を削除",
+    "manageNotifications": "通知とリマインダー"
   }
 }

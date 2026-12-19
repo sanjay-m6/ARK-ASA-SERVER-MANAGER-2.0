@@ -703,7 +703,12 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             sys.refresh_memory();
 
             let app_handle = app.handle().clone();
-            crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&app_handle);
+            {
+                let aumid_handle = app_handle.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&aumid_handle);
+                });
+            }
 
             // Initialize all services
             let file_watcher = FileWatcherService::new(app_handle.clone());
@@ -1253,7 +1258,6 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
 
             // Check and install SteamCMD (supports custom path override)
             let app_handle = app.handle().clone();
-            crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&app_handle);
             tauri::async_runtime::spawn(async move {
                 // Resolve custom SteamCMD path from DB if configured
                 let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {

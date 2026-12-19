@@ -1,17 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { toastMock } = vi.hoisted(() => ({
-    toastMock: Object.assign(vi.fn(), {
-        success: vi.fn(),
-        error: vi.fn(),
-    }),
-}));
+const { toastMock, unlistenMock, listenMock } = vi.hoisted(() => {
+    const unlistenMock = vi.fn();
+    return {
+        unlistenMock,
+        listenMock: vi.fn(() => Promise.resolve(unlistenMock)),
+        toastMock: Object.assign(vi.fn(), {
+            success: vi.fn(),
+            error: vi.fn(),
+        }),
+    };
+});
 
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve(null)) }));
 vi.mock('react-hot-toast', () => ({ toast: toastMock, default: toastMock }));
 
-import { DEFAULT_NOTIFICATION_PREFS, useNotificationStore } from '../notificationStore';
+import {
+    DEFAULT_NOTIFICATION_PREFS,
+    initializeNotificationListeners,
+    teardownNotificationListeners,
+    useNotificationStore,
+} from '../notificationStore';
 
 describe('notificationStore global notification feed & toast gating', () => {
     beforeEach(() => {
@@ -94,5 +104,25 @@ describe('notificationStore global notification feed & toast gating', () => {
 
         expect(useNotificationStore.getState().notifications).toHaveLength(2);
         expect(toastMock.success).not.toHaveBeenCalled();
+    });
+
+    it('initializes listeners once across concurrent calls and cleans up cleanly on teardown', async () => {
+        listenMock.mockClear();
+        unlistenMock.mockClear();
+        teardownNotificationListeners();
+
+        await Promise.all([
+            initializeNotificationListeners(),
+            initializeNotificationListeners(),
+        ]);
+        expect(listenMock).toHaveBeenCalledTimes(5);
+
+        teardownNotificationListeners();
+        expect(unlistenMock).toHaveBeenCalledTimes(5);
+
+        // Calling initialize again after teardown re-registers cleanly
+        await initializeNotificationListeners();
+        expect(listenMock).toHaveBeenCalledTimes(10);
+        teardownNotificationListeners();
     });
 });

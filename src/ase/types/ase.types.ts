@@ -31,6 +31,7 @@ export type AseServerStatus =
   | 'starting'
   | 'running'
   | 'stopping'
+  | 'restarting'
   | 'crashed'
   | 'updating'
   | 'online';

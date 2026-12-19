@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "有可用更新"
+    },
+    "labels": {
+      "latestPublicBuild": "最新公開版本：",
+      "grid": "網格",
+      "list": "清單",
+      "gridViewTooltip": "網格檢視",
+      "listViewTooltip": "清單檢視",
+      "templates": "範本與預設",
+      "templatesTooltip": "匯出、匯入並套用伺服器範本、INI 與模組包",
+      "exportProfile": "匯出設定檔",
+      "exportProfileTooltip": "將所選伺服器設定檔匯出為 JSON",
+      "profile": "設定檔：",
+      "serverBuild": "伺服器版本"
     }
   },
   "configEditor": {
@@ -3712,5 +3725,17 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "所有伺服器",
+    "categories": "分類",
+    "openPage": "開啟伺服器分類頁面"
+  },
+  "topBar": {
+    "notifications": "通知",
+    "markAllRead": "全部標記為已讀",
+    "markAllReadShort": "全部已讀",
+    "clearNotifications": "清除紀錄",
+    "manageNotifications": "通知與排程提醒"
   }
 }

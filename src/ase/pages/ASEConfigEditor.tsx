@@ -2103,9 +2103,9 @@ export default function ASEConfigEditor() {
   const checkboxRowClass = 'flex items-center gap-3 h-10 px-3 bg-[var(--input-background)] border border-[var(--input-border)] hover:border-[var(--border-hover)] rounded-[8px] cursor-pointer transition-colors duration-150 ease-unslop';
 
   return (
-    <div className="theme-ase h-full flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] rounded-[12px] overflow-hidden border border-[var(--border)]">
+    <div className="theme-ase h-full min-h-0 flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] rounded-[12px] overflow-hidden border border-[var(--border)]">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
+      <div className="shrink-0 px-6 py-4 border-b border-[var(--border)] flex flex-col gap-4 bg-[var(--bg-deep)]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
@@ -2197,20 +2197,20 @@ export default function ASEConfigEditor() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {['visual', 'levels', 'stats', 'diagnostics'].includes(viewMode) && (
           <>
             {/* Sidebar */}
             <div
               className={cn(
-                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-hidden relative transition-[width,padding] duration-200 ease-unslop flex flex-col gap-5 p-4 pr-3',
+                'bg-[var(--bg-deep)] border-r border-[var(--border)] overflow-hidden h-full min-h-0 shrink-0 relative transition-[width,padding] duration-200 ease-unslop flex flex-col gap-5 p-4 pr-3',
                 isSidebarCollapsed && 'w-0 p-0 border-r-0'
               )}
               style={{ width: isSidebarCollapsed ? 0 : `${sidebarWidth}px` }}
             >
               {!isSidebarCollapsed && (
                 <>
-                  <div className="relative group">
+                  <div className="shrink-0 relative group">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] group-focus-within:text-[var(--game-accent-ink)] transition-colors duration-150 ease-unslop pointer-events-none" strokeWidth={1.5} />
                     <input
                       type="text"
@@ -2221,7 +2221,7 @@ export default function ASEConfigEditor() {
                     />
                   </div>
 
-                  <div className="space-y-5 overflow-y-auto flex-1 pr-1 custom-scrollbar">
+                  <div className="space-y-5 overflow-y-auto flex-1 min-h-0 pr-1 custom-scrollbar">
                     {[
                       {
                         title: t('ase.configEditor.groupGus', 'GameUserSettings.ini (GUS)'),
@@ -2348,7 +2348,7 @@ export default function ASEConfigEditor() {
         )}
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto bg-[var(--bg-primary)] py-6 pr-6 pl-10 scrollbar-thin">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--bg-primary)] py-6 pr-6 pl-10 scrollbar-thin">
           <AnimatePresence mode="wait">
             {isLoading && !config.sessionName ? (
               <motion.div

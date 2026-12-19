@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "업데이트 가능"
+    },
+    "labels": {
+      "latestPublicBuild": "최신 공개 빌드:",
+      "grid": "그리드",
+      "list": "목록",
+      "gridViewTooltip": "그리드 보기",
+      "listViewTooltip": "목록 보기",
+      "templates": "템플릿 및 프리셋",
+      "templatesTooltip": "서버 템플릿, INI, 모드팩 내보내기/가져오기/적용",
+      "exportProfile": "프로필 내보내기",
+      "exportProfileTooltip": "선택한 서버 프로필을 JSON으로 내보내기",
+      "profile": "프로필:",
+      "serverBuild": "서버 빌드"
     }
   },
   "configEditor": {
@@ -3728,5 +3741,17 @@
     "ultraEcoModeDesc": "Aggressively trims memory footprint when running idle in background.",
     "ecoModeActive": "Eco Mode Active",
     "enableEcoMode": "Enable Eco Mode"
+  },
+  "serverOrgBar": {
+    "allServers": "모든 서버",
+    "categories": "카테고리",
+    "openPage": "서버 구성 페이지 열기"
+  },
+  "topBar": {
+    "notifications": "알림",
+    "markAllRead": "모두 읽음으로 표시",
+    "markAllReadShort": "모두 읽음",
+    "clearNotifications": "기록 지우기",
+    "manageNotifications": "알림 및 예약 리마인더"
   }
 }

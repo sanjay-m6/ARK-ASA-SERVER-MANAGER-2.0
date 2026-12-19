@@ -29,11 +29,11 @@ export function PageHeader({
     return (
         <header
             className={cn(
-                'flex flex-col xl:flex-row xl:flex-wrap xl:items-center justify-between gap-4 p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)]',
+                'flex flex-col gap-4 p-4 sm:p-5 rounded-xl bg-[var(--surface)] border border-[var(--border)] xl:flex-row xl:flex-wrap xl:items-center xl:justify-between',
                 className
             )}
         >
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1 basis-[420px]">
+            <div className="flex w-full min-w-0 items-start gap-3 basis-auto sm:gap-3.5 sm:items-center xl:w-auto xl:flex-1 xl:basis-[420px]">
                 {Icon && (
                     <div
                         className={cn(
@@ -47,8 +47,8 @@ export function PageHeader({
                     </div>
                 )}
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <h1 className="text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] leading-tight">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+                        <h1 className="text-xl sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] leading-tight break-words">
                             {title}
                         </h1>
                         {meta}
@@ -62,7 +62,7 @@ export function PageHeader({
             </div>
 
             {actions && (
-                <div className="flex flex-wrap items-center gap-2 min-w-0 xl:justify-end">
+                <div className="flex w-full flex-wrap items-center gap-2 min-w-0 xl:w-auto xl:justify-end">
                     {actions}
                 </div>
             )}

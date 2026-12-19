@@ -9,6 +9,7 @@ export type StatusKind =
     | 'stopping'
     | 'stopped'
     | 'offline'
+    | 'repairing'
     | 'crashed'
     | 'startup_timeout'
     | 'outdated';
@@ -26,9 +27,14 @@ const STATUS_STYLE_MAP: Record<string, { dot: string; text: string; bg: string }
         bg: 'bg-emerald-500/10 border-emerald-500/25',
     },
     running: {
-        dot: 'bg-emerald-500',
-        text: 'text-emerald-600 dark:text-[#4cc38a]',
-        bg: 'bg-emerald-500/10 border-emerald-500/25',
+        dot: 'bg-amber-500',
+        text: 'text-amber-600 dark:text-amber-400',
+        bg: 'bg-amber-500/10 border-amber-500/25',
+    },
+    repairing: {
+        dot: 'bg-amber-500',
+        text: 'text-amber-600 dark:text-amber-400',
+        bg: 'bg-amber-500/10 border-amber-500/25',
     },
     starting: {
         dot: 'bg-sky-500',

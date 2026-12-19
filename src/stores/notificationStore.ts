@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { listen } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import toast from 'react-hot-toast';
 import type {
     AppNotification,
@@ -68,6 +68,10 @@ interface NotificationState {
     handleIncomingNotification: (notif: AppNotification) => void;
 }
 
+let refreshAllSeq = 0;
+let refreshFeedSeq = 0;
+let refreshRemindersSeq = 0;
+
 export const useNotificationStore = create<NotificationState>((set, get) => ({
     preferences: DEFAULT_NOTIFICATION_PREFS,
     notifications: [],
@@ -77,6 +81,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     loading: false,
 
     refreshAll: async () => {
+        const seq = ++refreshAllSeq;
         set({ loading: true });
         try {
             const [prefsRes, notifsRes, remindersRes, summaryRes] = await Promise.allSettled([
@@ -85,6 +90,8 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
                 getReminders(),
                 previewDailySummary(),
             ]);
+
+            if (seq < refreshAllSeq) return;
 
             set((state) => ({
                 preferences:
@@ -108,13 +115,17 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
             }));
         } catch (err) {
             console.warn('[notifications] Failed to load notification state:', err);
-            set({ loading: false, loaded: true });
+            if (seq === refreshAllSeq) {
+                set({ loading: false, loaded: true });
+            }
         }
     },
 
     refreshFeed: async () => {
+        const seq = ++refreshFeedSeq;
         try {
             const list = await getNotifications(80);
+            if (seq < refreshFeedSeq) return;
             if (Array.isArray(list)) {
                 set({ notifications: list });
             }
@@ -124,8 +135,10 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     },
 
     refreshReminders: async () => {
+        const seq = ++refreshRemindersSeq;
         try {
             const [remRes, sumRes] = await Promise.allSettled([getReminders(), previewDailySummary()]);
+            if (seq < refreshRemindersSeq) return;
             set((state) => ({
                 reminders:
                     remRes.status === 'fulfilled' && Array.isArray(remRes.value)
@@ -250,37 +263,77 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     },
 }));
 
-let listenersInitialized = false;
+let initPromise: Promise<void> | null = null;
+let listenerUnlistens: UnlistenFn[] = [];
+let listenerGeneration = 0;
+
+export function teardownNotificationListeners() {
+    listenerGeneration += 1;
+    initPromise = null;
+    const toClean = listenerUnlistens;
+    listenerUnlistens = [];
+    for (const unlisten of toClean) {
+        try {
+            unlisten();
+        } catch {
+            // Ignore cleanup errors on already-disposed listeners
+        }
+    }
+}
 
 export async function initializeNotificationListeners() {
-    if (listenersInitialized) return;
-    listenersInitialized = true;
+    if (initPromise) return initPromise;
+    const myGen = ++listenerGeneration;
 
-    await useNotificationStore.getState().refreshAll();
+    initPromise = (async () => {
+        await useNotificationStore.getState().refreshAll();
+        if (myGen !== listenerGeneration) return;
 
-    try {
-        await listen<AppNotification>('global-notification', (event) => {
-            useNotificationStore.getState().handleIncomingNotification(event.payload);
-        });
-        await listen('notifications-updated', () => {
-            useNotificationStore.getState().refreshFeed();
-        });
-        await listen<NotificationPreferences>('notification-prefs-changed', (event) => {
-            if (event.payload) {
-                useNotificationStore.setState({ preferences: event.payload });
-            } else {
-                useNotificationStore.getState().refreshAll();
+        try {
+            const registered: UnlistenFn[] = await Promise.all([
+                listen<AppNotification>('global-notification', (event) => {
+                    useNotificationStore.getState().handleIncomingNotification(event.payload);
+                }),
+                listen('notifications-updated', () => {
+                    useNotificationStore.getState().refreshFeed();
+                }),
+                listen<NotificationPreferences>('notification-prefs-changed', (event) => {
+                    if (event.payload) {
+                        useNotificationStore.setState({ preferences: event.payload });
+                    } else {
+                        useNotificationStore.getState().refreshAll();
+                    }
+                }),
+                listen('reminders-updated', () => {
+                    useNotificationStore.getState().refreshReminders();
+                }),
+                listen<string>('navigate-to', (event) => {
+                    if (typeof event.payload === 'string' && event.payload.startsWith('/')) {
+                        window.dispatchEvent(new CustomEvent('tray-navigate', { detail: event.payload }));
+                    }
+                }),
+            ]);
+
+            if (myGen !== listenerGeneration) {
+                for (const unlisten of registered) {
+                    try {
+                        unlisten();
+                    } catch {
+                        // Ignore stale cleanup errors
+                    }
+                }
+                return;
             }
-        });
-        await listen('reminders-updated', () => {
-            useNotificationStore.getState().refreshReminders();
-        });
-        await listen<string>('navigate-to', (event) => {
-            if (typeof event.payload === 'string' && event.payload.startsWith('/')) {
-                window.dispatchEvent(new CustomEvent('tray-navigate', { detail: event.payload }));
+
+            listenerUnlistens = registered;
+        } catch (err) {
+            console.warn('[notifications] Failed to register Tauri event listeners:', err);
+            if (myGen === listenerGeneration) {
+                // Allow retry after a transient failure
+                initPromise = null;
             }
-        });
-    } catch (err) {
-        console.warn('[notifications] Failed to register Tauri event listeners:', err);
-    }
+        }
+    })();
+
+    return initPromise;
 }

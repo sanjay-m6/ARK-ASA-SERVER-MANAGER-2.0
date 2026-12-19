@@ -8284,7 +8284,11 @@
     "selectServerInstance": "Selecione uma instância de servidor para editar as configurações",
     "serverSwitcher": "Seletor de Servidor",
     "upToDate": "A versão v{{version}} está atualizada.",
-    "zero": "Nenhuma"
+    "zero": "Nenhuma",
+    "markAllRead": "Marcar todas como lidas",
+    "markAllReadShort": "Ler todas",
+    "clearNotifications": "Limpar histórico",
+    "manageNotifications": "Notificações e lembretes agendados"
   },
   "ase": {
     "advanced": {

@@ -26,7 +26,17 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { NumberInput } from '../../components/ui/NumberInput';
 
 export default function ASEServerManager() {
-  const { servers, setServers, updateServerStatus, refreshServers, removeServer, isServerOutdated } = useAseServerStore();
+  const {
+    servers,
+    setServers,
+    updateServerStatus,
+    refreshServers,
+    removeServer,
+    isServerOutdated,
+    beginServerOperation,
+    endServerOperation,
+    failServerOperation,
+  } = useAseServerStore();
   const { setDraftOpen, setDraftSetup } = useInstallStore();
   const [showImport, setShowImport] = useState(false);
 
@@ -269,34 +279,56 @@ export default function ASEServerManager() {
     fetchVersions();
   }, [servers, serverVersions]);
 
-  const handleStart = async (id: number) => { 
-    try { 
-      updateServerStatus(id, 'starting'); 
-      await startAseServer(id); 
-      toast.success(t('ase.serverManager.starting', 'ASE server starting...')); 
-    } catch (e) { 
-      updateServerStatus(id, 'stopped'); 
-      toast.error(`${e}`); 
-    } 
+  const handleStart = async (id: number) => {
+    if (!beginServerOperation(id, 'starting')) {
+      toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), { id: `ase-op-${id}` });
+      return;
+    }
+    try {
+      updateServerStatus(id, 'starting');
+      await startAseServer(id);
+      endServerOperation(id);
+      toast.success(t('ase.serverManager.starting', 'ASE server starting...'));
+    } catch (e) {
+      failServerOperation(id, String(e));
+      updateServerStatus(id, 'stopped');
+      toast.error(`${e}`);
+      refreshServers().catch(() => {});
+    }
   };
 
-  const handleStop = async (id: number) => { 
-    try { 
-      await stopAseServer(id); 
-      updateServerStatus(id, 'stopped'); 
-      toast.success(t('ase.serverManager.stopped', 'ASE server stopped')); 
-    } catch (e) { 
-      toast.error(`${e}`); 
-    } 
+  const handleStop = async (id: number) => {
+    if (!beginServerOperation(id, 'stopping')) {
+      toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), { id: `ase-op-${id}` });
+      return;
+    }
+    try {
+      await stopAseServer(id);
+      endServerOperation(id);
+      updateServerStatus(id, 'stopped');
+      toast.success(t('ase.serverManager.stopped', 'ASE server stopped'));
+    } catch (e) {
+      failServerOperation(id, String(e));
+      toast.error(`${e}`);
+      refreshServers().catch(() => {});
+    }
   };
 
   const handleRestartAseServer = async (id: number, wipeDinos?: boolean) => {
+    if (!beginServerOperation(id, 'restarting')) {
+      toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), { id: `ase-op-${id}` });
+      return;
+    }
     try {
-      updateServerStatus(id, 'starting');
+      updateServerStatus(id, 'restarting');
       await restartAseServer(id, wipeDinos);
+      endServerOperation(id);
+      updateServerStatus(id, 'starting');
       toast.success(wipeDinos ? 'ASE server restarting with dino wipe...' : 'ASE server restarting...');
     } catch (e) {
+      failServerOperation(id, String(e));
       toast.error(`${e}`);
+      refreshServers().catch(() => {});
     }
   };
 

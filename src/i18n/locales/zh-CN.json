@@ -539,6 +539,19 @@
     },
     "status": {
       "updateAvailable": "有可用更新"
+    },
+    "labels": {
+      "latestPublicBuild": "最新公开版本：",
+      "grid": "网格",
+      "list": "列表",
+      "gridViewTooltip": "网格视图",
+      "listViewTooltip": "列表视图",
+      "templates": "模板与预设",
+      "templatesTooltip": "导出、导入并应用服务器模板、INI 和模组包",
+      "exportProfile": "导出配置档案",
+      "exportProfileTooltip": "将所选服务器配置档案导出为 JSON",
+      "profile": "配置档案：",
+      "serverBuild": "服务器版本"
     }
   },
   "configEditor": {
@@ -3762,5 +3775,17 @@
     "ultraEcoModeDesc": "在后台空闲运行时积极减少内存占用。",
     "ecoModeActive": "生态模式激活",
     "enableEcoMode": "启用环保模式"
+  },
+  "serverOrgBar": {
+    "allServers": "所有服务器",
+    "categories": "分类",
+    "openPage": "打开服务器管理分类页面"
+  },
+  "topBar": {
+    "notifications": "通知",
+    "markAllRead": "全部标记为已读",
+    "markAllReadShort": "全部已读",
+    "clearNotifications": "清除历史",
+    "manageNotifications": "通知与定时提醒"
   }
 }

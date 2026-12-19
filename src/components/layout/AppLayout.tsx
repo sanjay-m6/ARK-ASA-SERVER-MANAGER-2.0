@@ -30,6 +30,7 @@ export default function AppLayout() {
     const isAseRestore = isAseTask || isAseDraft;
     const { activeGame } = useGameStore();
     const isASE = activeGame === 'ASE';
+    const isFullHeightRoute = location.pathname === '/config' || location.pathname === '/ase/config';
 
     const asaServers = useServerStore(state => state.servers);
     const aseServers = useAseServerStore(state => state.servers);
@@ -73,14 +74,24 @@ export default function AppLayout() {
     return (
         <div className={cn("flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-150", isASE ? "theme-ase" : "theme-asa")}>
             <TitleBar />
-            <div className="flex flex-1 overflow-hidden">
+            <div className="flex flex-1 min-h-0 overflow-hidden">
                 <Sidebar />
-                <main className="flex-1 flex flex-col overflow-hidden bg-[var(--bg-primary)] relative">
+                <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-primary)] relative">
                     <TopBar />
-                    <div className="flex-1 overflow-y-auto relative theme-scrollbar">
+                    <div
+                        className={cn(
+                            'flex-1 min-h-0 relative',
+                            isFullHeightRoute ? 'overflow-hidden flex flex-col' : 'overflow-y-auto theme-scrollbar'
+                        )}
+                    >
                         <GameTransitionHero />
 
-                        <div className="mx-auto p-6 max-w-[1440px] relative z-10">
+                        <div
+                            className={cn(
+                                'mx-auto p-6 max-w-[1440px] w-full relative z-10',
+                                isFullHeightRoute && 'flex-1 min-h-0 flex flex-col'
+                            )}
+                        >
                             <Outlet />
                         </div>
                     </div>

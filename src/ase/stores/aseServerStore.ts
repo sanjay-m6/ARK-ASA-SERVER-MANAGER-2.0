@@ -1,16 +1,48 @@
 import { create } from 'zustand';
 import type { AseServer, AseServerStatus } from '../types/ase.types';
 
+export type AseServerOperationKind =
+    | 'idle'
+    | 'starting'
+    | 'stopping'
+    | 'restarting'
+    | 'updating'
+    | 'reconciling'
+    | 'failed';
+
+export interface AseServerOperationEntry {
+    state: AseServerOperationKind;
+    error?: string | null;
+    startedAt?: number;
+}
+
+const ASE_BUSY_STATES = new Set<AseServerOperationKind>([
+    'starting',
+    'stopping',
+    'restarting',
+    'updating',
+    'reconciling',
+]);
+
+let aseRefreshSeq = 0;
+let aseLatestAppliedSeq = 0;
+let aseVersionPollInFlight = false;
+
 interface AseServerStore {
     servers: AseServer[];
     activeServer: AseServer | null;
     serverVersions: Record<number, string>;
     latestPublicVersion: string | null;
+    operationStates: Record<number, AseServerOperationEntry>;
     setServers: (servers: AseServer[]) => void;
     addServer: (server: AseServer) => void;
     removeServer: (serverId: number) => void;
     updateServerStatus: (serverId: number, status: AseServerStatus) => void;
     setActiveServer: (server: AseServer | null) => void;
+    beginServerOperation: (serverId: number, kind: Exclude<AseServerOperationKind, 'idle' | 'failed'>) => boolean;
+    endServerOperation: (serverId: number) => void;
+    failServerOperation: (serverId: number, error: string) => void;
+    isServerBusy: (serverId: number) => boolean;
     refreshServers: () => Promise<void>;
     fetchServerVersion: (serverId: number, force?: boolean) => Promise<string>;
     fetchAllServerVersions: (force?: boolean) => Promise<void>;
@@ -23,6 +55,7 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
     activeServer: null,
     serverVersions: {},
     latestPublicVersion: null,
+    operationStates: {},
 
     setServers: (servers) => set({ servers }),
 
@@ -30,20 +63,73 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
         servers: [...state.servers, server],
     })),
 
-    removeServer: (serverId) => set((state) => ({
-        servers: state.servers.filter((s) => s.id !== serverId),
-        activeServer: state.activeServer?.id === serverId ? null : state.activeServer,
-    })),
+    removeServer: (serverId) => set((state) => {
+        const nextOps = { ...state.operationStates };
+        delete nextOps[serverId];
+        return {
+            servers: state.servers.filter((s) => s.id !== serverId),
+            activeServer: state.activeServer?.id === serverId ? null : state.activeServer,
+            operationStates: nextOps,
+        };
+    }),
+
+    beginServerOperation: (serverId, kind) => {
+        const current = get().operationStates[serverId];
+        if (current && ASE_BUSY_STATES.has(current.state)) {
+            return false;
+        }
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: kind, error: null, startedAt: Date.now() },
+            },
+        }));
+        return true;
+    },
+
+    endServerOperation: (serverId) => {
+        set((state) => {
+            if (!state.operationStates[serverId] || state.operationStates[serverId].state === 'idle') {
+                return state;
+            }
+            return {
+                operationStates: {
+                    ...state.operationStates,
+                    [serverId]: { state: 'idle', error: null },
+                },
+            };
+        });
+    },
+
+    failServerOperation: (serverId, error) => {
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: 'failed', error, startedAt: state.operationStates[serverId]?.startedAt },
+            },
+        }));
+    },
+
+    isServerBusy: (serverId) => {
+        const entry = get().operationStates[serverId];
+        return Boolean(entry && ASE_BUSY_STATES.has(entry.state));
+    },
 
     updateServerStatus: (serverId, status) => {
-        set((state) => ({
-            servers: state.servers.map((server) =>
-                server.id === serverId ? { ...server, status } : server
-            ),
-            activeServer: state.activeServer?.id === serverId
-                ? { ...state.activeServer, status }
-                : state.activeServer,
-        }));
+        set((state) => {
+            const activeOp = state.operationStates[serverId]?.state;
+            if ((activeOp === 'stopping' || activeOp === 'restarting') && (status === 'online' || status === 'running')) {
+                return state;
+            }
+            return {
+                servers: state.servers.map((server) =>
+                    server.id === serverId ? { ...server, status } : server
+                ),
+                activeServer: state.activeServer?.id === serverId
+                    ? { ...state.activeServer, status }
+                    : state.activeServer,
+            };
+        });
     },
 
     setActiveServer: (server) => set({ activeServer: server }),
@@ -106,9 +192,15 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
     },
 
     refreshServers: async () => {
+        const seq = ++aseRefreshSeq;
         try {
             const { getAseServers } = await import('../utils/aseCommands');
             const freshServers = await getAseServers();
+
+            if (seq < aseLatestAppliedSeq) {
+                return;
+            }
+            aseLatestAppliedSeq = seq;
 
             set((state) => {
                 const currentStatusMap = new Map(
@@ -116,6 +208,13 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
                 );
                 const merged = freshServers.map(s => {
                     const currentStatus = currentStatusMap.get(s.id);
+                    const activeOp = state.operationStates[s.id]?.state;
+                    if (activeOp === 'stopping' && (s.status === 'online' || s.status === 'running' || s.status === 'starting')) {
+                        return { ...s, status: currentStatus ?? s.status };
+                    }
+                    if (activeOp === 'restarting' && (s.status === 'online' || s.status === 'running' || s.status === 'stopped')) {
+                        return { ...s, status: 'restarting' as AseServerStatus };
+                    }
                     if (currentStatus === 'online' && (s.status === 'running' || s.status === 'starting')) {
                         return { ...s, status: 'online' as const };
                     }
@@ -130,11 +229,21 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
                         return JSON.stringify(prev) !== JSON.stringify(s);
                     });
 
-                if (!isChanged) {
+                const nextActive = state.activeServer
+                    ? merged.find((s) => s.id === state.activeServer!.id) || null
+                    : null;
+                const isActiveChanged =
+                    state.activeServer?.id !== nextActive?.id ||
+                    state.activeServer?.status !== nextActive?.status;
+
+                if (!isChanged && !isActiveChanged) {
                     return state;
                 }
 
-                return { servers: merged };
+                return {
+                    servers: isChanged ? merged : state.servers,
+                    activeServer: nextActive,
+                };
             });
         } catch (error) {
             console.error('[ASE] Failed to refresh servers:', error);
@@ -145,11 +254,17 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
     }
 }));
 
-// Automatic background update checking every 10 minutes for ASE
+// Automatic background update checking every 10 minutes for ASE (overlap-guarded)
 if (typeof window !== 'undefined') {
     setInterval(() => {
+        if (aseVersionPollInFlight) return;
+        aseVersionPollInFlight = true;
         const store = useAseServerStore.getState();
-        store.fetchLatestPublicVersion().catch(console.error);
-        store.fetchAllServerVersions(true).catch(console.error);
+        Promise.allSettled([
+            store.fetchLatestPublicVersion(),
+            store.fetchAllServerVersions(true),
+        ]).finally(() => {
+            aseVersionPollInFlight = false;
+        });
     }, 600000);
 }

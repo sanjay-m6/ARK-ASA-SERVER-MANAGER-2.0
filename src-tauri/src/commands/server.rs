@@ -1,4 +1,4 @@
-use crate::models::{RconConfig, Server, ServerConfig, ServerPorts, ServerStatus};
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 use crate::models::{RconConfig, Server, ServerConfig, ServerPorts, ServerStatus};
 use crate::services::network;
 use crate::services::server_installer::ServerInstaller;
 use crate::{AppState, RconState};
@@ -1544,8 +1544,22 @@ async fn perform_server_startup_inner(
             [server_id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_else(|| "ASA".to_string()), r.get::<_, String>(2)?)),
         ) {
-            // Restore INI edits saved while the server was running (ARK overwrote them on shutdown)
-            crate::commands::config::apply_pending_config_saves(&inst_path, &s_type);
+            // Restore INI edits saved while the server was running (or shutdown-guard snapshots
+            // only when no newer manual edit occurred after shutdown). Respect user_config_folder.
+            let user_cfg_key = if s_type == "ASE" { "ase_user_config_folder" } else { "user_config_folder" };
+            let user_cfg_folder: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    [user_cfg_key],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .filter(|f| !f.trim().is_empty() && std::path::Path::new(f).is_dir());
+            crate::commands::config::apply_pending_config_saves_with_user_folder(
+                &inst_path,
+                &s_type,
+                user_cfg_folder.as_deref(),
+            );
 
             let _ = crate::services::ini_sync::sync_server_from_ini_if_changed(
                 &conn,
@@ -2212,84 +2226,132 @@ pub async fn start_server_no_mods(
     Ok(())
 }
 
-/// Graceful stop helper: SaveWorld → DoExit → wait → force-kill fallback.
-/// Used by both stop_server and restart_server to ensure world data is saved.
-async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<(), String> {
-    let mut gus_path_opt: Option<PathBuf> = None;
-    let mut game_path_opt: Option<PathBuf> = None;
-    let mut pre_exit_gus: Option<String> = None;
-    let mut pre_exit_game: Option<String> = None;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownOutcome {
+    GracefullyStopped,
+    AlreadyStopped,
+    ForcedStop,
+}
 
-    // Only attempt RCON graceful shutdown if the server process is actually running
-    if state.process_manager.is_running(server_id) {
-        // Snapshot on-disk configuration files before DoExit.
-        // Unreal Engine / ARK dedicated server flushes its initial in-memory defaults on exit,
-        // which can overwrite recently saved settings.
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                if let Ok((install_path, server_type)) = conn.query_row(
-                    "SELECT install_path, server_type FROM servers WHERE id = ?1",
-                    [server_id],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?.unwrap_or_else(|| "ASA".to_string()))),
-                ) {
-                    let sub_dir = crate::services::config_generator::ConfigGenerator::get_config_subdirectory(
-                        &PathBuf::from(&install_path),
-                        Some(&server_type),
-                    );
-                    let config_dir = PathBuf::from(&install_path)
-                        .join("ShooterGame")
-                        .join("Saved")
-                        .join("Config")
-                        .join(sub_dir);
-                    let g_path = config_dir.join("GameUserSettings.ini");
-                    let gm_path = config_dir.join("Game.ini");
+/// Graceful stop helper: SaveWorld → DoExit (reusing shared RconState, bounded timeout,
+/// no EOF reconnect loop) → verified exit → policy-approved cleanup if still alive.
+/// Never reports success if a verified ARK process remains active.
+async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<ShutdownOutcome, String> {
+    use tauri::Manager;
 
-                    pre_exit_gus = std::fs::read_to_string(&g_path).ok();
-                    pre_exit_game = std::fs::read_to_string(&gm_path).ok();
-                    gus_path_opt = Some(g_path);
-                    game_path_opt = Some(gm_path);
-                }
-            }
-        }
+    let save_gen_before = crate::commands::config::current_config_save_generation();
 
-        // Get RCON connection details from DB
-        let (rcon_port, admin_password): (u16, String) = {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT rcon_port, admin_password FROM servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|e| format!("Server not found: {}", e))?
-        };
+    // Snapshot DB metadata in a single tight lock scope (never held across RCON/sleeps/IO).
+    let (install_path, server_type, rcon_enabled, rcon_port, admin_password, ip_address, stored_pid): (
+        String,
+        String,
+        bool,
+        u16,
+        String,
+        Option<String>,
+        Option<u32>,
+    ) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT install_path, COALESCE(server_type, 'ASA'), COALESCE(rcon_enabled, 1), rcon_port, admin_password, ip_address, process_id FROM servers WHERE id = ?1",
+            [server_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get::<_, i32>(2).unwrap_or(1) != 0,
+                    row.get::<_, u16>(3).unwrap_or(0),
+                    row.get::<_, String>(4).unwrap_or_default(),
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<u32>>(6)?,
+                ))
+            },
+        )
+        .map_err(|e| format!("Server not found: {}", e))?
+    };
 
-        // Clean admin password for RCON auth
-        let clean_password = admin_password
-            .split("?ServerPassword=")
-            .next()
-            .unwrap_or(&admin_password)
-            .to_string();
+    let tracked_running = state.process_manager.is_running(server_id);
+    let stored_pid_alive = stored_pid
+        .map(crate::services::process_manager::is_ark_pid)
+        .unwrap_or(false);
 
-        let rcon = crate::services::rcon::RconService::new();
+    if !tracked_running && !stored_pid_alive {
+        // Ensure no stale handle/entry remains in process_manager
+        state.process_manager.force_cleanup_server_entry(server_id);
+        return Ok(ShutdownOutcome::AlreadyStopped);
+    }
 
-        // Step 1: Connect to RCON (short timeout — if server is unresponsive, skip to force-kill)
-        println!("  📡 Attempting RCON connection for graceful shutdown...");
+    // Mark server as intentionally stopping BEFORE sending DoExit so watchdog & monitor
+    // never mistake graceful exit for a crash.
+    state.process_manager.set_pending_stop_reason(
+        server_id,
+        crate::services::process_manager::StopReason::UserAction,
+    );
+    if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
+        let guard = guardian.0.lock().await;
+        guard.mark_as_stopping(server_id).await;
+    }
+
+    // Snapshot on-disk configuration files before DoExit (uses user_config_folder if active).
+    let user_folder = crate::commands::config::resolve_user_config_folder(state, &server_type);
+    let config_dir = crate::commands::config::get_config_write_dir(
+        &install_path,
+        &server_type,
+        user_folder.as_deref(),
+    );
+    let g_path = config_dir.join("GameUserSettings.ini");
+    let gm_path = config_dir.join("Game.ini");
+    let pre_exit_gus = std::fs::read_to_string(&g_path).ok();
+    let pre_exit_game = std::fs::read_to_string(&gm_path).ok();
+    let gus_path_opt = Some(g_path);
+    let game_path_opt = Some(gm_path);
+
+    let mut exited_gracefully = false;
+    let clean_password = admin_password
+        .split("?ServerPassword=")
+        .next()
+        .unwrap_or(&admin_password)
+        .to_string();
+
+    // Reuse the shared RconState session to avoid opening a competing second TCP connection
+    // against Unreal Engine's RCON subsystem.
+    let shared_rcon = state
+        .app_handle
+        .try_state::<crate::commands::rcon::RconState>()
+        .map(|s| s.0.clone());
+
+    if rcon_enabled && rcon_port > 0 && !clean_password.trim().is_empty() {
+        let rcon = shared_rcon.unwrap_or_else(crate::services::rcon::RconService::new);
+        let rcon_host = ip_address
+            .as_deref()
+            .map(str::trim)
+            .filter(|ip| !ip.is_empty() && *ip != "0.0.0.0")
+            .unwrap_or("127.0.0.1");
+
+        println!(
+            "  📡 Attempting RCON connection for graceful shutdown of server {} ({}:{})...",
+            server_id, rcon_host, rcon_port
+        );
         let rcon_connected = match tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            rcon.connect(server_id, "127.0.0.1", rcon_port, &clean_password),
+            rcon.connect(server_id, rcon_host, rcon_port, &clean_password),
         )
         .await
         {
             Ok(Ok(resp)) => resp.success,
-            _ => {
-                println!("  ⚠️ RCON connection failed — skipping graceful shutdown");
+            Ok(Err(e)) => {
+                println!("  ⚠️ RCON connection failed for server {}: {} — skipping RCON DoExit", server_id, e);
+                false
+            }
+            Err(_) => {
+                println!("  ⚠️ RCON connection timed out (5s) for server {} — skipping RCON DoExit", server_id);
                 false
             }
         };
 
         if rcon_connected {
-            // Step 2: SaveWorld
+            // Step 2: SaveWorld (bounded 15s timeout)
             println!("  💾 Sending SaveWorld command...");
             match tokio::time::timeout(
                 std::time::Duration::from_secs(15),
@@ -2305,92 +2367,158 @@ async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<()
             // Brief pause to let the save flush to disk
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
-            // Step 3: DoExit
-            println!("  🚪 Sending DoExit command...");
-            use tauri::Manager;
-            if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-                let guard = guardian.0.lock().await;
-                guard.mark_as_stopping(server_id).await;
-            }
-            // CRITICAL: Register stop reason in process_manager so monitor knows this is an authorized stop, NOT a crash
-            state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::UserAction);
-            let _ = rcon.send_command(server_id, "DoExit").await;
+            // Step 3: DoExit with explicit result handling and NO EOF reconnect loop
+            println!("  🚪 Sending DoExit command to server {}...", server_id);
+            let doexit_result = tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                rcon.send_shutdown_command(server_id, "DoExit"),
+            )
+            .await;
 
-            // Step 4: Wait up to 30 seconds for natural exit and SQLite WAL checkpointing
-            let mut wait_count = 0u32;
-            while state.process_manager.is_running(server_id) && wait_count < 30 {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                wait_count += 1;
-                if wait_count % 5 == 0 {
-                    println!("  ⏳ Waiting for server {} to gracefully finish and checkpoint SQLite save ({}s/30s)...", server_id, wait_count);
+            match doexit_result {
+                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::Acknowledged(body))) => {
+                    println!("  ✅ DoExit acknowledged by server {} ({})", server_id, body.trim());
+                }
+                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::ConnectionClosedAfterSend)) => {
+                    println!("  ✅ DoExit sent to server {}; RCON socket closed as expected during exit", server_id);
+                }
+                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::TimedOutAfterSend)) => {
+                    println!("  ⚠️ DoExit sent to server {}; no reply within timeout — verifying process exit", server_id);
+                }
+                Ok(Err(e)) => {
+                    println!("  ⚠️ DoExit failed for server {}: {} — verifying process exit", server_id, e);
+                }
+                Err(_) => {
+                    println!("  ⚠️ DoExit call timed out (8s) for server {} — verifying process exit", server_id);
                 }
             }
 
-            if !state.process_manager.is_running(server_id) {
+            // Step 4: Wait up to 30 seconds for natural exit and SQLite WAL checkpointing
+            let mut wait_count = 0u32;
+            while wait_count < 30 {
+                let still_running = state.process_manager.is_running(server_id)
+                    || stored_pid
+                        .map(crate::services::process_manager::is_ark_pid)
+                        .unwrap_or(false);
+                if !still_running {
+                    exited_gracefully = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                wait_count += 1;
+                if wait_count % 5 == 0 {
+                    println!(
+                        "  ⏳ Waiting for server {} to gracefully finish and checkpoint SQLite save ({}s/30s)...",
+                        server_id, wait_count
+                    );
+                }
+            }
+
+            if exited_gracefully {
                 println!("  ✅ Server {} exited gracefully after DoExit", server_id);
             } else {
-                println!("  ⚠️ Server {} still running after 30s DoExit — force stopping", server_id);
+                println!(
+                    "  ⚠️ Server {} still running after 30s DoExit — applying safe stop cleanup",
+                    server_id
+                );
             }
         }
+
+        // Always remove any lingering RCON session after shutdown attempt
+        let _ = rcon.disconnect(server_id).await;
+    } else {
+        println!(
+            "  ℹ️ Skipping RCON graceful shutdown for server {} (rcon_enabled={}, rcon_port={})",
+            server_id, rcon_enabled, rcon_port
+        );
     }
 
-    // Step 5: Process manager cleanup & background process termination
+    // Step 5: Process manager cleanup & policy-approved termination if still active
     state
         .process_manager
         .stop_server(server_id)
         .map_err(|e: AnyhowError| e.to_string())?;
 
-    // Step 6: Shutdown Guard — Restore pre-shutdown on-disk config if Unreal Engine overwrote it.
-    // ARK may write GameUserSettings.ini *after* this point (seen ~1-2 min later, even after the next
-    // start), so also queue the snapshot to be re-applied right before the next start.
-    for (path, saved) in [(&gus_path_opt, &pre_exit_gus), (&game_path_opt, &pre_exit_game)] {
-        if let (Some(path), Some(saved)) = (path, saved) {
-            crate::commands::config::queue_pending_config_restore(path, saved);
+    // Verify the actual OS process terminated before reporting stopped
+    let still_alive_after_stop = if let Some(pid) = stored_pid {
+        if crate::services::process_manager::is_ark_pid(pid) {
+            crate::services::process_manager::wait_for_pids_exit(
+                &[pid],
+                std::time::Duration::from_secs(3),
+            );
+            crate::services::process_manager::is_ark_pid(pid)
+        } else {
+            false
         }
-    }
-    if let (Some(ref path), Some(ref saved)) = (gus_path_opt, pre_exit_gus) {
-        if let Ok(current_on_disk) = std::fs::read_to_string(path) {
-            if current_on_disk != *saved {
-                println!("  🛡️ [Shutdown Guard] Detected Unreal Engine in-memory exit overwrite in GameUserSettings.ini. Restoring saved settings...");
-                let _ = std::fs::write(path, saved);
-            }
-        }
-    }
-    if let (Some(ref path), Some(ref saved)) = (game_path_opt, pre_exit_game) {
-        if let Ok(current_on_disk) = std::fs::read_to_string(path) {
-            if current_on_disk != *saved {
-                println!("  🛡️ [Shutdown Guard] Detected Unreal Engine in-memory exit overwrite in Game.ini. Restoring saved settings...");
-                let _ = std::fs::write(path, saved);
-            }
-        }
+    } else {
+        false
+    };
+
+    if state.process_manager.is_running(server_id) || still_alive_after_stop {
+        return Err(
+            "The server is still running. Shutdown could not be confirmed.".to_string(),
+        );
     }
 
-    Ok(())
+    // Step 6: Shutdown Guard — Only protect against Unreal Engine exit overwrites when
+    // no newer `save_config` write occurred during shutdown.
+    let save_gen_after = crate::commands::config::current_config_save_generation();
+    if save_gen_after == save_gen_before {
+        for (path, saved) in [(&gus_path_opt, &pre_exit_gus), (&game_path_opt, &pre_exit_game)] {
+            if let (Some(path), Some(saved)) = (path, saved) {
+                if let Ok(current_on_disk) = std::fs::read_to_string(path) {
+                    if current_on_disk != *saved {
+                        println!(
+                            "  🛡️ [Shutdown Guard] Detected Unreal Engine exit overwrite in {:?}. Restoring saved settings atomically...",
+                            path.file_name().unwrap_or_default()
+                        );
+                        let _ = crate::services::ini_parser::IniParser::write_string_to_file_utf8(
+                            path, saved,
+                        );
+                    }
+                }
+                crate::commands::config::queue_pending_config_restore(path, saved);
+            }
+        }
+    } else {
+        println!(
+            "  🛡️ [Shutdown Guard] Skipping pre-exit snapshot restore for server {} because a newer config save occurred during shutdown.",
+            server_id
+        );
+    }
+
+    Ok(if exited_gracefully {
+        ShutdownOutcome::GracefullyStopped
+    } else {
+        ShutdownOutcome::ForcedStop
+    })
 }
 
 #[tauri::command]
 pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(), String> {
     println!("⏹️ Stopping server {} (graceful)", server_id);
 
-    graceful_stop(&state, server_id).await?;
+    let outcome = graceful_stop(&state, server_id).await?;
 
-    // Update status in database
-    let db = state
-        .db
-        .lock()
-        .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-    let conn = db
-        .get_connection()
-        .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-    conn.execute(
-        "UPDATE servers SET status = 'stopped' WHERE id = ?1",
-        [server_id],
-    )
-    .map_err(|e: rusqlite::Error| e.to_string())?;
+    // Persist 'stopped' ONLY after process exit has been confirmed
+    {
+        let db = state
+            .db
+            .lock()
+            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
+        let conn = db
+            .get_connection()
+            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
+        conn.execute(
+            "UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
+            [server_id],
+        )
+        .map_err(|e: rusqlite::Error| e.to_string())?;
+    }
 
-    println!("  ✅ Server {} stopped", server_id);
+    println!("  ✅ Server {} stopped (outcome: {:?})", server_id, outcome);
 
-    // Stop log watcher
+    // Stop log watcher after confirmed exit
     state.log_watcher.stop_watching(server_id);
     Ok(())
 }
@@ -2483,20 +2611,12 @@ pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_din
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
 
-        // Force kill if still lingering
-        let target_pid = sysinfo::Pid::from_u32(_pid);
-        let mut sys = sysinfo::System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
-        if sys.process(target_pid).is_some() {
-            println!("  ⚠️ PID {} still alive after graceful_stop, forcing taskkill...", _pid);
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &_pid.to_string()])
-                    .creation_flags(0x08000000)
-                    .output();
-            }
+        // Verify PID still belongs to an ARK server executable before terminating (guards against PID reuse)
+        if crate::services::process_manager::kill_ark_pid_if_verified(_pid, server_id, "RESTART") {
+            crate::services::process_manager::wait_for_pids_exit(
+                &[_pid],
+                std::time::Duration::from_secs(4),
+            );
         }
     }
 
@@ -4935,7 +5055,7 @@ pub async fn check_port_conflicts(
     })
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerVisibilityReport {
     pub status: String,
@@ -4943,6 +5063,65 @@ pub struct ServerVisibilityReport {
     pub local_ip: String,
     pub public_ip: Option<String>,
     pub query_port: u16,
+    pub process_running: bool,
+    pub startup_confirmed: bool,
+    pub rcon_reachable: bool,
+    pub local_query_ok: bool,
+    pub public_query_ok: bool,
+    pub external_listing_status: String,
+    pub readiness_stage: String,
+}
+
+/// Computes honest server readiness & visibility diagnostics without conflating
+/// an open TCP RCON port or startup log line with public A2S / server-browser visibility.
+pub(crate) fn compute_visibility_diagnostics(
+    is_running: bool,
+    exe_exists: bool,
+    db_status: &str,
+    startup_confirmed: bool,
+    rcon_reachable: bool,
+    local_query_ok: bool,
+    public_query_ok: bool,
+) -> (String, String, &'static str, &'static str) {
+    if !is_running {
+        let base_status = if !exe_exists {
+            "uninstalled".to_string()
+        } else if db_status == "crashed" || db_status == "updating" || db_status == "restarting" {
+            db_status.to_string()
+        } else {
+            "stopped".to_string()
+        };
+        return (base_status, "unavailable".to_string(), "unavailable", "stopped");
+    }
+
+    let mut status = if db_status == "restarting" || db_status == "updating" {
+        db_status.to_string()
+    } else {
+        "starting".to_string()
+    };
+
+    let (availability, external_listing_status, readiness_stage) = if public_query_ok {
+        if status == "starting" {
+            status = "online".to_string();
+        }
+        // Public A2S responded, though EOS/Steam join-list indexing still cannot be proven locally
+        ("global", "query_ok", "ready_public_query")
+    } else if local_query_ok {
+        if status == "starting" {
+            status = "online".to_string();
+        }
+        ("lan", "unconfirmed", "ready_local")
+    } else if startup_confirmed || rcon_reachable {
+        if status == "starting" && startup_confirmed {
+            status = "online".to_string();
+        }
+        // RCON open / startup log does NOT prove UDP A2S or public browser listing
+        ("unavailable", "unconfirmed", "initializing")
+    } else {
+        ("unavailable", "unreachable", "process_running")
+    };
+
+    (status, availability.to_string(), external_listing_status, readiness_stage)
 }
 
 #[tauri::command]
@@ -5019,23 +5198,6 @@ pub async fn get_server_visibility_status(
     );
     let is_running = running_pid.is_some();
 
-    // Determine base status
-    let mut status = if !is_running {
-        if !exe_exists {
-            "uninstalled".to_string()
-        } else if db_status == "crashed" || db_status == "updating" || db_status == "restarting" {
-            db_status
-        } else {
-            "stopped".to_string()
-        }
-    } else {
-        if db_status == "restarting" || db_status == "updating" {
-            db_status
-        } else {
-            "starting".to_string()
-        }
-    };
-
     // Get local and public IPs
     let local_ip = if let Ok(std::net::IpAddr::V4(v4)) = local_ip_address::local_ip() {
         v4.to_string()
@@ -5044,63 +5206,53 @@ pub async fn get_server_visibility_status(
     };
     let public_ip = crate::services::network::get_public_ip().await.ok();
 
-    // Check availability
-    let mut availability = "unavailable".to_string();
+    let mut local_query_ok = false;
+    let mut public_query_ok = false;
+    let mut rcon_reachable = false;
+    let mut startup_confirmed = false;
 
     if is_running {
-        // Check local query
-        let mut local_reachable = crate::services::network::query_server("127.0.0.1", query_port)
+        local_query_ok = crate::services::network::query_server("127.0.0.1", query_port)
             || crate::services::network::query_server(&local_ip, query_port);
 
-        // Fallback 1: ProcessManager startup confirmation (logs/stdout saw startup complete)
-        if !local_reachable {
-            local_reachable = state.process_manager.is_startup_confirmed(server_id);
-            if local_reachable {
-                println!("  ℹ️ [Diagnostics] Server {} local reachability confirmed via ProcessManager startup detection.", server_id);
-            }
-        }
+        startup_confirmed = state.process_manager.is_startup_confirmed(server_id);
 
-        // Fallback 2: RCON port TCP check (if open, server is running and accepting connection)
-        if !local_reachable && rcon_enabled && rcon_port > 0 {
-            local_reachable = crate::services::network::check_port_open("127.0.0.1", rcon_port)
+        if rcon_enabled && rcon_port > 0 {
+            rcon_reachable = crate::services::network::check_port_open("127.0.0.1", rcon_port)
                 || crate::services::network::check_port_open(&local_ip, rcon_port);
-            if local_reachable {
-                println!("  ℹ️ [Diagnostics] Server {} local reachability confirmed via open RCON port {}.", server_id, rcon_port);
-            }
         }
 
-        if local_reachable {
-            availability = "lan".to_string();
-            if status == "starting" {
-                status = "online".to_string();
-            }
-
-            // Check public query
-            let mut public_reachable = false;
-            if let Some(ref pub_ip) = public_ip {
-                if crate::services::network::query_server(pub_ip, query_port) {
-                    public_reachable = true;
-                }
-                // Fallback: Check if public RCON is open
-                if !public_reachable && rcon_enabled && rcon_port > 0 {
-                    if crate::services::network::check_port_open(pub_ip, rcon_port) {
-                        public_reachable = true;
-                    }
-                }
-            }
-
-            if public_reachable {
-                availability = "global".to_string();
-            }
+        // Only actual UDP A2S query against the public IP confirms public query reachability.
+        // An open TCP RCON port does NOT prove public game-list visibility.
+        if let Some(ref pub_ip) = public_ip {
+            public_query_ok = crate::services::network::query_server(pub_ip, query_port);
         }
     }
 
+    let (computed_status, availability, external_listing_status, readiness_stage) =
+        compute_visibility_diagnostics(
+            is_running,
+            exe_exists,
+            &db_status,
+            startup_confirmed,
+            rcon_reachable,
+            local_query_ok,
+            public_query_ok,
+        );
+
     Ok(ServerVisibilityReport {
-        status,
+        status: computed_status,
         availability,
         local_ip,
         public_ip,
         query_port,
+        process_running: is_running,
+        startup_confirmed,
+        rcon_reachable,
+        local_query_ok,
+        public_query_ok,
+        external_listing_status: external_listing_status.to_string(),
+        readiness_stage: readiness_stage.to_string(),
     })
 }
 
@@ -6968,6 +7120,41 @@ mod tests {
         std::fs::create_dir_all(dedicated.join("ShooterGame/Binaries/Win64")).unwrap();
         std::fs::write(dedicated.join("ShooterGame/Binaries/Win64/ArkAscendedServer.exe"), b"server").unwrap();
         assert!(detect_steam_client_install(&dedicated).is_none());
+    }
+
+    #[test]
+    fn test_visibility_diagnostics_never_equate_rcon_with_public_listing() {
+        // Process running + RCON open, but neither local nor public A2S responded
+        let (status, availability, listing, stage) =
+            compute_visibility_diagnostics(true, true, "running", false, true, false, false);
+        assert_eq!(status, "starting");
+        assert_eq!(availability, "unavailable");
+        assert_eq!(listing, "unconfirmed");
+        assert_eq!(stage, "initializing");
+
+        // Local A2S succeeded, public A2S failed -> LAN only, external listing unconfirmed
+        let (status, availability, listing, stage) =
+            compute_visibility_diagnostics(true, true, "running", true, true, true, false);
+        assert_eq!(status, "online");
+        assert_eq!(availability, "lan");
+        assert_eq!(listing, "unconfirmed");
+        assert_eq!(stage, "ready_local");
+
+        // Public A2S succeeded -> global query OK
+        let (status, availability, listing, stage) =
+            compute_visibility_diagnostics(true, true, "running", true, true, true, true);
+        assert_eq!(status, "online");
+        assert_eq!(availability, "global");
+        assert_eq!(listing, "query_ok");
+        assert_eq!(stage, "ready_public_query");
+
+        // Stopped server
+        let (status, availability, listing, stage) =
+            compute_visibility_diagnostics(false, true, "stopped", false, false, false, false);
+        assert_eq!(status, "stopped");
+        assert_eq!(availability, "unavailable");
+        assert_eq!(listing, "unavailable");
+        assert_eq!(stage, "stopped");
     }
 }
 

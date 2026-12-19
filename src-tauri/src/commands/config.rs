@@ -2,9 +2,85 @@ use crate::services::config_generator::{ConfigGenerator, MapProfile, ServerConfi
 use crate::services::ini_parser::IniParser;
 use crate::AppState;
 use chrono::Local;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
+
+static CONFIG_SAVE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn current_config_save_generation() -> u64 {
+    CONFIG_SAVE_GENERATION.load(Ordering::SeqCst)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) enum PendingConfigSource {
+    UserSave,
+    ShutdownGuard,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PendingConfigMeta {
+    pub source: PendingConfigSource,
+    pub saved_at_epoch_ms: u64,
+    pub saved_hash: String,
+    pub disk_mtime_at_capture_ms: Option<u64>,
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn file_mtime_epoch_ms(path: &Path) -> Option<u64> {
+    fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+}
+
+fn content_sha256_hex(content: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(content.replace("\r\n", "\n").as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+fn pending_meta_path(pending_ini: &Path) -> PathBuf {
+    let name = pending_ini
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "config.ini".to_string());
+    pending_ini.with_file_name(format!("{}.meta.json", name))
+}
+
+fn write_pending_entry(
+    pending_ini: &Path,
+    content: &str,
+    source: PendingConfigSource,
+    disk_mtime_at_capture_ms: Option<u64>,
+) -> std::io::Result<()> {
+    IniParser::write_string_to_file_utf8(pending_ini, content)?;
+    let meta = PendingConfigMeta {
+        source,
+        saved_at_epoch_ms: now_epoch_ms(),
+        saved_hash: content_sha256_hex(content),
+        disk_mtime_at_capture_ms,
+    };
+    let meta_json = serde_json::to_string(&meta)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    IniParser::write_string_to_file_utf8(&pending_meta_path(pending_ini), &meta_json)
+}
+
+fn remove_pending_entry(pending_ini: &Path) {
+    let _ = fs::remove_file(pending_ini);
+    let _ = fs::remove_file(pending_meta_path(pending_ini));
+}
 
 /// Strip ARK engine's `?ServerPassword=<value>` corruption from ServerAdminPassword lines.
 /// Strip ARK engine's `?ServerPassword=<value>` corruption from ServerAdminPassword lines,
@@ -132,42 +208,132 @@ fn get_pending_save_path(install_path: &str, server_type: &str, config_type: &st
         .join(format!("{}.ini", config_type))
 }
 
-/// Queue `content` (a full INI file, e.g. the snapshot taken before a graceful stop) to be re-applied
-/// over `config_file` right before the next start. Uses the same `.asm_pending` location as
-/// `get_pending_save_path` (the default server config dir).
+/// Queue `content` (e.g. a pre-shutdown snapshot) to protect against Unreal Engine reverting
+/// GameUserSettings.ini / Game.ini on exit. Never overwrites a pending `UserSave`, and records
+/// metadata so newer manual edits made while stopped are never silently reverted on next start.
 pub(crate) fn queue_pending_config_restore(config_file: &std::path::Path, content: &str) {
     let (Some(dir), Some(name)) = (config_file.parent(), config_file.file_name()) else { return };
     let pending = dir.join(".asm_pending").join(name);
-    if let Err(e) = IniParser::write_string_to_file_utf8(&pending, content) {
+    let meta_path = pending_meta_path(&pending);
+    if meta_path.exists() {
+        if let Ok(raw_meta) = fs::read_to_string(&meta_path) {
+            if let Ok(existing_meta) = serde_json::from_str::<PendingConfigMeta>(&raw_meta) {
+                if existing_meta.source == PendingConfigSource::UserSave {
+                    println!(
+                        "  🛡️ [Pending Save] Preserving queued user save for {:?}; skipping shutdown snapshot.",
+                        config_file
+                    );
+                    return;
+                }
+            }
+        }
+    }
+    let disk_mtime = file_mtime_epoch_ms(config_file);
+    if let Err(e) = write_pending_entry(&pending, content, PendingConfigSource::ShutdownGuard, disk_mtime) {
         println!("  ⚠️ [Pending Save] Could not queue restore of {:?}: {}", config_file, e);
     }
 }
 
-/// ARK rewrites GameUserSettings.ini from its in-memory settings when the server shuts down, so
-/// changes saved while it is running get wiped on the next stop/restart. `save_config` keeps a copy
-/// of such saves; this re-applies them (merged over whatever ARK wrote) right before the next start.
-pub(crate) fn apply_pending_config_saves(install_path: &str, server_type: &str) {
+/// Re-applies pending INI edits saved while the server was running (or shutdown-guard snapshots
+/// if no newer manual edit occurred after shutdown). Respects `user_config_folder` when set.
+pub(crate) fn apply_pending_config_saves_with_user_folder(
+    install_path: &str,
+    server_type: &str,
+    user_config_folder: Option<&str>,
+) {
+    let target_dir = get_config_write_dir(install_path, server_type, user_config_folder);
+    let default_dir = get_config_write_dir(install_path, server_type, None);
+
     for config_type in ["GameUserSettings", "Game"] {
-        let pending_path = get_pending_save_path(install_path, server_type, config_type);
-        if !pending_path.exists() {
+        let pending_path = default_dir
+            .join(".asm_pending")
+            .join(format!("{}.ini", config_type));
+        let user_pending_path = target_dir
+            .join(".asm_pending")
+            .join(format!("{}.ini", config_type));
+        let active_pending = if user_pending_path.exists() {
+            user_pending_path
+        } else if pending_path.exists() {
+            pending_path
+        } else {
             continue;
-        }
-        let target = get_config_write_dir(install_path, server_type, None).join(format!("{}.ini", config_type));
-        match IniParser::read_file_to_string(&pending_path) {
+        };
+
+        let target = target_dir.join(format!("{}.ini", config_type));
+        let meta_opt = fs::read_to_string(pending_meta_path(&active_pending))
+            .ok()
+            .and_then(|s| serde_json::from_str::<PendingConfigMeta>(&s).ok());
+
+        match IniParser::read_file_to_string(&active_pending) {
             Ok(saved) if !saved.trim().is_empty() => {
-                let current = IniParser::read_file_to_string(&target).unwrap_or_default();
-                let current = if config_type == "GameUserSettings" { sanitize_ini_content(&current) } else { current };
-                let restored = if current.trim().is_empty() { saved } else { IniParser::merge(&current, &saved) };
-                if let Err(e) = IniParser::write_string_to_file_utf8(&target, &restored) {
-                    println!("  ⚠️ [Pending Save] Failed to re-apply {}.ini saved while running: {}", config_type, e);
+                let current_raw = IniParser::read_file_to_string(&target).unwrap_or_default();
+                let current = if config_type == "GameUserSettings" {
+                    sanitize_ini_content(&current_raw)
+                } else {
+                    current_raw
+                };
+                let current_hash = content_sha256_hex(&current);
+                let saved_hash = content_sha256_hex(&saved);
+
+                if current_hash == saved_hash {
+                    remove_pending_entry(&active_pending);
                     continue;
                 }
-                println!("  ♻️ [Pending Save] Re-applied {}.ini changes saved while the server was running", config_type);
+
+                // Protect newer manual/external edits made while the server was stopped.
+                if let Some(ref meta) = meta_opt {
+                    if meta.source == PendingConfigSource::ShutdownGuard {
+                        if let Some(disk_mtime_ms) = file_mtime_epoch_ms(&target) {
+                            if disk_mtime_ms > meta.saved_at_epoch_ms.saturating_add(2_000) {
+                                println!(
+                                    "  🛡️ [Pending Save] Skipping stale shutdown snapshot for {}.ini — file was modified externally after shutdown (preserving manual edit).",
+                                    config_type
+                                );
+                                remove_pending_entry(&active_pending);
+                                continue;
+                            }
+                        }
+                    }
+                } else if let (Some(disk_mtime_ms), Some(pending_mtime_ms)) = (
+                    file_mtime_epoch_ms(&target),
+                    file_mtime_epoch_ms(&active_pending),
+                ) {
+                    if disk_mtime_ms > pending_mtime_ms.saturating_add(2_000) {
+                        println!(
+                            "  🛡️ [Pending Save] Skipping legacy pending {}.ini — on-disk file is newer (preserving manual edit).",
+                            config_type
+                        );
+                        remove_pending_entry(&active_pending);
+                        continue;
+                    }
+                }
+
+                let restored = if current.trim().is_empty() {
+                    saved
+                } else {
+                    IniParser::merge(&current, &saved)
+                };
+                if let Err(e) = IniParser::write_string_to_file_utf8(&target, &restored) {
+                    println!(
+                        "  ⚠️ [Pending Save] Failed to re-apply {}.ini saved while running: {}",
+                        config_type, e
+                    );
+                    continue;
+                }
+                if target_dir != default_dir {
+                    let default_target = default_dir.join(format!("{}.ini", config_type));
+                    let _ = IniParser::write_string_to_file_utf8(&default_target, &restored);
+                }
+                println!(
+                    "  ♻️ [Pending Save] Re-applied {}.ini changes ({:?})",
+                    config_type,
+                    meta_opt.as_ref().map(|m| &m.source)
+                );
             }
             Ok(_) => {}
-            Err(e) => println!("  ⚠️ [Pending Save] Could not read {:?}: {}", pending_path, e),
+            Err(e) => println!("  ⚠️ [Pending Save] Could not read {:?}: {}", active_pending, e),
         }
-        let _ = fs::remove_file(&pending_path);
+        remove_pending_entry(&active_pending);
     }
 }
 
@@ -198,8 +364,8 @@ pub async fn read_config(
             let sanitized = sanitize_ini_content(&content);
             if sanitized != content {
                 println!("  🔧 Sanitized ?ServerPassword= corruption from ServerAdminPassword");
-                // Also fix the on-disk file so the corruption doesn't persist
-                let _ = fs::write(&path, &sanitized);
+                // Also fix the on-disk file atomically so the corruption doesn't persist
+                let _ = IniParser::write_string_to_file_utf8(&path, &sanitized);
             }
             Ok(sanitized)
         } else {
@@ -262,20 +428,27 @@ pub async fn save_config(
     };
 
     IniParser::write_string_to_file_utf8(&file_path, &final_content).map_err(|e| e.to_string())?;
+    CONFIG_SAVE_GENERATION.fetch_add(1, Ordering::SeqCst);
     println!("  ✅ Saved {} to {:?}", config_type, file_path);
 
     // Saved while running: ARK will overwrite the file on shutdown, so keep a copy to re-apply on next start
     if server_type != "ASE" {
         let pending_path = get_pending_save_path(&install_path, &server_type, &config_type);
+        let disk_mtime = file_mtime_epoch_ms(&file_path);
         if state.process_manager.is_server_running(server_id) {
-            if let Err(e) = IniParser::write_string_to_file_utf8(&pending_path, &final_content) {
+            if let Err(e) = write_pending_entry(
+                &pending_path,
+                &final_content,
+                PendingConfigSource::UserSave,
+                disk_mtime,
+            ) {
                 println!("  ⚠️ [Pending Save] Failed to store copy of {}.ini: {}", config_type, e);
             } else {
                 println!("  📌 [Pending Save] Server {} is running — {}.ini will be re-applied before next start", server_id, config_type);
             }
-        } else if pending_path.exists() {
-            // A save while stopped is authoritative; drop any older pending copy
-            let _ = fs::remove_file(&pending_path);
+        } else if pending_path.exists() || pending_meta_path(&pending_path).exists() {
+            // A save while stopped is authoritative; drop any older pending copy + sidecar metadata
+            remove_pending_entry(&pending_path);
         }
     }
 
@@ -967,4 +1140,81 @@ pub async fn backup_all_configs(
 #[tauri::command]
 pub async fn get_default_config() -> Result<ServerConfig, String> {
     Ok(ServerConfig::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_temp_server_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "asm_cfg_test_{}_{}_{}",
+            label,
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        let cfg_dir = dir.join("ShooterGame/Saved/Config/WindowsServer");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn shutdown_guard_never_overwrites_queued_user_save() {
+        let root = make_temp_server_dir("preserve_user_save");
+        let cfg_file = root.join("ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini");
+        let pending = root.join("ShooterGame/Saved/Config/WindowsServer/.asm_pending/GameUserSettings.ini");
+
+        fs::write(&cfg_file, "[ServerSettings]\r\nTamingSpeedMultiplier=1\r\n").unwrap();
+        write_pending_entry(
+            &pending,
+            "[ServerSettings]\r\nTamingSpeedMultiplier=10\r\n",
+            PendingConfigSource::UserSave,
+            file_mtime_epoch_ms(&cfg_file),
+        )
+        .unwrap();
+
+        queue_pending_config_restore(&cfg_file, "[ServerSettings]\r\nTamingSpeedMultiplier=1\r\n");
+
+        let kept = IniParser::read_file_to_string(&pending).unwrap();
+        assert!(kept.contains("TamingSpeedMultiplier=10"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn apply_pending_skips_stale_shutdown_guard_after_newer_manual_edit() {
+        let root = make_temp_server_dir("skip_stale_guard");
+        let cfg_file = root.join("ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini");
+        let pending = root.join("ShooterGame/Saved/Config/WindowsServer/.asm_pending/GameUserSettings.ini");
+
+        fs::write(&cfg_file, "[ServerSettings]\r\nTamingSpeedMultiplier=5\r\n").unwrap();
+        // Write a ShutdownGuard dated 10 seconds in the past so the on-disk edit is strictly newer
+        let old_meta = PendingConfigMeta {
+            source: PendingConfigSource::ShutdownGuard,
+            saved_at_epoch_ms: now_epoch_ms().saturating_sub(15_000),
+            saved_hash: content_sha256_hex("[ServerSettings]\r\nTamingSpeedMultiplier=1\r\n"),
+            disk_mtime_at_capture_ms: None,
+        };
+        IniParser::write_string_to_file_utf8(
+            &pending,
+            "[ServerSettings]\r\nTamingSpeedMultiplier=1\r\n",
+        )
+        .unwrap();
+        IniParser::write_string_to_file_utf8(
+            &pending_meta_path(&pending),
+            &serde_json::to_string(&old_meta).unwrap(),
+        )
+        .unwrap();
+
+        apply_pending_config_saves_with_user_folder(&root.to_string_lossy(), "ASA", None);
+
+        let on_disk = IniParser::read_file_to_string(&cfg_file).unwrap();
+        assert!(
+            on_disk.contains("TamingSpeedMultiplier=5"),
+            "Newer manual edit must not be reverted by stale ShutdownGuard"
+        );
+        assert!(!pending.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -13,6 +13,10 @@ import CloseAppModal from '../modals/CloseAppModal';
 import AppUpdateModal from '../modals/AppUpdateModal';
 import StatusBadge from '../ui/StatusBadge';
 import { cn } from '../../utils/helpers';
+import {
+  getServerStatusDisplayLabel,
+  summarizeServerStatuses,
+} from '../../utils/serverStatus';
 
 function LiveClock() {
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -56,8 +60,11 @@ export default function TitleBar() {
   const { activeGame } = useGameStore();
   const asaServers = useServerStore((s) => s.servers);
   const aseServers = useAseServerStore((s) => s.servers);
+  const asaOperationStates = useServerStore((s) => s.operationStates);
+  const aseOperationStates = useAseServerStore((s) => s.operationStates);
   const isASE = activeGame === 'ASE';
   const servers = isASE ? aseServers : asaServers;
+  const operationStates = isASE ? aseOperationStates : asaOperationStates;
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [appVersion, setAppVersion] = useState('');
@@ -67,8 +74,29 @@ export default function TitleBar() {
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const appWindow = isTauri ? getCurrentWindow() : null;
 
-  const runningServers = servers.filter((s) => s.status === 'running' || s.status === 'online').length;
-  const totalServers = servers.length;
+  const statusSummary = summarizeServerStatuses(servers, operationStates);
+  const totalServers = statusSummary.total;
+  const titleBarStatus =
+    statusSummary.onlineCount > 0
+      ? 'online'
+      : statusSummary.activeCount > 0 || statusSummary.errorCount > 0
+        ? statusSummary.aggregateStatus
+        : totalServers > 0
+          ? 'stopped'
+          : 'offline';
+  const titleBarStatusLabel =
+    statusSummary.onlineCount > 0
+      ? t('titleBar.serversOnlineCount', {
+          defaultValue: '{{count}} online',
+          count: statusSummary.onlineCount,
+        })
+      : statusSummary.activeCount > 0
+        ? `${statusSummary.activeCount} ${getServerStatusDisplayLabel(t, statusSummary.aggregateStatus).toLowerCase().replace(/\.+$/, '')}`
+        : statusSummary.errorCount > 0
+          ? `${statusSummary.errorCount} ${getServerStatusDisplayLabel(t, statusSummary.aggregateStatus).toLowerCase().replace(/\.+$/, '')}`
+          : totalServers > 0
+            ? t('titleBar.serversStandbyCount', { defaultValue: '{{count}} standby', count: totalServers })
+            : t('titleBar.serversEmpty', 'No servers');
 
   useEffect(() => {
     if (!appWindow) return;
@@ -240,14 +268,8 @@ export default function TitleBar() {
       {/* Right: Status + Clock + Window Controls */}
       <div className="flex items-center gap-3 h-full">
         <StatusBadge
-          status={runningServers > 0 ? 'online' : totalServers > 0 ? 'stopped' : 'offline'}
-          label={
-            runningServers > 0
-              ? t('titleBar.serversOnlineCount', { defaultValue: '{{count}} running', count: runningServers })
-              : totalServers > 0
-                ? t('titleBar.serversStandbyCount', { defaultValue: '{{count}} standby', count: totalServers })
-                : t('titleBar.serversEmpty', 'No servers')
-          }
+          status={titleBarStatus}
+          label={titleBarStatusLabel}
           className="hidden md:inline-flex"
         />
 

@@ -393,7 +393,7 @@
       "delete": "Supprimer",
       "restartWipeDinos": "Redémarrer et effacer les dinosaures",
       "updateSelected": "Mettre à jour la sélection",
-      "updateOutdated": "Mise à jour obsolète",
+      "updateOutdated": "Mettre à jour les obsolètes",
       "moveSelected": "Déplacer la sélection",
       "editRawIni": "Modifier les fichiers manuellement (IDE)",
       "fileManager": "Gestionnaire de fichiers (Parcourir)"
@@ -470,7 +470,8 @@
     "allServersUpToDate": "Tous les serveurs sont à jour !",
     "startingParallelOutdatedUpdates": "Mise à jour du ou des serveurs obsolètes {{count}} en parallèle...",
     "errors": {
-      "emptyName": "Le nom du serveur ne peut pas être vide."
+      "emptyName": "Le nom du serveur ne peut pas être vide.",
+      "operationInProgress": "Une opération est déjà en cours pour ce serveur."
     },
     "move": {
       "mustBeStopped": "Le serveur doit être arrêté avant de se déplacer.",
@@ -531,7 +532,13 @@
       "lanBlocked": "Pas de réponse",
       "wan": "Visibilité mondiale",
       "wanVisible": "Accessible au public",
-      "wanBlocked": "Bloqué / Filtré"
+      "wanBlocked": "Bloqué / Filtré",
+      "rconOnly": "RCON ouvert (A2S en attente)",
+      "queryPending": "En attente de réponse",
+      "wanQueryOk": "Requête publique OK (liste non confirmée)",
+      "unavailable": "Indisponible",
+      "rconOpen": "RCON ouvert",
+      "initializing": "Initialisation"
     },
     "toast": {
       "nameUpdated": "Nom du profil mis à jour en \"{{name}}\""
@@ -570,8 +577,11 @@
       "renameProfile": "Renommer le profil du serveur",
       "serverBuild": "Build serveur",
       "templates": "Modèles & Préréglages",
-      "templatesTooltip": "Modèles & Préréglages : exporter, importer et appliquer taux, INI et modpacks"
-    }
+      "templatesTooltip": "Modèles & Préréglages : exporter, importer et appliquer taux, INI et modpacks",
+      "stopping": "Arrêt...",
+      "restarting": "Redémarrage..."
+    },
+    "serverStopping": "Arrêt propre du serveur en cours..."
   },
   "configEditor": {
     "title": "Éditeur de configuration",

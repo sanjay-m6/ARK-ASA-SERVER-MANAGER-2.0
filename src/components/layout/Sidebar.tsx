@@ -36,6 +36,12 @@ import asaLogo from '../../assets/ASA.png';
 import aseLogo from '../../assets/ASE.png';
 import DiscordIcon from '../ui/DiscordIcon';
 import { getEngineTheme } from '../../utils/gameTheme';
+import {
+  getServerStatusDisplayLabel,
+  getStatusDotClass,
+  getStatusTextClass,
+  summarizeServerStatuses,
+} from '../../utils/serverStatus';
 
 interface NavigationItem {
   name: string;
@@ -135,7 +141,10 @@ export default function Sidebar() {
 
   const asaServers = useServerStore((state) => state.servers);
   const aseServers = useAseServerStore((state) => state.servers);
+  const asaOperationStates = useServerStore((state) => state.operationStates);
+  const aseOperationStates = useAseServerStore((state) => state.operationStates);
   const activeModeServers = isASE ? aseServers : asaServers;
+  const activeOperationStates = isASE ? aseOperationStates : asaOperationStates;
   const hasInstalledServers = activeModeServers.length > 0;
 
   const rawNavigation = isASE ? aseNavigation : asaNavigation;
@@ -156,13 +165,8 @@ export default function Sidebar() {
     }
   };
 
-  const runningServers = activeModeServers.filter((s) =>
-    ['running', 'online', 'starting', 'updating', 'restarting', 'stopping'].includes(s.status)
-  );
-  const isAnyServerRunning = runningServers.length > 0;
-  const systemStatus = isAnyServerRunning
-    ? t('common.online', 'Online')
-    : t('common.offline', 'Offline');
+  const statusSummary = summarizeServerStatuses(activeModeServers, activeOperationStates);
+  const systemStatus = getServerStatusDisplayLabel(t, statusSummary.aggregateStatus);
 
   useEffect(() => {
     getVersion().then(setAppVersion).catch(() => setAppVersion(''));
@@ -434,9 +438,7 @@ export default function Sidebar() {
             <div
               className={cn(
                 'w-2 h-2 rounded-full',
-                isAnyServerRunning
-                  ? 'bg-[#4cc38a]'
-                  : 'bg-[var(--text-muted)]'
+                getStatusDotClass(statusSummary.aggregateStatus)
               )}
               title={`${t('sidebar.systemStatus', 'System status')}: ${systemStatus}`}
             />
@@ -448,20 +450,20 @@ export default function Sidebar() {
           </div>
         ) : (
           <div className="rounded-xl p-3 bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-secondary)] truncate">
                 {t('sidebar.systemStatus', 'System status')}
               </span>
               <span
                 className={cn(
-                  'text-xs font-medium inline-flex items-center gap-1.5',
-                  isAnyServerRunning ? 'text-emerald-600 dark:text-[#4cc38a]' : 'text-[var(--text-muted)]'
+                  'text-xs font-medium inline-flex items-center gap-1.5 shrink-0',
+                  getStatusTextClass(statusSummary.aggregateStatus)
                 )}
               >
                 <span
                   className={cn(
-                    'w-1.5 h-1.5 rounded-full',
-                    isAnyServerRunning ? 'bg-emerald-500' : 'bg-[var(--text-muted)]'
+                    'w-1.5 h-1.5 rounded-full shrink-0',
+                    getStatusDotClass(statusSummary.aggregateStatus)
                   )}
                 />
                 {systemStatus}

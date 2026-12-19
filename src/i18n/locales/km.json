@@ -8212,7 +8212,11 @@
     "selectServerInstance": "ជ្រើសរើសឧទាហរណ៍ម៉ាស៊ីនមេដើម្បីកែសម្រួលការកំណត់",
     "serverSwitcher": "Server Switcher",
     "upToDate": "កំណែ v{{version}} ទាន់សម័យ។",
-    "zero": "គ្មាន"
+    "zero": "គ្មាន",
+    "markAllRead": "សម្គាល់ទាំងអស់ថាបានអាន",
+    "markAllReadShort": "អានទាំងអស់",
+    "clearNotifications": "សម្អាតប្រវត្តិ",
+    "manageNotifications": "ការជូនដំណឹង និងការរំលឹកតាមកាលវិភាគ"
   },
   "ase": {
     "advanced": {

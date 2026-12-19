@@ -559,6 +559,19 @@
       "bulkFailedOne": "Ein Server konnte nicht verschoben werden.",
       "bulkDuplicateFolder": "Mehrere ausgewählte Server verwenden denselben Ordnernamen „{{folder}}“. Bitte einen davon zuerst einzeln umbenennen.",
       "bulkSuccess": "{{count}} Server erfolgreich verschoben!"
+    },
+    "labels": {
+      "latestPublicBuild": "Neuester öffentlicher Build:",
+      "grid": "Raster",
+      "list": "Liste",
+      "gridViewTooltip": "Rasteransicht",
+      "listViewTooltip": "Listenansicht",
+      "templates": "Vorlagen & Presets",
+      "templatesTooltip": "Server-Vorlagen & Presets exportieren, importieren und anwenden",
+      "exportProfile": "Profil exportieren",
+      "exportProfileTooltip": "Ausgewähltes Serverprofil als JSON exportieren",
+      "profile": "Profil:",
+      "serverBuild": "Server-Build"
     }
   },
   "configEditor": {
@@ -3768,5 +3781,17 @@
       "folderName": "Server-Ordnername",
       "installDir": "Installationsverzeichnis"
     }
+  },
+  "serverOrgBar": {
+    "allServers": "Alle Server",
+    "categories": "Kategorien",
+    "openPage": "Server-Organisation öffnen"
+  },
+  "topBar": {
+    "notifications": "Benachrichtigungen",
+    "markAllRead": "Alle als gelesen markieren",
+    "markAllReadShort": "Alle lesen",
+    "clearNotifications": "Verlauf löschen",
+    "manageNotifications": "Benachrichtigungen & Erinnerungen"
   }
 }
