@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { Database, Plus, RotateCcw, Trash2, HardDrive, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { useAseServerStore } from '../stores/aseServerStore';
-import { createAseBackup, listAseBackups, restoreAseBackup, deleteAseBackup } from '../utils/aseCommands';
+import { listAseBackups, deleteAseBackup } from '../utils/aseCommands';
 import { cn, formatBytes } from '../../utils/helpers';
 import type { AseBackup } from '../types/ase.types';
 import PageHeader from '../../components/ui/PageHeader';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
+import SelectiveRestoreModal from '../../components/backups/SelectiveRestoreModal';
 import { getEngineTheme } from '../../utils/gameTheme';
 
 export default function ASEBackups() {
@@ -17,8 +19,15 @@ export default function ASEBackups() {
   const [selectedServer, setSelectedServer] = useState<number | null>(() => activeServer?.id || null);
   const [backups, setBackups] = useState<AseBackup[]>([]);
   const [isCreating, setIsCreating] = useState(false);
-  const [confirmState, setConfirmState] = useState<{ action: 'restore' | 'delete'; id: number } | null>(null);
+  const [confirmState, setConfirmState] = useState<{ action: 'delete'; id: number } | null>(null);
+  const [restoreBackupId, setRestoreBackupId] = useState<number | null>(null);
   const [isConfirmLoading, setIsConfirmLoading] = useState(false);
+  const [createOptions, setCreateOptions] = useState({
+    includeSaves: true,
+    includeConfigs: true,
+    includeMods: false,
+    includeCluster: false,
+  });
 
   useEffect(() => {
     if (activeServer) {
@@ -41,9 +50,19 @@ export default function ASEBackups() {
 
   const handleCreate = async () => {
     if (!selectedServer) return;
+    if (!createOptions.includeSaves && !createOptions.includeConfigs && !createOptions.includeMods && !createOptions.includeCluster) {
+      toast.error(t('ase.backups.selectCategory', 'Select at least one backup category'));
+      return;
+    }
     setIsCreating(true);
     try {
-      await createAseBackup(selectedServer);
+      await invoke('create_ase_backup_with_options', {
+        serverId: selectedServer,
+        options: {
+          ...createOptions,
+          compressionLevel: 6,
+        },
+      });
       toast.success(t('ase.backups.created', 'Backup created'));
       loadBackups(selectedServer);
     } catch (e) {
@@ -57,14 +76,9 @@ export default function ASEBackups() {
     if (!confirmState || !selectedServer) return;
     setIsConfirmLoading(true);
     try {
-      if (confirmState.action === 'restore') {
-        await restoreAseBackup(confirmState.id, selectedServer);
-        toast.success(t('ase.backups.restored', 'Backup restored'));
-      } else {
-        await deleteAseBackup(confirmState.id);
-        setBackups(prev => prev.filter(b => b.id !== confirmState.id));
-        toast.success(t('ase.backups.deleted', 'Backup deleted'));
-      }
+      await deleteAseBackup(confirmState.id);
+      setBackups(prev => prev.filter(b => b.id !== confirmState.id));
+      toast.success(t('ase.backups.deleted', 'Backup deleted'));
       setConfirmState(null);
     } catch (e) {
       toast.error(String(e));
@@ -93,9 +107,31 @@ export default function ASEBackups() {
         }
       />
 
-      <div className="flex items-center gap-2.5 p-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-secondary)]">
-        <HardDrive className={cn('w-4 h-4 shrink-0', tokens.accentText)} strokeWidth={1.5} />
-        <span>{t('ase.backups.includes', 'Backups archive SavedArks/ (.ark world saves, .arktribe, .arkprofile, and tribute files)')}</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-secondary)]">
+        <div className="flex items-center gap-2.5">
+          <HardDrive className={cn('w-4 h-4 shrink-0', tokens.accentText)} strokeWidth={1.5} />
+          <span>{t('ase.backups.includes', 'Select categories to snapshot independently: saves, configs, mods, or shared cluster data.')}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {(
+            [
+              ['includeSaves', 'Saves'],
+              ['includeConfigs', 'Configs'],
+              ['includeMods', 'Mods'],
+              ['includeCluster', 'Shared Cluster'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={createOptions[key]}
+                onChange={(e) => setCreateOptions((prev) => ({ ...prev, [key]: e.target.checked }))}
+                className="w-3.5 h-3.5 rounded accent-amber-500 cursor-pointer"
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
       </div>
 
       {backups.length === 0 ? (
@@ -120,7 +156,7 @@ export default function ASEBackups() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setConfirmState({ action: 'restore', id: b.id })}
+                  onClick={() => setRestoreBackupId(b.id)}
                   className={cn('px-3 h-8 border rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer', tokens.accentSoftBg, tokens.accentBorder, tokens.accentText)}
                 >
                   <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -145,18 +181,21 @@ export default function ASEBackups() {
         onClose={() => !isConfirmLoading && setConfirmState(null)}
         onConfirm={handleConfirmAction}
         isLoading={isConfirmLoading}
-        title={
-          confirmState?.action === 'restore'
-            ? t('ase.backups.confirmRestoreTitle', 'Restore backup?')
-            : t('ase.backups.confirmDeleteTitle', 'Delete backup?')
-        }
-        message={
-          confirmState?.action === 'restore'
-            ? t('ase.backups.confirmRestore', 'Restore this backup? Current save files will be overwritten.')
-            : t('ase.backups.confirmDelete', 'Delete this backup permanently?')
-        }
-        variant={confirmState?.action === 'restore' ? 'warning' : 'danger'}
+        title={t('ase.backups.confirmDeleteTitle', 'Delete backup?')}
+        message={t('ase.backups.confirmDelete', 'Delete this backup permanently?')}
+        variant="danger"
       />
+
+      {selectedServer !== null && restoreBackupId !== null && (
+        <SelectiveRestoreModal
+          isOpen={restoreBackupId !== null}
+          onClose={() => setRestoreBackupId(null)}
+          serverId={selectedServer}
+          backupId={restoreBackupId}
+          isAse={true}
+          onRestored={() => loadBackups(selectedServer)}
+        />
+      )}
     </div>
   );
 }

@@ -1,10 +1,9 @@
 use crate::commands::rcon::RconState;
 use crate::commands::scheduler::ScheduledTask;
-use crate::models::{Backup, BackupOptions, BackupType, RestoreOptions};
-use crate::services::backup_service::BackupService;
+use crate::models::RestoreOptions;
+use crate::commands::server::maintenance;
 use crate::AppState;
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
-use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
@@ -227,126 +226,17 @@ impl SchedulerService {
             if Self::is_due(&task.cron_expr, &time) {
                 log::info!("🚀 ASE Scheduler: Executing Task {} ({})", task.id, task.task_type);
                 
-                match task.task_type.as_str() {
-                    "restart" => {
-                        let app = (*app_handle).clone();
-                        let server_id = task.server_id;
-                        let pre_warning_minutes = task.pre_warning_minutes;
-
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<AppState>();
-                            let server_name = get_server_name(&app, server_id);
-                            if pre_warning_minutes > 0 {
-                                for min_left in (1..=pre_warning_minutes).rev() {
-                                    let msg = format!("⚠️ SERVER RESTARTING IN {} MINUTE(S)!", min_left);
-                                    let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("Broadcast {}", msg), state.clone()).await;
-                                    let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("ServerChat {}", msg), state.clone()).await;
-
-                                    let app_clone = app.clone();
-                                    let name_clone = server_name.clone();
-                                    tauri::async_runtime::spawn(async move {
-                                        crate::services::discord::send_discord_webhook(
-                                            &app_clone,
-                                            "scheduledRestarts",
-                                            crate::services::discord::DiscordEmbed::scheduled_task(
-                                                &name_clone,
-                                                "Scheduled Restart Warning",
-                                                &format!("Scheduled restart in **{} minutes** for server **{}**.", min_left, name_clone),
-                                            ),
-                                        ).await;
-                                    });
-
-                                    sleep(Duration::from_secs(60)).await;
-                                }
-                            }
-
-                            if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-                                let guard = guardian.0.lock().await;
-                                guard.mark_as_stopping(-server_id.abs()).await;
-                            }
-
-                            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "SaveWorld".into(), state.clone()).await;
-                            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "Broadcast ⚠️ RESTARTING SERVER NOW!".into(), state.clone()).await;
-                            sleep(Duration::from_secs(3)).await;
-
-                            let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
-                            sleep(Duration::from_secs(2)).await;
-                            let _ = crate::ase::commands::server::start_ase_server(app.clone(), server_id, state.clone()).await;
-                        });
-                    }
-                    "wipe_dinos" | "dino_wipe" | "destroy_wild_dinos" | "destroy-wild-dinos" | "DestroyWildDinos" | "wilddinodestroy" | "destroywilddinos" => {
-                        let app = (*app_handle).clone();
-                        let server_id = task.server_id;
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<AppState>();
-                            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "DestroyWildDinos".into(), state.clone()).await;
-                            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "cheat DestroyWildDinos".into(), state.clone()).await;
-                        });
-                    }
-                    "stop" | "Stop" => {
-                        let _ = crate::ase::commands::server::stop_ase_server(task.server_id, state.clone()).await;
-                    }
-                    "start" | "Start" => {
-                        let app = (*app_handle).clone();
-                        let server_id = task.server_id;
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<AppState>();
-                            let _ = crate::ase::commands::server::start_ase_server(app.clone(), server_id, state).await;
-                        });
-                    }
-                    "rcon-command" | "RconCommand" => {
-                        if let Some(ref cmd) = task.command {
-                            let app = (*app_handle).clone();
-                            let server_id = task.server_id;
-                            let cmd_str = cmd.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let state = app.state::<AppState>();
-                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &cmd_str, &state).await;
-                            });
-                        }
-                    }
-                    "announcement" | "Announcement" => {
-                        if let Some(ref msg) = task.message {
-                            let app = (*app_handle).clone();
-                            let server_id = task.server_id;
-                            let safe_msg = msg.replace('"', "'");
-                            tauri::async_runtime::spawn(async move {
-                                let state = app.state::<AppState>();
-                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &format!("ServerChat \"{}\"", safe_msg), &state).await;
-                                let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, &format!("Broadcast \"{}\"", safe_msg), &state).await;
-                            });
-                        }
-                    }
-                    "save-world" | "SaveWorld" => {
-                        let app = (*app_handle).clone();
-                        let server_id = task.server_id;
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<AppState>();
-                            let _ = crate::ase::commands::rcon::send_ase_rcon_internal(server_id, "SaveWorld", &state).await;
-                        });
-                    }
-                    "backup" | "Backup" => {
-                        let _ = crate::ase::commands::backup::create_ase_backup(task.server_id, state.clone()).await;
-                    }
-                    "update" => {
-                        let app = (*app_handle).clone();
-                        let server_id = task.server_id;
-                        tauri::async_runtime::spawn(async move {
-                            let state = app.state::<AppState>();
-                            // 1. Stop ASE server cleanly first to release binary file locks
-                            let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
-                            sleep(Duration::from_secs(4)).await;
-
-                            // 2. Run through unified ServerInstaller ASE update pipeline (streamed progress, timeouts, SteamCMD path resolution)
-                            if let Err(e) = crate::ase::commands::server::perform_ase_server_update(app.clone(), server_id).await {
-                                log::warn!("⚠️ Scheduled ASE update failed for server {}: {}", server_id, e);
-                            }
-                        });
-                    }
-                    _ => {
-                        log::warn!("Unsupported ASE task type: {}", task.task_type);
-                    }
-                }
+                let app=app_handle.clone();
+                let scheduled=ScheduledTask {
+                    id:task.id,server_id:task.server_id,task_type:task.task_type,
+                    command:task.command,message:task.message,pre_warning_minutes:task.pre_warning_minutes,
+                    cron_expression:task.cron_expr,enabled:task.enabled,last_run:task.last_run,
+                    task_name:None,created_at:String::new()
+                };
+                tauri::async_runtime::spawn(async move {
+                    let result=dispatch_profile_task(&app,&scheduled,true).await;
+                    task_result(&app,scheduled.server_id,true,scheduled.id,result);
+                });
 
                 let now_str = Local::now().to_rfc3339();
                 if let Ok(db) = state.db.lock() {
@@ -569,12 +459,7 @@ impl SchedulerService {
 
             if diff > 0 && warning_mins.contains(&diff) && time.second() < 10 {
                 log::warn!("⚠️ Advanced ASA Scheduler: Warning Server {} - {} mins left before maintenance", server_id, diff);
-                if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                    let rcon = &rcon_state.inner().0;
-                    let msg = format!("⚠️ SERVER RESTART & MAINTENANCE IN {} MINUTE(S)!", diff);
-                    let _ = rcon.send_command(server_id, &format!("ServerChat \"{}\"", msg)).await;
-                    let _ = rcon.send_command(server_id, &format!("Broadcast \"{}\"", msg)).await;
-                }
+                warn_players(app_handle,server_id,false,&format!("SERVER MAINTENANCE IN {diff} MINUTES")).await;
 
                 let app_handle_clone = app_handle.clone();
                 let name = get_server_name(app_handle, server_id);
@@ -616,111 +501,8 @@ impl SchedulerService {
 
             let app = (*app_handle).clone();
             tauri::async_runtime::spawn(async move {
-                let state = app.state::<AppState>();
-                
-                // Step 0: SaveWorld & Final RCON Notice
-                if let Some(rcon_state) = app.try_state::<RconState>() {
-                    let rcon = &rcon_state.inner().0;
-                    log::info!("  [Advanced ASA] Step 0: Executing RCON SaveWorld & Final Warning");
-                    let _ = rcon.send_command(server_id, "SaveWorld").await;
-                    let _ = rcon.send_command(server_id, "Broadcast ⚠️ SERVER RESTARTING FOR MAINTENANCE NOW!").await;
-                    let _ = rcon.send_command(server_id, "ServerChat ⚠️ SERVER RESTARTING FOR MAINTENANCE NOW!").await;
-                    sleep(Duration::from_secs(3)).await;
-                }
-
-                if shutdown || restart || update {
-                    log::info!("  [Advanced ASA] Step 1/5: Graceful Shutdown (scheduled maintenance)");
-                    state.process_manager.set_pending_stop_reason(
-                        server_id,
-                        crate::services::process_manager::StopReason::ScheduledRestart,
-                    );
-                    if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-                        let guard = guardian.0.lock().await;
-                        guard.mark_as_stopping(server_id).await;
-                    }
-
-                    let _ = crate::commands::server::stop_server(state.clone(), server_id).await;
-
-                    // Poll until the server process is verified to be fully stopped (allow up to 35s for clean SQLite checkpoint)
-                    let mut wait_attempts = 0;
-                    while state.process_manager.is_running(server_id) && wait_attempts < 35 {
-                        sleep(Duration::from_secs(1)).await;
-                        wait_attempts += 1;
-                    }
-
-                    if state.process_manager.is_running(server_id) {
-                        log::warn!("  ⚠️ Server {} still running after 35s — forcing process stop", server_id);
-                        let _ = state.process_manager.stop_server_with_reason(
-                            server_id,
-                            crate::services::process_manager::StopReason::ScheduledRestart,
-                        );
-                    }
-
-                    sleep(Duration::from_secs(2)).await;
-                }
-
-                if backup {
-                    log::info!("  [Advanced ASA] Step 2/5: Creating automated backup");
-                    let _ = Self::create_preupdate_backup_for_server(&app, server_id);
-                }
-
-                if update {
-                    log::info!("  [Advanced ASA] Step 3/5: Updating server");
-                    let _ = crate::commands::server::update_server_with_options(app.clone(), server_id, backup).await;
-                    sleep(Duration::from_secs(3)).await;
-                }
-
-                if restart {
-                    log::info!("  [Advanced ASA] Step 4/5: Restarting server");
-                    
-                    // Clear any residual tracking entry to ensure a pristine start
-                    state.process_manager.force_cleanup_server_entry(server_id);
-
-                    // Retrieve ports for socket cleanup to prevent TIME_WAIT bind collision
-                    let target_ports: Vec<u16> = {
-                        if let Ok(db) = state.db.lock() {
-                            if let Ok(conn) = db.get_connection() {
-                                conn.query_row(
-                                    "SELECT game_port, query_port, rcon_port FROM servers WHERE id = ?1",
-                                    [server_id],
-                                    |row| {
-                                        let gp: u16 = row.get::<_, u16>(0).unwrap_or(0);
-                                        let qp: u16 = row.get::<_, u16>(1).unwrap_or(0);
-                                        let rp: u16 = row.get::<_, u16>(2).unwrap_or(0);
-                                        let mut p_vec = Vec::new();
-                                        if gp > 0 { p_vec.push(gp); }
-                                        if qp > 0 { p_vec.push(qp); }
-                                        if rp > 0 { p_vec.push(rp); }
-                                        Ok(p_vec)
-                                    }
-                                ).unwrap_or_default()
-                            } else { Vec::new() }
-                        } else { Vec::new() }
-                    };
-
-                    crate::services::process_manager::ProcessManager::kill_processes_on_ports(&target_ports);
-                    sleep(Duration::from_secs(3)).await;
-                    
-                    let _ = crate::commands::server::start_server(app.clone(), server_id, false).await;
-                    
-                    if dino_wipe {
-                        log::info!("  [Advanced ASA] Step 5/5: Queuing DestroyWildDinos command (retrying post-startup)");
-                        let app_dino = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            for attempt in 1..=10 {
-                                sleep(Duration::from_secs(20)).await;
-                                if let Some(rcon_state) = app_dino.try_state::<RconState>() {
-                                    let rcon = &rcon_state.inner().0;
-                                    if let Ok(res) = rcon.send_command(server_id, "DestroyWildDinos").await {
-                                        let _ = rcon.send_command(server_id, "cheat DestroyWildDinos").await;
-                                        log::info!("✅ [ASA] DestroyWildDinos executed on attempt {}: {:?}", attempt, res.data);
-                                        break;
-                                    }
-                                }
-                            }
-                        });
-                    }
-                }
+                let result=scheduled_maintenance(&app,server_id,false,shutdown,backup,update,restart,dino_wipe).await;
+                task_result(&app,server_id,false,0,result);
             });
         }
     }
@@ -789,24 +571,8 @@ impl SchedulerService {
 
             let app_c = (*app_handle).clone();
             tauri::async_runtime::spawn(async move {
-                let state = app_c.state::<AppState>();
-                state.process_manager.set_pending_stop_reason(
-                    server_id,
-                    crate::services::process_manager::StopReason::ScheduledRestart,
-                );
-                if let Some(guardian) = app_c.try_state::<crate::services::guardian::GuardianState>() {
-                    let guard = guardian.0.lock().await;
-                    guard.mark_as_stopping(-server_id).await;
-                }
-
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "SaveWorld".into(), state.clone()).await;
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "Broadcast ⚠️ RESTARTING SERVER NOW!".into(), state.clone()).await;
-                sleep(Duration::from_secs(3)).await;
-
-                let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
-                // Allow generous socket deallocation cooldown (including PeerPort 7778)
-                sleep(Duration::from_secs(4)).await;
-                let _ = crate::ase::commands::server::start_ase_server(app_c.clone(), server_id, state.clone()).await;
+                let result=restart_profile(&app_c,server_id,true).await;
+                task_result(&app_c,server_id,true,0,result);
             });
 
             Self::update_ase_next_run(app_handle, server_id, interval, now).await;
@@ -822,13 +588,10 @@ impl SchedulerService {
 
         if warning_minutes.contains(&minutes_left) && now.second() < 10 {
             log::warn!("⚠️ Basic ASE Scheduler: Warning Server {} - {} mins left", server_id, minutes_left);
-            let state = app_handle.state::<AppState>();
-            let msg = format!("SERVER RESTARTING IN {} MINUTES", minutes_left);
-            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("ServerChat \"{}\"", msg), state.clone()).await;
-            let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("Broadcast \"{}\"", msg), state.clone()).await;
+            warn_players(app_handle,server_id,true,&format!("SERVER RESTARTING IN {minutes_left} MINUTES")).await;
 
             let app_clone = app_handle.clone();
-            let server_name = get_server_name(app_handle, server_id);
+            let server_name=get_server_name(app_handle,-server_id);
             tauri::async_runtime::spawn(async move {
                 crate::services::discord::send_discord_webhook(
                     &app_clone,
@@ -884,10 +647,7 @@ impl SchedulerService {
 
             if diff > 0 && warning_mins.contains(&diff) && time.second() < 10 {
                 log::warn!("⚠️ Advanced ASE Scheduler: Warning Server {} - {} mins left before maintenance", server_id, diff);
-                let state = app_handle.state::<AppState>();
-                let msg = format!("⚠️ SERVER RESTART & MAINTENANCE IN {} MINUTE(S)!", diff);
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("ServerChat \"{}\"", msg), state.clone()).await;
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("Broadcast \"{}\"", msg), state.clone()).await;
+                warn_players(app_handle,server_id,true,&format!("SERVER MAINTENANCE IN {diff} MINUTES")).await;
             }
         }
 
@@ -915,60 +675,8 @@ impl SchedulerService {
 
             let app = (*app_handle).clone();
             tauri::async_runtime::spawn(async move {
-                let state = app.state::<AppState>();
-
-                // Step 0: SaveWorld & Final RCON Notice
-                log::info!("  [Advanced ASE] Step 0: Executing RCON SaveWorld & Final Warning");
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "SaveWorld".into(), state.clone()).await;
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "Broadcast ⚠️ SERVER RESTARTING FOR MAINTENANCE NOW!".into(), state.clone()).await;
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "ServerChat ⚠️ SERVER RESTARTING FOR MAINTENANCE NOW!".into(), state.clone()).await;
-                sleep(Duration::from_secs(3)).await;
-
-                if shutdown || restart || update {
-                    log::info!("  [Advanced ASE] Step 1/5: Graceful Shutdown (scheduled maintenance)");
-                    if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-                        let guard = guardian.0.lock().await;
-                        guard.mark_as_stopping(-server_id.abs()).await;
-                    }
-
-                    let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
-                    // Allow generous socket deallocation cooldown (including PeerPort 7778)
-                    sleep(Duration::from_secs(4)).await;
-                }
-
-                if backup {
-                    log::info!("  [Advanced ASE] Step 2/5: Creating automated backup");
-                    let _ = crate::ase::commands::backup::create_ase_backup(server_id, state.clone()).await;
-                }
-
-                if update {
-                    log::info!("  [Advanced ASE] Step 3/5: SteamCMD mod/server update");
-                    if let Err(e) = crate::ase::commands::server::perform_ase_server_update(app.clone(), server_id).await {
-                        log::warn!("  ⚠️ [Advanced ASE] Server {} update failed: {}", server_id, e);
-                    }
-                }
-
-                if restart {
-                    log::info!("  [Advanced ASE] Step 4/5: Starting server up");
-                    let _ = crate::ase::commands::server::start_ase_server(app.clone(), server_id, state.clone()).await;
-                    
-                    if dino_wipe {
-                        log::info!("  [Advanced ASE] Step 5/5: Queuing DestroyWildDinos command (retrying post-startup)");
-                        let app_dino = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            for attempt in 1..=10 {
-                                sleep(Duration::from_secs(20)).await;
-                                if let Some(state) = app_dino.try_state::<AppState>() {
-                                    if let Ok(res) = crate::ase::commands::rcon::send_ase_rcon(server_id, "DestroyWildDinos".into(), state.clone()).await {
-                                        let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "cheat DestroyWildDinos".into(), state.clone()).await;
-                                        log::info!("✅ [ASE] DestroyWildDinos executed on attempt {}: {:?}", attempt, res);
-                                        break;
-                                    }
-                                }
-                            }
-                        });
-                    }
-                }
+                let result=scheduled_maintenance(&app,server_id,true,shutdown,backup,update,restart,dino_wipe).await;
+                task_result(&app,server_id,true,0,result);
             });
         }
     }
@@ -1052,12 +760,6 @@ impl SchedulerService {
             let app_c = (*app_handle).clone();
             let server_id = setting.server_id;
             tauri::async_runtime::spawn(async move {
-                if let Some(rcon_state) = app_c.try_state::<RconState>() {
-                    let rcon = &rcon_state.inner().0;
-                    let _ = rcon.send_command(server_id, "SaveWorld").await;
-                    let _ = rcon.send_command(server_id, "Broadcast ⚠️ RESTARTING SERVER NOW!").await;
-                    sleep(Duration::from_secs(3)).await;
-                }
 
                 // Execute Restart (Basic Mode is Loop Restart)
                 let task = ScheduledTask {
@@ -1096,16 +798,7 @@ impl SchedulerService {
                 setting.server_id,
                 minutes_left
             );
-            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let msg = format!("SERVER RESTARTING IN {} MINUTES", minutes_left);
-                let _ = rcon
-                    .send_command(setting.server_id, &format!("ServerChat \"{}\"", msg))
-                    .await;
-                let _ = rcon
-                    .send_command(setting.server_id, &format!("Broadcast \"{}\"", msg))
-                    .await;
-            }
+            warn_players(app_handle,setting.server_id,false,&format!("SERVER RESTARTING IN {minutes_left} MINUTES")).await;
 
             let app_clone = app_handle.clone();
             let server_name = get_server_name(app_handle, setting.server_id);
@@ -1121,122 +814,6 @@ impl SchedulerService {
                 ).await;
             });
         }
-    }
-
-    /// Create and persist a pre-update backup for a server.
-    /// Returns the created `Backup` and the server install path on success.
-    fn create_preupdate_backup_for_server(
-        app_handle: &AppHandle,
-        server_id: i64,
-    ) -> Option<(Backup, PathBuf)> {
-        let state = app_handle.state::<AppState>();
-
-        // Look up install path and choose backup root
-        let (install_path, app_data_dir) = {
-            let db = state.db.lock().ok()?;
-            let conn = db.get_connection().ok()?;
-
-            let install_path: String = conn
-                .query_row(
-                    "SELECT install_path FROM servers WHERE id = ?1",
-                    [server_id],
-                    |row| row.get(0),
-                )
-                .ok()?;
-
-            // Check for custom backup dir from backup_policies
-            let custom_dir: Option<String> = conn
-                .query_row(
-                    "SELECT custom_backup_dir FROM backup_policies WHERE server_id = ?1",
-                    [server_id],
-                    |row| row.get(0),
-                )
-                .unwrap_or(None);
-
-            let app_data_dir = if let Some(ref dir) = custom_dir {
-                if !dir.trim().is_empty() {
-                    PathBuf::from(dir)
-                } else {
-                    crate::platform::Platform::default_backup_dir()
-                }
-            } else {
-                crate::platform::Platform::default_backup_dir()
-            };
-            (install_path, app_data_dir)
-        };
-
-        let backup_dir = BackupService::get_backup_dir(&app_data_dir, server_id);
-
-        let options = BackupOptions {
-            include_configs: true,
-            include_mods: true,
-            include_saves: true,
-            include_cluster: true,
-            compression_level: 6,
-        };
-
-        let mut backup = match BackupService::create_backup(
-            &PathBuf::from(&install_path),
-            &backup_dir,
-            server_id,
-            BackupType::PreUpdate,
-            &options,
-        ) {
-            Ok(b) => b,
-            Err(e) => {
-                log::error!(
-                    "❌ Failed to create pre-update backup for server {}: {}",
-                    server_id,
-                    e
-                );
-                return None;
-            }
-        };
-
-        // Save backup to database so it appears in the Backups UI
-        {
-            let db = state.db.lock().ok()?;
-            let conn = db.get_connection().ok()?;
-
-            if conn
-                .execute(
-                    "INSERT INTO backups (server_id, backup_type, file_path, size, includes_configs, includes_mods, includes_saves, includes_cluster, verified, created_at) 
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                    params![
-                        backup.server_id,
-                        backup.backup_type.to_string(),
-                        backup.file_path.to_string_lossy().to_string(),
-                        backup.size,
-                        backup.includes_configs,
-                        backup.includes_mods,
-                        backup.includes_saves,
-                        backup.includes_cluster,
-                        backup.verified,
-                        backup.created_at,
-                    ],
-                )
-                .is_err()
-            {
-                log::error!(
-                    "❌ Failed to record pre-update backup in database for server {}",
-                    server_id
-                );
-                return None;
-            }
-
-            backup.id = conn.last_insert_rowid();
-        }
-
-        let install_path_buf = PathBuf::from(install_path);
-
-        log::info!(
-            "💾 Created pre-update backup {} for server {} at {:?}",
-            backup.id,
-            server_id,
-            backup.file_path
-        );
-
-        Some((backup, install_path_buf))
     }
 
     pub(crate) fn is_due(cron_expr: &str, time: &DateTime<Local>) -> bool {
@@ -1300,60 +877,7 @@ impl SchedulerService {
     }
 
     async fn execute_task(app_handle: &AppHandle, task: &ScheduledTask) {
-        let state = app_handle.state::<AppState>();
-
-        // Pre-warning broadcast countdown for tasks other than restart/AutoUpdateMods (which handle their own countdowns)
-        if task.task_type != "restart" && task.task_type != "Restart" && task.task_type != "AutoUpdateMods" && task.task_type != "auto-update-mods" {
-            run_task_pre_warnings(app_handle, task).await;
-        }
-
         match task.task_type.as_str() {
-            "restart" | "Restart" => {
-                let _ = commands_restart(app_handle, task).await;
-            }
-            "stop" | "Stop" => {
-                let _ = state.process_manager.stop_server_with_reason(
-                    task.server_id,
-                    crate::services::process_manager::StopReason::ScheduledRestart,
-                );
-            }
-            "start" | "Start" => {
-                let _ = crate::commands::server::start_server(
-                    app_handle.clone(),
-                    task.server_id,
-                    false,
-                ).await;
-            }
-            "rcon-command" | "RconCommand" => {
-                if let Some(cmd) = &task.command {
-                    let rcon_state = app_handle.state::<RconState>();
-                    let rcon = &rcon_state.inner().0;
-                    let _ = rcon.send_command(task.server_id, cmd).await;
-                }
-            }
-            "announcement" | "Announcement" => {
-                if let Some(msg) = &task.message {
-                    let rcon_state = app_handle.state::<RconState>();
-                    let rcon = &rcon_state.inner().0;
-                    let _ = rcon.send_command(task.server_id, &format!("ServerChat \"{}\"", msg)).await;
-                    let _ = rcon.send_command(task.server_id, &format!("Broadcast \"{}\"", msg)).await;
-                }
-            }
-            "save-world" | "SaveWorld" => {
-                let rcon_state = app_handle.state::<RconState>();
-                let rcon = &rcon_state.inner().0;
-                let _ = rcon.send_command(task.server_id, "SaveWorld").await;
-            }
-            "destroy-wild-dinos" | "DestroyWildDinos" | "wilddinodestroy" | "destroywilddinos" | "wipe_dinos" | "dino_wipe" | "wild_dino_wipe" => {
-                let rcon_state = app_handle.state::<RconState>();
-                let rcon = &rcon_state.inner().0;
-                let _ = rcon.send_command(task.server_id, "SaveWorld").await;
-                let _ = rcon.send_command(task.server_id, "DestroyWildDinos").await;
-                let _ = rcon.send_command(task.server_id, "cheat DestroyWildDinos").await;
-            }
-            "backup" | "Backup" => {
-                execute_backup(app_handle, task).await;
-            }
             "AutoUpdateMods" | "auto-update-mods" => {
                 let server_id = task.server_id;
                 let app = (*app_handle).clone();
@@ -1363,7 +887,7 @@ impl SchedulerService {
                     15
                 };
 
-                // Spawn check and potential update + rollback sequence
+                let task_id=task.id;
                 tauri::async_runtime::spawn(async move {
                     log::info!("🔎 checking for mod updates on server {}...", server_id);
 
@@ -1451,111 +975,36 @@ impl SchedulerService {
                                     server_id
                                 );
 
-                                // 3. Broadcast Warning
-                                let rcon_state = app.state::<RconState>();
-                                let rcon = &rcon_state.inner().0;
-                                let msg = format!(
-                                    "⚠️ SERVER UPDATING MODS IN {} MINUTES!",
-                                    pre_warning_minutes
-                                );
-                                let _ = rcon
-                                    .send_command(server_id, &format!("Broadcast \"{}\"", msg))
-                                    .await;
-                                let _ = rcon
-                                    .send_command(server_id, &format!("ServerChat \"{}\"", msg))
-                                    .await;
-
-                                // 4. Wait for the warning window
-                                sleep(Duration::from_secs(pre_warning_minutes as u64 * 60)).await;
-
-                                // 5. Create a pre-update backup so we can roll back if needed
-                                log::info!(
-                                    "💾 Creating pre-update backup before restarting server {}...",
-                                    server_id
-                                );
-                                let pre_backup =
-                                    SchedulerService::create_preupdate_backup_for_server(
-                                        &app, server_id,
-                                    );
-
-                                // 6. Restart (which triggers mod update/install)
-                                log::info!(
-                                    "🔄 Update interval reached. Restarting server {}...",
-                                    server_id
-                                );
-                                let state = app.state::<AppState>();
-                                let restart_result =
-                                    crate::commands::server::restart_server(state, server_id, None).await;
-
-                                // 7. If restart failed and we have a backup, attempt automatic rollback
-                                if let Err(e) = restart_result {
-                                    log::error!(
-                                        "❌ Scheduled mod update restart failed for server {}: {}",
-                                        server_id,
-                                        e
-                                    );
-
-                                    if let Some((backup, install_path)) = pre_backup {
-                                        log::warn!(
-                                            "♻️ Attempting automatic rollback for server {} using backup {}",
-                                            server_id,
-                                            backup.id
-                                        );
-
-                                        // Best-effort: ensure server is stopped
-                                        let state_for_stop = app.state::<AppState>();
-                                        let _ = state_for_stop.process_manager.stop_server_with_reason(server_id, crate::services::process_manager::StopReason::UpdateRequired);
-
-                                        // Restore saves + configs
-                                        let restore_options = RestoreOptions {
-                                            restore_configs: true,
-                                            restore_saves: true,
-                                            stop_server_first: false,
-                                            restart_after: false,
-                                        };
-
-                                        if let Err(err) = BackupService::restore_backup(
-                                            &backup.file_path,
-                                            &install_path,
-                                            &restore_options,
-                                        ) {
-                                            log::error!(
-                                                "❌ Automatic rollback failed for server {}: {}",
-                                                server_id,
-                                                err
-                                            );
-                                        } else {
-                                            log::info!(
-                                                "✅ Automatic rollback applied for server {}. Attempting clean start...",
-                                                server_id
-                                            );
-                                            // Try to start the server again without forcing an update
-                                            let _ = crate::commands::server::start_server(
-                                                app.clone(),
-                                                server_id,
-                                                false,
-                                            )
-                                            .await;
-                                        }
-                                    } else {
-                                        log::warn!(
-                                            "⚠️ No pre-update backup available to roll back server {}",
-                                            server_id
-                                        );
+                                let result=async {
+                                    broadcast(&app,server_id,false,&format!("SERVER UPDATING MODS IN {pre_warning_minutes} MINUTES!")).await?;
+                                    sleep(Duration::from_secs(pre_warning_minutes as u64*60)).await;
+                                    stop_profile(&app,server_id,false).await?;
+                                    let backup=crate::commands::backup::create_backup(app.state::<AppState>(),server_id,"pre-update".into(),None).await?;
+                                    if let Err(error)=start_profile(&app,server_id,false).await {
+                                        // A failed start can still leave an owned process. Never restore over it.
+                                        maintenance::require_stopped(&app,server_id,false).await?;
+                                        let opts=RestoreOptions {restore_configs:true,restore_saves:true,
+                                            stop_server_first:false,restart_after:false,..Default::default()};
+                                        crate::commands::backup::restore_backup(app.state::<AppState>(),backup.id,Some(opts)).await?;
+                                        start_profile(&app,server_id,false).await?;
+                                        return Err(format!("Mod update failed: {error}. Restored the verified backup and started recovery."));
                                     }
-                                }
+                                    Ok(())
+                                }.await;
+                                task_result(&app,server_id,false,task_id,result);
                             } else {
                                 log::info!("  ✅ All mods up to date for server {}.", server_id);
                             }
                         }
                         Err(e) => {
-                            log::error!("  ❌ Failed to check mod updates: {}", e);
+                            task_result(&app,server_id,false,task_id,Err(format!("Mod check failed: {e}")));
                         }
                     }
                 });
             }
             _ => {
-                log::warn!("Unknown task type: {}", task.task_type);
+                let result=dispatch_profile_task(app_handle,task,false).await;
+                task_result(app_handle,task.server_id,false,task.id,result);
             }
         }
     }
@@ -1625,22 +1074,8 @@ fn get_server_name(app_handle: &AppHandle, server_id: i64) -> String {
         let state = app_handle.try_state::<AppState>()?;
         let db = state.db.lock().ok()?;
         let conn = db.get_connection().ok()?;
-        if let Ok(n) = conn.query_row(
-            "SELECT name FROM servers WHERE id = ?1",
-            [server_id],
-            |row| row.get::<_, String>(0),
-        ) {
-            return Some(n);
-        }
-        let abs_id = server_id.abs();
-        if let Ok(n) = conn.query_row(
-            "SELECT name FROM ase_servers WHERE id = ?1",
-            [abs_id],
-            |row| row.get::<_, String>(0),
-        ) {
-            return Some(n);
-        }
-        None
+        let sql=if server_id<0 {"SELECT name FROM ase_servers WHERE id=?1"} else {"SELECT name FROM servers WHERE id=?1"};
+        conn.query_row(sql,[server_id.abs()],|row|row.get(0)).ok()
     })();
 
     name_opt.unwrap_or_else(|| format!("Server #{}", server_id))
@@ -1669,334 +1104,172 @@ fn format_warning_message(custom_template: Option<&str>, task_type: &str, min_le
     }
 }
 
-async fn run_task_pre_warnings(app_handle: &AppHandle, task: &ScheduledTask) {
-    if task.pre_warning_minutes <= 0 {
-        return;
-    }
-    let app_handle_clone = app_handle.clone();
-    let task_clone = task.clone();
-
-    tauri::async_runtime::spawn(async move {
-        let server_name = get_server_name(&app_handle_clone, task_clone.server_id);
-        let mins = task_clone.pre_warning_minutes;
-        let is_ase = {
-            if let Some(state) = app_handle_clone.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let in_ase = conn.query_row(
-                            "SELECT 1 FROM ase_servers WHERE id = ?1",
-                            [task_clone.server_id.abs()],
-                            |_| Ok(true),
-                        ).unwrap_or(false);
-                        let is_ase_type: bool = conn.query_row(
-                            "SELECT server_type FROM servers WHERE id = ?1",
-                            [task_clone.server_id],
-                            |row| row.get::<_, String>(0),
-                        ).map(|t| t.to_uppercase() == "ASE").unwrap_or(false);
-                        in_ase || is_ase_type
-                    } else { false }
-                } else { false }
-            } else { false }
+pub(crate) async fn checked_rcon(app:&AppHandle, id:i64, ase:bool, command:&str) -> Result<(),String> {
+    if command.trim().is_empty() { return Err("Missing RCON command".into()); }
+    let op=if command.trim().eq_ignore_ascii_case("SaveWorld") {"SaveWorld"} else {"RCON command"};
+    let request=async {
+        let body=if ase {
+            crate::ase::commands::rcon::send_ase_rcon_internal(id,command,&app.state::<AppState>()).await?
+        } else {
+            let rcon=app.try_state::<RconState>().ok_or("RCON unavailable")?;
+            let reply=rcon.0.send_command(id,command).await?;
+            if !reply.success { return Err("RCON command rejected".to_owned()); }
+            reply.data.unwrap_or_default()
         };
-
-        for min_left in (1..=mins).rev() {
-            let msg = format_warning_message(task_clone.message.as_deref(), &task_clone.task_type, min_left, &server_name);
-            if is_ase {
-                if let Some(state) = app_handle_clone.try_state::<AppState>() {
-                    let _ = crate::ase::commands::rcon::send_ase_rcon(task_clone.server_id, format!("Broadcast \"{}\"", msg), state.clone()).await;
-                    let _ = crate::ase::commands::rcon::send_ase_rcon(task_clone.server_id, format!("ServerChat \"{}\"", msg), state).await;
-                }
-            } else if let Some(rcon_state) = app_handle_clone.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let _ = rcon.send_command(task_clone.server_id, &format!("Broadcast \"{}\"", msg)).await;
-                let _ = rcon.send_command(task_clone.server_id, &format!("ServerChat \"{}\"", msg)).await;
-            }
-
-            let app_clone = app_handle_clone.clone();
-            let name_clone = server_name.clone();
-            let task_type_clone = task_clone.task_type.clone();
-            let msg_clone = msg.clone();
-
-            tauri::async_runtime::spawn(async move {
-                crate::services::discord::send_discord_webhook(
-                    &app_clone,
-                    "scheduledTasks",
-                    crate::services::discord::DiscordEmbed::scheduled_task(
-                        &name_clone,
-                        &format!("Task Warning: {}", task_type_clone),
-                        &msg_clone,
-                    ),
-                ).await;
-            });
-
-            sleep(Duration::from_secs(60)).await;
-        }
-    });
-}
-
-// Logic helpers
-async fn commands_restart(app_handle: &AppHandle, task: &ScheduledTask) {
-    let app = app_handle.clone();
-    let task_clone = task.clone();
-    tauri::async_runtime::spawn(async move {
-        commands_restart_inner(&app, &task_clone).await;
-    });
-}
-
-async fn commands_restart_inner(app_handle: &AppHandle, task: &ScheduledTask) {
-    let state = app_handle.state::<AppState>();
-    let server_id = task.server_id;
-    let name = get_server_name(app_handle, server_id);
-
-    // Determine if server is ASE or ASA
-    let is_ase = {
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                let in_ase = conn.query_row(
-                    "SELECT 1 FROM ase_servers WHERE id = ?1",
-                    [server_id.abs()],
-                    |_| Ok(true),
-                ).unwrap_or(false);
-                let is_ase_type: bool = conn.query_row(
-                    "SELECT server_type FROM servers WHERE id = ?1",
-                    [server_id],
-                    |row| row.get::<_, String>(0),
-                ).map(|t| t.to_uppercase() == "ASE").unwrap_or(false);
-                in_ase || is_ase_type
-            } else { false }
-        } else { false }
+        crate::services::rcon::check_reply(&body)
     };
+    await_rcon(op,Duration::from_secs(25),request).await
+}
 
-    // Warn players & countdown sequentially if pre_warning_minutes > 0
-    if task.pre_warning_minutes > 0 {
-        let mins = task.pre_warning_minutes;
-        for min_left in (1..=mins).rev() {
-            let msg = format_warning_message(task.message.as_deref(), &task.task_type, min_left, &name);
-            if is_ase {
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("Broadcast \"{}\"", msg), state.clone()).await;
-                let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, format!("ServerChat \"{}\"", msg), state.clone()).await;
-            } else if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let _ = rcon.send_command(server_id, &format!("Broadcast \"{}\"", msg)).await;
-                let _ = rcon.send_command(server_id, &format!("ServerChat \"{}\"", msg)).await;
-            }
-
-            let app_clone = app_handle.clone();
-            let name_clone = name.clone();
-            let task_type_clone = task.task_type.clone();
-            let msg_clone = msg.clone();
-
-            tauri::async_runtime::spawn(async move {
-                crate::services::discord::send_discord_webhook(
-                    &app_clone,
-                    "scheduledTasks",
-                    crate::services::discord::DiscordEmbed::scheduled_task(
-                        &name_clone,
-                        &format!("Task Warning: {}", task_type_clone),
-                        &msg_clone,
-                    ),
-                ).await;
-            });
-
-            sleep(Duration::from_secs(60)).await;
-        }
+async fn await_rcon(op:&str,limit:Duration,request:impl std::future::Future<Output=Result<(),String>>) -> Result<(),String> {
+    match tokio::time::timeout(limit,request).await {
+        Ok(Ok(()))=>Ok(()),
+        Ok(Err(e))=>Err(format!("{op} failed. {e}")),
+        Err(_)=>Err(format!("{op} timed out. Check the server before retrying"))
     }
+}
 
-    if is_ase {
-        log::info!("🚀 [Scheduled Restart] Restarting ASE Server {}", server_id);
-        if let Some(guardian) = app_handle.try_state::<crate::services::guardian::GuardianState>() {
-            let guard = guardian.0.lock().await;
-            guard.mark_as_stopping(-server_id.abs()).await;
-        }
+async fn broadcast(app:&AppHandle,id:i64,ase:bool,msg:&str)->Result<(),String>{
+    let msg=msg.replace('"',"'");
+    if ase {checked_rcon(app,id,true,&format!("ServerChat \"{msg}\"")).await?;}
+    checked_rcon(app,id,ase,&format!("Broadcast \"{msg}\"")).await
+}
 
-        let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "SaveWorld".into(), state.clone()).await;
-        let _ = crate::ase::commands::rcon::send_ase_rcon(server_id, "Broadcast ⚠️ RESTARTING SERVER NOW!".into(), state.clone()).await;
-        sleep(Duration::from_secs(3)).await;
+async fn warn_players(app:&AppHandle,id:i64,ase:bool,msg:&str) {
+    if let Err(e)=broadcast(app,id,ase,msg).await {
+        maintenance::alert(app,id,ase,"Scheduled announcement failed",&e);
+    }
+}
 
-        let _ = crate::ase::commands::server::stop_ase_server(server_id, state.clone()).await;
-        sleep(Duration::from_secs(2)).await;
-
-        match crate::ase::commands::server::start_ase_server((*app_handle).clone(), server_id, state.clone()).await {
-            Ok(_) => {
-                log::info!("  ✅ Scheduled restart initiated for ASE server {}", server_id);
-            }
-            Err(e) => {
-                log::error!("  ⚠️ Scheduled restart failed for ASE server {}: {}", server_id, e);
-                let app_handle_clone = app_handle.clone();
-                let name_clone = name.clone();
-                tauri::async_runtime::spawn(async move {
-                    crate::services::discord::send_discord_webhook(
-                        &app_handle_clone,
-                        "scheduledRestarts",
-                        crate::services::discord::DiscordEmbed::scheduled_task(
-                            &name_clone,
-                            "Server Restart Failed",
-                            &format!("❌ Scheduled ASE server restart failed: **{}**", e),
-                        ),
-                    ).await;
-                });
-            }
-        }
+async fn backup_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
+    let state=app.state::<AppState>();
+    if ase {
+        crate::ase::commands::backup::create_ase_backup(id,state).await?;
     } else {
-        log::info!("🚀 [Scheduled Restart] Restarting ASA Server {}", server_id);
-        if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-            let rcon = &rcon_state.inner().0;
-            let _ = rcon.send_command(server_id, "SaveWorld").await;
-            let _ = rcon.send_command(server_id, "Broadcast \"⚠️ RESTARTING SERVER NOW!\"").await;
+        crate::commands::backup::create_backup(state,id,"auto".into(),None).await?;
+    }
+    Ok(())
+}
+
+async fn stop_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
+    let state=app.state::<AppState>();
+    if ase { crate::ase::commands::server::stop_ase_server(id,state).await?; }
+    else { crate::commands::server::stop_server(state,id).await?; }
+    maintenance::require_stopped(app,id,ase).await
+}
+
+async fn start_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
+    if ase { crate::ase::commands::server::start_ase_server(app.clone(),id,app.state::<AppState>()).await }
+    else { crate::commands::server::start_server(app.clone(),id,false).await }
+}
+
+async fn update_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
+    if ase {crate::ase::commands::server::perform_ase_server_update(app.clone(),id).await}
+    else {crate::commands::server::update_server(app.clone(),app.state::<AppState>(),id).await.map(|_|())}
+}
+
+async fn restart_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
+    if maintenance::running(app,id,ase).await? {
+        broadcast(app,id,ase,"SERVER RESTARTING NOW!").await?;
+        sleep(Duration::from_secs(3)).await;
+    }
+    let state=app.state::<AppState>();
+    if ase {crate::ase::commands::server::restart_ase_server(app.clone(),id,None,state).await}
+    else {crate::commands::server::restart_server(state,id,None).await}
+}
+
+async fn scheduled_maintenance(app:&AppHandle,id:i64,ase:bool,shutdown:bool,backup:bool,update:bool,restart:bool,dino_wipe:bool)->Result<(),String>{
+    if shutdown || update || restart {
+        if maintenance::running(app,id,ase).await? {
+            broadcast(app,id,ase,"SERVER MAINTENANCE STARTING NOW!").await?;
             sleep(Duration::from_secs(3)).await;
         }
-
-        state.process_manager.set_pending_stop_reason(
-            server_id,
-            crate::services::process_manager::StopReason::ScheduledRestart,
-        );
-        if let Some(guardian) = app_handle.try_state::<crate::services::guardian::GuardianState>() {
-            let guard = guardian.0.lock().await;
-            guard.mark_as_stopping(server_id).await;
-        }
-
-        match crate::commands::server::restart_server(state, server_id, None).await {
-            Ok(_) => {
-                log::info!("  ✅ Scheduled restart initiated for server {}", server_id);
+        stop_profile(app,id,ase).await?;
+    } else if backup || dino_wipe {
+        checked_rcon(app,id,ase,"SaveWorld").await?;
+    }
+    if backup {backup_profile(app,id,ase).await?;}
+    // The explicit backup task never overrides the profile's required update policy.
+    if update {update_profile(app,id,ase).await?;}
+    if restart {start_profile(app,id,ase).await?;}
+    if dino_wipe && (restart || !(shutdown || update)) {
+        if restart {
+            let mut ready=false;
+            for _ in 0..10 {
+                sleep(Duration::from_secs(20)).await;
+                if checked_rcon(app,id,ase,"ListPlayers").await.is_ok() { ready=true; break; }
             }
-            Err(e) => {
-                log::error!("  ⚠️ Scheduled restart failed for server {}: {}", server_id, e);
-                let app_handle_clone = app_handle.clone();
-                let name_clone = name.clone();
-                let err_msg = e.to_string();
-                tauri::async_runtime::spawn(async move {
-                    crate::services::discord::send_discord_webhook(
-                        &app_handle_clone,
-                        "scheduledRestarts",
-                        crate::services::discord::DiscordEmbed::scheduled_task(
-                            &name_clone,
-                            "Server Restart Failed",
-                            &format!("❌ Scheduled server restart failed: **{}**", err_msg),
-                        ),
-                    ).await;
-                });
-            }
+            if !ready {return Err("RCON never became ready. Dino wipe skipped".into());}
         }
+        checked_rcon(app,id,ase,"SaveWorld").await?;
+        checked_rcon(app,id,ase,"DestroyWildDinos").await?;
+    }
+    Ok(())
+}
+
+fn task_result(app:&AppHandle,id:i64,ase:bool,task_id:i64,result:Result<(),String>) {
+    use tauri::Emitter;
+    let _=app.emit("scheduled-task-result",serde_json::json!({
+        "task_id":task_id,"server_id":id,"is_ase":ase,
+        "status":if result.is_ok() {"completed"} else {"failed"},
+        "error":result.as_ref().err()
+    }));
+    if let Err(e)=result {maintenance::alert(app,id,ase,"Scheduled job failed",&e);}
+}
+
+async fn dispatch_profile_task(app:&AppHandle,task:&ScheduledTask,ase:bool)->Result<(),String>{
+    let id=task.server_id;
+    let name=get_server_name(app,if ase {-id} else {id});
+    if maintenance::running(app,id,ase).await? {
+        for min_left in (1..=task.pre_warning_minutes).rev() {
+            let msg=format_warning_message(task.message.as_deref(),&task.task_type,min_left,&name);
+            broadcast(app,id,ase,&msg).await?;
+            let (app,name,kind)=(app.clone(),name.clone(),task.task_type.clone());
+            tauri::async_runtime::spawn(async move {
+                crate::services::discord::send_discord_webhook(&app,"scheduledTasks",
+                    crate::services::discord::DiscordEmbed::scheduled_task(&name,&format!("Task Warning: {kind}"),&msg)).await;
+            });
+            sleep(Duration::from_secs(60)).await;
+        }
+    }
+    match task.task_type.as_str() {
+        "restart"|"Restart"=>restart_profile(app,id,ase).await,
+        "stop"|"Stop"=>stop_profile(app,id,ase).await,
+        "start"|"Start"=>start_profile(app,id,ase).await,
+        "update"|"Update"=>update_profile(app,id,ase).await,
+        "rcon-command"|"RconCommand"=>checked_rcon(app,id,ase,task.command.as_deref().ok_or("Missing command")?).await,
+        "announcement"|"Announcement"=>broadcast(app,id,ase,task.message.as_deref().ok_or("Missing announcement")?).await,
+        "save-world"|"SaveWorld"=>checked_rcon(app,id,ase,"SaveWorld").await,
+        "destroy-wild-dinos"|"DestroyWildDinos"|"wilddinodestroy"|"destroywilddinos"|"wipe_dinos"|"dino_wipe"|"wild_dino_wipe"|"destroy_wild_dinos"=>{
+            checked_rcon(app,id,ase,"SaveWorld").await?;
+            checked_rcon(app,id,ase,"DestroyWildDinos").await
+        },
+        "backup"|"Backup"=>{
+            if !maintenance::running(app,id,ase).await? {return Err("Scheduled backup skipped because server is offline".into());}
+            backup_profile(app,id,ase).await
+        },
+        _=>Err("Unknown scheduled task".into())
     }
 }
 
-async fn execute_backup(app_handle: &AppHandle, task: &ScheduledTask) {
-    let app_handle_clone = app_handle.clone();
-    let server_id = task.server_id;
-    
-    tauri::async_runtime::spawn(async move {
-        let state = app_handle_clone.state::<AppState>();
-
-        // STRICT CHECK: Skip scheduled backup if server is offline
-        let is_running = state.process_manager.is_running(server_id);
-        let db_status = {
-            if let Ok(db) = state.db.lock() {
-                if let Ok(conn) = db.get_connection() {
-                    conn.query_row(
-                        "SELECT status FROM servers WHERE id = ?1",
-                        [server_id],
-                        |row| row.get::<_, String>(0),
-                    ).ok()
-                } else { None }
-            } else { None }
-        };
-        let is_online = is_running || matches!(db_status.as_deref().map(|s| s.to_lowercase()).as_deref(), Some("running" | "online" | "starting"));
-        if !is_online {
-            log::info!("⏭️ Scheduled auto backup skipped for server {}: Server is offline", server_id);
-            return;
-        }
-
-        log::info!("💾 Executing scheduled backup for server {}...", server_id);
-        
-        let paths_opt = {
-            if let Ok(db) = state.db.lock() {
-                if let Ok(conn) = db.get_connection() {
-                    if let Ok(install_path) = conn.query_row(
-                        "SELECT install_path FROM servers WHERE id = ?1",
-                        [server_id],
-                        |row| row.get::<_, String>(0),
-                    ) {
-                        Some((install_path, PathBuf::from("C:/ASA_Backups")))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-
-        let (install_path, app_data_dir) = match paths_opt {
-            Some(val) => val,
-            None => {
-                log::error!("❌ Failed to retrieve server install path for backup");
-                return;
-            }
-        };
-
-        let backup_dir = BackupService::get_backup_dir(&app_data_dir, server_id);
-
-        let options = BackupOptions {
-            include_configs: true,
-            include_mods: true,
-            include_saves: true,
-            include_cluster: true,
-            compression_level: 6,
-        };
-
-        let mut backup = match BackupService::create_backup(
-            &PathBuf::from(&install_path),
-            &backup_dir,
-            server_id,
-            BackupType::Auto,
-            &options,
-        ) {
-            Ok(b) => b,
-            Err(e) => {
-                log::error!(
-                    "❌ Failed to create scheduled backup for server {}: {}",
-                    server_id,
-                    e
-                );
-                return;
-            }
-        };
-
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                if conn
-                    .execute(
-                        "INSERT INTO backups (server_id, backup_type, file_path, size, includes_configs, includes_mods, includes_saves, includes_cluster, verified, created_at) 
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                        params![
-                            backup.server_id,
-                            backup.backup_type.to_string(),
-                            backup.file_path.to_string_lossy().to_string(),
-                            backup.size,
-                            backup.includes_configs,
-                            backup.includes_mods,
-                            backup.includes_saves,
-                            backup.includes_cluster,
-                            backup.verified,
-                            backup.created_at,
-                        ],
-                    )
-                    .is_ok()
-                {
-                    backup.id = conn.last_insert_rowid();
-                    log::info!(
-                        "✅ Scheduled backup {} completed for server {} at {:?}",
-                        backup.id,
-                        server_id,
-                        backup.file_path
-                    );
-                }
-            }
-        };
-    });
+#[tokio::test]
+async fn failed_saveworld_stops_dependent_work() {
+    use std::cell::Cell;
+    for failure in ["RCON unavailable","rejected","disconnected","delayed"] {
+        let launches=Cell::new(0);
+        let result=async {
+            await_rcon("SaveWorld",Duration::from_millis(10),async {
+                if failure=="delayed" {sleep(Duration::from_millis(80)).await;return Ok(());}
+                Err(failure.into())
+            }).await?;
+            launches.set(launches.get()+1);
+            Ok::<(),String>(())
+        }.await;
+        assert_eq!(launches.get(),0);
+        assert!(result.unwrap_err().contains("SaveWorld"));
+    }
 }
+
 
 impl SchedulerService {
     async fn process_backup_policies(app_handle: &AppHandle, _time: DateTime<Local>) {
@@ -2091,20 +1364,9 @@ impl SchedulerService {
                 log::info!("💾 BackupPolicy: Triggering interval auto-backup ({}h) for online server {}", interval_hours, server_id);
                 let app_handle_clone = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let options = BackupOptions {
-                        include_configs: true,
-                        include_saves: true,
-                        include_mods: false,
-                        include_cluster: false,
-                        compression_level: 6,
-                    };
-                    let state_clone = app_handle_clone.state::<AppState>();
-                    let _ = crate::commands::backup::create_backup(
-                        state_clone,
-                        server_id,
-                        "auto".to_string(),
-                        Some(options),
-                    ).await;
+                    if let Err(e)=backup_profile(&app_handle_clone,server_id,false).await {
+                        maintenance::alert(&app_handle_clone,server_id,false,"Automatic backup failed",&e);
+                    }
                 });
             }
         }
@@ -2352,11 +1614,9 @@ impl SchedulerService {
             );
 
             // Step 1: 3-Minute Warning Broadcast
-            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let msg = "⚠️ NEW GAME UPDATE DETECTED! Server will perform a graceful save, update & restart in 3 minutes.";
-                let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
-                let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
+            if let Err(e)=broadcast(&app_handle,server_id,false,"Server update and restart in 3 minutes.").await {
+                task_result(&app_handle,server_id,false,0,Err(e));
+                return;
             }
 
             let app_clone = app_handle.clone();
@@ -2377,28 +1637,18 @@ impl SchedulerService {
             sleep(Duration::from_secs(120)).await;
 
             // Step 2: 1-Minute Warning Broadcast & Save World
-            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let msg = "⚠️ SERVER UPDATE IN 1 MINUTE! Saving world data...";
-                let _ = rcon.send_command(server_id, "SaveWorld").await;
-                let _ = rcon.send_command(server_id, &format!("ServerChat {}", msg)).await;
-                let _ = rcon.send_command(server_id, &format!("Broadcast {}", msg)).await;
-            }
-
-            sleep(Duration::from_secs(60)).await;
-
-            // Step 3: Shutdown announcement before unified update pipeline stops & backs up
-            if let Some(rcon_state) = app_handle.try_state::<RconState>() {
-                let rcon = &rcon_state.inner().0;
-                let _ = rcon
-                    .send_command(server_id, "Broadcast ⚠️ RESTARTING FOR GAME UPDATE NOW!")
-                    .await;
+            let warning=async {
+                checked_rcon(&app_handle,server_id,false,"SaveWorld").await?;
+                broadcast(&app_handle,server_id,false,"Server update in 1 minute.").await?;
+                sleep(Duration::from_secs(60)).await;
+                broadcast(&app_handle,server_id,false,"Restarting for game update now.").await?;
                 sleep(Duration::from_secs(3)).await;
+                Ok(())
+            }.await;
+            if warning.is_err() {
+                task_result(&app_handle,server_id,false,0,warning);
+                return;
             }
-
-            log::info!("  [AutoUpdate] Stopping server {}", server_id);
-            let state = app_handle.state::<AppState>();
-            let _ = crate::commands::server::stop_server(state, server_id).await;
         } else {
             log::info!(
                 "  [AutoUpdate] Server {} is offline. Updating server files...",
@@ -2429,7 +1679,8 @@ impl SchedulerService {
 
                 if was_online {
                     log::info!("  [AutoUpdate] Restarting server {} after successful update", server_id);
-                    let _ = crate::commands::server::start_server(app_handle.clone(), server_id, false).await;
+                    let result=start_profile(&app_handle,server_id,false).await;
+                    task_result(&app_handle,server_id,false,0,result);
                 }
             }
             Err(e) => {
@@ -2457,7 +1708,7 @@ impl SchedulerService {
                             &server_name,
                             "Steam Auto-Update Failed",
                             &format!(
-                                "❌ Auto-update failed (server kept stopped for safety): **{}**",
+                                "❌ Auto-update failed. Check server status and retry. **{}**",
                                 err_msg
                             ),
                         ),

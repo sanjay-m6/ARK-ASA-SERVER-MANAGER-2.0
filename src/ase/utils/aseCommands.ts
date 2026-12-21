@@ -51,7 +51,8 @@ export async function installAseServer(
     adminPassword: string,
     sessionName: string,
     branch?: string,
-): Promise<AseServer> {
+    jobId?: string,
+): Promise<AseServer | number> {
     return invoke('install_ase_server', {
         name,
         installPath,
@@ -62,6 +63,7 @@ export async function installAseServer(
         adminPassword,
         sessionName,
         branch: branch || null,
+        jobId: jobId || null,
     });
 }
 

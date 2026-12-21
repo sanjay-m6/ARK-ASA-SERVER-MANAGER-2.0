@@ -1891,4 +1891,24 @@ pub async fn configure_firewall(
     configure_firewall_raw(&state, server_id)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r3_parses_locale_independent_powershell_firewall_json() {
+        let mut rules = std::collections::HashSet::new();
+        parse_firewall_rules_json(
+            r#"[{"LocalPort":"7777","Protocol":"udp"},{"LocalPort":27015,"Protocol":"UDP"}]"#,
+            &mut rules,
+        );
+        assert!(rules.contains(&(7777, "UDP".to_string())));
+        assert!(rules.contains(&(27015, "UDP".to_string())));
+
+        let mut single = std::collections::HashSet::new();
+        parse_firewall_rules_json(r#"{"LocalPort":"27020","Protocol":"tcp"}"#, &mut single);
+        assert!(single.contains(&(27020, "TCP".to_string())));
+    }
+}
+
 

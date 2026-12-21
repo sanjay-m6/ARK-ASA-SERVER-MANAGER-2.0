@@ -51,7 +51,7 @@ interface AseRconStore {
   setOnlinePlayers: (serverId: number, players: AsePlayer[]) => void;
   setResolvedPlayerIds: (serverId: number, ids: Record<string, string>) => void;
   setStreamingLogs: (serverId: number, isStreaming: boolean) => void;
-  addLogStreamLine: (serverId: number, line: string) => void;
+  addLogStreamLine: (serverId: number, line: string | string[]) => void;
   clearLogStream: (serverId: number) => void;
   clearServerState: (serverId: number) => void;
 }
@@ -155,7 +155,8 @@ export const useAseRconStore = create<AseRconStore>((set) => ({
 
   addLogStreamLine: (serverId, line) => set((state) => {
     const serverState = state.serverStates[serverId] || defaultAseServerState;
-    const nextStream = [...serverState.logStream, { line, timestamp: new Date() }].slice(-1000);
+    const entries = (Array.isArray(line) ? line : [line]).map(text => ({ line: text, timestamp: new Date() }));
+    const nextStream = serverState.logStream.concat(entries).slice(-1000);
     return {
       serverStates: {
         ...state.serverStates,

@@ -689,12 +689,12 @@ export default function ASERconConsole() {
   // Start/Stop log streaming for ASE server via Tauri when streaming active
   useEffect(() => {
     if (isStreamingLogs && selectedServerId) {
-      invoke('start_log_stream', { serverId: selectedServerId })
+      invoke('start_log_stream', { serverId: -selectedServerId })
         .then(() => console.log(`[ASE RCON] Log stream started for server #${selectedServerId}`))
         .catch(err => console.error('Error starting backend log stream:', err));
         
       return () => {
-        invoke('stop_log_stream', { serverId: selectedServerId })
+        invoke('stop_log_stream', { serverId: -selectedServerId })
           .then(() => console.log(`[ASE RCON] Log stream stopped for server #${selectedServerId}`))
           .catch(err => console.error('Error stopping backend log stream:', err));
       };
@@ -702,12 +702,12 @@ export default function ASERconConsole() {
   }, [selectedServerId, isStreamingLogs]);
 
   // Listen for live log streaming events safely
-  useTauriEvent<{ server_id: number; line: string }>(
+  useTauriEvent<{ server_id: number; line: string; lines?: string[] }>(
     'server_log_line',
     useCallback((payload) => {
       const { server_id, line } = payload;
-      if (server_id === selectedServerId) {
-        rconStore.addLogStreamLine(selectedServerId, line);
+      if (selectedServerId && server_id === -selectedServerId) {
+        rconStore.addLogStreamLine(selectedServerId, payload.lines ?? [line]);
       }
     }, [selectedServerId, rconStore]),
     Boolean(selectedServerId && isStreamingLogs)

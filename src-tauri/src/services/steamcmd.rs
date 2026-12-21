@@ -1,32 +1,54 @@
 use anyhow::{Context, Result};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use tauri::AppHandle;
 use tauri::Manager;
 
-/// Tracks SteamCMD child PIDs actively spawned by ServerInstaller so cancellations/timeouts
-/// can terminate managed process trees without affecting external command-line SteamCMD runs.
-pub(crate) static ACTIVE_STEAMCMD_PIDS: LazyLock<Mutex<HashSet<u32>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+type ResourceMutex = tokio::sync::Mutex<()>;
+static RESOURCE_LOCKS: LazyLock<Mutex<HashMap<String, Weak<ResourceMutex>>>> =
+    LazyLock::new(Default::default);
 
-pub(crate) fn register_active_steamcmd_pid(pid: u32) {
-    if let Ok(mut set) = ACTIVE_STEAMCMD_PIDS.lock() {
-        set.insert(pid);
+// Canonicalise the existing prefix too, so a newly created directory retains
+// the same queue key even under a junction or symlink.
+pub(crate) fn resource_key(path: &Path) -> String {
+    for parent in path.ancestors() {
+        if let Ok(real) = parent.canonicalize() {
+            return normalize_cmp_path(&real.join(path.strip_prefix(parent).unwrap_or(Path::new(""))));
+        }
     }
+    normalize_cmp_path(path)
 }
 
-pub(crate) fn unregister_active_steamcmd_pid(pid: u32) {
-    if let Ok(mut set) = ACTIVE_STEAMCMD_PIDS.lock() {
-        set.remove(&pid);
+/// Acquire roots in one global order. Tokio mutex waiters are FIFO and dropping
+/// a queued operation releases any other roots it has already acquired.
+pub(crate) async fn lock_resources(paths: &[&Path]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    let mut keys: Vec<_> = paths.iter().map(|p| resource_key(p)).collect();
+    keys.sort();
+    keys.dedup();
+    let mutexes: Vec<_> = {
+        let mut locks = RESOURCE_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        locks.retain(|_, m| m.strong_count() > 0);
+        keys.into_iter().map(|key| {
+            let weak = locks.entry(key).or_default();
+            weak.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(ResourceMutex::new(()));
+                *weak = Arc::downgrade(&lock);
+                lock
+            })
+        }).collect()
+    };
+    let mut guards = Vec::new();
+    for mutex in mutexes {
+        guards.push(mutex.lock_owned().await);
     }
+    guards
 }
 
 fn normalize_cmp_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-    let forward = stripped.replace('\\', "/");
+    let raw = crate::services::server_installer::normalize_install_path_for_display(&path.to_string_lossy());
+    let forward = raw.replace('\\', "/");
     let trimmed = forward.trim_end_matches('/');
     if cfg!(target_os = "windows") {
         trimmed.to_lowercase()
@@ -35,63 +57,14 @@ fn normalize_cmp_path(path: &Path) -> String {
     }
 }
 
-pub(crate) fn exe_belongs_to_steamcmd_dir(exe_path: &Path, target_dir: &Path) -> bool {
-    let exe_norm = normalize_cmp_path(exe_path);
-    let dir_norm = normalize_cmp_path(target_dir);
-    if dir_norm.is_empty() {
-        return false;
-    }
-    exe_norm == dir_norm || exe_norm.starts_with(&format!("{}/", dir_norm))
-}
-
-/// Kill only SteamCMD processes owned by this manager (tracked PIDs or running inside `target_dir`).
-fn kill_scoped_steamcmd_processes(target_dir: &Path) {
-    let tracked_pids: HashSet<u32> = ACTIVE_STEAMCMD_PIDS
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or_default();
-
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-    let mut matching_pids: Vec<u32> = Vec::new();
-    for (pid, proc_info) in sys.processes() {
-        let pid_u32 = pid.as_u32();
-        let name = proc_info.name().to_string_lossy().to_lowercase();
-        let is_steamcmd_proc = name.starts_with("steamcmd") || tracked_pids.contains(&pid_u32);
-        if !is_steamcmd_proc {
-            continue;
-        }
-        let in_managed_dir = proc_info
-            .exe()
-            .map(|exe| exe_belongs_to_steamcmd_dir(exe, target_dir))
-            .unwrap_or(false);
-        if tracked_pids.contains(&pid_u32) || in_managed_dir {
-            matching_pids.push(pid_u32);
-        }
-    }
-
-    if matching_pids.is_empty() {
-        return;
-    }
-
-    println!(
-        "Killing {} managed/orphaned steamcmd process(es) scoped to {:?}...",
-        matching_pids.len(),
-        target_dir
-    );
-    for pid_u32 in matching_pids {
-        #[cfg(target_os = "windows")]
-        let killed = crate::platform::windows::WindowsPlatform::kill_process_tree(pid_u32).is_ok();
-        #[cfg(not(target_os = "windows"))]
-        let killed = false;
-
-        if !killed {
-            if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid_u32)) {
-                p.kill();
-            }
-        }
-        unregister_active_steamcmd_pid(pid_u32);
+// Manual cleanup only touches cached Steam metadata, never resume data or
+// manifests shared by other applications inside steamapps.
+fn clear_metadata(dir: &Path) -> Result<()> {
+    let path = dir.join("appcache").join("appinfo.vdf");
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).context("Failed to remove Steam app metadata"),
     }
 }
 
@@ -144,6 +117,12 @@ impl SteamCmdService {
     }
 
     pub async fn install(&self) -> Result<()> {
+        let dir = self.get_steamcmd_dir()?;
+        let _guard = lock_resources(&[&dir]).await;
+        self.install_locked().await
+    }
+
+    pub(crate) async fn install_locked(&self) -> Result<()> {
         let install_dir = self.get_steamcmd_dir()?;
         if !install_dir.exists() {
             std::fs::create_dir_all(&install_dir)?;
@@ -157,9 +136,10 @@ impl SteamCmdService {
         };
 
         println!("Downloading SteamCMD from {}...", download_url);
-        let response = reqwest::get(download_url)
-            .await
-            .context("Failed to download SteamCMD")?;
+        let response = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(180)).build()?
+            .get(download_url).send().await
+            .context("Failed to download SteamCMD")?.error_for_status()?;
 
         let bytes = response.bytes().await.context("Failed to get bytes from response")?;
         
@@ -203,30 +183,9 @@ impl SteamCmdService {
 
     /// Re-download and re-extract SteamCMD to repair a broken installation
     pub async fn repair(&self) -> Result<()> {
-        let install_dir = self.get_steamcmd_dir()?;
-
-        // Remove existing steamcmd files but keep steamapps (server data)
-        let exe_path = self.get_steamcmd_exe()?;
-        if exe_path.exists() {
-            let _ = std::fs::remove_file(&exe_path);
-        }
-        // Remove appcache
-        let appcache = install_dir.join("appcache");
-        if appcache.exists() {
-            let _ = std::fs::remove_dir_all(&appcache);
-        }
-        // Remove package folder
-        let package_dir = install_dir.join("package");
-        if package_dir.exists() {
-            let _ = std::fs::remove_dir_all(&package_dir);
-        }
-        // Remove linux32 folder on Unix
-        let linux32_dir = install_dir.join("linux32");
-        if linux32_dir.exists() {
-            let _ = std::fs::remove_dir_all(&linux32_dir);
-        }
-
-        println!("Repairing SteamCMD - re-downloading...");
+        // Overlay the official runtime only after the download is complete.
+        // Removing appcache, package or the old executable first loses a usable
+        // installation if the CDN is unavailable.
         self.install().await
     }
 
@@ -252,108 +211,10 @@ impl SteamCmdService {
         }
     }
 
-    /// Terminate only managed or directory-scoped steamcmd processes (never unrelated CLI runs).
-    pub fn kill_existing_processes(&self) -> Result<()> {
-        let target_dir = self.get_steamcmd_dir()?;
-        kill_scoped_steamcmd_processes(&target_dir);
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        Ok(())
-    }
-
-    /// Async variant of `kill_existing_processes` that avoids blocking the Tokio runtime.
-    pub async fn kill_existing_processes_async(&self) -> Result<()> {
-        let target_dir = self.get_steamcmd_dir()?;
-        let _ = tokio::task::spawn_blocking(move || {
-            kill_scoped_steamcmd_processes(&target_dir);
-        })
-        .await;
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        Ok(())
-    }
-
-    /// Clear SteamCMD downloading & temp folders (without wiping appcache)
-    pub fn clear_downloading_cache(&self) -> Result<()> {
-        let _ = self.kill_existing_processes();
-        let install_dir = self.get_steamcmd_dir()?;
-
-        let downloading = install_dir.join("steamapps").join("downloading");
-        if downloading.exists() {
-            let _ = std::fs::remove_dir_all(&downloading);
-        }
-
-        let temp = install_dir.join("steamapps").join("temp");
-        if temp.exists() {
-            let _ = std::fs::remove_dir_all(&temp);
-        }
-
-        Ok(())
-    }
-
-    /// Clear SteamCMD download cache to fix stale download issues
-    pub fn clear_cache(&self) -> Result<()> {
-        // First kill any running steamcmd processes to release locks
-        let _ = self.kill_existing_processes();
-
-        let install_dir = self.get_steamcmd_dir()?;
-
-        // Clear downloading folder inside steamapps
-        let downloading = install_dir.join("steamapps").join("downloading");
-        if downloading.exists() {
-            std::fs::remove_dir_all(&downloading)
-                .context("Failed to remove downloading directory")?;
-            println!("Cleared SteamCMD downloading cache");
-        }
-
-        // Clear temp folder
-        let temp = install_dir.join("steamapps").join("temp");
-        if temp.exists() {
-            std::fs::remove_dir_all(&temp)
-                .context("Failed to remove temp directory")?;
-            println!("Cleared SteamCMD temp cache");
-        }
-
-        // Clear any stale appmanifest files directly inside steamcmd/steamapps
-        let steamapps_dir = install_dir.join("steamapps");
-        if steamapps_dir.exists() {
-            if let Ok(entries) = std::fs::read_dir(&steamapps_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Some(ext) = path.extension() {
-                            if ext == "acf" {
-                                let _ = std::fs::remove_file(&path);
-                                println!("Cleared stale manifest in steamcmd: {:?}", path.file_name());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Clear downloading cache, temp folder, and appmanifest for a target server installation
-    pub fn clear_target_manifest_and_cache(&self, install_path: &PathBuf, app_id: &str) -> Result<()> {
-        let manifest = install_path.join("steamapps").join(format!("appmanifest_{}.acf", app_id));
-        if manifest.exists() {
-            let _ = std::fs::remove_file(&manifest);
-            println!("Cleared target appmanifest: {:?}", manifest);
-        }
-
-        let downloading = install_path.join("steamapps").join("downloading");
-        if downloading.exists() {
-            let _ = std::fs::remove_dir_all(&downloading);
-            println!("Cleared target downloading cache: {:?}", downloading);
-        }
-
-        let temp = install_path.join("steamapps").join("temp");
-        if temp.exists() {
-            let _ = std::fs::remove_dir_all(&temp);
-            println!("Cleared target temp cache: {:?}", temp);
-        }
-
-        Ok(())
+    pub async fn clear_cache(&self) -> Result<()> {
+        let dir = self.get_steamcmd_dir()?;
+        let _guard = lock_resources(&[&dir]).await;
+        clear_metadata(&dir)
     }
 
     /// Check if SteamCMD is healthy (exists, non-zero size, basic structure)
@@ -495,15 +356,34 @@ pub fn get_available_disk_space(path: &PathBuf) -> f64 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_exe_belongs_to_steamcmd_dir_scopes_strictly() {
-        let managed = Path::new(r"C:\Users\Admin\AppData\Local\ASM\steamcmd");
-        let managed_exe = Path::new(r"\\?\c:\users\admin\appdata\local\asm\steamcmd\steamcmd.exe");
-        let cli_exe = Path::new(r"C:\Tools\steamcmd\steamcmd.exe");
-        let sibling_exe = Path::new(r"C:\Users\Admin\AppData\Local\ASM\steamcmd_other\steamcmd.exe");
+    #[tokio::test]
+    async fn shared_steamcmd_serializes_and_cancel_releases_resources() {
+        let first = std::env::temp_dir().join(format!("asm-sc-{}", rand::random::<u64>()));
+        let other = first.with_extension("other");
+        let held = lock_resources(&[&first]).await;
+        let independent = tokio::time::timeout(std::time::Duration::from_secs(1),
+            lock_resources(&[&other])).await.unwrap();
+        let cancelled = tokio::time::timeout(std::time::Duration::from_millis(20),
+            lock_resources(&[&first])).await;
+        assert!(cancelled.is_err());
+        drop((held, independent));
+        tokio::time::timeout(std::time::Duration::from_secs(1),
+            lock_resources(&[&first, &first, &other])).await.unwrap();
+    }
 
-        assert!(exe_belongs_to_steamcmd_dir(managed_exe, managed));
-        assert!(!exe_belongs_to_steamcmd_dir(cli_exe, managed));
-        assert!(!exe_belongs_to_steamcmd_dir(sibling_exe, managed));
+    #[test]
+    fn cache_cleanup_preserves_other_apps_and_interrupted_downloads() {
+        let root = std::env::temp_dir().join(format!("asm-sc-{}", rand::random::<u64>()));
+        for sub in ["appcache", "steamapps/downloading/2430930", "steamapps/temp/376030"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        let paths = ["steamapps/appmanifest_999.acf", "steamapps/downloading/2430930/chunk",
+                     "steamapps/temp/376030/chunk", "steamapps/appmanifest_2430930.acf"];
+        for path in paths { std::fs::write(root.join(path), path).unwrap(); }
+        std::fs::write(root.join("appcache/appinfo.vdf"), "metadata").unwrap();
+        clear_metadata(&root).unwrap();
+        assert!(!root.join("appcache/appinfo.vdf").exists());
+        for path in paths { assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), path); }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

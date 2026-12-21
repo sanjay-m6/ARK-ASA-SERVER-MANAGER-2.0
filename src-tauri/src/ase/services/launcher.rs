@@ -426,6 +426,8 @@ impl AseLauncher {
     }
 
     pub async fn spawn_server(_app: AppHandle, server_id: i64, state: &State<'_, AppState>, wipe_dinos: Option<bool>) -> Result<(), String> {
+        let _guard = crate::commands::server::maintenance::reserve(server_id,true)?;
+        crate::commands::server::maintenance::require_stopped(&_app,server_id,true).await?;
         // Sync database configurations to disk before starting the server
         {
             let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -592,14 +594,6 @@ impl AseLauncher {
             return Err(format!("Server executable not found at {:?}", exe_path));
         }
 
-        // Delete old log file before spawning process to avoid file locking on Windows UAC / IO
-        let log_file_path_init = PathBuf::from(&server.install_path)
-            .join("ShooterGame")
-            .join("Saved")
-            .join("Logs")
-            .join("ShooterGame.log");
-        let _ = std::fs::remove_file(&log_file_path_init);
-
         // Verify ports are free before spawning to prevent instant exit (code 0)
         let peer_port = if server.port > 0 { server.port.saturating_add(1) } else { 0 };
         let check_ports: [(&str, u16, bool); 4] = [
@@ -620,25 +614,11 @@ impl AseLauncher {
                 };
                 while check_in_use() && attempts < 8 {
                     println!("  ⏳ [ASE Startup Port Check] {} port {} is busy. Waiting 1s (attempt {}/8)...", p_name, p_val, attempts + 1);
-                    crate::services::process_manager::ProcessManager::kill_processes_on_ports(&[p_val]);
                     tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
                     attempts += 1;
                 }
                 if check_in_use() {
-                    let is_conflict_running = {
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let conn = db.get_connection().map_err(|e| e.to_string())?;
-                        conn.query_row(
-                            "SELECT 1 FROM ase_servers WHERE id != ?1 AND (port = ?2 OR (port + 1) = ?2 OR query_port = ?2 OR rcon_port = ?2) AND status IN ('running', 'starting', 'online')",
-                            [server.id, p_val as i64],
-                            |_| Ok(true)
-                        ).unwrap_or(false)
-                    };
-                    if is_conflict_running {
-                        return Err(format!("{} Port {} is actively in use by another running ASE server. Cannot start server.", p_name, p_val));
-                    } else {
-                        println!("  ⚠️ [ASE Startup] Port {} still reported busy after retries, proceeding with launch.", p_val);
-                    }
+                    return Err(format!("ASE {p_name} port {p_val} is still busy. Check the owning process and retry."));
                 }
             }
         }
@@ -697,6 +677,9 @@ impl AseLauncher {
             cmd.creation_flags(flags);
         }
 
+        // Retain existing logs, but never derive readiness from a previous launch.
+        let log_file_path = PathBuf::from(&server.install_path).join("ShooterGame/Saved/Logs/ShooterGame.log");
+        let mut log_tail = crate::services::log_watcher::LogTail::at_end(&log_file_path);
         let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn server: {}", e))?;
         let pid = child.id();
 
@@ -810,7 +793,7 @@ impl AseLauncher {
             tauri::async_runtime::spawn(async move {
                 let is_stopping = if let Some(guardian) = app_for_guard.try_state::<crate::services::guardian::GuardianState>() {
                     let guard = guardian.0.lock().await;
-                    guard.is_stopping(server_id).await || guard.is_stopping(-server_id).await
+                    guard.is_stopping(-server_id).await
                 } else {
                     false
                 };
@@ -821,10 +804,10 @@ impl AseLauncher {
                 if let Some(state) = app_for_guard.try_state::<crate::AppState>() {
                     if let Ok(db) = state.db.lock() {
                         if let Ok(conn) = db.get_connection() {
-                            let _ = conn.execute(
-                                "UPDATE ase_servers SET status = ?1, process_id = NULL WHERE id = ?2",
-                                rusqlite::params![status_str, server_id],
-                            );
+                            if !matches!(conn.execute(
+                                "UPDATE ase_servers SET status = ?1, process_id = NULL WHERE id = ?2 AND process_id = ?3",
+                                rusqlite::params![status_str, server_id, pid],
+                            ),Ok(1)) {return;}
                         }
                     }
                 }
@@ -847,15 +830,7 @@ impl AseLauncher {
 
         let s_name_watch = server.name.clone();
         let s_name_query = server.name.clone();
-        let log_file_path = PathBuf::from(&server.install_path)
-            .join("ShooterGame")
-            .join("Saved")
-            .join("Logs")
-            .join("ShooterGame.log");
-
         std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            use std::fs::File;
 
             println!("🔍 [ASE] Log watcher thread started for server {}", server_id);
 
@@ -871,95 +846,61 @@ impl AseLauncher {
                 return;
             }
 
-            // Open log file
-            let file = match File::open(&log_file_path) {
-                Ok(f) => f,
-                Err(e) => {
-                    eprintln!("❌ [ASE] Failed to open log file at {:?}: {}", log_file_path, e);
-                    return;
-                }
-            };
-
-            let mut reader = BufReader::new(file);
-            let mut bytes_read: u64 = 0;
             let mut online = false;
-
             while !stop_flag_watcher.load(Ordering::SeqCst) {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => {
-                        // Check for truncation
-                        if let Ok(meta) = std::fs::metadata(&log_file_path) {
-                            if meta.len() < bytes_read {
-                                // File truncated while we were reading it
-                                if let Ok(new_file) = File::open(&log_file_path) {
-                                    reader = BufReader::new(new_file);
-                                    bytes_read = 0;
-                                    continue;
-                                }
-                            }
-                        }
+                let (lines, more) = match log_tail.read(&log_file_path) {
+                    Ok(batch) => batch,
+                    Err(_) => {
                         std::thread::sleep(std::time::Duration::from_millis(100));
+                        continue;
                     }
-                    Ok(n) => {
-                        bytes_read += n as u64;
-                        let trimmed = line.trim_end().to_string();
-                        if trimmed.is_empty() {
-                            continue;
+                };
+                crate::services::log_watcher::emit_lines(&app_clone_watch, "ase-log-line", server_id, &lines);
+                for trimmed in lines {
+                    if !online && (
+                        trimmed.contains("Sever Is not set to official") ||
+                        trimmed.contains("Set New Years event location") ||
+                        trimmed.contains("Full Startup:") ||
+                        trimmed.contains("has successfully started!")
+                    ) {
+                        online = true;
+                        println!("🟢 [ASE] Log watcher detected online signature: {}", trimmed);
+                        if let Some(state) = app_clone_watch.try_state::<crate::AppState>() {
+                            match state.db.lock() {
+                                Ok(db) => match db.get_connection() {
+                                    Ok(conn) => {
+                                        match conn.execute("UPDATE ase_servers SET status = 'online' WHERE id = ?1", [server_id]) {
+                                            Ok(_) => println!("🟢 [ASE] Database status updated to ONLINE for server {}", server_id),
+                                            Err(e) => eprintln!("❌ [ASE] Failed to update status in DB: {}", e),
+                                        }
+                                    }
+                                    Err(e) => eprintln!("❌ [ASE] Failed to get DB connection: {}", e),
+                                }
+                                Err(e) => eprintln!("❌ [ASE] Failed to lock database state: {}", e),
+                            }
+                        } else {
+                            eprintln!("❌ [ASE] Failed to retrieve AppState from Tauri app handle");
                         }
-
-                        let _ = app_clone_watch.emit("ase-log-line", serde_json::json!({
+                        let _ = app_clone_watch.emit("server-status-change", serde_json::json!({
                             "server_id": server_id,
-                            "line": trimmed
+                            "status": "online",
+                            "is_ase": true,
+                            "server_type": "ASE"
                         }));
 
-                        // Check for ready states (we parse from byte 0 since ShooterGame.log is fresh for this launch)
-                        if !online && (
-                            trimmed.contains("Sever Is not set to official") || 
-                            trimmed.contains("Set New Years event location") || 
-                            trimmed.contains("Full Startup:") ||
-                            trimmed.contains("has successfully started!")
-                        ) {
-                            online = true;
-                            println!("🟢 [ASE] Log watcher detected online signature: {}", trimmed);
-                            if let Some(state) = app_clone_watch.try_state::<crate::AppState>() {
-                                match state.db.lock() {
-                                    Ok(db) => match db.get_connection() {
-                                        Ok(conn) => {
-                                            match conn.execute("UPDATE ase_servers SET status = 'online' WHERE id = ?1", [server_id]) {
-                                                Ok(_) => println!("🟢 [ASE] Database status updated to ONLINE for server {}", server_id),
-                                                Err(e) => eprintln!("❌ [ASE] Failed to update status in DB: {}", e),
-                                            }
-                                        }
-                                        Err(e) => eprintln!("❌ [ASE] Failed to get DB connection: {}", e),
-                                    }
-                                    Err(e) => eprintln!("❌ [ASE] Failed to lock database state: {}", e),
-                                }
-                            } else {
-                                eprintln!("❌ [ASE] Failed to retrieve AppState from Tauri app handle");
-                            }
-                            let _ = app_clone_watch.emit("server-status-change", serde_json::json!({
-                                "server_id": server_id,
-                                "status": "online",
-                                "is_ase": true,
-                                "server_type": "ASE"
-                            }));
-
-                            let app_wh = app_clone_watch.clone();
-                            let s_name = s_name_watch.clone();
-                            tauri::async_runtime::spawn(async move {
-                                crate::services::discord::send_discord_webhook(
-                                    &app_wh,
-                                    "serverStart",
-                                    crate::services::discord::DiscordEmbed::server_online(&s_name),
-                                ).await;
-                            });
-                        }
+                        let app_wh = app_clone_watch.clone();
+                        let s_name = s_name_watch.clone();
+                        tauri::async_runtime::spawn(async move {
+                            crate::services::discord::send_discord_webhook(
+                                &app_wh,
+                                "serverStart",
+                                crate::services::discord::DiscordEmbed::server_online(&s_name),
+                            ).await;
+                        });
                     }
-                    Err(e) => {
-                        eprintln!("⚠️ [ASE] Error reading log line: {}", e);
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                    }
+                }
+                if !more {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             }
         });
@@ -1024,90 +965,16 @@ impl AseLauncher {
     }
 
     pub async fn stop_server(server_id: i64, state: &State<'_, AppState>) -> Result<(), String> {
-        let (pid, port, query_port, rcon_port, server_name): (Option<u32>, u16, u16, u16, String) = {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT process_id, port, query_port, rcon_port, name FROM ase_servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((
-                    row.get(0)?,
-                    row.get::<_, u16>(1).unwrap_or(0),
-                    row.get::<_, u16>(2).unwrap_or(0),
-                    row.get::<_, u16>(3).unwrap_or(0),
-                    row.get::<_, String>(4).unwrap_or_else(|_| format!("Server #{}", server_id)),
-                ))
-            ).map_err(|e| e.to_string())?
+        use crate::commands::server::maintenance;
+        let server_name:String = {
+            let db=state.db.lock().map_err(|e|e.to_string())?;
+            let conn=db.get_connection().map_err(|e|e.to_string())?;
+            conn.query_row("SELECT name FROM ase_servers WHERE id=?1", [server_id],|row|row.get(0)).map_err(|e|e.to_string())?
         };
-
-        // Notify Guardian watchdog
-        if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-            let guardian_inner = guardian.0.clone();
-            tauri::async_runtime::spawn(async move {
-                let guard = guardian_inner.lock().await;
-                guard.mark_as_stopping(-server_id).await;
-                guard.mark_as_stopping(server_id).await;
-            });
-        }
-
-        if let Some(pid) = pid {
-            println!("  🛑 Terminating ASE Server {} (PID {})...", server_id, pid);
-            if crate::services::process_manager::kill_ark_pid_if_verified(pid, -server_id, "ASE STOP") {
-                crate::services::process_manager::wait_for_pids_exit(
-                    &[pid],
-                    std::time::Duration::from_secs(10),
-                );
-            }
-        }
-
-        // Kill lingering processes holding ASE ports (never touching other running managed servers)
-        let peer_port = if port > 0 { port.saturating_add(1) } else { 0 };
-        let target_ports: Vec<u16> = [port, peer_port, query_port, rcon_port].into_iter().filter(|&p| p > 0).collect();
-        state.process_manager.kill_server_ports_safe(-server_id, &target_ports);
-
-        // Wait up to 5 seconds for sockets to release
-        for &p in &target_ports {
-            let mut port_wait = 0;
-            let is_udp = p == port || p == peer_port || p == query_port;
-            let check_in_use = || {
-                if is_udp {
-                    crate::services::network::is_udp_port_in_use(p)
-                } else {
-                    crate::services::network::is_tcp_port_in_use(p)
-                }
-            };
-            while check_in_use() && port_wait < 10 {
-                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                port_wait += 1;
-            }
-        }
-
-        // Verify the tracked PID actually exited before claiming stopped
-        if let Some(pid) = pid {
-            if crate::services::process_manager::is_ark_pid(pid) {
-                return Err(format!(
-                    "The ASE server (PID {}) is still running. Shutdown could not be confirmed.",
-                    pid
-                ));
-            }
-        }
-
-        {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-                [server_id],
-            ).map_err(|e| e.to_string())?;
-        }
-
-        use tauri::Manager;
-        let _ = state.app_handle.emit("server-status-change", serde_json::json!({
-            "server_id": server_id,
-            "status": "stopped",
-            "is_ase": true,
-            "server_type": "ASE"
-        }));
+        let stopped = maintenance::shutdown(&state.app_handle,server_id,true).await?;
+        maintenance::require_stopped(&state.app_handle,server_id,true).await?;
+        maintenance::set_status(&state.app_handle,server_id,true,"stopped")?;
+        if !stopped { return Ok(()); }
 
         // Send Discord webhook for server stop
         let app_wh = state.app_handle.clone();

@@ -101,8 +101,9 @@ impl CrossChatService {
         println!("🔗 Enabling cross-chat for cluster {}", cluster_id);
 
         // Connect to all servers via RCON (using signed target ID so ASA and ASE IDs never collide)
+        let mut connect_errors = Vec::new();
         for server in &servers {
-            let _ = self
+            if let Err(e) = self
                 .rcon_service
                 .connect(
                     server.rcon_target_id(),
@@ -110,7 +111,25 @@ impl CrossChatService {
                     server.rcon_port,
                     &server.rcon_password,
                 )
-                .await;
+                .await
+            {
+                let safe_err = if !server.rcon_password.is_empty() {
+                    e.replace(&server.rcon_password, "[redacted]")
+                } else {
+                    e
+                };
+                connect_errors.push(format!(
+                    "{} (#{}, port {}): {}",
+                    server.server_name, server.server_id, server.rcon_port, safe_err
+                ));
+            }
+        }
+        if !connect_errors.is_empty() {
+            return Err(format!(
+                "Cross-chat bridge failed to connect to {} server(s): {}",
+                connect_errors.len(),
+                connect_errors.join("; ")
+            ));
         }
 
         // Store config

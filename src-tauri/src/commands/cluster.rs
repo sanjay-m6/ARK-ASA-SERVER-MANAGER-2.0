@@ -170,12 +170,14 @@ pub async fn create_cluster(
         };
 
         // 2. Link servers to cluster
+        let mut ini_backups = Vec::new();
         for server_id in &server_ids {
             // Insert into cluster_servers junction table
             if let Err(e) = tx.execute(
                 "INSERT OR REPLACE INTO cluster_servers (cluster_id, server_id) VALUES (?1, ?2)",
                 rusqlite::params![cid, server_id],
             ) {
+                restore_file_snapshots(ini_backups);
                 if !dir_existed_before && existing_cluster.is_none() {
                     let _ = std::fs::remove_dir_all(&cluster_dir);
                 }
@@ -187,6 +189,7 @@ pub async fn create_cluster(
                 "UPDATE servers SET cluster_id = ?1 WHERE id = ?2",
                 rusqlite::params![cid, server_id],
             ) {
+                restore_file_snapshots(ini_backups);
                 if !dir_existed_before && existing_cluster.is_none() {
                     let _ = std::fs::remove_dir_all(&cluster_dir);
                 }
@@ -202,12 +205,23 @@ pub async fn create_cluster(
                 [server_id],
                 |row| row.get(0),
             ) {
-                update_cluster_config(&install_path, &cluster_dir);
+                match update_cluster_config(&install_path, &cluster_dir) {
+                    Ok(Some(snap)) => ini_backups.push(snap),
+                    Ok(None) => {}
+                    Err(e) => {
+                        restore_file_snapshots(ini_backups);
+                        if !dir_existed_before && existing_cluster.is_none() {
+                            let _ = std::fs::remove_dir_all(&cluster_dir);
+                        }
+                        return Err(format!("Failed to update cluster INI for server {}: {}", server_id, e));
+                    }
+                }
             }
         }
 
         // Commit transaction
         if let Err(e) = tx.commit() {
+            restore_file_snapshots(ini_backups);
             if !dir_existed_before && existing_cluster.is_none() {
                 let _ = std::fs::remove_dir_all(&cluster_dir);
             }
@@ -334,8 +348,19 @@ pub async fn update_cluster(
                     .filter_map(|r| r.ok())
                     .collect();
 
+                let mut ini_backups = Vec::new();
                 for install_path in paths {
-                    update_cluster_config(&install_path, &normalized);
+                    match update_cluster_config(&install_path, &normalized) {
+                        Ok(Some(prev)) => ini_backups.push(prev),
+                        Ok(None) => {}
+                        Err(e) => {
+                            restore_file_snapshots(ini_backups);
+                            return Err(format!(
+                                "Failed to update ClusterDirOverride for {}: {}",
+                                install_path, e
+                            ));
+                        }
+                    }
                 }
             }
 
@@ -450,30 +475,42 @@ pub async fn add_server_to_cluster(
 ) -> Result<(), String> {
     println!("➕ Adding server {} to cluster {}", server_id, cluster_id);
 
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let (cluster_path, install_path) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        conn.query_row::<(String, String), _, _>(
+            "SELECT c.cluster_path, s.install_path FROM clusters c, servers s WHERE c.id = ?1 AND s.id = ?2",
+            rusqlite::params![cluster_id, server_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| format!("Cluster or server not found: {}", e))?
+    };
 
-    // Add to junction table
-    conn.execute(
-        "INSERT OR REPLACE INTO cluster_servers (cluster_id, server_id) VALUES (?1, ?2)",
-        rusqlite::params![cluster_id, server_id],
-    )
-    .map_err(|e| e.to_string())?;
+    // Update GameUserSettings.ini atomically BEFORE committing DB membership
+    let prev_ini = update_cluster_config(&install_path, &cluster_path)?;
 
-    // Update server's cluster_id
-    conn.execute(
-        "UPDATE servers SET cluster_id = ?1 WHERE id = ?2",
-        rusqlite::params![cluster_id, server_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let commit_res = (|| -> Result<(), String> {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut conn = db.get_connection().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT OR REPLACE INTO cluster_servers (cluster_id, server_id) VALUES (?1, ?2)",
+            rusqlite::params![cluster_id, server_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE servers SET cluster_id = ?1 WHERE id = ?2",
+            rusqlite::params![cluster_id, server_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    })();
 
-    // Update server's GameUserSettings.ini with ClusterDirOverride
-    if let Ok((cluster_path, install_path)) = conn.query_row::<(String, String), _, _>(
-        "SELECT c.cluster_path, s.install_path FROM clusters c, servers s WHERE c.id = ?1 AND s.id = ?2",
-        rusqlite::params![cluster_id, server_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ) {
-        update_cluster_config(&install_path, &cluster_path);
+    if let Err(e) = commit_res {
+        if let Some(snap) = prev_ini {
+            restore_file_snapshots(vec![snap]);
+        }
+        return Err(e);
     }
 
     println!("  ✅ Server {} added to cluster {}", server_id, cluster_id);
@@ -491,22 +528,46 @@ pub async fn remove_server_from_cluster(
         server_id, cluster_id
     );
 
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let paths_opt: Option<(String, String)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT c.cluster_path, s.install_path FROM clusters c, servers s WHERE c.id = ?1 AND s.id = ?2",
+            rusqlite::params![cluster_id, server_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()
+    };
 
-    // Remove from junction table
-    conn.execute(
-        "DELETE FROM cluster_servers WHERE cluster_id = ?1 AND server_id = ?2",
-        rusqlite::params![cluster_id, server_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let prev_ini = if let Some((cluster_path, install_path)) = paths_opt {
+        remove_cluster_override(&install_path, Some(&cluster_path))?
+    } else {
+        None
+    };
 
-    // Clear cluster_id on the server
-    conn.execute(
-        "UPDATE servers SET cluster_id = NULL WHERE id = ?1 AND cluster_id = ?2",
-        rusqlite::params![server_id, cluster_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let commit_res = (|| -> Result<(), String> {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut conn = db.get_connection().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM cluster_servers WHERE cluster_id = ?1 AND server_id = ?2",
+            rusqlite::params![cluster_id, server_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE servers SET cluster_id = NULL WHERE id = ?1 AND cluster_id = ?2",
+            rusqlite::params![server_id, cluster_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    })();
+
+    if let Err(e) = commit_res {
+        if let Some(snap) = prev_ini {
+            restore_file_snapshots(vec![snap]);
+        }
+        return Err(e);
+    }
 
     println!(
         "  ✅ Server {} removed from cluster {}",
@@ -662,49 +723,213 @@ fn copy_dir_recursive(src: &PathBuf, dst: &PathBuf) -> Result<(), String> {
 
 // ── Config Helpers ─────────────────────────────────────────────────────
 
-/// Update GameUserSettings.ini with ClusterDirOverride
-fn update_cluster_config(install_path: &str, cluster_path: &str) {
-    let mut config_path = PathBuf::from(install_path)
-        .join("ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini");
-        
-    if !config_path.exists() {
-        config_path = PathBuf::from(install_path)
-            .join("ShooterGame/Saved/Config/Windows/GameUserSettings.ini");
+/// Atomically writes `content` to `path` via a temp file in the same directory, fsyncs, renames,
+/// and reads back to verify exact bytes. Returns the previous snapshot for rollback on caller error.
+pub(crate) fn write_file_atomic_verified(
+    path: &std::path::Path,
+    content: &str,
+) -> Result<(PathBuf, Option<Vec<u8>>), String> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Invalid target path (no parent): {}", path.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
+    let prev = if path.exists() {
+        Some(std::fs::read(path).map_err(|e| format!("Failed to read {}: {}", path.display(), e))?)
+    } else {
+        None
+    };
+    let tmp = parent.join(format!(".asm-{:016x}.tmp", rand::random::<u64>()));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = std::fs::File::create_new(&tmp)
+            .map_err(|e| format!("Failed to create temp file {}: {}", tmp.display(), e))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("Failed to write temp file {}: {}", tmp.display(), e))?;
+        file.sync_all()
+            .map_err(|e| format!("Failed to sync temp file {}: {}", tmp.display(), e))?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+            .map_err(|e| format!("Failed to replace {}: {}", path.display(), e))?;
+        let verify = std::fs::read(path)
+            .map_err(|e| format!("Failed to read back {}: {}", path.display(), e))?;
+        if verify != content.as_bytes() {
+            return Err(format!("Read-back verification mismatch for {}", path.display()));
+        }
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
+    Ok((path.to_path_buf(), prev))
+}
 
-    if let Ok(content) = std::fs::read_to_string(&config_path) {
-        let cluster_line = format!("ClusterDirOverride={}", cluster_path);
-
-        let new_content = if content.contains("ClusterDirOverride=") {
-            content
-                .lines()
-                .map(|line| {
-                    if line.starts_with("ClusterDirOverride=") {
-                        cluster_line.as_str()
-                    } else {
-                        line
+pub(crate) fn restore_file_snapshots(snapshots: Vec<(PathBuf, Option<Vec<u8>>)>) {
+    for (path, prev) in snapshots.into_iter().rev() {
+        match prev {
+            Some(bytes) => {
+                if let Some(parent) = path.parent() {
+                    let tmp = parent.join(format!(".asm-rb-{:016x}.tmp", rand::random::<u64>()));
+                    if std::fs::write(&tmp, &bytes).is_ok() {
+                        let _ = std::fs::rename(&tmp, &path);
                     }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            let mut result = String::new();
-            let mut added = false;
-            for line in content.lines() {
-                result.push_str(line);
-                result.push('\n');
-                if line.starts_with("[ServerSettings]") && !added {
-                    result.push_str(&cluster_line);
-                    result.push('\n');
-                    added = true;
+                    let _ = std::fs::remove_file(&tmp);
                 }
             }
-            result
-        };
-
-        let _ = std::fs::write(&config_path, new_content);
-        println!("  📝 Updated cluster config for server at {}", install_path);
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
     }
+}
+
+pub(crate) fn resolve_server_gus_path(install_path: &str) -> PathBuf {
+    let base = PathBuf::from(install_path);
+    let primary = base.join("ShooterGame/Saved/Config/WindowsServer/GameUserSettings.ini");
+    if primary.exists() {
+        return primary;
+    }
+    let alt = base.join("ShooterGame/Saved/Config/Windows/GameUserSettings.ini");
+    if alt.exists() {
+        return alt;
+    }
+    primary
+}
+
+pub(crate) fn set_cluster_dir_override_text(content: &str, cluster_path: &str) -> String {
+    let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let cluster_line = format!("ClusterDirOverride={}", cluster_path);
+    let mut lines: Vec<String> = Vec::new();
+    let mut in_server_settings = false;
+    let mut replaced = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_server_settings && !replaced {
+                lines.push(cluster_line.clone());
+                replaced = true;
+            }
+            in_server_settings = trimmed.eq_ignore_ascii_case("[ServerSettings]");
+            lines.push(line.to_string());
+        } else if in_server_settings
+            && trimmed
+                .to_ascii_lowercase()
+                .starts_with("clusterdiroverride=")
+        {
+            if !replaced {
+                lines.push(cluster_line.clone());
+                replaced = true;
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+
+    if !replaced {
+        if !in_server_settings {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[ServerSettings]".to_string());
+        }
+        lines.push(cluster_line);
+    }
+
+    let mut out = lines.join(line_ending);
+    if content.ends_with('\n') || content.is_empty() {
+        out.push_str(line_ending);
+    }
+    out
+}
+
+pub(crate) fn strip_cluster_dir_override_text(content: &str, expected_path: Option<&str>) -> Option<String> {
+    let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let expected_norm = expected_path.map(|p| {
+        p.trim()
+            .trim_matches('"')
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    });
+    let mut in_server_settings = false;
+    let mut removed = false;
+    let mut lines: Vec<String> = Vec::new();
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_server_settings = trimmed.eq_ignore_ascii_case("[ServerSettings]");
+            lines.push(line.to_string());
+            continue;
+        }
+        if in_server_settings {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("ClusterDirOverride") {
+                    let val_norm = v
+                        .trim()
+                        .trim_matches('"')
+                        .replace('\\', "/")
+                        .trim_end_matches('/')
+                        .to_lowercase();
+                    if expected_norm.as_ref().is_none_or(|exp| exp == &val_norm) {
+                        removed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        lines.push(line.to_string());
+    }
+
+    if !removed {
+        return None;
+    }
+    let mut out = lines.join(line_ending);
+    if content.ends_with('\n') {
+        out.push_str(line_ending);
+    }
+    Some(out)
+}
+
+/// Update GameUserSettings.ini atomically with ClusterDirOverride and verify read-back
+pub(crate) fn update_cluster_config(
+    install_path: &str,
+    cluster_path: &str,
+) -> Result<Option<(PathBuf, Option<Vec<u8>>)>, String> {
+    let config_path = resolve_server_gus_path(install_path);
+    if !config_path.exists() {
+        return Ok(None);
+    }
+    let content = crate::services::ini_parser::IniParser::read_file_to_string(&config_path)
+        .map_err(|e| format!("Failed to read {}: {}", config_path.display(), e))?;
+    let new_content = set_cluster_dir_override_text(&content, cluster_path);
+    if new_content == content {
+        return Ok(None);
+    }
+    let snap = write_file_atomic_verified(&config_path, &new_content)?;
+    println!("  📝 Updated cluster config for server at {}", install_path);
+    Ok(Some(snap))
+}
+
+/// Remove matching ClusterDirOverride atomically when unlinking a server from a cluster
+pub(crate) fn remove_cluster_override(
+    install_path: &str,
+    expected_cluster_path: Option<&str>,
+) -> Result<Option<(PathBuf, Option<Vec<u8>>)>, String> {
+    let config_path = resolve_server_gus_path(install_path);
+    if !config_path.exists() {
+        return Ok(None);
+    }
+    let content = crate::services::ini_parser::IniParser::read_file_to_string(&config_path)
+        .map_err(|e| format!("Failed to read {}: {}", config_path.display(), e))?;
+    let Some(new_content) = strip_cluster_dir_override_text(&content, expected_cluster_path) else {
+        return Ok(None);
+    };
+    let snap = write_file_atomic_verified(&config_path, &new_content)?;
+    println!("  🧹 Removed ClusterDirOverride for server at {}", install_path);
+    Ok(Some(snap))
 }
 
 // ── Cluster Status & Operations ────────────────────────────────────────
@@ -795,6 +1020,15 @@ pub async fn start_cluster(
     cluster_id: i64,
     delay_seconds: Option<u64>,
 ) -> Result<(), String> {
+    start_cluster_excluding(state, cluster_id, delay_seconds, &std::collections::HashSet::new()).await
+}
+
+pub(crate) async fn start_cluster_excluding(
+    state: State<'_, AppState>,
+    cluster_id: i64,
+    delay_seconds: Option<u64>,
+    excluded_ids: &std::collections::HashSet<i64>,
+) -> Result<(), String> {
     let delay = delay_seconds.unwrap_or(15).clamp(1, 300);
     println!("▶️ Starting all servers in cluster {} (delay: {}s)", cluster_id, delay);
 
@@ -882,6 +1116,10 @@ pub async fn start_cluster(
         battleye_enabled,
     ) in servers
     {
+        if excluded_ids.contains(&server_id) {
+            println!("  ⏭️ Skipping server {} because its stop did not complete", server_id);
+            continue;
+        }
         // Get enabled mods for this server
         let enabled_mods: Vec<String> = {
             let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -951,8 +1189,8 @@ pub async fn start_cluster(
             }
             println!("  ✅ Started server {}", server_id);
         }
-        // Configurable delay between starts to prevent CPU/RAM spikes and crashes
-        std::thread::sleep(std::time::Duration::from_secs(delay));
+        // Configurable async delay between starts to prevent CPU/RAM spikes without blocking Tokio
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
     }
 
     Ok(())
@@ -985,31 +1223,65 @@ pub async fn stop_cluster(state: State<'_, AppState>, cluster_id: i64) -> Result
         result
     };
 
-    // Stop each server
+    // Stop each server and record confirmed stops vs failures
+    let mut stop_failures: Vec<(i64, String)> = Vec::new();
+    let mut attempted_ids: Vec<i64> = Vec::new();
     for server_id in server_ids {
+        attempted_ids.push(server_id);
         if let Err(e) = state.process_manager.stop_server_with_reason(
             server_id,
             crate::services::process_manager::StopReason::UserAction,
         ) {
             println!("  ⚠️ Failed to stop server {}: {}", server_id, e);
-        } else {
-            // Update status in database
-            if let Ok(db) = state.db.lock() {
-                if let Ok(conn) = db.get_connection() {
-                    let _ = conn.execute(
-                        "UPDATE servers SET status = 'stopped' WHERE id = ?1",
-                        [server_id],
-                    );
-                }
-            }
-            println!("  ✅ Stopped server {}", server_id);
+            stop_failures.push((server_id, e.to_string()));
         }
+    }
+
+    // Verify actual process exit for every server where stop was dispatched
+    let wait_start = std::time::Instant::now();
+    while wait_start.elapsed().as_secs() < 30 {
+        let still_running = attempted_ids.iter().any(|id| {
+            !stop_failures.iter().any(|(fid, _)| fid == id) && state.process_manager.is_running(*id)
+        });
+        if !still_running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+
+    for server_id in attempted_ids {
+        if stop_failures.iter().any(|(fid, _)| *fid == server_id) {
+            continue;
+        }
+        if state.process_manager.is_running(server_id) {
+            stop_failures.push((server_id, "Server process did not exit within 30s".to_string()));
+            continue;
+        }
+        if let Ok(db) = state.db.lock() {
+            if let Ok(conn) = db.get_connection() {
+                let _ = conn.execute(
+                    "UPDATE servers SET status = 'stopped' WHERE id = ?1",
+                    [server_id],
+                );
+            }
+        }
+        println!("  ✅ Stopped server {}", server_id);
+    }
+
+    if !stop_failures.is_empty() {
+        let details = stop_failures
+            .into_iter()
+            .map(|(id, err)| format!("server #{}: {}", id, err))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!("Cluster stop incomplete: {}", details));
     }
 
     Ok(())
 }
 
-/// Restart all servers in a cluster with graceful shutdown and configurable launch delay
+/// Restart all servers in a cluster with graceful shutdown and configurable launch delay.
+/// Skips any member whose stop failed or whose process is still running.
 #[tauri::command]
 pub async fn restart_cluster(
     state: State<'_, AppState>,
@@ -1017,31 +1289,62 @@ pub async fn restart_cluster(
     delay_seconds: Option<u64>,
 ) -> Result<(), String> {
     println!("🔄 Restarting all servers in cluster {}", cluster_id);
-    let _ = stop_cluster(state.clone(), cluster_id).await;
+    let stop_result = stop_cluster(state.clone(), cluster_id).await;
 
-    // Wait until all cluster servers have fully reached stopped state
-    let start_wait = std::time::Instant::now();
-    while start_wait.elapsed().as_secs() < 30 {
-        let any_running = {
+    let mut failed_stop_ids = std::collections::HashSet::new();
+    let member_ids: Vec<i64> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT s.id FROM servers s
+                 INNER JOIN cluster_servers cs ON s.id = cs.server_id
+                 WHERE cs.cluster_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([cluster_id], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        rows
+    };
+
+    for id in member_ids {
+        let db_running = {
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
-            let count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM servers s
-                 INNER JOIN cluster_servers cs ON s.id = cs.server_id
-                 WHERE cs.cluster_id = ?1 AND s.status IN ('running', 'online', 'starting', 'restarting')",
-                [cluster_id],
-                |r| r.get(0),
-            ).unwrap_or(0);
-            count > 0
+            let status: String = conn
+                .query_row("SELECT status FROM servers WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap_or_default();
+            matches!(status.as_str(), "running" | "online" | "starting" | "restarting")
         };
-        if !any_running {
-            break;
+        if state.process_manager.is_running(id) || db_running {
+            failed_stop_ids.insert(id);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
 
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    start_cluster(state, cluster_id, delay_seconds).await
+    let start_result = start_cluster_excluding(state, cluster_id, delay_seconds, &failed_stop_ids).await;
+
+    match (stop_result, start_result) {
+        (Ok(()), Ok(())) if failed_stop_ids.is_empty() => Ok(()),
+        (stop_res, start_res) => {
+            let mut parts = Vec::new();
+            if let Err(e) = stop_res {
+                parts.push(e);
+            }
+            if !failed_stop_ids.is_empty() {
+                let mut skipped: Vec<i64> = failed_stop_ids.into_iter().collect();
+                skipped.sort();
+                parts.push(format!("Skipped restart for still-running server(s): {:?}", skipped));
+            }
+            if let Err(e) = start_res {
+                parts.push(format!("Start phase error: {}", e));
+            }
+            Err(parts.join(" | "))
+        }
+    }
 }
 
 /// Toggle cross-server chat for a cluster
@@ -1094,35 +1397,6 @@ pub async fn toggle_cluster_cross_chat(
         cluster_id
     );
 
-    // Store setting in database
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        // First check if setting exists
-        let exists: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = 'cross_chat_enabled'",
-                [cluster_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-
-        if exists {
-            conn.execute(
-                "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = 'cross_chat_enabled'",
-                rusqlite::params![if enabled { "true" } else { "false" }, cluster_id],
-            )
-            .map_err(|e| e.to_string())?;
-        } else {
-            conn.execute(
-                "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, 'cross_chat_enabled', ?2)",
-                rusqlite::params![cluster_id, if enabled { "true" } else { "false" }],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-    }
-
     let mode: String = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
@@ -1134,6 +1408,7 @@ pub async fn toggle_cluster_cross_chat(
         .unwrap_or_else(|_| "lacc".to_string())
     };
 
+    // Activate or deactivate the live bridge BEFORE committing the DB setting so prior config survives failure
     if enabled && mode == "native" {
         let servers = {
             let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -1194,11 +1469,38 @@ pub async fn toggle_cluster_cross_chat(
         };
 
         if !servers.is_empty() {
-            let _ = state.cross_chat.enable_for_cluster(cluster_id, servers.clone()).await;
+            state.cross_chat.enable_for_cluster(cluster_id, servers.clone()).await?;
             state.cross_chat.clone().start_chat_relay(cluster_id, servers).await;
         }
     } else {
-        let _ = state.cross_chat.disable_for_cluster(cluster_id).await;
+        state.cross_chat.disable_for_cluster(cluster_id).await?;
+    }
+
+    // Commit setting in database only after bridge state transition succeeds
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        let exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = 'cross_chat_enabled'",
+                [cluster_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+
+        if exists {
+            conn.execute(
+                "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = 'cross_chat_enabled'",
+                rusqlite::params![if enabled { "true" } else { "false" }, cluster_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, 'cross_chat_enabled', ?2)",
+                rusqlite::params![cluster_id, if enabled { "true" } else { "false" }],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
 
     println!(
@@ -1396,70 +1698,9 @@ pub async fn save_cluster_cross_chat_config(
     let mode_str = config.mode.unwrap_or_else(|| "lacc".to_string());
     let hide_save_val = config.hide_world_save_notifs.unwrap_or(true).to_string();
 
-    let server_configs = {
+    let server_configs: Vec<(i64, String, String)> = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        let settings = vec![
-            ("cross_chat_mode", mode_str.clone()),
-            ("cross_chat_mysql_host", config.host.clone()),
-            ("cross_chat_mysql_user", config.user.clone()),
-            ("cross_chat_mysql_pass", config.pass.clone()),
-            ("cross_chat_mysql_db", config.db_name.clone()),
-            ("cross_chat_mysql_port", config.port.to_string()),
-            ("cross_chat_fetch_interval", config.fetch_interval.to_string()),
-            ("cross_chat_debug", config.debug.to_string()),
-            ("cross_chat_hide_world_save_notifs", hide_save_val),
-        ];
-
-        for (key, val) in settings {
-            let exists: bool = conn
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = ?2",
-                    rusqlite::params![cluster_id, key],
-                    |row| row.get(0),
-                )
-                .unwrap_or(false);
-
-            if exists {
-                conn.execute(
-                    "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = ?3",
-                    rusqlite::params![val, cluster_id, key],
-                )
-                .map_err(|e| e.to_string())?;
-            } else {
-                conn.execute(
-                    "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![cluster_id, key, val],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-        }
-
-        if let Some(aliases) = &config.server_aliases {
-            if let Ok(json_str) = serde_json::to_string(aliases) {
-                let exists: bool = conn
-                    .query_row(
-                        "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = 'cross_chat_server_aliases'",
-                        rusqlite::params![cluster_id],
-                        |row| row.get(0),
-                    )
-                    .unwrap_or(false);
-
-                if exists {
-                    let _ = conn.execute(
-                        "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = 'cross_chat_server_aliases'",
-                        rusqlite::params![json_str, cluster_id],
-                    );
-                } else {
-                    let _ = conn.execute(
-                        "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, 'cross_chat_server_aliases', ?2)",
-                        rusqlite::params![cluster_id, json_str],
-                    );
-                }
-            }
-        }
-
         let mut stmt = conn
             .prepare("SELECT id, install_path, name FROM servers WHERE cluster_id = ?1")
             .map_err(|e| e.to_string())?;
@@ -1472,17 +1713,16 @@ pub async fn save_cluster_cross_chat_config(
                 ))
             })
             .map_err(|e| e.to_string())?;
-
         let mut list = Vec::new();
         for server_row in server_rows {
-            if let Ok(row) = server_row {
-                list.push(row);
-            }
+            list.push(server_row.map_err(|e| e.to_string())?);
         }
         list
     };
 
-    for (server_id, install_path, _name) in server_configs {
+    // Write plugin configs atomically with full rollback BEFORE committing DB settings
+    let mut file_backups = Vec::new();
+    for (server_id, install_path, name) in &server_configs {
         let install_path_buf = PathBuf::from(install_path);
         let plugin_config_dir = install_path_buf
             .join("ShooterGame")
@@ -1492,12 +1732,7 @@ pub async fn save_cluster_cross_chat_config(
             .join("Plugins")
             .join("AsaCrossChat");
 
-        if !plugin_config_dir.exists() {
-            let _ = std::fs::create_dir_all(&plugin_config_dir);
-        }
-
         let config_file_path = plugin_config_dir.join("config.json");
-        
         let config_json = serde_json::json!({
             "MySQL": {
                 "Host": config.host,
@@ -1512,14 +1747,102 @@ pub async fn save_cluster_cross_chat_config(
             "ServerKey": format!("Server{}", server_id)
         });
 
-        if let Ok(config_str) = serde_json::to_string_pretty(&config_json) {
-            let _ = std::fs::write(config_file_path, config_str);
+        let config_str = serde_json::to_string_pretty(&config_json)
+            .map_err(|e| format!("Failed to serialize cross-chat config for {}: {}", name, e))?;
+        match write_file_atomic_verified(&config_file_path, &config_str) {
+            Ok(snap) => file_backups.push(snap),
+            Err(e) => {
+                restore_file_snapshots(file_backups);
+                return Err(format!(
+                    "Failed to write AsaCrossChat plugin config for {} (#{}): {}. Prior configuration preserved.",
+                    name, server_id, e
+                ));
+            }
         }
     }
 
-    // If switched away from native RCON mode, ensure native background relay is shut down immediately
+    // If switched away from native RCON mode, stop the native relay and surface errors
     if mode_str != "native" {
-        let _ = state.cross_chat.disable_for_cluster(cluster_id).await;
+        if let Err(e) = state.cross_chat.disable_for_cluster(cluster_id).await {
+            restore_file_snapshots(file_backups);
+            return Err(format!(
+                "Failed to stop native cross-chat relay: {}. Prior configuration preserved.",
+                e
+            ));
+        }
+    }
+
+    // Commit DB settings atomically in a single transaction; roll back plugin files if DB fails
+    let db_res = (|| -> Result<(), String> {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut conn = db.get_connection().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        let settings = vec![
+            ("cross_chat_mode", mode_str.clone()),
+            ("cross_chat_mysql_host", config.host.clone()),
+            ("cross_chat_mysql_user", config.user.clone()),
+            ("cross_chat_mysql_pass", config.pass.clone()),
+            ("cross_chat_mysql_db", config.db_name.clone()),
+            ("cross_chat_mysql_port", config.port.to_string()),
+            ("cross_chat_fetch_interval", config.fetch_interval.to_string()),
+            ("cross_chat_debug", config.debug.to_string()),
+            ("cross_chat_hide_world_save_notifs", hide_save_val),
+        ];
+
+        for (key, val) in settings {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = ?2",
+                    rusqlite::params![cluster_id, key],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if exists {
+                tx.execute(
+                    "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = ?3",
+                    rusqlite::params![val, cluster_id, key],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                tx.execute(
+                    "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![cluster_id, key, val],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+
+        if let Some(aliases) = &config.server_aliases {
+            let json_str = serde_json::to_string(aliases).map_err(|e| e.to_string())?;
+            let exists: bool = tx
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM cluster_settings WHERE cluster_id = ?1 AND key = 'cross_chat_server_aliases'",
+                    rusqlite::params![cluster_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if exists {
+                tx.execute(
+                    "UPDATE cluster_settings SET value = ?1 WHERE cluster_id = ?2 AND key = 'cross_chat_server_aliases'",
+                    rusqlite::params![json_str, cluster_id],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                tx.execute(
+                    "INSERT INTO cluster_settings (cluster_id, key, value) VALUES (?1, 'cross_chat_server_aliases', ?2)",
+                    rusqlite::params![cluster_id, json_str],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())
+    })();
+
+    if let Err(e) = db_res {
+        restore_file_snapshots(file_backups);
+        return Err(format!("Failed to save cross-chat settings: {}. Prior files restored.", e));
     }
 
     Ok(())
@@ -2070,4 +2393,47 @@ pub async fn validate_cluster_configuration(
     };
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b6_cluster_dir_override_preserves_unrelated_ini_and_handles_spaces_unicode() {
+        let orig = "[ServerSettings]\r\nDifficultyOffset=1.0\r\nCustomFlag=KeepMe\r\n[SessionSettings]\r\nSessionName=My Server\r\n";
+        let path_with_spaces = r"D:\ARK Servers\Café Cluster Data";
+        let updated = set_cluster_dir_override_text(orig, path_with_spaces);
+        assert!(updated.contains(&format!("ClusterDirOverride={path_with_spaces}")));
+        assert!(updated.contains("DifficultyOffset=1.0"));
+        assert!(updated.contains("CustomFlag=KeepMe"));
+        assert!(updated.contains("SessionName=My Server"));
+
+        // Must NOT strip an override pointing to a different directory
+        assert!(strip_cluster_dir_override_text(&updated, Some(r"D:\Other\Cluster")).is_none());
+
+        // Must strip only the matching override while preserving unrelated keys
+        let stripped = strip_cluster_dir_override_text(&updated, Some(path_with_spaces))
+            .expect("matching override should be stripped");
+        assert!(!stripped.contains("ClusterDirOverride="));
+        assert!(stripped.contains("DifficultyOffset=1.0"));
+        assert!(stripped.contains("CustomFlag=KeepMe"));
+        assert!(stripped.contains("SessionName=My Server"));
+    }
+
+    #[test]
+    fn b6_atomic_write_verified_and_snapshot_rollback() {
+        let dir = std::env::temp_dir().join(format!("asm_b6_test_{}", rand::random::<u64>()));
+        let file = dir.join("ARK Café").join("GameUserSettings.ini");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"original-bytes\n").unwrap();
+
+        let snap = write_file_atomic_verified(&file, "updated-bytes\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "updated-bytes\n");
+
+        restore_file_snapshots(vec![snap]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original-bytes\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

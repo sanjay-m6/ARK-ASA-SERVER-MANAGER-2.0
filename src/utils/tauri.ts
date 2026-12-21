@@ -186,6 +186,7 @@ export interface InstallServerParams {
     maxPlayers?: number;
     adminPassword?: string;
     serverPassword?: string;
+    jobId?: string;
 }
 
 export async function installServer(params: InstallServerParams): Promise<Server> {
@@ -203,6 +204,7 @@ export async function installServer(params: InstallServerParams): Promise<Server
         maxPlayers: params.maxPlayers ?? 70,
         adminPassword: params.adminPassword ?? '',
         serverPassword: params.serverPassword ?? '',
+        jobId: params.jobId ?? null,
     });
 }
 

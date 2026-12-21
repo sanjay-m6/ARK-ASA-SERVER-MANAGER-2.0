@@ -1,6 +1,6 @@
 use crate::ase::models::AseServer;
 use crate::AppState;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use std::path::PathBuf;
 use crate::ase::services::launcher::AseLauncher;
 
@@ -207,24 +207,46 @@ pub async fn install_ase_server(
     game_port: u16, query_port: u16, rcon_port: u16,
     admin_password: String, session_name: String,
     branch: Option<String>,
+    job_id: Option<String>,
+    max_players: Option<i32>,
+    map_launch_args: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<i64, String> {
-    let expanded_path = crate::platform::Platform::expand_tilde(&install_path);
-    let server_id = create_ase_server(
-        name, expanded_path.to_string_lossy().to_string(), map_name, game_port, query_port,
-        rcon_port, admin_password, session_name, branch.clone().unwrap_or_else(|| "default".to_string()), state,
-    ).await?;
-
-    let install_dir = expanded_path;
-    if !install_dir.exists() {
-        std::fs::create_dir_all(&install_dir)
-            .map_err(|e| format!("Failed to create directory: {}", e))?;
-    }
-
-    let installer = crate::services::server_installer::ServerInstaller::new(app_handle.clone(), install_dir.to_string_lossy().to_string());
-    installer.install_server(&install_dir, "ASE", branch).await?;
-
-    Ok(server_id)
+    use crate::services::server_installer::{check_new_profile, profile_root, register_profile, run_install_job, ServerInstaller};
+    let root = profile_root(&install_path)?;
+    let target = root.to_string_lossy().into_owned();
+    run_install_job(&app_handle, &target, job_id, async {
+        {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            check_new_profile(&conn, &root)?;
+        }
+        let installer = ServerInstaller::new(app_handle.clone(), target.clone());
+        installer.install_server(&root, "ASE", branch.clone()).await?;
+        installer.emit_console("Saving ASE profile and configuration...", "info");
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        register_profile(&conn, &root, "ASE", |conn| {
+            let now = chrono::Utc::now().to_rfc3339();
+            let max_players = max_players.unwrap_or(70);
+            conn.execute(
+                "INSERT INTO ase_servers (name, install_path, map_name, port, query_port, rcon_port,
+                 rcon_password, max_players, server_password, admin_password, session_name, active_mods,
+                 cluster_id, battleye, extra_args, status, created_at, updated_at, branch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?11, '', ?7, ?8, '', '', 1, ?12, 'stopped', ?9, ?9, ?10)",
+                rusqlite::params![name, target, map_name, game_port, query_port, rcon_port, admin_password,
+                    session_name, now, branch.as_deref().unwrap_or("default"), max_players, map_launch_args.unwrap_or_default()],
+            ).map_err(|e| e.to_string())?;
+            let server_id = conn.last_insert_rowid();
+            conn.execute("INSERT OR IGNORE INTO ase_scheduler_settings (server_id) VALUES (?1)", [server_id])
+                .map_err(|e| e.to_string())?;
+            let config = crate::services::config_generator::ServerConfig {
+                map_name, game_port, query_port, rcon_port, max_players, session_name, admin_password,
+                rcon_enabled: true, ..Default::default()
+            };
+            Ok((server_id, config))
+        })
+    }).await
 }
 
 #[tauri::command]
@@ -243,27 +265,7 @@ pub(crate) async fn perform_ase_server_update(
     server_id: i64,
 ) -> Result<(), String> {
     let state = app_handle.state::<AppState>();
-    let ase_guard_key = -server_id.abs();
-
-    {
-        let mut active = crate::services::server_installer::ACTIVE_SERVER_UPDATES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if !active.insert(ase_guard_key) {
-            return Err(format!("Update already in progress for ASE server {}.", server_id));
-        }
-    }
-
-    struct AseUpdateGuard(i64);
-    impl Drop for AseUpdateGuard {
-        fn drop(&mut self) {
-            if let Ok(mut active) = crate::services::server_installer::ACTIVE_SERVER_UPDATES.lock() {
-                active.remove(&self.0);
-            }
-        }
-    }
-    let _ase_guard = AseUpdateGuard(ase_guard_key);
-
+    let _guard = crate::commands::server::maintenance::reserve(server_id,true)?;
     let srv = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
@@ -274,29 +276,6 @@ pub(crate) async fn perform_ase_server_update(
         )
         .map_err(|e| e.to_string())?
     };
-
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-        conn.execute(
-            "UPDATE ase_servers SET status = 'updating' WHERE id = ?1",
-            [server_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    let _ = app_handle.emit(
-        "server-status-change",
-        serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": true, "server_type": "ASE" }),
-    );
-    crate::services::server_installer::emit_install_step(
-        &app_handle,
-        &srv.install_path,
-        "preparing",
-        5.0,
-        "Preparing ASE SteamCMD update...",
-        Some("info"),
-    );
 
     let install_dir = PathBuf::from(&srv.install_path);
     let installer = crate::services::server_installer::ServerInstaller::new(
@@ -315,66 +294,10 @@ pub(crate) async fn perform_ase_server_update(
         Some(branch_trimmed.to_string())
     };
 
-    let normalized_path =
-        crate::services::server_installer::normalize_install_path_for_display(&srv.install_path);
-
-    match installer
-        .install_server_ext(&install_dir, "ASE", branch_opt, true)
-        .await
-    {
-        Ok(_) => {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE ase_servers SET status = 'stopped' WHERE id = ?1",
-                [server_id],
-            )
-            .map_err(|e| e.to_string())?;
-            let _ = app_handle.emit(
-                "server-status-change",
-                serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": true, "server_type": "ASE" }),
-            );
-
-            let _ = app_handle.emit(
-                "install-progress",
-                crate::services::server_installer::InstallProgress {
-                    install_path: normalized_path,
-                    stage: "complete".to_string(),
-                    progress: 100.0,
-                    message: "Server files updated successfully!".to_string(),
-                    is_complete: true,
-                    is_error: false,
-                },
-            );
-            Ok(())
-        }
-        Err(e) => {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE ase_servers SET status = 'stopped' WHERE id = ?1",
-                [server_id],
-            )
-            .map_err(|e| e.to_string())?;
-            let _ = app_handle.emit(
-                "server-status-change",
-                serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": true, "server_type": "ASE" }),
-            );
-
-            let _ = app_handle.emit(
-                "install-progress",
-                crate::services::server_installer::InstallProgress {
-                    install_path: normalized_path,
-                    stage: "error".to_string(),
-                    progress: 0.0,
-                    message: e.clone(),
-                    is_complete: false,
-                    is_error: true,
-                },
-            );
-            Err(e)
-        }
-    }
+    crate::commands::server::maintenance::patch(
+        &app_handle,server_id,true,&srv.install_path,"ASE",
+        installer.install_server_ext(&install_dir, "ASE", branch_opt, true),
+    ).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -432,7 +355,7 @@ pub async fn stop_ase_server(server_id: i64, state: State<'_, AppState>) -> Resu
 #[tauri::command]
 pub async fn restart_ase_server(app: AppHandle, server_id: i64, wipe_dinos: Option<bool>, state: State<'_, AppState>) -> Result<(), String> {
     println!("🔄 Restarting ASE server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);
-    let _ = AseLauncher::stop_server(server_id, &state).await;
+    AseLauncher::stop_server(server_id, &state).await?;
     // Allow generous cooldown for Windows UDP socket release (ports, query port, peer port 7778)
     tokio::time::sleep(tokio::time::Duration::from_secs(4)).await;
     AseLauncher::spawn_server(app, server_id, &state, wipe_dinos).await

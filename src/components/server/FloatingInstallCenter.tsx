@@ -212,12 +212,13 @@ export default function FloatingInstallCenter() {
                             {tasks.map((task) => {
                                 const isRunning = !task.isComplete && !task.isError;
                                 const isASE = task.serverType === 'ASE';
-                                const pct = Math.min(100, Math.max(0, Math.round(task.progress)));
+                                const isIndeterminate = task.progress === null && isRunning;
+                                const pct = task.progress === null ? 0 : Math.min(100, Math.max(0, Math.round(task.progress)));
 
                                 return (
                                     <div
-                                        key={task.installPath}
-                                        onClick={() => openTaskConsole(task.installPath)}
+                                        key={task.jobId}
+                                        onClick={() => openTaskConsole(task.jobId)}
                                         role="button"
                                         tabIndex={0}
                                         onKeyDown={(e) => {
@@ -286,7 +287,7 @@ export default function FloatingInstallCenter() {
                                                     type="button"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        openTaskConsole(task.installPath);
+                                                        openTaskConsole(task.jobId);
                                                     }}
                                                     className="px-2 h-7 rounded-[6px] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
                                                     title={t('installCenter.viewLogs', 'Open installation console')}
@@ -299,7 +300,7 @@ export default function FloatingInstallCenter() {
                                                         type="button"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            removeInstall(task.installPath);
+                                                            removeInstall(task.jobId);
                                                         }}
                                                         className="p-1.5 rounded-[6px] hover:bg-rose-500/12 text-[var(--text-muted)] hover:text-rose-500 transition-colors cursor-pointer"
                                                         title={t('installCenter.dismiss', 'Dismiss')}
@@ -316,14 +317,15 @@ export default function FloatingInstallCenter() {
                                                     {task.message || task.stage}
                                                 </span>
                                                 <span className="font-mono tabular-nums font-medium text-[var(--text-primary)] flex-shrink-0">
-                                                    {pct}%
+                                                    {isIndeterminate ? '—' : `${pct}%`}
                                                 </span>
                                             </div>
 
                                             <div className="h-1.5 bg-[var(--surface)] rounded-full overflow-hidden">
                                                 <div
                                                     className={cn(
-                                                        'h-full w-full rounded-full origin-left transition-transform duration-200',
+                                                        'h-full rounded-full origin-left transition-transform duration-200',
+                                                        isIndeterminate ? 'w-2/5 animate-pulse' : 'w-full',
                                                         task.isComplete
                                                             ? 'bg-[#4cc38a]'
                                                             : task.isError
@@ -332,7 +334,7 @@ export default function FloatingInstallCenter() {
                                                             ? 'bg-amber-500'
                                                             : 'bg-sky-500'
                                                     )}
-                                                    style={{ transform: `scaleX(${pct / 100})` }}
+                                                    style={isIndeterminate ? undefined : { transform: `scaleX(${pct / 100})` }}
                                                 />
                                             </div>
                                         </div>

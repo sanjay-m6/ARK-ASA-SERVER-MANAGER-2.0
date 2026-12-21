@@ -338,6 +338,35 @@ impl Database {
             conn.execute("ALTER TABLE backups ADD COLUMN hash TEXT", [])?;
         }
 
+
+        // Older CHECK constraints reject pre-wipe. Rebuild transactionally using the
+        // existing definition to preserve deployment-specific columns and indexes.
+        let definition: String = conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='backups'", [], |r| r.get(0)
+        )?;
+        if !definition.contains("'pre-wipe'") && definition.contains("'pre-restart'") {
+            let tx = conn.unchecked_transaction()?;
+            let extras = {
+                let mut stmt = tx.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='backups' AND type IN ('index','trigger') AND sql IS NOT NULL")?;
+                let values = stmt.query_map([], |r| r.get::<_,String>(0))?.collect::<Result<Vec<_>>>()?;
+                values
+            };
+            let (_, columns_sql) = definition.split_once('(').ok_or(rusqlite::Error::InvalidQuery)?;
+            let new_sql = columns_sql.replacen("'pre-restart'", "'pre-restart','pre-wipe','pre_wipe'", 1);
+            tx.execute_batch(&format!("CREATE TABLE backups_with_wipe ({new_sql};
+                INSERT INTO backups_with_wipe SELECT * FROM backups;
+                DROP TABLE backups;
+                ALTER TABLE backups_with_wipe RENAME TO backups;"))?;
+            for sql in extras { tx.execute_batch(&sql)?; }
+            tx.commit()?;
+        }
+        for (name, ty) in [("hash","TEXT"),("backup_type","TEXT NOT NULL DEFAULT 'manual'"),("is_protected","INTEGER NOT NULL DEFAULT 0")] {
+            let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('ase_backups') WHERE name=?1)", [name], |r| r.get(0))?;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE ase_backups ADD COLUMN {name} {ty}"), [])?;
+            }
+        }
+
         let mut stmt_bp = conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_policies'")?;
         let table_exists = stmt_bp.exists([])?;
         
@@ -1268,7 +1297,7 @@ impl Database {
                     "backups" => "CREATE TABLE backups (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         server_id INTEGER NOT NULL,
-                        backup_type TEXT NOT NULL CHECK(backup_type IN ('auto', 'manual', 'pre-update', 'pre-restart')),
+                        backup_type TEXT NOT NULL CHECK(backup_type IN ('auto', 'manual', 'pre-update', 'pre-restart', 'pre-wipe', 'pre_wipe')),
                         file_path TEXT NOT NULL,
                         size INTEGER NOT NULL,
                         includes_configs BOOLEAN DEFAULT 1,

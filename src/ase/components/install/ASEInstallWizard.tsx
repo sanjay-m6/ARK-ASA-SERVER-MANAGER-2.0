@@ -23,7 +23,7 @@ import { getModdedMapByMapArg, buildLaunchArgs } from '../../../data/moddedMapRe
 import { suggestNextAsePorts } from '../../utils/aseLaunchArgs';
 import { useAseServerStore } from '../../stores/aseServerStore';
 import { selectFolder } from '../../../utils/tauri';
-import { useInstallStore } from '../../../stores/installStore';
+import { useInstallStore, resolveInstallTask } from '../../../stores/installStore';
 import { joinPlatformPath, getPlatformInfo, getDefaultServerDir } from '../../../platform/platform';
 import type { AseMapName } from '../../types/ase.types';
 import { NumberInput } from '../../../components/ui/NumberInput';
@@ -50,7 +50,7 @@ export default function ASEInstallWizard({ onClose }: Props) {
 
   // Connect to global concurrent installation store
   const { activeInstalls, currentlyViewingPath, startInstall, setViewingPath, draftSetup, setDraftSetup } = useInstallStore();
-  const activeTask = currentlyViewingPath ? activeInstalls[currentlyViewingPath] : null;
+  const activeTask = resolveInstallTask(activeInstalls, currentlyViewingPath);
   const isInstalling = !!activeTask && !activeTask.isComplete && !activeTask.isError;
   const progress = activeTask ? {
     stage: activeTask.stage,
@@ -121,7 +121,7 @@ export default function ASEInstallWizard({ onClose }: Props) {
 
   // Skip to progress step if we open the dialog and an install is active/viewing
   useEffect(() => {
-    if (currentlyViewingPath && activeInstalls[currentlyViewingPath]) {
+    if (resolveInstallTask(activeInstalls, currentlyViewingPath)) {
       setStep('progress');
     }
   }, [currentlyViewingPath, activeInstalls]);
@@ -189,12 +189,12 @@ export default function ASEInstallWizard({ onClose }: Props) {
   const handleInstall = async () => {
     const path = installPath || joinPlatformPath(baseDir, name.replace(/\s+/g, '_'));
     setDraftSetup(null); // Clear draft
-    startInstall(path, name, mapName, 'ASE');
-    setViewingPath(path);
+    const jobId = startInstall(path, name, mapName, 'ASE');
+    setViewingPath(jobId);
     setStep('progress');
 
     try {
-      const server = await installAseServer(
+      const result = await installAseServer(
         name,
         path,
         mapName,
@@ -203,16 +203,18 @@ export default function ASEInstallWizard({ onClose }: Props) {
         rconPort,
         adminPassword,
         sessionName || name,
-        branch
+        branch,
+        jobId
       );
+      const createdServerId = typeof result === 'number' ? result : result.id;
 
       // If it is a modded map, auto-inject launch arguments
       const moddedPreset = getModdedMapByMapArg(mapName, 'ASE');
-      if (moddedPreset) {
+      if (moddedPreset && createdServerId) {
         const newLaunchArgs = buildLaunchArgs(moddedPreset, '');
         try {
           const { updateAseServer } = await import('../../utils/aseCommands');
-          await updateAseServer(server.id, { extraArgs: newLaunchArgs });
+          await updateAseServer(createdServerId, { extraArgs: newLaunchArgs });
         } catch (err) {
           console.error('Failed to auto-configure modded map launch args for ASE:', err);
         }
@@ -472,17 +474,20 @@ export default function ASEInstallWizard({ onClose }: Props) {
                   <div>
                     <div className="flex justify-between text-xs mb-1.5 font-mono">
                       <span className="text-slate-400 capitalize font-medium">{progress.stage}</span>
-                      <span className="text-white font-bold">{Math.round(progress.progress)}%</span>
+                      <span className="text-white font-bold">
+                        {progress.progress === null ? '—' : `${Math.round(progress.progress)}%`}
+                      </span>
                     </div>
                     <div className="h-2.5 bg-slate-800 rounded-full overflow-hidden border border-white/5 shadow-inner">
                       <div
                         className={cn(
                           "h-full rounded-full transition-all duration-300",
+                          progress.progress === null && !progress.isComplete && "w-2/5 animate-pulse",
                           progress.isComplete 
                             ? "bg-emerald-500 shadow-lg shadow-emerald-500/30" 
                             : "bg-gradient-to-r from-amber-500 to-orange-500 shadow-lg shadow-amber-500/30"
                         )}
-                        style={{ width: `${progress.progress}%` }}
+                        style={progress.progress === null && !progress.isComplete ? undefined : { width: `${progress.progress ?? 0}%` }}
                       />
                     </div>
                   </div>

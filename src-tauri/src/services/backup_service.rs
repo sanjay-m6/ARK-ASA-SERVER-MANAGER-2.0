@@ -1,360 +1,229 @@
-// Backup Service for ASA Server Manager
-// Handles real backup creation, restoration, and management
-
-#![allow(dead_code)]
+//! Streaming, self-describing backups. No completed archive is exposed until
+//! the central directory, payloads, per-file hashes and outer digest verify.
 use crate::models::{Backup, BackupOptions, BackupType, RestoreOptions};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use zip::write::FileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
-/// Backup service for managing server backups
+mod restore;
+pub(crate) use restore::commit_files;
 pub struct BackupService;
+pub(crate) const CATEGORIES: [&str; 4] = ["SavedArks", "Config", "Mods", "clusters"];
+const MANIFEST: &str = "asm-manifest.json";
+type Files = BTreeMap<String, Fingerprint>;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Fingerprint {
+    pub(crate) size: u64,
+    pub(crate) sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    version: u32,
+    server_id: i64,
+    files: Files,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Roots(pub [PathBuf; 4]);
+
+impl Roots {
+    pub fn local(base: &Path, ase: bool) -> Self {
+        let saved = base.join("ShooterGame/Saved");
+        let platform = crate::platform::Platform::server_config_subdir(base, if ase {"ASE"} else {"ASA"});
+        let mut config = saved.join("Config").join(platform);
+        if !config.exists() && saved.join("Config/WindowsServer").is_dir() {
+            config = saved.join("Config/WindowsServer");
+        }
+        Self([saved.join("SavedArks"), config, base.join(if ase {
+            "ShooterGame/Content/Mods"
+        } else { "ShooterGame/Binaries/Win64/ShooterGame/Mods" }), saved.join("clusters")])
+    }
+
+    pub fn available(&self) -> Result<[bool; 4],String> {
+        let mut flags = [false; 4];
+        for (i,path) in self.0.iter().enumerate() {
+            if path.try_exists().map_err(err)? {
+                flags[i] = !inventory(path)?.is_empty();
+            }
+        }
+        Ok(flags)
+    }
+}
+
+pub(crate) fn err(e: impl std::fmt::Display) -> String { e.to_string() }
+
+fn inventory(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    for item in walkdir::WalkDir::new(root).follow_root_links(false) {
+        let item = item.map_err(err)?;
+        if item.path_is_symlink() || !(item.file_type().is_file() || item.file_type().is_dir()) {
+            return Err("Backup source contains a link or unsupported file".into());
+        }
+        if item.file_type().is_file() {
+            paths.push(item.into_path());
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn stream(mut src: impl Read, mut dst: impl Write) -> Result<Fingerprint, String> {
+    let mut buf = vec![0u8; 128 * 1024];
+    let mut digest = Sha256::new();
+    let mut size = 0;
+    loop {
+        let n = src.read(&mut buf).map_err(err)?;
+        if n == 0 { break; }
+        digest.update(&buf[..n]);
+        dst.write_all(&buf[..n]).map_err(err)?;
+        size += n as u64;
+    }
+    Ok(Fingerprint { size, sha256: hex::encode(digest.finalize()) })
+}
+
+pub(crate) fn fingerprint(path: &Path) -> Result<Fingerprint, String> {
+    stream(File::open(path).map_err(err)?, std::io::sink())
+}
+
+pub(crate) fn check_relative(name: &str) -> Result<(),String> {
+    if name.is_empty() || name.contains([':', '\0', '\\']) || name.split('/').any(|s| {
+        s.is_empty() || s.ends_with(['.', ' ']) || s == ".." || s == "."
+    }) {
+        return Err("Unsafe or ambiguous archive entry".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn category_flags(names: impl Iterator<Item=impl AsRef<str>>) -> [bool; 4] {
+    let mut flags = [false;4];
+    for name in names {
+        if let Some((cat,_)) = name.as_ref().split_once('/') {
+            if let Some(i) = CATEGORIES.iter().position(|s| *s == cat) { flags[i] = true; }
+        }
+    }
+    flags
+}
+
+pub(crate) fn selected(o: &RestoreOptions) -> [bool;4] {
+    [o.restore_saves,o.restore_configs,o.restore_mods,o.restore_cluster]
+}
+
+pub(crate) fn options(flags: [bool;4]) -> BackupOptions {
+    BackupOptions {include_saves:flags[0],include_configs:flags[1],include_mods:flags[2],include_cluster:flags[3],compression_level:6}
+}
 
 impl BackupService {
-    /// Create a full backup of the server's saved data
-    pub fn create_backup(
-        server_path: &Path,
-        backup_dir: &Path,
-        server_id: i64,
-        backup_type: BackupType,
-        options: &BackupOptions,
-    ) -> Result<Backup, String> {
-        // Create backup directory if it doesn't exist
-        fs::create_dir_all(backup_dir)
-            .map_err(|e| format!("Failed to create backup directory: {}", e))?;
+    pub fn create_backup(server_path:&Path, backup_dir:&Path, id:i64, kind:BackupType, opts:&BackupOptions) -> Result<Backup,String> {
+        Self::create_at(&Roots::local(server_path,false),backup_dir,id,kind,opts)
+    }
 
-        // Generate backup filename
-        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-        let backup_name = format!("backup_{}_{}.zip", server_id, timestamp);
-        let backup_path = backup_dir.join(&backup_name);
-
-        // Create the zip file
-        let file = File::create(&backup_path)
-            .map_err(|e| format!("Failed to create backup file: {}", e))?;
-        let mut zip = ZipWriter::new(file);
-
-        let compression = match options.compression_level {
-            0 => CompressionMethod::Stored,
-            _ => CompressionMethod::Deflated,
-        };
-
-        #[allow(deprecated)]
-        let file_options = FileOptions::default()
-            .compression_method(compression)
-            .unix_permissions(0o644);
-
-        let mut total_size: u64 = 0;
-        let mut includes_configs = false;
-        let mut includes_mods = false;
-        let mut includes_saves = false;
-        let mut includes_cluster = false;
-
-        // Backup saved data (SavedArks)
-        if options.include_saves {
-            let saved_arks = server_path.join("ShooterGame/Saved/SavedArks");
-            if saved_arks.exists() {
-                total_size +=
-                    Self::add_dir_to_zip(&mut zip, &saved_arks, "SavedArks", &file_options)?;
-                includes_saves = true;
-            }
-        }
-
-        // Backup configs
-        if options.include_configs {
-            let sub_dir = crate::platform::Platform::server_config_subdir(server_path, "AUTO");
-            let mut config_dir = server_path.join(format!("ShooterGame/Saved/Config/{}", sub_dir));
-            if !config_dir.exists() {
-                let asa_config = server_path.join("ShooterGame/Saved/Config/Windows");
-                if asa_config.exists() {
-                    config_dir = asa_config;
+    pub(crate) fn create_at(roots:&Roots, dir:&Path, id:i64, kind:BackupType, opts:&BackupOptions) -> Result<Backup,String> {
+        let requested = [opts.include_saves, opts.include_configs, opts.include_mods, opts.include_cluster];
+        if !requested.contains(&true) { return Err("No backup categories selected".into()); }
+        fs::create_dir_all(dir).map_err(err)?;
+        let path = dir.join(format!("backup_{}_{}_{:016x}.zip",id,chrono::Utc::now().format("%Y%m%d_%H%M%S"),rand::random::<u64>()));
+        let partial = path.with_extension("partial");
+        let file = File::create_new(&partial).map_err(err)?;
+        let result = (|| {
+            let mut zip = ZipWriter::new(file);
+            let opt = SimpleFileOptions::default().compression_method(if opts.compression_level==0 {
+                CompressionMethod::Stored
+            } else { CompressionMethod::Deflated }).large_file(true);
+            let mut files = Files::new();
+            let mut sources = HashSet::new();
+            for (index,cat) in CATEGORIES.iter().enumerate() {
+                if !requested[index] { continue; }
+                let root=&roots.0[index];
+                let real=root.canonicalize().map_err(|e|format!("Missing or unreadable {cat}: {e}"))?;
+                if dir.canonicalize().map_err(err)?.starts_with(&real) || !sources.insert(real) {
+                    return Err(format!("Overlapping backup source or destination for {cat}"));
                 }
-            }
-            if config_dir.exists() {
-                total_size += Self::add_dir_to_zip(&mut zip, &config_dir, "Config", &file_options)?;
-                includes_configs = true;
-            }
-        }
-
-        // Backup mods (this can be large!)
-        if options.include_mods {
-            let mods_dir = server_path.join("ShooterGame/Binaries/Win64/ShooterGame/Mods");
-            if mods_dir.exists() {
-                total_size += Self::add_dir_to_zip(&mut zip, &mods_dir, "Mods", &file_options)?;
-                includes_mods = true;
-            }
-        }
-
-        // Backup cluster data
-        if options.include_cluster {
-            let cluster_dir = server_path.join("ShooterGame/Saved/clusters");
-            if cluster_dir.exists() {
-                total_size +=
-                    Self::add_dir_to_zip(&mut zip, &cluster_dir, "clusters", &file_options)?;
-                includes_cluster = true;
-            }
-        }
-
-        zip.finish()
-            .map_err(|e| format!("Failed to finish zip archive: {}", e))?;
-
-        // Get actual file size
-        let file_size = fs::metadata(&backup_path)
-            .map(|m| m.len() as i64)
-            .unwrap_or(total_size as i64);
-
-        // Generate SHA-256 hash
-        let file_hash = {
-            use sha2::{Digest, Sha256};
-            if let Ok(mut file) = File::open(&backup_path) {
-                let mut hasher = Sha256::new();
-                let mut buffer = [0; 8192];
-                loop {
-                    match file.read(&mut buffer) {
-                        Ok(0) => break,
-                        Ok(n) => hasher.update(&buffer[..n]),
-                        Err(_) => break,
+                let paths = inventory(root)?;
+                if paths.is_empty() {return Err(format!("Empty required backup category: {cat}"));}
+                for entry in paths {
+                    let rel=entry.strip_prefix(root).map_err(err)?.to_str().ok_or("Invalid file name")?.replace('\\',"/");
+                    check_relative(&rel)?;
+                    let name=format!("{cat}/{rel}");
+                    zip.start_file(&name,opt).map_err(err)?;
+                    let mut input=File::open(&entry).map_err(err)?;
+                    let before=input.metadata().map_err(err)?;
+                    let fp=stream(&mut input,&mut zip)?;
+                    if before.len()!=fp.size || before.modified().ok()!=input.metadata().map_err(err)?.modified().ok() {
+                        return Err(format!("File changed during backup: {name}. Retry after saving."));
                     }
+                    files.insert(name,fp);
                 }
-                Some(hex::encode(hasher.finalize()))
-            } else {
-                None
             }
-        };
-
-        let backup = Backup {
-            id: 0, // Will be set by database
-            server_id,
-            backup_type,
-            file_path: backup_path,
-            size: file_size,
-            includes_configs,
-            includes_mods,
-            includes_saves,
-            includes_cluster,
-            verified: false, label: None, notes: None, is_protected: false, status: "completed".to_string(), hash: file_hash,
-            created_at: chrono::Local::now().to_rfc3339(),
-        };
-
-        println!("✅ Backup created: {} ({} bytes)", backup_name, file_size);
-        Ok(backup)
+            zip.start_file(MANIFEST,SimpleFileOptions::default()).map_err(err)?;
+            serde_json::to_writer(&mut zip,&Manifest{version:1,server_id:id,files}).map_err(err)?;
+            zip.finish().map_err(err)?.sync_all().map_err(err)?;
+            let fp=fingerprint(&partial)?;
+            Self::inspect(&partial,Some(id),Some(&fp.sha256),Some(requested),false)?;
+            fs::rename(&partial,&path).map_err(err)?;
+            Ok(Backup{id:0,server_id:id,backup_type:kind,file_path:path,size:fp.size as i64,
+                includes_configs:requested[1],includes_mods:requested[2],includes_saves:requested[0],includes_cluster:requested[3],
+                verified:true,label:None,notes:None,is_protected:false,status:"completed".into(),
+                hash:Some(fp.sha256),created_at:chrono::Utc::now().to_rfc3339()})
+        })();
+        if result.is_err() { let _=fs::remove_file(partial); }
+        result
     }
 
-    /// Add a directory to the zip archive recursively
-    fn add_dir_to_zip<W: Write + std::io::Seek>(
-        zip: &mut ZipWriter<W>,
-        source_dir: &Path,
-        prefix: &str,
-        options: &FileOptions<()>,
-    ) -> Result<u64, String> {
-        let mut total_size: u64 = 0;
-
-        if !source_dir.exists() {
-            return Ok(0);
+    pub(crate) fn inspect(path:&Path,id:Option<i64>,expected_hash:Option<&str>,expected_categories:Option<[bool;4]>,allow_legacy:bool) -> Result<(Files,bool),String> {
+        if !path.try_exists().map_err(err)? {return Err("Backup file missing".into());}
+        if let Some(expected)=expected_hash {
+            if !fingerprint(path)?.sha256.eq_ignore_ascii_case(expected) {return Err("Corrupt archive: backup hash mismatch".into());}
         }
-
-        for entry in walkdir::WalkDir::new(source_dir)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            let path = entry.path();
-            let relative_path = path
-                .strip_prefix(source_dir)
-                .map_err(|e| format!("Path error: {}", e))?;
-
-            let archive_path = format!("{}/{}", prefix, relative_path.to_string_lossy());
-
-            if path.is_file() {
-                zip.start_file(&archive_path, *options)
-                    .map_err(|e| format!("Failed to create zip entry: {}", e))?;
-
-                let mut file = File::open(path)
-                    .map_err(|e| format!("Failed to open file for backup: {}", e))?;
-                let bytes_copied = std::io::copy(&mut file, zip)
-                    .map_err(|e| format!("Failed to stream file into zip: {}", e))?;
-                total_size += bytes_copied;
-            } else if path.is_dir() && !archive_path.ends_with('/') {
-                zip.add_directory(format!("{}/", archive_path), *options)
-                    .map_err(|e| format!("Failed to create directory in zip: {}", e))?;
-            }
-        }
-
-        Ok(total_size)
-    }
-
-    /// Verify backup integrity
-    pub fn verify_backup(backup_path: &Path) -> Result<bool, String> {
-        let file =
-            File::open(backup_path).map_err(|e| format!("Failed to open backup file: {}", e))?;
-
-        let mut archive =
-            ZipArchive::new(file).map_err(|e| format!("Invalid backup archive: {}", e))?;
-
-        // Try to read each file in the archive
+        let mut archive=ZipArchive::new(File::open(path).map_err(err)?).map_err(|e|format!("Corrupt ZIP: {e}"))?;
+        let mut manifest:Option<Manifest>=None;
+        let mut files=Files::new();
+        let mut keys=HashSet::new();
         for i in 0..archive.len() {
-            let mut file = archive
-                .by_index(i)
-                .map_err(|e| format!("Failed to read archive entry {}: {}", i, e))?;
-
-            // Stream file contents through ZIP CRC check without buffering entire archive in RAM
-            std::io::copy(&mut file, &mut std::io::sink())
-                .map_err(|e| format!("Failed to verify archive contents: {}", e))?;
-        }
-
-        println!("✅ Backup verified: {} entries", archive.len());
-        Ok(true)
-    }
-
-    /// Restore from a backup
-    pub fn restore_backup(
-        backup_path: &Path,
-        server_path: &Path,
-        options: &RestoreOptions,
-    ) -> Result<(), String> {
-        let file =
-            File::open(backup_path).map_err(|e| format!("Failed to open backup file: {}", e))?;
-
-        let mut archive =
-            ZipArchive::new(file).map_err(|e| format!("Invalid backup archive: {}", e))?;
-
-        for i in 0..archive.len() {
-            let mut file = archive
-                .by_index(i)
-                .map_err(|e| format!("Failed to read archive entry: {}", e))?;
-
-            let out_path = match file.enclosed_name() {
-                Some(path) => path.to_owned(),
-                None => continue,
-            };
-
-            // Determine the target path based on the backup structure
-            let target_path = if out_path.starts_with("SavedArks") || out_path.starts_with("SavedArksLocal") {
-                if !options.restore_saves {
-                    continue;
-                }
-                server_path.join("ShooterGame/Saved").join(&out_path)
-            } else if out_path.starts_with("clusters") {
-                if !options.restore_saves {
-                    continue;
-                }
-                server_path.join("ShooterGame/Saved").join(&out_path)
-            } else if out_path.starts_with("Mods") {
-                if !options.restore_saves {
-                    continue;
-                }
-                server_path.join("ShooterGame/Binaries/Win64/ShooterGame").join(&out_path)
-            } else if out_path.starts_with("Config") {
-                if !options.restore_configs {
-                    continue;
-                }
-                let relative = match out_path.strip_prefix("Config") {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                };
-                let sub_dir = crate::platform::Platform::server_config_subdir(server_path, "AUTO");
-                let mut target_config_dir = server_path.join(format!("ShooterGame/Saved/Config/{}", sub_dir));
-                if !target_config_dir.exists() && server_path.join("ShooterGame/Saved/Config/Windows").exists() {
-                    target_config_dir = server_path.join("ShooterGame/Saved/Config/Windows");
-                }
-                target_config_dir.join(relative)
-            } else {
+            let mut file=archive.by_index(i).map_err(err)?;
+            let name=file.name().replace('\\',"/");
+            check_relative(name.trim_end_matches('/'))?;
+            if file.is_dir() {continue;}
+            if file.is_symlink() || !keys.insert(name.to_lowercase()) {return Err("Invalid or duplicate file in backup".into());}
+            if name==MANIFEST {
+                if file.size()>64*1024*1024 {return Err("Backup manifest too large".into());}
+                manifest=Some(serde_json::from_reader(&mut file).map_err(err)?);
                 continue;
-            };
-
-            if file.name().ends_with('/') {
-                fs::create_dir_all(&target_path)
-                    .map_err(|e| format!("Failed to create directory: {}", e))?;
-            } else {
-                if let Some(parent) = target_path.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Failed to create parent directory: {}", e))?;
-                }
-
-                let mut out_file = File::create(&target_path)
-                    .map_err(|e| format!("Failed to create file: {}", e))?;
-
-                std::io::copy(&mut file, &mut out_file)
-                    .map_err(|e| format!("Failed to extract file: {}", e))?;
             }
+            let (cat,_) = name.split_once('/').ok_or("Unexpected backup entry")?;
+            if !CATEGORIES.contains(&cat) {return Err(format!("Unknown backup category: {cat}"));}
+            let fp=stream(&mut file,std::io::sink()).map_err(|e|format!("Corrupt ZIP entry: {e}"))?;
+            if fp.size!=file.size(){return Err("Archive size mismatch".into());}
+            files.insert(name,fp);
         }
-
-        println!("✅ Backup restored to {:?}", server_path);
-        Ok(())
+        if files.is_empty(){return Err("Empty archive: no backup files".into());}
+        let legacy=manifest.is_none();
+        if let Some(m)=manifest {
+            if m.version!=1 || id.is_some_and(|id|id!=m.server_id) || m.files!=files {
+                return Err("Manifest mismatch: wrong server or corrupt files".into());
+            }
+        } else if !allow_legacy {return Err("Legacy archive has no manifest and remains unverified".into());}
+        if expected_categories.is_some_and(|c|category_flags(files.keys())!=c) {
+            return Err("Backup coverage does not match expected categories".into());
+        }
+        Ok((files,legacy))
     }
 
-    /// Get backup preview (list of files in backup)
-    pub fn get_backup_contents(backup_path: &Path) -> Result<Vec<String>, String> {
-        let file =
-            File::open(backup_path).map_err(|e| format!("Failed to open backup file: {}", e))?;
-
-        let mut archive =
-            ZipArchive::new(file).map_err(|e| format!("Invalid backup archive: {}", e))?;
-
-        let mut contents: Vec<String> = Vec::new();
-        for i in 0..archive.len() {
-            if let Ok(f) = archive.by_index(i) {
-                if let Some(name) = f.enclosed_name() {
-                    contents.push(name.to_string_lossy().to_string());
-                }
-            }
-        }
-
-        Ok(contents)
+    pub fn verify_backup(path:&Path)->Result<bool,String>{
+        Self::inspect(path,None,None,None,false).map(|_|true)
     }
 
-    /// Cleanup old backups (keep only N most recent)
-    pub fn cleanup_old_backups(
-        backup_dir: &Path,
-        server_id: i64,
-        keep_count: usize,
-    ) -> Result<Vec<PathBuf>, String> {
-        let mut backups: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
-
-        if !backup_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        // Find all backup files for this server
-        let pattern = format!("backup_{}_", server_id);
-        for entry in (fs::read_dir(backup_dir)
-            .map_err(|e| format!("Failed to read backup directory: {}", e))?).flatten()
-        {
-            let path = entry.path();
-            if path.is_file()
-                && path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().starts_with(&pattern))
-                    .unwrap_or(false)
-            {
-                if let Ok(metadata) = path.metadata() {
-                    if let Ok(modified) = metadata.modified() {
-                        backups.push((path, modified));
-                    }
-                }
-            }
-        }
-
-        // Sort by date (newest first)
-        backups.sort_by(|a, b| b.1.cmp(&a.1));
-
-        // Delete old backups
-        let mut deleted = Vec::new();
-        for (path, _) in backups.into_iter().skip(keep_count) {
-            if fs::remove_file(&path).is_ok() {
-                println!("🗑️ Deleted old backup: {:?}", path);
-                deleted.push(path);
-            }
-        }
-
-        Ok(deleted)
+    pub fn get_backup_contents(path:&Path)->Result<Vec<String>,String>{
+        Ok(Self::inspect(path,None,None,None,true)?.0.into_keys().collect())
     }
 
-    /// Get the default backup directory path
-    pub fn get_backup_dir(app_data_dir: &Path, server_id: i64) -> PathBuf {
-        app_data_dir
-            .join("backups")
-            .join(format!("server_{}", server_id))
+    pub fn get_backup_dir(base:&Path,id:i64)->PathBuf {
+        base.join("backups").join(format!("server_{id}"))
     }
 }
 

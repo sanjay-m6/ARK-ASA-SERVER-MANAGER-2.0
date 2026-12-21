@@ -454,7 +454,10 @@ impl AseModManager {
             .join("346110")
             .join(workshop_id);
 
-        // Clear any leftover download/lock files to prevent "failed (Locking Failed)" errors
+        // Coordinate Workshop downloads with installs, repairs, and cache cleanup on the same SteamCMD root.
+        let _steamcmd_guard = crate::services::steamcmd::lock_resources(&[&steamcmd_base]).await;
+
+        // Clear only this mod's leftover download/lock files to prevent "failed (Locking Failed)" errors
         let downloads_dir = steamcmd_base
             .join("steamapps")
             .join("workshop")
@@ -638,7 +641,7 @@ impl AseModManager {
             let delay_secs = std::cmp::min(2u64.pow(attempt), 10);
             emit_mod_log(_app_handle, workshop_id, &format!("Attempt {}/{} failed. Error: {}. Retrying in {} seconds...", attempt, _retries, last_err, delay_secs));
             
-            // Clear lock/download files for the next retry attempt
+            // Clear only this mod's lock/download files for retry; never delete shared appworkshop_346110.acf
             let downloads_dir = steamcmd_base
                 .join("steamapps")
                 .join("workshop")
@@ -650,17 +653,6 @@ impl AseModManager {
             let patch_file = downloads_dir.join(format!("state_346110_346110_{}.patch", workshop_id));
             if patch_file.exists() {
                 let _ = std::fs::remove_file(&patch_file);
-            }
-
-            // Clean stale ACF manifest to prevent "Content Servers Unreachable" or
-            // "Locking Failed" errors on subsequent SteamCMD invocations
-            let workshop_dir = steamcmd_base
-                .join("steamapps")
-                .join("workshop");
-            let acf_file = workshop_dir.join("appworkshop_346110.acf");
-            if acf_file.exists() {
-                let _ = std::fs::remove_file(&acf_file);
-                emit_mod_log(_app_handle, workshop_id, "Cleared stale ACF manifest for clean retry.");
             }
 
             tokio::time::sleep(tokio::time::Duration::from_secs(delay_secs)).await;

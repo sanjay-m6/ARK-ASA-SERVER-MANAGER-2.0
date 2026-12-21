@@ -559,82 +559,122 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
             }
         }
         RoutineStep::WipeWorld { archive_first, wipe_cluster } => {
+            let is_ase = is_ase_type(server_type);
             // 1. Ensure server is saved and cleanly stopped before deleting world save files
             if is_running(app, server_id, server_type) {
                 broadcast(app, server_id, server_type, "Seasonal World Wipe starting! Saving and shutting down...").await;
                 rcon(app, server_id, server_type, "SaveWorld").await;
                 cancellable_sleep(5, cancel).await?;
                 stop(app, server_id, server_type, cancel).await?;
-            }
-
-            // 2. Archive backup before destructive wipe if requested
-            if *archive_first {
-                if is_ase_type(server_type) {
-                    crate::ase::commands::backup::create_ase_backup(server_id, app.state::<AppState>()).await.map(|_| ())?;
-                } else {
-                    crate::commands::backup::create_backup(
-                        app.state::<AppState>(),
-                        server_id,
-                        "pre_wipe".to_string(),
-                        None,
-                    )
-                    .await
-                    .map(|_| ())?;
+                if is_running(app, server_id, server_type) {
+                    return Err("Wipe aborted: server is still running after stop attempt.".into());
                 }
             }
 
-            // 3. Remove world/tribe/profile files from SavedArks (preserving Saved/Config/*.ini)
-            let (install_path, cluster_id_opt): (String, Option<String>) = {
+            // 2. Require a verified pre-wipe backup before deleting anything
+            if *archive_first {
+                let state = app.state::<AppState>();
+                let verified = if is_ase {
+                    let b = crate::ase::commands::backup::create_archive(
+                        server_id,
+                        &state,
+                        crate::models::BackupType::PreWipe,
+                        crate::models::BackupOptions::default(),
+                    )
+                    .await?;
+                    b.verified
+                } else {
+                    let b = crate::commands::backup::create_backup(
+                        state,
+                        server_id,
+                        crate::models::BackupType::PreWipe.to_string(),
+                        None,
+                    )
+                    .await?;
+                    b.verified
+                };
+                if !verified {
+                    return Err("Wipe aborted: pre-wipe backup could not be verified.".into());
+                }
+            }
+
+            // 3. Resolve actual SavedArks and shared cluster directory from profile
+            let (saved_arks, cluster_root, cluster_id_opt) = {
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
                 let conn = db.get_connection().map_err(|e| e.to_string())?;
-                if is_ase_type(server_type) {
+                let profile = crate::commands::backup::safety::profile(&conn, server_id, is_ase)?;
+                let cluster_id: Option<String> = if is_ase {
                     conn.query_row(
-                        "SELECT install_path, NULLIF(cluster_id, '') FROM ase_servers WHERE id = ?1",
+                        "SELECT NULLIF(cluster_id, '') FROM ase_servers WHERE id = ?1",
                         [server_id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                        |r| r.get(0),
                     )
                     .map_err(|e| e.to_string())?
                 } else {
                     conn.query_row(
-                        "SELECT install_path, CAST(cluster_id AS TEXT) FROM servers WHERE id = ?1",
+                        "SELECT CAST(cluster_id AS TEXT) FROM servers WHERE id = ?1",
                         [server_id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                        |r| r.get(0),
                     )
                     .map_err(|e| e.to_string())?
-                }
+                };
+                (profile.roots.0[0].clone(), profile.roots.0[3].clone(), cluster_id)
             };
 
-            let saved_arks = std::path::PathBuf::from(&install_path)
-                .join("ShooterGame")
-                .join("Saved")
-                .join("SavedArks");
+            let mut failures = Vec::new();
             if saved_arks.exists() {
-                for entry in std::fs::read_dir(&saved_arks).map_err(|e| e.to_string())?.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() {
-                        let _ = std::fs::remove_dir_all(&p);
-                    } else if p.is_file() {
-                        let _ = std::fs::remove_file(&p);
+                wipe_directory_entries(&saved_arks, &mut failures);
+            }
+
+            if *wipe_cluster {
+                let target = if let Some(cid) = cluster_id_opt.filter(|s| !s.trim().is_empty()) {
+                    let nested = cluster_root.join(&cid);
+                    if nested.exists() { nested } else { cluster_root }
+                } else {
+                    cluster_root
+                };
+                if target.exists() {
+                    if let Err(e) = std::fs::remove_dir_all(&target) {
+                        failures.push(format!("{}: {}", target.display(), e));
                     }
                 }
             }
 
-            if *wipe_cluster {
-                let cluster_dir = std::path::PathBuf::from(&install_path)
-                    .join("ShooterGame")
-                    .join("Saved")
-                    .join("clusters");
-                if let Some(cid) = cluster_id_opt {
-                    let target = cluster_dir.join(cid);
-                    if target.exists() {
-                        let _ = std::fs::remove_dir_all(&target);
-                    }
-                }
+            if !failures.is_empty() {
+                return Err(format!(
+                    "Partial wipe incomplete ({} failure(s)): {}",
+                    failures.len(),
+                    failures.join("; ")
+                ));
             }
 
             Ok(())
         }
+    }
+}
+
+fn wipe_directory_entries(dir: &std::path::Path, failures: &mut Vec<String>) {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(ent) => {
+                        let p = ent.path();
+                        let res = if p.is_dir() {
+                            std::fs::remove_dir_all(&p)
+                        } else {
+                            std::fs::remove_file(&p)
+                        };
+                        if let Err(e) = res {
+                            failures.push(format!("{}: {}", p.display(), e));
+                        }
+                    }
+                    Err(e) => failures.push(format!("{}: {}", dir.display(), e)),
+                }
+            }
+        }
+        Err(e) => failures.push(format!("{}: {}", dir.display(), e)),
     }
 }
 
@@ -676,5 +716,20 @@ mod tests {
         assert_eq!(r.id, 0);
         assert!(r.enabled);
         assert!(!r.run_once);
+    }
+
+    #[test]
+    fn b5_pre_wipe_accepts_legacy_and_canonical_names_and_reports_failures() {
+        use crate::models::BackupType;
+        assert_eq!(BackupType::PreWipe.to_string(), "pre-wipe");
+        let canonical: BackupType = serde_json::from_str("\"pre-wipe\"").unwrap();
+        let legacy: BackupType = serde_json::from_str("\"pre_wipe\"").unwrap();
+        assert_eq!(canonical.to_string(), "pre-wipe");
+        assert_eq!(legacy.to_string(), "pre-wipe");
+
+        let missing = std::env::temp_dir().join(format!("asm_b5_missing_{}", rand::random::<u64>()));
+        let mut failures = Vec::new();
+        wipe_directory_entries(&missing, &mut failures);
+        assert_eq!(failures.len(), 1);
     }
 }

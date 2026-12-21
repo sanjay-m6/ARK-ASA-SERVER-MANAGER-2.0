@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS mods (
 CREATE TABLE IF NOT EXISTS backups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     server_id INTEGER NOT NULL,
-    backup_type TEXT NOT NULL CHECK(backup_type IN ('auto', 'manual', 'pre-update', 'pre-restart')),
+    backup_type TEXT NOT NULL CHECK(backup_type IN ('auto', 'manual', 'pre-update', 'pre-restart', 'pre-wipe', 'pre_wipe')),
     file_path TEXT NOT NULL,
     size INTEGER NOT NULL,
     includes_configs BOOLEAN DEFAULT 1,

@@ -1,4 +1,13 @@
 fn main() {
+    // Match Linux/macOS 8 MB main-thread stack on Windows MSVC so debug builds
+    // with 400+ Tauri commands inside generate_handler! never hit the 1 MB
+    // default STATUS_STACK_OVERFLOW ceiling.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg-bin=asa-server-manager=/STACK:8388608");
+    }
+
     let mut windows = tauri_build::WindowsAttributes::new();
 
     // Only embed the "requireAdministrator" manifest in release mode.

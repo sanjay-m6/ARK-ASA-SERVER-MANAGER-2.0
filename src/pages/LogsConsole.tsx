@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Send,
@@ -30,8 +30,9 @@ import {
 } from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
-import { getAllServers, getServerLogs } from '../utils/tauri';
-import { useTauriEvent } from '../hooks/useTauriEvent';
+import { useConsoleLogs } from '../hooks/useConsoleLogs';
+import { VirtualLogRows } from '../components/ui/VirtualLogRows';
+import type { Server as Profile } from '../types';
 import { invoke } from '@tauri-apps/api/core';
 import toast from 'react-hot-toast';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -43,12 +44,6 @@ interface LogEntry {
     source?: string;
     message: string;
     raw: string;
-}
-
-interface ServerLogEvent {
-    server_id: number;
-    line: string;
-    is_stderr: boolean;
 }
 
 interface RconResponse {
@@ -115,10 +110,39 @@ function parseTimestamp(line: string): string {
 }
 
 export default function LogsConsole() {
+    const servers = useServerStore(s => s.servers);
+    const activeId = useServerStore(s => s.activeServer?.id);
+    const [override, select] = useState<{ active?: number; id: number } | null>(null);
+    const selectedId = override && override.active === activeId ? override.id : activeId;
+    const selected = servers.find(s => s.id === selectedId) ?? servers[0];
+    useEffect(() => {
+        if (!servers.length) void useServerStore.getState().refreshServers();
+    }, [servers.length]);
+    return <ProfileConsole key={JSON.stringify([selected?.id, selected?.installPath])}
+        servers={servers} selectedServer={selected}
+        setSelectedServerId={id => select({ active: activeId, id })} />;
+}
+
+function parseEntry(line: string): LogEntry {
+    return {
+        timestamp: parseTimestamp(line),
+        level: parseLogLevel(line),
+        source: parseSource(line),
+        message: line.replace(/\[\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}:\d{3}\]\[\s*\d+\]/, '').trim(),
+        raw: line,
+    };
+}
+
+const raw = (entry: LogEntry) => entry.raw;
+
+function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
+    servers: Profile[];
+    selectedServer?: Profile;
+    setSelectedServerId: (id: number) => void;
+}) {
     const { t } = useTranslation();
-    const { servers, setServers, activeServer } = useServerStore();
-    const [selectedServerId, setSelectedServerId] = useState<number | null>(() => activeServer?.id || null);
-    const [logs, setLogs] = useState<LogEntry[]>([]);
+    const selectedServerId = selectedServer?.id;
+    const { logs, clear, append } = useConsoleLogs('server_log', selectedServerId, selectedServer?.installPath, 2500, parseEntry, raw);
     const [command, setCommand] = useState('');
     const [commandHistory, setCommandHistory] = useState<string[]>([]);
     const [historyIndex, setHistoryIndex] = useState(-1);
@@ -131,82 +155,6 @@ export default function LogsConsole() {
     const [isRconExpanded, setIsRconExpanded] = useState(true);
     const [latestRcon, setLatestRcon] = useState<RconResponse | null>(null);
     const [isExecutingRcon, setIsExecutingRcon] = useState(false);
-    const logContainerRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        getAllServers().then(setServers).catch(console.error);
-    }, [setServers]);
-
-    useEffect(() => {
-        if (activeServer) {
-            setSelectedServerId(activeServer.id);
-            setLogs([]);
-        }
-    }, [activeServer]);
-
-    const serversRef = useRef(servers);
-    useEffect(() => { serversRef.current = servers; }, [servers]);
-
-    const selectedServer = useMemo(() => {
-        return servers.find(s => s.id === selectedServerId) || activeServer || null;
-    }, [servers, selectedServerId, activeServer]);
-
-    useTauriEvent<ServerLogEvent>(
-        'server_log',
-        useCallback((payload) => {
-            if (payload.server_id === selectedServerId) {
-                const line = payload.line;
-                const entry: LogEntry = {
-                    timestamp: parseTimestamp(line),
-                    level: parseLogLevel(line),
-                    source: parseSource(line),
-                    message: line.replace(/\[\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}:\d{3}\]\[\s*\d+\]/, '').trim(),
-                    raw: line,
-                };
-                setLogs(prev => [...prev, entry].slice(-2500));
-            }
-        }, [selectedServerId]),
-        Boolean(selectedServerId)
-    );
-
-    useEffect(() => {
-        let cancelled = false;
-
-        if (selectedServerId) {
-            setLogs([]);
-            const server = serversRef.current.find(s => s.id === selectedServerId);
-            if (server) {
-                getServerLogs(selectedServerId, server.installPath)
-                    .then(history => {
-                        if (cancelled) return;
-                        const entries: LogEntry[] = history.map((h: any) => {
-                            const line = h.line;
-                            return {
-                                timestamp: parseTimestamp(line),
-                                level: parseLogLevel(line),
-                                source: parseSource(line),
-                                message: line.replace(/\[\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}:\d{3}\]\[\s*\d+\]/, '').trim(),
-                                raw: line,
-                            };
-                        });
-                        setLogs(prev => {
-                            const existingRaws = new Set(prev.map(p => p.raw));
-                            const uniqueHistory = entries.filter(e => !existingRaws.has(e.raw));
-                            return [...uniqueHistory, ...prev].slice(-2500);
-                        });
-                    })
-                    .catch(console.error);
-            }
-        }
-
-        return () => { cancelled = true; };
-    }, [selectedServerId]);
-
-    useEffect(() => {
-        if (autoScroll && logContainerRef.current) {
-            logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-        }
-    }, [logs, autoScroll]);
 
     const filteredLogs = useMemo(() => {
         return logs.filter(log => {
@@ -280,8 +228,7 @@ export default function LogsConsole() {
             };
             setLatestRcon(rconResult);
 
-            setLogs(prev => [
-                ...prev,
+            append([
                 {
                     timestamp: execTime,
                     level: 'rcon',
@@ -548,7 +495,7 @@ export default function LogsConsole() {
                     <button
                         type="button"
                         onClick={() => {
-                            setLogs([]);
+                            clear();
                             toast.success(t('logs.cleared', 'Console cleared'));
                         }}
                         className="p-2 bg-[var(--bg-deep)] hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 border border-[var(--border)] hover:border-red-500/30 rounded-lg transition-colors text-xs cursor-pointer select-none"
@@ -595,11 +542,10 @@ export default function LogsConsole() {
                 </div>
 
                 {/* Log Lines Container */}
-                <div
-                    ref={logContainerRef}
-                    className="flex-1 p-3 sm:p-4 overflow-y-auto space-y-0.5 text-xs leading-relaxed custom-scrollbar"
-                >
-                    {filteredLogs.length === 0 ? (
+                <VirtualLogRows
+                    rows={filteredLogs} follow={autoScroll} onPause={() => setAutoScroll(false)}
+                    className="flex-1 p-3 sm:p-4 overflow-y-auto text-xs leading-relaxed custom-scrollbar"
+                    empty={
                         <div className="flex flex-col items-center justify-center h-full py-16 text-center text-[var(--text-muted)] select-none font-sans">
                             <div className="p-3 bg-[var(--surface)] rounded-xl border border-[var(--border)] mb-3">
                                 <Terminal className="w-8 h-8 text-[var(--text-muted)]" strokeWidth={1.5} />
@@ -613,8 +559,9 @@ export default function LogsConsole() {
                                     : t('logs.startServerHint', 'Logs stream here once the server starts and writes to ShooterGame.log.')}
                             </p>
                         </div>
-                    ) : (
-                        filteredLogs.map((log, index) => {
+                    }
+                >
+                    {(log, index) => {
                             const isSearchMatch = searchQuery && log.raw.toLowerCase().includes(searchQuery.toLowerCase());
 
                             return (
@@ -678,9 +625,8 @@ export default function LogsConsole() {
                                     </button>
                                 </div>
                             );
-                        })
-                    )}
-                </div>
+                    }}
+                </VirtualLogRows>
             </div>
 
             {/* RCON Console & Command Suite */}

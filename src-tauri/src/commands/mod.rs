@@ -5,6 +5,7 @@ pub mod backup;
 pub mod boost;
 pub mod cloud_backup;
 pub mod cluster;
+pub mod cluster_ops;
 pub mod community;
 pub mod config;
 pub mod cross_chat;

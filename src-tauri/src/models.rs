@@ -164,6 +164,8 @@ pub enum BackupType {
     Manual,
     PreUpdate,
     PreRestart,
+    #[serde(alias = "pre_wipe")]
+    PreWipe,
 }
 
 impl ToString for BackupType {
@@ -173,6 +175,7 @@ impl ToString for BackupType {
             BackupType::Manual => "manual".to_string(),
             BackupType::PreUpdate => "pre-update".to_string(),
             BackupType::PreRestart => "pre-restart".to_string(),
+            BackupType::PreWipe => "pre-wipe".to_string(),
         }
     }
 }
@@ -300,6 +303,10 @@ impl Default for BackupOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreOptions {
+    #[serde(default)]
+    pub restore_mods: bool,
+    #[serde(default)]
+    pub restore_cluster: bool,
     pub restore_configs: bool,
     pub restore_saves: bool,
     pub stop_server_first: bool,
@@ -309,6 +316,8 @@ pub struct RestoreOptions {
 impl Default for RestoreOptions {
     fn default() -> Self {
         Self {
+            restore_mods: false,
+            restore_cluster: false,
             restore_configs: true,
             restore_saves: true,
             stop_server_first: true,

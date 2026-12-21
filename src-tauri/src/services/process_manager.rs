@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -2138,7 +2137,6 @@ impl ProcessManager {
                 if wait_attempts < 6 {
                     wait_attempts += 1;
                     println!("  ⏳ [Startup Port Check] {} Port {} still busy/closing. Waiting 500ms (attempt {}/6)...", port_name, port_val, wait_attempts);
-                    self.kill_server_ports_safe(server_id, &[port_val]);
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 } else {
                     return Err(anyhow::anyhow!(
@@ -2675,6 +2673,7 @@ impl ProcessManager {
             }
         }
 
+        let mut log_tail = crate::services::log_watcher::LogTail::at_end(&log_file_path);
         let mut child = command.spawn().context("Failed to start server process")?;
                 let child_pid = child.id();
 
@@ -2728,23 +2727,22 @@ impl ProcessManager {
 
         // Stdout Reader
         std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                // We strictly consume stdout to prevent buffer deadlock, but we DO NOT emit events
-                // because the Log File Watcher (below) is the primary source of logs.
-                // HOWEVER, we DO listen for startup confirmation here because stdout is real-time, unlike the file.
-                if let Ok(l) = line {
-                    println!("[Server STDOUT] {}", l);
-                    
-                    // EMIT LOG EVENT FROM STDOUT (Real-time)
-                    let _ = app_handle_stdout.emit(
-                        "server_log",
-                        ServerLogEvent {
-                            server_id: server_id_stdout,
-                            line: l.clone(),
-                            is_stderr: false,
-                        },
-                    );
+            let mut reader = BufReader::new(stdout);
+            let mut lines = Vec::new();
+            loop {
+                let mut raw = Vec::new();
+                match reader.read_until(b'\n', &mut raw) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                {
+                    let l = String::from_utf8_lossy(&raw).trim_end().to_owned();
+                    lines.push(l.clone());
+                    // Flush before a potentially blocking read, including low-volume output.
+                    if lines.len() >= 128 || !reader.buffer().contains(&b'\n') {
+                        crate::services::log_watcher::emit_lines(&app_handle_stdout, "server_log", server_id_stdout, &lines);
+                        lines.clear();
+                    }
 
                     // REAL-TIME STARTUP DETECTION
                     let lower_line = l.to_lowercase();
@@ -2980,166 +2978,101 @@ impl ProcessManager {
                 return;
             }
 
-            // Record initial file size so we can skip old content for startup detection
-            let mut initial_file_size = std::fs::metadata(&log_file_path)
-                .map(|m| m.len())
-                .unwrap_or(0);
-
-            // Open log file
-            let file = match File::open(&log_file_path) {
-                Ok(f) => f,
-                Err(e) => {
-                    let _ = app_handle.emit(
-                        "server_log",
-                        ServerLogEvent {
-                            server_id,
-                            line: format!("[Manager] Failed to open log file: {}", e),
-                            is_stderr: true,
-                        },
-                    );
-                    return;
-                }
-            };
-
-            let mut reader = BufReader::new(file);
-            let mut bytes_read: u64 = 0;
-
-            // Do NOT seek to end. Server might have already written startup logs.
-            // let _ = reader.seek(SeekFrom::End(0));
-
-            // Read new lines as they appear
             while !stop_flag_clone.load(Ordering::SeqCst) {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => {
-                        // EOF reached. Check if the file grew or shrunk (truncated).
-                        if let Ok(meta) = std::fs::metadata(&log_file_path) {
-                            if meta.len() < bytes_read {
-                                // Truncated! (e.g., server restarted and cleared log)
-                                println!("  🔄 Server {} LOG FILE truncated! Resetting reader.", server_id);
-                                if let Ok(new_file) = File::open(&log_file_path) {
-                                    reader = BufReader::new(new_file);
-                                    bytes_read = 0;
-                                    initial_file_size = 0; // Process all lines from the new file
-                                    continue;
-                                }
-                            } else if bytes_read == 0 && meta.len() == 0 && initial_file_size > 0 {
-                                // Edge case where file is truncated to 0 right at startup, and we haven't read anything.
-                                println!("  🔄 Server {} LOG FILE truncated to 0! Resetting target size.", server_id);
-                                initial_file_size = 0;
-                            }
-                        }
-                        // No new data, wait a bit
-                        std::thread::sleep(std::time::Duration::from_millis(500));
-                    }
-                    Ok(n) => {
-                        bytes_read += n as u64;
-                        let line = line.trim_end().to_string();
-                        if !line.is_empty() {
-                            // Emit server_log for new lines so logs stream in real-time even when running via AsaApiLoader
-                            if bytes_read > initial_file_size {
-                                let _ = app_handle.emit(
-                                    "server_log",
-                                    ServerLogEvent {
-                                        server_id,
-                                        line: line.clone(),
-                                        is_stderr: false,
-                                    },
-                                );
-                            }
-
-                            // CHECK FOR SERVER READY STATE (LOG FILE)
-                            // Only check lines that are NEW (written after we started watching)
-                            // to avoid false positives from a previous run's log content.
-                            if bytes_read > initial_file_size {
-                                let lower_line = line.to_lowercase();
-                                if (lower_line.contains("server has completed startup")
-                                    || lower_line.contains("advertising for join"))
-                                    && !startup_confirmed_clone.load(Ordering::Relaxed) {
-                                        println!("  🎉 Server {} LOG FILE detected startup complete!", server_id);
-                                        startup_confirmed_clone.store(true, Ordering::Relaxed);
-                                        
-                                        // Force immediate UI update
-                                        let _ = app_handle.emit(
-                                            "server-status-change",
-                                            ServerStatusEvent::from_signed_id(server_id, "online"),
-                                        );
-                                        let online_name = get_server_name(&app_handle, server_id);
-                                        crate::services::notifications::NotificationService::dispatch(
-                                            &app_handle,
-                                            crate::services::notifications::NotificationDispatch {
-                                                title: &format!("Server Online — {}", online_name),
-                                                message: "Server is online and accepting connections.",
-                                                category: "server",
-                                                severity: "success",
-                                                source: if server_id < 0 { "ASE" } else { "ASA" },
-                                                server_id: Some(server_id.abs()),
-                                                server_name: Some(online_name),
-                                                action_route: Some(if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string()),
-                                                force_os_notification: false,
-                                            },
-                                        );
-                                        
-                                        // Update DB immediately
-                                        if let Some(state) = app_handle.try_state::<AppState>() {
-                                            if let Ok(db) = state.db.lock() {
-                                                if let Ok(conn) = db.get_connection() {
-                                                    let _ = conn.execute(
-                                                        "UPDATE servers SET status = 'online' WHERE id = ?1",
-                                                        rusqlite::params![server_id],
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        // NOTE: Discord webhook is handled by the dedicated sender thread.
-                                    }
-                            }
-
-                            // DISCORD WEBHOOKS: Player Join/Leave
-                            if line.contains("joined this ARK!") {
-                                // Format: "User <Name> joined this ARK!"
-                                if let Some(idx) = line.find("User ") {
-                                    let rest = &line[idx + 5..];
-                                    if let Some(end_idx) = rest.find(" joined this ARK!") {
-                                        let player_name = &rest[..end_idx];
-                                        let wh_handle = app_handle.clone();
-                                        let wh_id = server_id;
-                                        let p_name = player_name.to_string();
-                                        tauri::async_runtime::spawn(async move {
-                                            let s_name = get_server_name(&wh_handle, wh_id);
-                                            send_discord_webhook(
-                                                &wh_handle,
-                                                "playerJoin",
-                                                DiscordEmbed::player_join(&s_name, &p_name),
-                                            ).await;
-                                        });
-                                    }
-                                }
-                            } else if line.contains("left this ARK!") {
-                                // Format: "User <Name> left this ARK!"
-                                if let Some(idx) = line.find("User ") {
-                                    let rest = &line[idx + 5..];
-                                    if let Some(end_idx) = rest.find(" left this ARK!") {
-                                        let player_name = &rest[..end_idx];
-                                        let wh_handle = app_handle.clone();
-                                        let wh_id = server_id;
-                                        let p_name = player_name.to_string();
-                                        tauri::async_runtime::spawn(async move {
-                                            let s_name = get_server_name(&wh_handle, wh_id);
-                                            send_discord_webhook(
-                                                &wh_handle,
-                                                "playerLeave",
-                                                DiscordEmbed::player_leave(&s_name, &p_name),
-                                            ).await;
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let (lines, more) = match log_tail.read(&log_file_path) {
+                    Ok(batch) => batch,
                     Err(_) => {
                         std::thread::sleep(std::time::Duration::from_millis(500));
+                        continue;
                     }
+                };
+                crate::services::log_watcher::emit_lines(&app_handle, "server_log", server_id, &lines);
+                for line in lines {
+                    let lower_line = line.to_lowercase();
+                    if (lower_line.contains("server has completed startup")
+                        || lower_line.contains("advertising for join"))
+                        && !startup_confirmed_clone.load(Ordering::Relaxed) {
+                            println!("  🎉 Server {} LOG FILE detected startup complete!", server_id);
+                            startup_confirmed_clone.store(true, Ordering::Relaxed);
+
+                            // Force immediate UI update
+                            let _ = app_handle.emit(
+                                "server-status-change",
+                                ServerStatusEvent::from_signed_id(server_id, "online"),
+                            );
+                            let online_name = get_server_name(&app_handle, server_id);
+                            crate::services::notifications::NotificationService::dispatch(
+                                &app_handle,
+                                crate::services::notifications::NotificationDispatch {
+                                    title: &format!("Server Online — {}", online_name),
+                                    message: "Server is online and accepting connections.",
+                                    category: "server",
+                                    severity: "success",
+                                    source: if server_id < 0 { "ASE" } else { "ASA" },
+                                    server_id: Some(server_id.abs()),
+                                    server_name: Some(online_name),
+                                    action_route: Some(if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string()),
+                                    force_os_notification: false,
+                                },
+                            );
+
+                            // Update DB immediately
+                            if let Some(state) = app_handle.try_state::<AppState>() {
+                                if let Ok(db) = state.db.lock() {
+                                    if let Ok(conn) = db.get_connection() {
+                                        let _ = conn.execute(
+                                            "UPDATE servers SET status = 'online' WHERE id = ?1",
+                                            rusqlite::params![server_id],
+                                        );
+                                    }
+                                }
+                            }
+                            // NOTE: Discord webhook is handled by the dedicated sender thread.
+                        }
+
+                    // DISCORD WEBHOOKS: Player Join/Leave
+                    if line.contains("joined this ARK!") {
+                        // Format: "User <Name> joined this ARK!"
+                        if let Some(idx) = line.find("User ") {
+                            let rest = &line[idx + 5..];
+                            if let Some(end_idx) = rest.find(" joined this ARK!") {
+                                let player_name = &rest[..end_idx];
+                                let wh_handle = app_handle.clone();
+                                let wh_id = server_id;
+                                let p_name = player_name.to_string();
+                                tauri::async_runtime::spawn(async move {
+                                    let s_name = get_server_name(&wh_handle, wh_id);
+                                    send_discord_webhook(
+                                        &wh_handle,
+                                        "playerJoin",
+                                        DiscordEmbed::player_join(&s_name, &p_name),
+                                    ).await;
+                                });
+                            }
+                        }
+                    } else if line.contains("left this ARK!") {
+                        // Format: "User <Name> left this ARK!"
+                        if let Some(idx) = line.find("User ") {
+                            let rest = &line[idx + 5..];
+                            if let Some(end_idx) = rest.find(" left this ARK!") {
+                                let player_name = &rest[..end_idx];
+                                let wh_handle = app_handle.clone();
+                                let wh_id = server_id;
+                                let p_name = player_name.to_string();
+                                tauri::async_runtime::spawn(async move {
+                                    let s_name = get_server_name(&wh_handle, wh_id);
+                                    send_discord_webhook(
+                                        &wh_handle,
+                                        "playerLeave",
+                                        DiscordEmbed::player_leave(&s_name, &p_name),
+                                    ).await;
+                                });
+                            }
+                        }
+                    }
+                }
+                if !more {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
             }
         });
@@ -3205,6 +3138,10 @@ impl ProcessManager {
     }
 
     /// Explicitly record a stop reason (useful for RCON DoExit)
+    pub(crate) fn clear_pending_stop_reason(&self,server_id:i64) {
+        self.pending_stop_reasons.lock().unwrap_or_else(|e|e.into_inner()).remove(&server_id);
+    }
+
     pub fn set_pending_stop_reason(&self, server_id: i64, reason: StopReason) {
         let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
         reasons.insert(server_id, reason);

@@ -1,3 +1,6 @@
+pub(crate) mod safety;
+pub use safety::{is_restoring,require_update_backup};
+use rusqlite::OptionalExtension;
 use crate::models::{Backup, BackupOptions, BackupPolicy, BackupType, RestoreOptions};
 use crate::services::backup_service::BackupService;
 use crate::AppState;
@@ -97,65 +100,33 @@ pub async fn create_backup(
         }
     }
 
-    // Get server info from database
-    let (install_path, app_data_dir, server_name) = {
+    let profile = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        let (install_path, server_name): (String, String) = conn
-            .query_row(
-                "SELECT install_path, name FROM servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|e| format!("Server not found: {}", e))?;
-
-        // Get app data dir for backups - check for custom backup dir first
-        let app_data_dir = {
-            let custom_dir: Option<String> = conn.query_row(
-                "SELECT custom_backup_dir FROM backup_policies WHERE server_id = ?1",
-                [server_id],
-                |row| row.get(0),
-            ).unwrap_or(None);
-            if let Some(ref dir) = custom_dir {
-                if !dir.trim().is_empty() {
-                    std::path::PathBuf::from(dir)
-                } else {
-                    crate::platform::Platform::default_backup_dir()
-                }
-            } else {
-                crate::platform::Platform::default_backup_dir()
-            }
-        };
-        (install_path, app_data_dir, server_name)
+        safety::profile(&conn, server_id, false)?
     };
-
+    let server_name = profile.name.clone();
     let backup_type_enum = match backup_type.as_str() {
         "auto" | "scheduled" => BackupType::Auto,
         "manual" => BackupType::Manual,
         "pre-update" => BackupType::PreUpdate,
         "pre-restart" => BackupType::PreRestart,
+        "pre-wipe" | "pre_wipe" => BackupType::PreWipe,
         _ => return Err("Invalid backup type".to_string()),
     };
 
     let backup_options = options.unwrap_or_default();
-    let backup_dir = BackupService::get_backup_dir(&app_data_dir, server_id);
-    let install_path_buf = PathBuf::from(&install_path);
-
+    let backup_dir = profile.backup_dir;
+    let roots = profile.roots;
     let backup_res = tokio::task::spawn_blocking(move || {
-        BackupService::create_backup(
-            &install_path_buf,
-            &backup_dir,
-            server_id,
-            backup_type_enum,
-            &backup_options,
-        )
+        BackupService::create_at(&roots, &backup_dir, server_id, backup_type_enum, &backup_options)
     })
     .await
     .map_err(|e| format!("Backup worker failed: {}", e))?;
 
     let mut backup = match backup_res {
         Ok(b) => b,
+        Err(e) if backup_type == "pre-update" => return Err(e),
         Err(e) => {
             let app_handle = state.app_handle.clone();
             let name_clone = server_name.clone();
@@ -198,8 +169,8 @@ pub async fn create_backup(
         let conn = db.get_connection().map_err(|e| e.to_string())?;
 
         conn.execute(
-            "INSERT INTO backups (server_id, backup_type, file_path, size, includes_configs, includes_mods, includes_saves, includes_cluster, verified, created_at) 
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO backups (server_id, backup_type, file_path, size, includes_configs, includes_mods, includes_saves, includes_cluster, verified, created_at, hash, is_protected) 
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![
                 backup.server_id,
                 backup.backup_type.to_string(),
@@ -211,6 +182,8 @@ pub async fn create_backup(
                 backup.includes_cluster,
                 backup.verified,
                 backup.created_at,
+                backup.hash,
+                matches!(backup.backup_type,BackupType::PreWipe),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -281,6 +254,7 @@ pub async fn create_backup(
 /// 2. Keep only N newest backups (retention_count / maxBackupCount)
 /// 3. Enforce disk quota allocation in GB by deleting oldest backups until within limit
 pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64) -> Result<Vec<String>, String> {
+    if is_restoring(server_id,false) {return Ok(vec![]);}
     log::info!("🧹 [RetentionEngine] Running policy enforcement for server {}", server_id);
 
     let policy = conn.query_row(
@@ -304,7 +278,7 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
                 custom_backup_dir: row.get(11)?,
             })
         },
-    ).unwrap_or_else(|_| BackupPolicy {
+    ).optional().map_err(|e|e.to_string())?.unwrap_or_else(|| BackupPolicy {
         server_id,
         enabled: false,
         interval_hours: 24,
@@ -361,10 +335,10 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
                 false
             };
 
-            if should_expire {
+            if should_expire && idx > 0 {
                 let item = items.remove(idx);
                 log::info!("[Retention] Server {}: Deleting expired backup ID {} path {} (Reason: RETENTION_EXPIRED)", server_id, item.id, item.file_path);
-                delete_backup_record_and_file(conn, item.id, &item.file_path);
+                delete_backup_record_and_file(conn, item.id, &item.file_path)?;
                 deleted_paths.push(item.file_path);
                 continue;
             }
@@ -379,7 +353,7 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
             let to_delete: Vec<BackupItem> = items.drain(max_count..).collect();
             for item in to_delete {
                 log::info!("[Retention] Server {}: Deleting excess backup ID {} path {} (Reason: MAX_COUNT)", server_id, item.id, item.file_path);
-                delete_backup_record_and_file(conn, item.id, &item.file_path);
+                delete_backup_record_and_file(conn, item.id, &item.file_path)?;
                 deleted_paths.push(item.file_path);
             }
         }
@@ -399,7 +373,7 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
         log::warn!("[Retention] Server {}: Storage ({:.2} GB) exceeds quota ({:.2} GB). Trimming oldest backups...", 
             server_id, total_size_bytes as f64 / 1024.0 / 1024.0 / 1024.0, policy.storage_quota_gb);
 
-        while total_size_bytes > quota_bytes {
+        while total_size_bytes > quota_bytes && items.len() > 1 {
             let Some(item) = items.pop() else {
                 break;
             }; // Delete oldest remaining item
@@ -409,7 +383,7 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
                 .unwrap_or(item.size);
 
             log::info!("[Retention] Server {}: Deleting quota-exceeding backup ID {} path {} (Reason: DISK_QUOTA)", server_id, item.id, item.file_path);
-            delete_backup_record_and_file(conn, item.id, &item.file_path);
+            delete_backup_record_and_file(conn, item.id, &item.file_path)?;
             deleted_paths.push(item.file_path);
             total_size_bytes = (total_size_bytes - actual_size).max(0);
         }
@@ -419,12 +393,12 @@ pub fn enforce_retention_policy_conn(conn: &rusqlite::Connection, server_id: i64
     Ok(deleted_paths)
 }
 
-fn delete_backup_record_and_file(conn: &rusqlite::Connection, id: i64, file_path: &str) {
-    let path = std::path::Path::new(file_path);
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    let _ = conn.execute("DELETE FROM backups WHERE id = ?1", [id]);
+fn delete_backup_record_and_file(conn:&rusqlite::Connection,id:i64,file_path:&str)->Result<(),String>{
+    let (profile,protected):(i64,bool)=conn.query_row("SELECT server_id,is_protected FROM backups WHERE id=?1 AND file_path=?2",rusqlite::params![id,file_path],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
+    if protected || is_restoring(profile,false){return Err("Backup protected or pinned for recovery".into());}
+    std::fs::remove_file(file_path).map_err(|e|format!("Could not delete backup #{id}. Record retained. Check locks and retry: {e}"))?;
+    conn.execute("DELETE FROM backups WHERE id=?1",[id]).map_err(|e|e.to_string())?;
+    Ok(())
 }
 
 /// Cleanup old backups, keeping quotas, max count, retention days, and protection in mind
@@ -471,6 +445,7 @@ pub async fn get_backups(
                     "manual" => BackupType::Manual,
                     "pre-update" => BackupType::PreUpdate,
                     "pre-restart" => BackupType::PreRestart,
+        "pre-wipe" | "pre_wipe" => BackupType::PreWipe,
                     _ => BackupType::Manual,
                 };
 
@@ -509,142 +484,38 @@ pub async fn restore_backup(
     backup_id: i64,
     options: Option<RestoreOptions>,
 ) -> Result<(), String> {
-    println!("🔄 Restoring backup {}", backup_id);
-
-    // Get backup and server info from database
-    let (backup_path, install_path, server_id) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        let result: (String, i64) = conn
-            .query_row(
-                "SELECT file_path, server_id FROM backups WHERE id = ?1",
-                [backup_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(|_| format!("Backup record #{} not found in database", backup_id))?;
-
-        let install_path: String = conn
-            .query_row(
-                "SELECT install_path FROM servers WHERE id = ?1",
-                [result.1],
-                |row| row.get(0),
-            )
-            .map_err(|_| format!("Server #{} not found", result.1))?;
-
-        (PathBuf::from(result.0), install_path, result.1)
+    let id={
+        let db=state.db.lock().map_err(|e|e.to_string())?;
+        let conn=db.get_connection().map_err(|e|e.to_string())?;
+        conn.query_row("SELECT server_id FROM backups WHERE id=?1",[backup_id],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?
     };
-
-    // Check if server is running before attempting restore
-    if state.process_manager.is_running(server_id) {
-        return Err("Cannot restore backup while server is running. Please stop the server first.".to_string());
-    }
-
-    // Check if backup archive file exists on disk
-    if !backup_path.exists() {
-        return Err(format!("Backup archive file not found on disk at: {}", backup_path.to_string_lossy()));
-    }
-
-    let restore_options = options.unwrap_or_default();
-
-    // Create a fast pre-restore backup
-    let rollback_opts = BackupOptions {
-        include_configs: restore_options.restore_configs,
-        include_mods: false,
-        include_saves: restore_options.restore_saves,
-        include_cluster: false,
-        compression_level: 1, // fast
-    };
-    
-    // We create the rollback backup. If it fails, we still proceed to restore.
-    println!("  Creating pre-restore rollback...");
-    if let Ok(rollback) = create_backup(state.clone(), server_id, "manual".to_string(), Some(rollback_opts)).await {
-        let _ = update_backup_label(state.clone(), rollback.id, Some("Pre-Restore Rollback".to_string())).await;
-        let _ = toggle_backup_protection(state.clone(), rollback.id, true).await;
-    }
-
-    BackupService::restore_backup(
-        &backup_path,
-        &PathBuf::from(&install_path),
-        &restore_options,
-    )?;
-
-    println!("  ✅ Backup restored successfully");
-    Ok(())
+    safety::run_restore(state,id,backup_id,false,options.unwrap_or_default(),None,true).await.map(|_|())
 }
 
 /// Delete a backup
 #[tauri::command]
 pub async fn delete_backup(state: State<'_, AppState>, backup_id: i64) -> Result<(), String> {
-    println!("🗑️ Deleting backup {}", backup_id);
-
-    // Get backup file path and delete from filesystem
-    let file_path = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        let path: String = conn
-            .query_row(
-                "SELECT file_path FROM backups WHERE id = ?1",
-                [backup_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("Backup not found: {}", e))?;
-
-        path
-    };
-
-    // Delete file
-    if let Err(e) = std::fs::remove_file(&file_path) {
-        println!("  ⚠️ Could not delete backup file: {}", e);
-    }
-
-    // Delete from database
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        conn.execute("DELETE FROM backups WHERE id = ?1", [backup_id])
-            .map_err(|e| e.to_string())?;
-    }
-
-    println!("  ✅ Backup deleted");
-    Ok(())
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let conn=db.get_connection().map_err(|e|e.to_string())?;
+    let path:String=conn.query_row("SELECT file_path FROM backups WHERE id=?1",[backup_id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    delete_backup_record_and_file(&conn,backup_id,&path)
 }
 
 /// Verify backup integrity
 #[tauri::command]
 pub async fn verify_backup(state: State<'_, AppState>, backup_id: i64) -> Result<bool, String> {
-    println!("🔍 Verifying backup {}", backup_id);
-
-    let file_path = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        let path: String = conn
-            .query_row(
-                "SELECT file_path FROM backups WHERE id = ?1",
-                [backup_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("Backup not found: {}", e))?;
-
-        PathBuf::from(path)
+    let verify={
+        let db=state.db.lock().map_err(|e|e.to_string())?;
+        let conn=db.get_connection().map_err(|e|e.to_string())?;
+        safety::verify_record(&conn,backup_id)?
     };
-
-    let is_valid = BackupService::verify_backup(&file_path)?;
-
-    // Update verified status in database
-    if is_valid {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-
-        conn.execute("UPDATE backups SET verified = 1 WHERE id = ?1", [backup_id])
-            .map_err(|e| e.to_string())?;
+    let valid=tokio::task::spawn_blocking(verify).await.map_err(|e|e.to_string())??;
+    let db=state.db.lock().map_err(|e|e.to_string())?;
+    let conn=db.get_connection().map_err(|e|e.to_string())?;
+    if conn.execute("UPDATE backups SET verified=?1 WHERE id=?2",rusqlite::params![valid,backup_id]).map_err(|e|e.to_string())? != 1 {
+        return Err("Backup was removed during verification".into());
     }
-
-    println!("  ✅ Backup verified: {}", is_valid);
-    Ok(is_valid)
+    Ok(valid)
 }
 
 /// Get backup contents preview
@@ -706,7 +577,7 @@ pub async fn get_backup_policy(
                 custom_backup_dir: row.get(10)?,
             })
         },
-    ).unwrap_or_else(|_| BackupPolicy {
+    ).optional().map_err(|e|e.to_string())?.unwrap_or_else(|| BackupPolicy {
         server_id,
         enabled: false,
         interval_hours: 24,

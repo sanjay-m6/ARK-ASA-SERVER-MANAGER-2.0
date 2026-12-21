@@ -105,11 +105,14 @@ fn rcon_exec(host: &str, port: u16, password: &str, command: &str) -> Result<Str
 
     // Step 3: Read response(s)
     let mut full_response = String::new();
+    let mut received = false;
 
     // Read packets until we get an empty response or timeout
     loop {
         match read_rcon_packet(&mut stream) {
-            Ok((_id, _ptype, body)) => {
+            Ok((id, _ptype, body)) => {
+                if id != 0 && id != 2 {return Err("RCON rejected or mismatched response".into());}
+                received = true;
                 if body.is_empty() {
                     break;
                 }
@@ -121,6 +124,7 @@ fn rcon_exec(host: &str, port: u16, password: &str, command: &str) -> Result<Str
                     .set_read_timeout(Some(Duration::from_millis(500)))
                     .ok();
             }
+            Err(e) if !received => return Err(e),
             Err(_) => {
                 // Timeout reading next packet — this is expected after final response
                 break;
@@ -128,6 +132,7 @@ fn rcon_exec(host: &str, port: u16, password: &str, command: &str) -> Result<Str
         }
     }
 
+    crate::services::rcon::check_reply(&full_response)?;
     Ok(full_response)
 }
 
@@ -152,7 +157,7 @@ fn resolve_ase_rcon_target(
     if !trimmed_ip.is_empty() && trimmed_ip != "0.0.0.0" && trimmed_ip != "::" {
         hosts.push(trimmed_ip.to_string());
     }
-    if !hosts.iter().any(|h| h == "127.0.0.1") {
+    if hosts.is_empty() {
         hosts.push("127.0.0.1".to_string());
     }
 
@@ -270,7 +275,6 @@ pub async fn send_ase_rcon_internal(server_id: i64, command: &str, state: &AppSt
             let guard = guardian.0.lock().await;
             guard.mark_as_stopping(-server_id).await;
         }
-        state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::UserAction);
     }
 
     let (hosts, rcon_port, password) = {
@@ -326,7 +330,7 @@ mod tests {
         .expect("seed");
 
         let (hosts1, port1, pwd1) = resolve_ase_rcon_target(&conn, 1).expect("server 1");
-        assert_eq!(hosts1, vec!["192.168.1.50".to_string(), "127.0.0.1".to_string()]);
+        assert_eq!(hosts1, vec!["192.168.1.50".to_string()]);
         assert_eq!(port1, 27020);
         assert_eq!(pwd1, "rcon_secret");
 
@@ -335,4 +339,18 @@ mod tests {
         assert_eq!(port2, 27021);
         assert_eq!(pwd2, "admin_fallback");
     }
+}
+
+#[test]
+fn ase_disconnect_before_saveworld_reply_fails() {
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port=listener.local_addr().unwrap().port();
+    let server=std::thread::spawn(move || {
+        let (mut socket,_)=listener.accept().unwrap();
+        let _=read_rcon_packet(&mut socket).unwrap();
+        socket.write_all(&build_rcon_packet(1,2,"")).unwrap();
+        assert_eq!(read_rcon_packet(&mut socket).unwrap().2,"SaveWorld");
+    });
+    assert!(rcon_exec("127.0.0.1",port,"fixture","SaveWorld").is_err());
+    server.join().unwrap();
 }

@@ -74,7 +74,7 @@ impl RconService {
         };
 
         if let Some((conn, addr, existing_port, existing_pwd)) = existing_session {
-            if existing_port == port && existing_pwd == password {
+            if existing_port == port && existing_pwd == password && (addr == clean_address || (addr == "127.0.0.1" && matches!(clean_address,""|"0.0.0.0"|"localhost"))) {
                 // Test liveness to see if the socket is genuinely responsive
                 if let Ok(mut client) = conn.try_lock() {
                     log::info!(
@@ -124,25 +124,9 @@ impl RconService {
             || clean_address == "127.0.0.1"
             || clean_address.eq_ignore_ascii_case("localhost");
 
-        let targets = if is_unspecified_or_loopback {
-            vec![format!("127.0.0.1:{}", port)]
-        } else if crate::services::network::is_local_interface_ip(clean_address) {
-            // Server was bound to a specific local NIC via -MultiHome (e.g. 192.168.x.x).
-            // UE socket binds explicitly to this IP, meaning 127.0.0.1 won't reach it.
-            // Try the configured local NIC IP first, with fallback to 127.0.0.1.
-            vec![
-                format!("{}:{}", clean_address, port),
-                format!("127.0.0.1:{}", port),
-            ]
-        } else {
-            // A non-local / WAN IP was configured in the settings.
-            // Servers run locally, so prioritize 127.0.0.1 first to avoid NAT loopback / router hairpinning,
-            // then fall back to the configured address.
-            vec![
-                format!("127.0.0.1:{}", port),
-                format!("{}:{}", clean_address, port),
-            ]
-        };
+        // Never send credentials or commands to a different interface on failure.
+        let host = if is_unspecified_or_loopback {"127.0.0.1"} else {clean_address};
+        let targets = [format!("{host}:{port}")];
 
         log::info!(
             "[RCON] Attempting to connect to server {} at targets {:?}",
@@ -369,12 +353,7 @@ impl RconService {
         };
 
         if let Some((conn, address, port, password)) = session_info {
-            log::info!(
-                "[RCON] Sending command to server {}: '{}'",
-                server_id,
-                command_owned
-            );
-
+            log::debug!("[RCON] Sending command to server {}",server_id);
             let mut client = conn.lock().await;
 
             // In ASA, native RCON Broadcast commands are bugged/suppressed in ArkAscendedServer.exe.
@@ -382,25 +361,13 @@ impl RconService {
             if let Some(clean_msg) = &broadcast_msg {
                 if !clean_msg.is_empty() {
                     let chat_cmd = format!("ServerChat \"[ANNOUNCEMENT] {}\"", clean_msg);
-                    log::info!("[RCON] Dual-dispatching ServerChat for ASA announcement on server {}: '{}'", server_id, chat_cmd);
                     let _ = client.send_command(&chat_cmd).await;
                 }
             }
 
             match client.send_command(&command_owned).await {
                 Ok(response) => {
-                    log::info!(
-                        "[RCON] Command '{}' executed on server {}, response length: {} bytes",
-                        command_owned,
-                        server_id,
-                        response.len()
-                    );
-                    log::debug!(
-                        "[RCON] Response body for '{}' on server {}: {:?}",
-                        command_owned,
-                        server_id,
-                        response.chars().take(500).collect::<String>()
-                    );
+                    check_reply(&response)?;
                     Ok(RconResponse {
                         success: true,
                         message: "Command executed".to_string(),
@@ -408,17 +375,13 @@ impl RconService {
                     })
                 }
                 Err(e) => {
-                    // Command returned an error — connection is likely dead
-                    log::warn!(
-                        "[RCON] Command '{}' failed on server {}: {}. Attempting auto-reconnect...",
-                        command_owned,
-                        server_id,
-                        e
-                    );
-
                     let _ = client.close().await;
                     drop(client);
-
+                    // A command may have run before the connection closed. Never replay writes.
+                    if !matches!(command_owned.trim().to_ascii_lowercase().as_str(),"listplayers"|"getchat"|"gettimeofday") {
+                        self.sessions.lock().await.remove(&server_id);
+                        return Err(e);
+                    }
                     let addr = format!("{}:{}", address, port);
                     self.try_reconnect_and_retry(server_id, &addr, &password, &command_owned)
                         .await
@@ -455,8 +418,8 @@ impl RconService {
                                 }
                             }
 
-                            // 2. If not found in ASA servers (or if negative ID), check ASE ase_servers
-                            if !auto_connected {
+                            // ASE sessions always use a negative key.
+                            if server_id < 0 {
                                 let clean_id = server_id.abs();
                                 if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), status FROM ase_servers WHERE id = ?1") {
                                     if let Ok(mut rows) = stmt.query([clean_id]) {
@@ -505,6 +468,7 @@ impl RconService {
                             let mut client = conn.lock().await;
                             match client.send_command(&command_owned).await {
                                 Ok(response) => {
+                                    check_reply(&response)?;
                                     return Ok(RconResponse {
                                         success: true,
                                         message: "Command executed after auto-connect".to_string(),
@@ -522,11 +486,6 @@ impl RconService {
                 return Err("No active RCON connection, and auto-connection failed".to_string());
             }
 
-            log::warn!(
-                "[RCON] Command '{}' rejected — no active connection for server {}",
-                command_owned,
-                server_id
-            );
             Err("No active RCON connection for this server".to_string())
         }
     }
@@ -539,25 +498,7 @@ impl RconService {
         password: &str,
         command: &str,
     ) -> Result<RconResponse, String> {
-        let port_part = addr.split(':').nth(1).unwrap_or("");
-        let fallback_addr = if !port_part.is_empty() && !addr.starts_with("127.0.0.1") && !addr.starts_with("localhost") {
-            Some(format!("127.0.0.1:{}", port_part))
-        } else {
-            None
-        };
-
-        let conn_res = match ArkRconClient::connect(addr, password).await {
-            Ok(conn) => Ok(conn),
-            Err(e) => {
-                if let Some(ref fb) = fallback_addr {
-                    log::info!("[RCON] Primary auto-reconnect to {} failed ({}), trying local fallback {}...", addr, e, fb);
-                    ArkRconClient::connect(fb, password).await
-                } else {
-                    Err(e)
-                }
-            }
-        };
-
+        let conn_res = ArkRconClient::connect(addr, password).await;
         match conn_res {
             Ok(new_conn) => {
                 log::info!("[RCON] Auto-reconnect successful for server {}", server_id);
@@ -572,11 +513,7 @@ impl RconService {
                 let mut client = new_conn_arc.lock().await;
                 match client.send_command(command).await {
                     Ok(response) => {
-                        log::info!(
-                            "[RCON] Command '{}' executed successfully after auto-reconnect for server {}",
-                            command,
-                            server_id
-                        );
+                        check_reply(&response)?;
                         Ok(RconResponse {
                             success: true,
                             message: "Command executed after auto-reconnect".to_string(),
@@ -962,4 +899,25 @@ impl Default for RconService {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// ARK can send negative acknowledgements in a successful Source packet.
+/// Never copy the reply into diagnostics since commands can contain secrets.
+pub(crate) fn check_reply(body: &str) -> Result<(),String> {
+    let value=body.trim_start().to_ascii_lowercase();
+    if ["unknown command","command not recognized","command rejected","invalid command",
+        "permission denied","access denied","not authorized","unauthorized","error",
+        "command failed","failed to","saveworld failed","save failed","not allowed","rejected",
+        "you do not have permission","unrecognized command","invalid password"]
+        .iter().any(|prefix| value.starts_with(prefix)) {
+        Err("Server rejected the RCON command".into())
+    } else {Ok(())}
+}
+
+#[test]
+fn rcon_negative_acknowledgements_are_sanitized() {
+    for text in [" ERROR: fixture-secret","Unknown command","Permission denied","SaveWorld failed"] {
+        assert!(!check_reply(text).unwrap_err().contains("fixture-secret"));
+    }
+    assert!(check_reply("World Saved").is_ok());
 }

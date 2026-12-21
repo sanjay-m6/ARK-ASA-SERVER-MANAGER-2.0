@@ -20,11 +20,13 @@ import { getEngineTheme } from '../utils/gameTheme';
 import BackupPolicies from '../components/backups/BackupPolicies';
 import CloudBackupPanel from '../components/backups/CloudBackupPanel';
 import SaveInspectorPanel from '../components/backups/SaveInspectorPanel';
+import SelectiveRestoreModal from '../components/backups/SelectiveRestoreModal';
 
 interface BackupOptions {
     includeConfigs: boolean;
     includeSaves: boolean;
     includeMods: boolean;
+    includeCluster: boolean;
     compress: boolean;
 }
 
@@ -51,8 +53,10 @@ export default function Backups() {
         includeConfigs: true,
         includeSaves: true,
         includeMods: false,
+        includeCluster: false,
         compress: true,
     });
+    const [restoreBackupId, setRestoreBackupId] = useState<number | null>(null);
 
     const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
     const [activeTab, setActiveTab] = useState<'dashboard' | 'browser' | 'policies' | 'cloud' | 'inspector'>('dashboard');
@@ -145,7 +149,7 @@ export default function Backups() {
                     includeConfigs: backupOptions.includeConfigs,
                     includeSaves: backupOptions.includeSaves,
                     includeMods: backupOptions.includeMods,
-                    includeCluster: false,
+                    includeCluster: backupOptions.includeCluster,
                     compressionLevel: backupOptions.compress ? 6 : 0,
                 }
             });
@@ -213,8 +217,7 @@ export default function Backups() {
     };
 
     const handleRestore = (backupId: number) => {
-        setConfirmState({ action: 'restore', backupId });
-        setIsConfirmOpen(true);
+        setRestoreBackupId(backupId);
     };
 
     const handleDelete = (backupId: number) => {
@@ -252,14 +255,16 @@ export default function Backups() {
             toast.dismiss(loadingToast);
             if (verified) {
                 toast.success(t('backups.verifySuccess', 'Backup integrity verified'));
-                fetchBackups();
             } else {
                 toast.error(t('backups.verifyFailed', 'Backup verification failed'));
             }
+            fetchBackups();
         } catch (error) {
             toast.dismiss(loadingToast);
             console.error('Failed to verify backup:', error);
-            toast.error(t('backups.verifyError', 'Failed to run backup verification'));
+            const errStr = typeof error === 'string' ? error : (error as Error)?.message || String(error);
+            toast.error(t('backups.verifyError', { error: errStr, defaultValue: `Backup verification failed: ${errStr}` }));
+            fetchBackups();
         }
     };
 
@@ -458,6 +463,15 @@ export default function Backups() {
                                                 type="checkbox"
                                                 checked={backupOptions.includeMods}
                                                 onChange={(e) => setBackupOptions({ ...backupOptions, includeMods: e.target.checked })}
+                                                className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
+                                            />
+                                        </label>
+                                        <label className="flex items-center justify-between cursor-pointer">
+                                            <span className="text-[var(--text-secondary)] text-xs">{t('backups.includeCluster', 'Include shared cluster data')}</span>
+                                            <input
+                                                type="checkbox"
+                                                checked={backupOptions.includeCluster}
+                                                onChange={(e) => setBackupOptions({ ...backupOptions, includeCluster: e.target.checked })}
                                                 className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
                                             />
                                         </label>
@@ -913,6 +927,17 @@ export default function Backups() {
                 }
                 variant={confirmState.action === 'restore' ? 'warning' : 'danger'}
             />
+
+            {selectedServerId !== null && restoreBackupId !== null && (
+                <SelectiveRestoreModal
+                    isOpen={restoreBackupId !== null}
+                    onClose={() => setRestoreBackupId(null)}
+                    serverId={selectedServerId}
+                    backupId={restoreBackupId}
+                    isAse={false}
+                    onRestored={fetchBackups}
+                />
+            )}
         </div>
     );
 }

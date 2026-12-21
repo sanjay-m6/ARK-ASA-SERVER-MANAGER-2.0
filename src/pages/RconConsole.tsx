@@ -709,15 +709,13 @@ export default function RconConsole() {
     }, [selectedServerId, isStreamingLogs]);
 
     // Listen for live log streaming events safely
-    useTauriEvent<{ server_id: number; line: string }>(
+    useTauriEvent<{ server_id: number; line: string; lines?: string[] }>(
         'server_log_line',
         useCallback((payload) => {
             const { server_id, line } = payload;
             if (server_id === selectedServerId) {
-                setLogStream((prev) => {
-                    const next = [...prev, { line, timestamp: new Date() }];
-                    return next.slice(-1000); // Buffer size limit
-                });
+                const entries = (payload.lines ?? [line]).map(text => ({ line: text, timestamp: new Date() }));
+                setLogStream(prev => prev.concat(entries).slice(-1000));
             }
         }, [selectedServerId]),
         Boolean(selectedServerId && isStreamingLogs)

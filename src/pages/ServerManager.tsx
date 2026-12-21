@@ -12,7 +12,7 @@ import ActionDropdown from '../components/ui/ActionDropdown';
 import StatusBadge from '../components/ui/StatusBadge';
 import { getEngineTheme } from '../utils/gameTheme';
 import { useServerStore } from '../stores/serverStore';
-import { useInstallStore, normalizePath } from '../stores/installStore';
+import { useInstallStore, getLatestInstallForPath } from '../stores/installStore';
 import { cn, formatInstallStage, isUpdateInProgressError, joinFolderPath, splitInstallPath } from '../utils/helpers';
 import ImportServerDialog from '../components/server/ImportServerDialog';
 import ImportNonDedicatedDialog from '../components/server/ImportNonDedicatedDialog';
@@ -49,6 +49,7 @@ import { NumberInput } from '../components/ui/NumberInput';
 interface ServerLogEvent {
     server_id: number;
     line: string;
+    lines?: string[];
     is_stderr: boolean;
 }
 
@@ -662,19 +663,16 @@ export default function ServerManager() {
         'server_log',
         useCallback((payload) => {
             const { server_id, line } = payload;
-
+            if (server_id <= 0) return;
+            const lines = payload.lines ?? [line];
             setServerLogs(prev => {
                 const logs = prev[server_id] || [];
-                if (logs.length > 0 && logs[logs.length - 1] === line) {
-                    return prev;
-                }
-                const newLogs = [...logs, line].slice(-500); // Keep last 500 lines
+                const newLogs = logs.concat(lines).slice(-500);
                 return { ...prev, [server_id]: newLogs };
             });
 
             // Failsafe: If log indicates startup, force UI to update status
-            const lowerLine = line.toLowerCase();
-            if (lowerLine.includes('advertising for join')) {
+            if (lines.some(value => value.toLowerCase().includes('advertising for join'))) {
                 console.log(`[Frontend] Detected startup log for server ${server_id}, forcing ONLINE status.`);
                 updateServerStatus(server_id, 'online');
                 refreshServers().catch(() => {});
@@ -709,7 +707,7 @@ export default function ServerManager() {
                 getServerLogs(server.id, server.installPath)
                     .then(logEvents => {
                         if (!mountedRef.current) return;
-                        const logLines = logEvents.map((e: any) => e.line);
+                        const logLines = logEvents.slice(-500).map((e: any) => e.line);
                         setServerLogs(prev => {
                             const existing = prev[server.id];
                             if (
@@ -2105,12 +2103,14 @@ export default function ServerManager() {
     };
 
     const renderUpdateProgressPanel = (server: Server) => {
-        const normalizedPath = normalizePath(server.installPath);
-        const activeInstall = activeInstalls[normalizedPath];
+        const activeInstall = getLatestInstallForPath(activeInstalls, server.installPath);
         const showUpdatePanel = server.status === 'updating' || (activeInstall && (!activeInstall.isComplete || activeInstall.isError));
         if (!showUpdatePanel) return null;
 
-        const pct = Math.max(0, Math.min(100, activeInstall?.progress || 0));
+        const isIndeterminate = !activeInstall || (activeInstall.progress === null && !activeInstall.isComplete && !activeInstall.isError);
+        const pct = activeInstall?.progress === null || activeInstall?.progress === undefined
+            ? 0
+            : Math.max(0, Math.min(100, activeInstall.progress));
 
         return (
             <div className="mt-3 bg-[var(--bg-deep)] rounded-xl border border-sky-500/25 p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
@@ -2126,14 +2126,17 @@ export default function ServerManager() {
                         </span>
                     </div>
                     <span className="text-xs font-mono font-medium text-sky-400 tabular-nums shrink-0">
-                        {activeInstall ? `${Math.round(pct)}%` : '0%'}
+                        {isIndeterminate ? '—' : `${Math.round(pct)}%`}
                     </span>
                 </div>
 
                 <div className="w-full bg-[var(--surface)] rounded-full h-1.5 overflow-hidden border border-[var(--border)]">
                     <div
-                        className="w-full h-full bg-sky-500 origin-left transition-transform duration-300"
-                        style={{ transform: `scaleX(${pct / 100})` }}
+                        className={cn(
+                            'h-full bg-sky-500 origin-left transition-transform duration-300',
+                            isIndeterminate ? 'w-2/5 animate-pulse' : 'w-full'
+                        )}
+                        style={isIndeterminate ? undefined : { transform: `scaleX(${pct / 100})` }}
                     />
                 </div>
 
@@ -2151,7 +2154,7 @@ export default function ServerManager() {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    removeInstall(server.installPath);
+                                    removeInstall(activeInstall.jobId);
                                     handleUpdateServer(server.id);
                                 }}
                                 className="h-7 px-3 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 rounded-[6px] text-xs font-medium transition-colors cursor-pointer"

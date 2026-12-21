@@ -383,268 +383,224 @@ pub async fn install_server(
     max_players: i32,
     admin_password: Option<String>,
     server_password: Option<String>,
+    job_id: Option<String>,
+    map_launch_args: Option<String>,
 ) -> Result<Server, String> {
-    println!("🚀 Installing server: {} at {}", name, install_path);
-
-    // Sanitize install path if the user selected the ShooterGame folder by mistake
-    let mut path = crate::platform::Platform::expand_tilde(&install_path);
-    if path.file_name() == Some(std::ffi::OsStr::new("ShooterGame")) {
-        println!("⚠️  User selected ShooterGame folder for install, correcting to parent folder...");
-        if let Some(parent) = path.parent() {
-            path = parent.to_path_buf();
+    use crate::services::server_installer::{check_new_profile, profile_root, register_profile, run_install_job};
+    let path = profile_root(&install_path)?;
+    let sanitized_install_path = path.to_string_lossy().into_owned();
+    run_install_job(&app_handle, &sanitized_install_path, job_id, async {
+        let installer = ServerInstaller::new(app_handle.clone(), sanitized_install_path.clone());
+        {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            check_new_profile(&conn, &path)?;
         }
-    }
-    let sanitized_install_path = path.to_string_lossy().to_string();
+        // ---------------------------------------------------------
+        // PRE-FLIGHT: System specs analysis and validation
+        // Runs BEFORE the heavy SteamCMD download to avoid wasting
+        // bandwidth/disk if validation will fail.
+        // ---------------------------------------------------------
+        installer.emit_console("", "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("  PRE-FLIGHT SYSTEM CHECK", "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("", "info");
 
-    // Create the installer early so we can emit console logs during pre-flight
-    let installer = ServerInstaller::new(app_handle, sanitized_install_path.clone());
+        let specs = crate::services::system_analyzer::get_system_specs(&path);
 
-    // ---------------------------------------------------------
-    // PRE-FLIGHT: System specs analysis and validation
-    // Runs BEFORE the heavy SteamCMD download to avoid wasting
-    // bandwidth/disk if validation will fail.
-    // ---------------------------------------------------------
-    installer.emit_console("", "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("  PRE-FLIGHT SYSTEM CHECK", "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("", "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("  SYSTEM SPECIFICATIONS & HARDWARE ANALYSIS", "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console(&format!("  Operating System : {} (Version: {})", specs.os_name, specs.os_version), "info");
+        installer.emit_console(&format!("  CPU Model        : {} ({} Cores)", specs.cpu_brand, specs.cpu_cores), "info");
+        installer.emit_console(&format!("  System Memory    : {:.2} GB Total ({:.2} GB Free)", specs.ram_total_gb, specs.ram_free_gb), "info");
+        installer.emit_console(&format!("  Install Drive    : Total: {:.2} GB | Free: {:.2} GB", specs.destination_total_gb, specs.destination_free_gb), "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("", "info");
 
-    let specs = crate::services::system_analyzer::get_system_specs(&path);
+        let final_admin_pwd = admin_password
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or("admin123")
+            .to_string();
 
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("  SYSTEM SPECIFICATIONS & HARDWARE ANALYSIS", "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console(&format!("  Operating System : {} (Version: {})", specs.os_name, specs.os_version), "info");
-    installer.emit_console(&format!("  CPU Model        : {} ({} Cores)", specs.cpu_brand, specs.cpu_cores), "info");
-    installer.emit_console(&format!("  System Memory    : {:.2} GB Total ({:.2} GB Free)", specs.ram_total_gb, specs.ram_free_gb), "info");
-    installer.emit_console(&format!("  Active Interface : {} (MAC: {})", specs.active_adapter, specs.mac_address), "info");
-    installer.emit_console(&format!("  Local IP Address : {}", specs.local_ip), "info");
-    installer.emit_console(&format!("  Install Drive    : Total: {:.2} GB | Free: {:.2} GB", specs.destination_total_gb, specs.destination_free_gb), "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("", "info");
-
-    let final_admin_pwd = admin_password
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or("admin123")
-        .to_string();
-
-    let validation = crate::services::system_analyzer::validate_server_details(
-        &name,
-        &map_name,
-        game_port,
-        query_port,
-        rcon_port,
-        &final_admin_pwd,
-        &specs,
-    );
-
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("  ARK SERVER DETAILS VALIDATION PIPELINE", "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console(&format!("  Server Name      : {}", name), "info");
-    installer.emit_console(&format!("  Map Name         : {}", map_name), "info");
-    installer.emit_console(&format!("  Game Port        : {} (UDP)", game_port), "info");
-    installer.emit_console(&format!("  Query Port       : {} (UDP)", query_port), "info");
-    installer.emit_console(&format!("  RCON Port        : {} (TCP)", rcon_port), "info");
-    installer.emit_console(&format!("  Max Players      : {}", max_players), "info");
-    installer.emit_console(&format!("  Game Mode        : {}", if pve_mode { "PvE" } else { "PvP" }), "info");
-    installer.emit_console(&format!("  Crossplay        : {}", if crossplay { "Enabled" } else { "Disabled" }), "info");
-    installer.emit_console("═══════════════════════════════════════════════════════════", "info");
-    installer.emit_console("", "info");
-
-    if validation.is_valid {
-        installer.emit_console("✓ All configuration values validated successfully!", "success");
-    } else {
-        installer.emit_console("✗ Validation failed with the following errors:", "error");
-        for err in &validation.errors {
-            installer.emit_console(&format!("  - {}", err), "error");
-        }
-        // Abort before downloading — critical validation failures
-        let error_summary = validation.errors.join("; ");
-        return Err(format!("Pre-flight validation failed: {}", error_summary));
-    }
-
-    if !validation.warnings.is_empty() {
-        installer.emit_console("⚠ Configuration Warnings:", "warning");
-        for warn in &validation.warnings {
-            installer.emit_console(&format!("  - {}", warn), "warning");
-        }
-    }
-    installer.emit_console("", "info");
-    installer.emit_console("Pre-flight checks passed. Starting server download...", "success");
-    installer.emit_console("", "info");
-
-    // ---------------------------------------------------------
-    // INSTALL: Run SteamCMD to download/validate server files
-    // ---------------------------------------------------------
-    installer.install_server(&path, &server_type, None).await?;
-
-    // ---------------------------------------------------------
-    // POST-INSTALL: Create database entry and write configs
-    // ---------------------------------------------------------
-
-    // Create database entry (Scoped to drop mutex/lock before await)
-    let (id, unique_name, effective_session_name, custom_args) = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-        let conn = db
-            .get_connection()
-            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-
-        // Check if server name already exists and make it unique
-        let mut unique_name = name.clone();
-        let mut counter = 1;
-        loop {
-            let exists: bool = conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM servers WHERE name = ?1)",
-                    [&unique_name],
-                    |row| row.get(0),
-                )
-                .unwrap_or(false);
-
-            if !exists {
-                break;
-            }
-            counter += 1;
-            unique_name = format!("{} ({})", name, counter);
-        }
-
-        // Use the provided session_name; fall back to the unique server name if empty
-        let effective_session_name = if session_name.trim().is_empty() {
-            unique_name.clone()
-        } else {
-            session_name.clone()
-        };
-
-        // Build custom_args with crossplay or PC-Only flag
-        let custom_args: Option<String> = if crossplay {
-            Some("-ServerPlatform=ALL -crossplay".to_string())
-        } else {
-            Some("-ServerPlatform=PC -UseServerPCOnly".to_string())
-        };
-
-        conn.execute(
-            "INSERT INTO servers (name, install_path, status, game_port, query_port, rcon_port, 
-             max_players, admin_password, server_password, map_name, session_name, server_type, custom_args, battleye, crossplay, pve_mode) 
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-            (
-                &unique_name,
-                &sanitized_install_path,
-                "stopped",
-                game_port,
-                query_port,
-                rcon_port,
-                max_players,
-                &final_admin_pwd,
-                server_password.as_deref().unwrap_or(""),
-                &map_name,
-                &effective_session_name,
-                &server_type, // Server type - ARK: Survival Ascended or Evolved
-                &custom_args,
-                1, // default to enabled (1)
-                if crossplay { 1 } else { 0 },
-                if pve_mode { 1 } else { 0 },
-            ),
-        )
-        .map_err(|e: rusqlite::Error| e.to_string())?;
-
-        (conn.last_insert_rowid(), unique_name, effective_session_name, custom_args)
-    };
-
-    let server_obj = Server {
-        id,
-        name: unique_name.clone(),
-        server_type: server_type.clone(),
-
-        install_path: PathBuf::from(install_path),
-        status: ServerStatus::Stopped,
-        ports: ServerPorts {
+        let validation = crate::services::system_analyzer::validate_server_details(
+            &name,
+            &map_name,
             game_port,
             query_port,
             rcon_port,
-        },
-        config: ServerConfig {
-            max_players,
-            server_password: if server_password.as_deref().unwrap_or("").is_empty() {
-                None
-            } else {
-                server_password.clone()
-            },
-            admin_password: final_admin_pwd.clone(),
-            map_name: map_name.clone(),
-            session_name: effective_session_name.clone(),
-            motd: None,
-            mods: vec![],
-            custom_args: custom_args.clone(),
-        },
-        rcon_config: RconConfig {
-            enabled: true,
-            password: "".to_string(),
-        },
-        ip_address: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        last_started: None,
-        auto_start: false, // Default: OFF
-        auto_stop: false,  // Default: OFF
-        intelligent_mode: false,
-        battleye: true,
-    };
+            &final_admin_pwd,
+            &specs,
+        );
 
-    // Attempt to create firewall rules (Best Effort)
-    // This will prompt for UAC if rules don't exist
-    println!(
-        "🛡️ Attempting to create firewall rules for server {}...",
-        id
-    );
-    let _ = crate::commands::firewall::create_firewall_rules(state, id).await;
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("  ARK SERVER DETAILS VALIDATION PIPELINE", "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console(&format!("  Server Name      : {}", name), "info");
+        installer.emit_console(&format!("  Map Name         : {}", map_name), "info");
+        installer.emit_console(&format!("  Game Port        : {} (UDP)", game_port), "info");
+        installer.emit_console(&format!("  Query Port       : {} (UDP)", query_port), "info");
+        installer.emit_console(&format!("  RCON Port        : {} (TCP)", rcon_port), "info");
+        installer.emit_console(&format!("  Max Players      : {}", max_players), "info");
+        installer.emit_console(&format!("  Game Mode        : {}", if pve_mode { "PvE" } else { "PvP" }), "info");
+        installer.emit_console(&format!("  Crossplay        : {}", if crossplay { "Enabled" } else { "Disabled" }), "info");
+        installer.emit_console("═══════════════════════════════════════════════════════════", "info");
+        installer.emit_console("", "info");
 
-    // ---------------------------------------------------------
-    // Write configuration files (GameUserSettings.ini, Game.ini, Engine.ini)
-    // ---------------------------------------------------------
-    let mut initial_config = crate::services::config_generator::ServerConfig::default();
-    initial_config.session_name = server_obj.config.session_name.clone();
-    initial_config.map_name = server_obj.config.map_name.clone();
-    initial_config.max_players = server_obj.config.max_players;
-    initial_config.admin_password = final_admin_pwd;
-    initial_config.server_password = server_obj.config.server_password.clone();
-    initial_config.game_port = server_obj.ports.game_port;
-    initial_config.query_port = server_obj.ports.query_port;
-    initial_config.rcon_port = server_obj.ports.rcon_port;
-    initial_config.rcon_enabled = server_obj.rcon_config.enabled;
-    initial_config.pve_mode = pve_mode;
-    initial_config.active_mods = server_obj.config.mods.clone();
+        if validation.is_valid {
+            installer.emit_console("✓ All configuration values validated successfully!", "success");
+        } else {
+            installer.emit_console("✗ Validation failed with the following errors:", "error");
+            for err in &validation.errors {
+                installer.emit_console(&format!("  - {}", err), "error");
+            }
+            // Abort before downloading — critical validation failures
+            let error_summary = validation.errors.join("; ");
+            return Err(format!("Pre-flight validation failed: {}", error_summary));
+        }
 
-    installer.emit_console("Writing server configuration files to disk...", "info");
+        if !validation.warnings.is_empty() {
+            installer.emit_console("⚠ Configuration Warnings:", "warning");
+            for warn in &validation.warnings {
+                installer.emit_console(&format!("  - {}", warn), "warning");
+            }
+        }
+        installer.emit_console("", "info");
+        installer.emit_console("Pre-flight checks passed. Starting server download...", "success");
+        installer.emit_console("", "info");
 
-    let config_write_result = crate::services::config_generator::ConfigGenerator::write_configs(
-        &server_obj.install_path,
-        &initial_config,
-        false, // No backup needed for fresh install
-        &server_type,
-    );
+        // ---------------------------------------------------------
+        // INSTALL: Run SteamCMD to download/validate server files
+        // ---------------------------------------------------------
+        installer.install_server(&path, &server_type, None).await?;
+        installer.emit_console("Saving server profile and configuration...", "info");
+        let server_obj = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            register_profile(&conn, &path, &server_type, |conn| {
+                // Check if server name already exists and make it unique
+                let mut unique_name = name.clone();
+                let mut counter = 1;
+                loop {
+                    let exists: bool = conn
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM servers WHERE name = ?1)",
+                            [&unique_name],
+                            |row| row.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
 
-    if let Err(e) = config_write_result {
-        let err_msg = format!("✗ Failed to write configuration files: {}", e);
-        installer.emit_console(&err_msg, "error");
-        println!("{}", err_msg);
-    } else {
-        let sub_dir = crate::services::config_generator::ConfigGenerator::get_config_subdirectory(&server_obj.install_path, Some(&server_type));
-        installer.emit_console("✓ Server configuration files successfully generated and saved:", "success");
-        installer.emit_console(&format!("  - Path: ShooterGame/Saved/Config/{}/", sub_dir), "success");
-        installer.emit_console("  - GameUserSettings.ini [Saved]", "success");
-        installer.emit_console("  - Game.ini [Saved]", "success");
-        installer.emit_console("  - Engine.ini [Saved]", "success");
-        installer.emit_console("═══════════════════════════════════════════════════════════", "success");
-    }
+                    if !exists {
+                        break;
+                    }
+                    counter += 1;
+                    unique_name = format!("{} ({})", name, counter);
+                }
 
-    installer.emit_complete("Installation completed successfully!");
-    
-    Ok(server_obj)
+                // Use the provided session_name; fall back to the unique server name if empty
+                let effective_session_name = if session_name.trim().is_empty() {
+                    unique_name.clone()
+                } else {
+                    session_name.clone()
+                };
+
+                // Build custom_args with crossplay or PC-Only flag
+                let custom_args: Option<String> = if crossplay {
+                    Some("-ServerPlatform=ALL -crossplay".to_string())
+                } else {
+                    Some("-ServerPlatform=PC -UseServerPCOnly".to_string())
+                };
+                let custom_args = match map_launch_args.filter(|args| !args.trim().is_empty()) {
+                    Some(extra) => Some(format!("{} {}", custom_args.unwrap_or_default(), extra)),
+                    None => custom_args,
+                };
+                conn.execute(
+                    "INSERT INTO servers (name, install_path, status, game_port, query_port, rcon_port,
+                     max_players, admin_password, server_password, map_name, session_name, server_type, custom_args, battleye, crossplay, pve_mode)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    (
+                        &unique_name,
+                        &sanitized_install_path,
+                        "stopped",
+                        game_port,
+                        query_port,
+                        rcon_port,
+                        max_players,
+                        &final_admin_pwd,
+                        server_password.as_deref().unwrap_or(""),
+                        &map_name,
+                        &effective_session_name,
+                        &server_type, // Server type - ARK: Survival Ascended or Evolved
+                        &custom_args,
+                        1, // default to enabled (1)
+                        if crossplay { 1 } else { 0 },
+                        if pve_mode { 1 } else { 0 },
+                    ),
+                )
+                .map_err(|e: rusqlite::Error| e.to_string())?;
+                let id = conn.last_insert_rowid();
+                let server_obj = Server {
+                    id,
+                    name: unique_name.clone(),
+                    server_type: server_type.clone(),
+
+                    install_path: path.clone(),
+                    status: ServerStatus::Stopped,
+                    ports: ServerPorts {
+                        game_port,
+                        query_port,
+                        rcon_port,
+                    },
+                    config: ServerConfig {
+                        max_players,
+                        server_password: if server_password.as_deref().unwrap_or("").is_empty() {
+                            None
+                        } else {
+                            server_password.clone()
+                        },
+                        admin_password: final_admin_pwd.clone(),
+                        map_name: map_name.clone(),
+                        session_name: effective_session_name.clone(),
+                        motd: None,
+                        mods: vec![],
+                        custom_args: custom_args.clone(),
+                    },
+                    rcon_config: RconConfig {
+                        enabled: true,
+                        password: "".to_string(),
+                    },
+                    ip_address: None,
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    last_started: None,
+                    auto_start: false, // Default: OFF
+                    auto_stop: false,  // Default: OFF
+                    intelligent_mode: false,
+                    battleye: true,
+                };
+                let mut initial_config = crate::services::config_generator::ServerConfig::default();
+                initial_config.session_name = server_obj.config.session_name.clone();
+                initial_config.map_name = server_obj.config.map_name.clone();
+                initial_config.max_players = server_obj.config.max_players;
+                initial_config.admin_password = final_admin_pwd;
+                initial_config.server_password = server_obj.config.server_password.clone();
+                initial_config.game_port = server_obj.ports.game_port;
+                initial_config.query_port = server_obj.ports.query_port;
+                initial_config.rcon_port = server_obj.ports.rcon_port;
+                initial_config.rcon_enabled = server_obj.rcon_config.enabled;
+                initial_config.pve_mode = pve_mode;
+                initial_config.active_mods = server_obj.config.mods.clone();
+                Ok((server_obj, initial_config))
+            })?
+        };
+
+        // Firewall setup remains optional, after the profile is committed.
+        if let Err(e) = crate::commands::firewall::create_firewall_rules(state, server_obj.id).await {
+            installer.emit_console(&format!("Check firewall rules: {e}"), "warning");
+        }
+        Ok(server_obj)
+    }).await
 }
 
 #[tauri::command]
@@ -1181,10 +1137,12 @@ pub async fn start_server(
     perform_server_startup(&app_handle, server_id, update_on_start, false).await
 }
 
-struct ServerUpdateGuard(i64);
+pub(crate) mod maintenance;
+
+pub(crate) struct ServerUpdateGuard(i64);
 
 impl ServerUpdateGuard {
-    fn try_acquire(server_id: i64) -> Option<Self> {
+    pub(crate) fn try_acquire(server_id: i64) -> Option<Self> {
         let mut active = crate::services::server_installer::ACTIVE_SERVER_UPDATES
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -1195,11 +1153,11 @@ impl ServerUpdateGuard {
         }
     }
 
-    fn is_active(server_id: i64) -> bool {
+    pub(crate) fn is_active(server_id: i64) -> bool {
         crate::services::server_installer::ACTIVE_SERVER_UPDATES
             .lock()
             .map(|active| active.contains(&server_id))
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 }
 
@@ -1217,69 +1175,14 @@ async fn perform_server_startup(
     update_on_start: bool,
     force_wipe_dinos: bool,
 ) -> Result<(), String> {
-    let state = app_handle.state::<AppState>();
-
-    // Never allow startup to race with an active SteamCMD update for the same server
-    if ServerUpdateGuard::is_active(server_id) {
-        return Err(format!(
-            "Update already in progress for server {}. Please wait for it to finish before starting.",
-            server_id
-        ));
-    }
-
-    // Persist the transitional status BEFORE emitting it: the UI reacts to the event by re-reading
-    // the server list from the DB, which still said 'stopped' and made the badge flicker back
-    let early_install_path = if let Ok(db) = state.db.lock() {
-        if let Ok(conn) = db.get_connection() {
-            let _ = conn.execute(
-                "UPDATE servers SET status = ?1 WHERE id = ?2",
-                rusqlite::params![if update_on_start { "updating" } else { "starting" }, server_id],
-            );
-            conn.query_row(
-                "SELECT install_path FROM servers WHERE id = ?1",
-                [server_id],
-                |row| row.get::<_, String>(0),
-            ).ok()
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    // Emit initial status & progress immediately so UI never stalls on "Starting SteamCMD wrapper process..."
-    if update_on_start {
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": false, "server_type": "ASA" }));
-        if let Some(ref path) = early_install_path {
-            crate::services::server_installer::emit_install_step(
-                app_handle,
-                path,
-                "preparing",
-                2.0,
-                "Syncing server config & preparing pre-start update...",
-                Some("info"),
-            );
-        }
-    } else {
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "starting", "is_ase": false, "server_type": "ASA" }));
-    }
-
-    let result = perform_server_startup_inner(app_handle, server_id, update_on_start, force_wipe_dinos).await;
+    let _guard = maintenance::reserve(server_id, false)?;
+    prepare_start(app_handle, server_id, update_on_start).await?;
+    maintenance::set_status(app_handle, server_id, false, "starting")?;
+    let result = perform_server_startup_inner(app_handle, server_id, force_wipe_dinos).await;
     if let Err(ref e) = result {
-        // Do not overwrite 'updating' status or clobber active update progress if another update holds the lock
-        let update_still_active = ServerUpdateGuard::is_active(server_id)
-            || e.to_lowercase().contains("update already in progress");
-        if update_still_active {
-            return result;
+        if let Err(status) = maintenance::reconcile(app_handle,server_id,false).await {
+            log::error!("Startup status check failed: {status}");
         }
-
-        // Reset status back to stopped (non-blocking)
-        let _ = state.db.lock().map(|db| {
-            let _ = db.get_connection().map(|conn| {
-                let _ = conn.execute("UPDATE servers SET status = 'stopped' WHERE id = ?1", [server_id]);
-            });
-        });
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped", "is_ase": false, "server_type": "ASA" }));
         let _ = app_handle.emit("server_log", serde_json::json!({
             "server_id": server_id,
             "line": format!("❌ Startup failed: {}", e),
@@ -1301,30 +1204,28 @@ async fn perform_server_startup(
             ).await;
         });
 
-        // Also emit an install-progress error so any open installer progress UI gets closed or shows the error
-        let install_path_opt = early_install_path.or_else(|| {
-            state.db.lock().ok().and_then(|db| {
-                db.get_connection().ok().and_then(|conn| {
-                    conn.query_row(
-                        "SELECT install_path FROM servers WHERE id = ?1",
-                        [server_id],
-                        |row| row.get::<_, String>(0)
-                    ).ok()
-                })
-            })
-        });
-        if let Some(path) = install_path_opt {
-            let _ = app_handle.emit("install-progress", crate::services::server_installer::InstallProgress {
-                install_path: crate::services::server_installer::normalize_install_path_for_display(&path),
-                stage: "error".to_string(),
-                progress: 0.0,
-                message: e.clone(),
-                is_complete: false,
-                is_error: true,
-            });
-        }
     }
     result
+}
+
+// Preflight before generating configs or touching the save, including safe-mode recovery.
+async fn prepare_start(app: &tauri::AppHandle, id: i64, update: bool) -> Result<(),String> {
+    maintenance::require_stopped(app,id,false).await?;
+    let (root,engine) = maintenance::target(&app.state::<AppState>(),id,false)?;
+    let path = PathBuf::from(&root);
+    let exe = if engine == "ASE" { "ShooterGameServer.exe" } else { "ArkAscendedServer.exe" };
+    let missing = !path.join("ShooterGame/Binaries/Win64").join(exe).try_exists().map_err(|e|e.to_string())?;
+    if update || missing {
+        let installer = ServerInstaller::new(app.clone(), root.clone());
+        maintenance::patch(app,id,false,&root,&engine,async {
+            if missing {
+                installer.repair_server(&path,&engine).await.map(|_| ())
+            } else {
+                installer.update_server(&path,&engine).await.map(|_| ())
+            }
+        }).await?;
+    }
+    Ok(())
 }
 
 /// Auto-heals corrupted SQLite world save databases for ARK Survival Ascended (e.g. Astraeos / Atlas saves).
@@ -1522,7 +1423,6 @@ pub fn auto_heal_corrupted_sqlite_save(
 async fn perform_server_startup_inner(
     app_handle: &tauri::AppHandle,
     server_id: i64,
-    update_on_start: bool,
     force_wipe_dinos: bool,
 ) -> Result<(), String> {
     println!(
@@ -1685,13 +1585,11 @@ async fn perform_server_startup_inner(
                 if port_wait_attempts < 5 {
                     port_wait_attempts += 1;
                     println!("  ⏳ [Startup] {} Port {} busy/closing. Waiting 1s (attempt {}/5)...", p_name, my_port, port_wait_attempts);
-                    state.process_manager.kill_server_ports_safe(server_id, &[my_port]);
                     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
                     continue;
                 }
 
-                println!("  ⚠️ [Startup] Port {} still reported busy after retries, proceeding with launch (Unreal Engine net driver will bind or log).", my_port);
-                break;
+                return Err(format!("{p_name} port {my_port} remains in use. Check the owning process and retry."));
             } else {
                 break;
             }
@@ -1819,104 +1717,6 @@ async fn perform_server_startup_inner(
         }
     }
 
-    // Check if server executable exists
-    let executable = if server_type == "ASE" {
-        install_path_buf
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ShooterGameServer.exe")
-    } else {
-        install_path_buf
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ArkAscendedServer.exe")
-    };
-
-    if update_on_start {
-        println!("  🔄 Update requested before start. Initiating SteamCMD update...");
-
-        let _update_guard = ServerUpdateGuard::try_acquire(server_id).ok_or_else(|| {
-            format!(
-                "Update already in progress for server {}. Please wait for it to complete.",
-                server_id
-            )
-        })?;
-
-        // Update status to 'updating'
-        {
-            let db = state
-                .db
-                .lock()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            let conn = db
-                .get_connection()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            conn.execute(
-                "UPDATE servers SET status = 'updating' WHERE id = ?1",
-                [server_id],
-            )
-            .map_err(|e| rusqlite::Error::to_string(&e))?;
-        }
-
-        crate::services::server_installer::emit_install_step(
-            app_handle,
-            &install_path,
-            "preparing",
-            8.0,
-            "Launching SteamCMD pre-start update...",
-            Some("info"),
-        );
-
-        // Run update via SteamCMD
-        let installer = ServerInstaller::new(app_handle.clone(), install_path_buf.to_string_lossy().to_string());
-        installer.update_server(&install_path_buf, &server_type).await?;
-        println!("  ✅ Server update complete.");
-    } else if !executable.exists() {
-        // Server executable not found, trigger installation
-        println!("  📥 Server executable not found, starting automatic download...");
-
-        let _update_guard = ServerUpdateGuard::try_acquire(server_id).ok_or_else(|| {
-            format!(
-                "Update already in progress for server {}. Please wait for it to complete.",
-                server_id
-            )
-        })?;
-
-        // Update status to 'updating' to show download progress
-        {
-            let db = state
-                .db
-                .lock()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            let conn = db
-                .get_connection()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            conn.execute(
-                "UPDATE servers SET status = 'updating' WHERE id = ?1",
-                [server_id],
-            )
-            .map_err(|e: rusqlite::Error| e.to_string())?;
-        }
-
-        let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating", "is_ase": false, "server_type": "ASA" }));
-        crate::services::server_installer::emit_install_step(
-            app_handle,
-            &install_path,
-            "preparing",
-            8.0,
-            "Server files missing — downloading server via SteamCMD...",
-            Some("info"),
-        );
-
-        // Run the installation via SteamCMD
-        let installer = ServerInstaller::new(app_handle.clone(), install_path_buf.to_string_lossy().to_string());
-        installer.install_server(&install_path_buf, &server_type, None).await?;
-
-        println!("  ✅ Server download complete, now starting...");
-    }
-
     // === BUG FIX 7: Mod integrity warnings (informational only — ARK auto-downloads missing) ===
     if !enabled_mods.is_empty() {
         let mods_dir = install_path_buf
@@ -2023,7 +1823,7 @@ async fn perform_server_startup_inner(
             .get_connection()
             .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
         conn.execute(
-            "UPDATE servers SET status = 'running', last_started = datetime('now') WHERE id = ?1",
+            "UPDATE servers SET status = 'starting', last_started = datetime('now') WHERE id = ?1",
             [server_id],
         )
         .map_err(|e: rusqlite::Error| e.to_string())?;
@@ -2044,7 +1844,8 @@ pub async fn start_server_no_mods(
     state: State<'_, AppState>,
     server_id: i64,
 ) -> Result<(), String> {
-    println!("▶️ Starting server {} (NO MODS MODE)", server_id);
+    let _guard = maintenance::reserve(server_id,false)?;
+    prepare_start(&app_handle,server_id,false).await?;
 
     // Get server details including cluster info
     let (
@@ -2138,46 +1939,6 @@ pub async fn start_server_no_mods(
 
     let install_path_buf = PathBuf::from(&install_path);
 
-    // Check if server executable exists
-    let executable = if server_type == "ASE" {
-        install_path_buf
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ShooterGameServer.exe")
-    } else {
-        install_path_buf
-            .join("ShooterGame")
-            .join("Binaries")
-            .join("Win64")
-            .join("ArkAscendedServer.exe")
-    };
-
-    if !executable.exists() {
-        println!("  📥 Server executable not found, starting automatic download...");
-        // Send a temporary "updating" status so UI shows something happening
-        {
-            let db = state
-                .db
-                .lock()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            let conn = db
-                .get_connection()
-                .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-            conn.execute(
-                "UPDATE servers SET status = 'updating' WHERE id = ?1",
-                [server_id],
-            )
-            .map_err(|e: rusqlite::Error| e.to_string())?;
-        }
-
-        // Run the installation via SteamCMD
-        let installer = ServerInstaller::new(app_handle.clone(), install_path_buf.to_string_lossy().to_string());
-        installer.install_server(&install_path_buf, &server_type, None).await?;
-
-        println!("  ✅ Server download complete, now starting...");
-    }
-
     // Start server WITHOUT mods
     state
         .process_manager
@@ -2213,7 +1974,7 @@ pub async fn start_server_no_mods(
             .get_connection()
             .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
         conn.execute(
-            "UPDATE servers SET status = 'running', last_started = datetime('now') WHERE id = ?1",
+            "UPDATE servers SET status = 'starting', last_started = datetime('now') WHERE id = ?1",
             [server_id],
         )
         .map_err(|e: rusqlite::Error| e.to_string())?;
@@ -2230,69 +1991,15 @@ pub async fn start_server_no_mods(
 enum ShutdownOutcome {
     GracefullyStopped,
     AlreadyStopped,
-    ForcedStop,
 }
 
 /// Graceful stop helper: SaveWorld → DoExit (reusing shared RconState, bounded timeout,
 /// no EOF reconnect loop) → verified exit → policy-approved cleanup if still alive.
 /// Never reports success if a verified ARK process remains active.
 async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<ShutdownOutcome, String> {
-    use tauri::Manager;
-
     let save_gen_before = crate::commands::config::current_config_save_generation();
 
-    // Snapshot DB metadata in a single tight lock scope (never held across RCON/sleeps/IO).
-    let (install_path, server_type, rcon_enabled, rcon_port, admin_password, ip_address, stored_pid): (
-        String,
-        String,
-        bool,
-        u16,
-        String,
-        Option<String>,
-        Option<u32>,
-    ) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-        conn.query_row(
-            "SELECT install_path, COALESCE(server_type, 'ASA'), COALESCE(rcon_enabled, 1), rcon_port, admin_password, ip_address, process_id FROM servers WHERE id = ?1",
-            [server_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get::<_, i32>(2).unwrap_or(1) != 0,
-                    row.get::<_, u16>(3).unwrap_or(0),
-                    row.get::<_, String>(4).unwrap_or_default(),
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<u32>>(6)?,
-                ))
-            },
-        )
-        .map_err(|e| format!("Server not found: {}", e))?
-    };
-
-    let tracked_running = state.process_manager.is_running(server_id);
-    let stored_pid_alive = stored_pid
-        .map(crate::services::process_manager::is_ark_pid)
-        .unwrap_or(false);
-
-    if !tracked_running && !stored_pid_alive {
-        // Ensure no stale handle/entry remains in process_manager
-        state.process_manager.force_cleanup_server_entry(server_id);
-        return Ok(ShutdownOutcome::AlreadyStopped);
-    }
-
-    // Mark server as intentionally stopping BEFORE sending DoExit so watchdog & monitor
-    // never mistake graceful exit for a crash.
-    state.process_manager.set_pending_stop_reason(
-        server_id,
-        crate::services::process_manager::StopReason::UserAction,
-    );
-    if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-        let guard = guardian.0.lock().await;
-        guard.mark_as_stopping(server_id).await;
-    }
-
+    let (install_path, server_type) = maintenance::target(state,server_id,false)?;
     // Snapshot on-disk configuration files before DoExit (uses user_config_folder if active).
     let user_folder = crate::commands::config::resolve_user_config_folder(state, &server_type);
     let config_dir = crate::commands::config::get_config_write_dir(
@@ -2307,158 +2014,10 @@ async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<Sh
     let gus_path_opt = Some(g_path);
     let game_path_opt = Some(gm_path);
 
-    let mut exited_gracefully = false;
-    let clean_password = admin_password
-        .split("?ServerPassword=")
-        .next()
-        .unwrap_or(&admin_password)
-        .to_string();
-
-    // Reuse the shared RconState session to avoid opening a competing second TCP connection
-    // against Unreal Engine's RCON subsystem.
-    let shared_rcon = state
-        .app_handle
-        .try_state::<crate::commands::rcon::RconState>()
-        .map(|s| s.0.clone());
-
-    if rcon_enabled && rcon_port > 0 && !clean_password.trim().is_empty() {
-        let rcon = shared_rcon.unwrap_or_else(crate::services::rcon::RconService::new);
-        let rcon_host = ip_address
-            .as_deref()
-            .map(str::trim)
-            .filter(|ip| !ip.is_empty() && *ip != "0.0.0.0")
-            .unwrap_or("127.0.0.1");
-
-        println!(
-            "  📡 Attempting RCON connection for graceful shutdown of server {} ({}:{})...",
-            server_id, rcon_host, rcon_port
-        );
-        let rcon_connected = match tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            rcon.connect(server_id, rcon_host, rcon_port, &clean_password),
-        )
-        .await
-        {
-            Ok(Ok(resp)) => resp.success,
-            Ok(Err(e)) => {
-                println!("  ⚠️ RCON connection failed for server {}: {} — skipping RCON DoExit", server_id, e);
-                false
-            }
-            Err(_) => {
-                println!("  ⚠️ RCON connection timed out (5s) for server {} — skipping RCON DoExit", server_id);
-                false
-            }
-        };
-
-        if rcon_connected {
-            // Step 2: SaveWorld (bounded 15s timeout)
-            println!("  💾 Sending SaveWorld command...");
-            match tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                rcon.save_world(server_id),
-            )
-            .await
-            {
-                Ok(Ok(_)) => println!("  ✅ SaveWorld completed successfully"),
-                Ok(Err(e)) => println!("  ⚠️ SaveWorld failed: {} — continuing shutdown", e),
-                Err(_) => println!("  ⚠️ SaveWorld timed out (15s) — continuing shutdown"),
-            }
-
-            // Brief pause to let the save flush to disk
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-
-            // Step 3: DoExit with explicit result handling and NO EOF reconnect loop
-            println!("  🚪 Sending DoExit command to server {}...", server_id);
-            let doexit_result = tokio::time::timeout(
-                std::time::Duration::from_secs(8),
-                rcon.send_shutdown_command(server_id, "DoExit"),
-            )
-            .await;
-
-            match doexit_result {
-                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::Acknowledged(body))) => {
-                    println!("  ✅ DoExit acknowledged by server {} ({})", server_id, body.trim());
-                }
-                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::ConnectionClosedAfterSend)) => {
-                    println!("  ✅ DoExit sent to server {}; RCON socket closed as expected during exit", server_id);
-                }
-                Ok(Ok(crate::services::ark_rcon::ShutdownCommandResult::TimedOutAfterSend)) => {
-                    println!("  ⚠️ DoExit sent to server {}; no reply within timeout — verifying process exit", server_id);
-                }
-                Ok(Err(e)) => {
-                    println!("  ⚠️ DoExit failed for server {}: {} — verifying process exit", server_id, e);
-                }
-                Err(_) => {
-                    println!("  ⚠️ DoExit call timed out (8s) for server {} — verifying process exit", server_id);
-                }
-            }
-
-            // Step 4: Wait up to 30 seconds for natural exit and SQLite WAL checkpointing
-            let mut wait_count = 0u32;
-            while wait_count < 30 {
-                let still_running = state.process_manager.is_running(server_id)
-                    || stored_pid
-                        .map(crate::services::process_manager::is_ark_pid)
-                        .unwrap_or(false);
-                if !still_running {
-                    exited_gracefully = true;
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                wait_count += 1;
-                if wait_count % 5 == 0 {
-                    println!(
-                        "  ⏳ Waiting for server {} to gracefully finish and checkpoint SQLite save ({}s/30s)...",
-                        server_id, wait_count
-                    );
-                }
-            }
-
-            if exited_gracefully {
-                println!("  ✅ Server {} exited gracefully after DoExit", server_id);
-            } else {
-                println!(
-                    "  ⚠️ Server {} still running after 30s DoExit — applying safe stop cleanup",
-                    server_id
-                );
-            }
-        }
-
-        // Always remove any lingering RCON session after shutdown attempt
-        let _ = rcon.disconnect(server_id).await;
-    } else {
-        println!(
-            "  ℹ️ Skipping RCON graceful shutdown for server {} (rcon_enabled={}, rcon_port={})",
-            server_id, rcon_enabled, rcon_port
-        );
-    }
-
-    // Step 5: Process manager cleanup & policy-approved termination if still active
-    state
-        .process_manager
-        .stop_server(server_id)
-        .map_err(|e: AnyhowError| e.to_string())?;
-
-    // Verify the actual OS process terminated before reporting stopped
-    let still_alive_after_stop = if let Some(pid) = stored_pid {
-        if crate::services::process_manager::is_ark_pid(pid) {
-            crate::services::process_manager::wait_for_pids_exit(
-                &[pid],
-                std::time::Duration::from_secs(3),
-            );
-            crate::services::process_manager::is_ark_pid(pid)
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-
-    if state.process_manager.is_running(server_id) || still_alive_after_stop {
-        return Err(
-            "The server is still running. Shutdown could not be confirmed.".to_string(),
-        );
-    }
+    let stopped = maintenance::shutdown(&state.app_handle,server_id,false).await?;
+    maintenance::require_stopped(&state.app_handle,server_id,false).await?;
+    state.process_manager.force_cleanup_server_entry(server_id);
+    if !stopped { return Ok(ShutdownOutcome::AlreadyStopped); }
 
     // Step 6: Shutdown Guard — Only protect against Unreal Engine exit overwrites when
     // no newer `save_config` write occurred during shutdown.
@@ -2487,11 +2046,7 @@ async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<Sh
         );
     }
 
-    Ok(if exited_gracefully {
-        ShutdownOutcome::GracefullyStopped
-    } else {
-        ShutdownOutcome::ForcedStop
-    })
+    Ok(ShutdownOutcome::GracefullyStopped)
 }
 
 #[tauri::command]
@@ -2527,145 +2082,9 @@ pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(
 pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_dinos: Option<bool>) -> Result<(), String> {
     println!("🔄 Restarting server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);
 
-    // If server_id is an ASE server, delegate to ASE restart handler
-    let is_ase = {
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                conn.query_row(
-                    "SELECT 1 FROM ase_servers WHERE id = ?1",
-                    [server_id],
-                    |_| Ok(true),
-                ).unwrap_or(false)
-            } else { false }
-        } else { false }
-    };
-
-    if is_ase {
-        return crate::ase::commands::server::restart_ase_server(state.app_handle.clone(), server_id, wipe_dinos, state).await;
-    }
-
-    // Retrieve old PID and ports before stopping
-    let (old_pid, target_ports): (Option<u32>, Vec<u16>) = {
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                conn.query_row(
-                    "SELECT process_id, game_port, query_port, rcon_port FROM servers WHERE id = ?1",
-                    [server_id],
-                    |row| {
-                        let pid: Option<u32> = row.get(0)?;
-                        let gp: u16 = row.get::<_, u16>(1).unwrap_or(0);
-                        let qp: u16 = row.get::<_, u16>(2).unwrap_or(0);
-                        let rp: u16 = row.get::<_, u16>(3).unwrap_or(0);
-                        let mut p_vec = Vec::new();
-                        if gp > 0 { p_vec.push(gp); }
-                        if qp > 0 { p_vec.push(qp); }
-                        if rp > 0 { p_vec.push(rp); }
-                        Ok((pid, p_vec))
-                    }
-                ).unwrap_or((None, Vec::new()))
-            } else { (None, Vec::new()) }
-        } else { (None, Vec::new()) }
-    };
-
-    // Register stop reason so monitoring services know this is an intentional restart
-    state.process_manager.set_pending_stop_reason(
-        server_id,
-        crate::services::process_manager::StopReason::RestartRequested,
-    );
-    if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-        let guard = guardian.0.lock().await;
-        guard.mark_as_stopping(server_id).await;
-    }
-
-    // Graceful stop before restart — ensures SaveWorld and DoExit are called
-    let _ = graceful_stop(&state, server_id).await;
-
-    // Poll until process is verified fully stopped
-    let mut wait_attempts = 0;
-    while state.process_manager.is_running(server_id) && wait_attempts < 25 {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        wait_attempts += 1;
-    }
-
-    if state.process_manager.is_running(server_id) {
-        println!("  ⚠️ Server {} still running after 25s — forcing process stop before restart", server_id);
-        let _ = state.process_manager.stop_server_with_reason(
-            server_id,
-            crate::services::process_manager::StopReason::RestartRequested,
-        );
-    }
-
-    // Wait for the specific OS PID to exit completely
-    if let Some(_pid) = old_pid {
-        let start_wait = std::time::Instant::now();
-        while start_wait.elapsed().as_secs() < 15 {
-            let is_alive = {
-                let target_pid = sysinfo::Pid::from_u32(_pid);
-                let mut sys = sysinfo::System::new();
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
-                sys.process(target_pid).is_some()
-            };
-            if !is_alive {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        }
-
-        // Verify PID still belongs to an ARK server executable before terminating (guards against PID reuse)
-        if crate::services::process_manager::kill_ark_pid_if_verified(_pid, server_id, "RESTART") {
-            crate::services::process_manager::wait_for_pids_exit(
-                &[_pid],
-                std::time::Duration::from_secs(4),
-            );
-        }
-    }
-
-    // Kill lingering socket holders ONLY if not owned/tracked by another server
-    state.process_manager.kill_server_ports_safe(server_id, &target_ports);
-    for &p in &target_ports {
-        let mut wait_count = 0;
-        let is_udp = target_ports.first() == Some(&p) || (target_ports.len() > 1 && target_ports.get(1) == Some(&p));
-        let check_in_use = || {
-            if is_udp {
-                crate::services::network::is_udp_port_in_use(p)
-            } else {
-                crate::services::network::is_tcp_port_in_use(p)
-            }
-        };
-        while check_in_use() && wait_count < 6 {
-            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-            wait_count += 1;
-        }
-    }
-
-    // Settle time for OS socket table & disk flushing
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-
-    // Clear residual tracking entry to ensure a pristine start
-    state.process_manager.force_cleanup_server_entry(server_id);
-
-    // Clean stale .temp cache folders that cause deserialization / mod compilation crashes
-    if let Ok(db) = state.db.lock() {
-        if let Ok(conn) = db.get_connection() {
-            if let Ok(install_path) = conn.query_row(
-                "SELECT install_path FROM servers WHERE id = ?1",
-                [server_id],
-                |row| row.get::<_, String>(0),
-            ) {
-                let p = PathBuf::from(install_path);
-                let temp_dirs = [
-                    p.join("ShooterGame").join("Binaries").join("Win64").join("ShooterGame").join(".temp"),
-                    p.join("ShooterGame").join("Mods").join(".temp"),
-                ];
-                for t in &temp_dirs {
-                    if t.exists() {
-                        println!("  🧹 Cleaning stale temporary mod cache: {:?}", t);
-                        let _ = std::fs::remove_dir_all(t);
-                    }
-                }
-            }
-        }
-    }
+    // ASA and ASE have independent, overlapping primary keys. The ASE IPC uses its own handler.
+    stop_server(state.clone(), server_id).await?;
+    maintenance::require_stopped(&state.app_handle, server_id, false).await?;
 
     // Optional: Backup before restart
     let backup_before_restart = {
@@ -2687,7 +2106,7 @@ pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_din
             None,
         ).await {
             Ok(_) => println!("✅ Pre-restart backup created successfully"),
-            Err(err) => println!("⚠️ Pre-restart backup failed: {}", err),
+            Err(err) => return Err(format!("Pre-restart backup failed: {err}. Retry the backup before restarting.")),
         }
     }
 
@@ -3076,269 +2495,12 @@ pub async fn update_server(
     _state: State<'_, AppState>,
     server_id: i64,
 ) -> Result<bool, String> {
-    update_server_with_options(app_handle, server_id, false).await
-}
-
-pub(crate) async fn update_server_with_options(
-    app_handle: tauri::AppHandle,
-    server_id: i64,
-    skip_backup: bool,
-) -> Result<bool, String> {
-    let state = app_handle.state::<AppState>();
-    let log_msg = |msg: &str| {
-        log::info!("[update_server_cmd] {}", msg);
-    };
-
-    log_msg(&format!("📥 update_server called for server_id {} (skip_backup={})", server_id, skip_backup));
-
-    // Guard against duplicate / concurrent update executions on the same server
-    let _update_guard = match ServerUpdateGuard::try_acquire(server_id) {
-        Some(guard) => guard,
-        None => {
-            let msg = format!("⚠️ Update already in progress for server {}.", server_id);
-            log_msg(&msg);
-            println!("{}", msg);
-            return Err(format!("Update already in progress for server {}.", server_id));
-        }
-    };
-
-    // Emit initial status change so UI updates immediately
-    let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "updating" }));
-
-    // Run the actual update inside an async block so we can catch any error and safely reset database status
-    let res = async {
-        // Get server install path
-        let (install_path, server_type) = {
-            log_msg("Locking state.db to fetch server details...");
-            let db = state
-                .db
-                .lock()
-                .map_err(|e: std::sync::PoisonError<_>| {
-                    let err = e.to_string();
-                    log_msg(&format!("Failed to lock state.db: {}", err));
-                    err
-                })?;
-            log_msg("Acquiring connection...");
-            let conn = db
-                .get_connection()
-                .map_err(|e: std::sync::PoisonError<_>| {
-                    let err = e.to_string();
-                    log_msg(&format!("Failed to acquire connection: {}", err));
-                    err
-                })?;
-
-            log_msg("Querying servers table...");
-            conn.query_row(
-                "SELECT install_path, server_type FROM servers WHERE id = ?1",
-                [server_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1).unwrap_or_else(|_| "ASA".to_string())
-                    ))
-                },
-            )
-            .map_err(|e| {
-                let err = format!("Server not found: {}", e);
-                log_msg(&err);
-                err
-            })?
-        };
-
-        log_msg(&format!("Fetched: install_path='{}', server_type='{}'", install_path, server_type));
-
-        // Update DB status to 'updating' early so refreshes stay consistent with UI
-        {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.execute("UPDATE servers SET status = 'updating' WHERE id = ?1", [server_id])
-                .map_err(|e| e.to_string())?;
-        }
-
-        // Emit immediate pre-SteamCMD stopping progress instead of leaving UI at "Starting SteamCMD wrapper process..."
-        crate::services::server_installer::emit_install_step(
-            &app_handle,
-            &install_path,
-            "stopping",
-            2.0,
-            "Stopping server process to release binary file locks...",
-            Some("info"),
-        );
-
-        // Stop server process on blocking thread with a bounded timeout so synchronous tasklist/taskkill/netstat never stalls Tokio
-        log_msg("Stopping server process to release binary file locks...");
-        let ah_stop = app_handle.clone();
-        let stop_wait = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            tokio::task::spawn_blocking(move || {
-                let st = ah_stop.state::<AppState>();
-                st.process_manager.stop_server_with_reason(
-                    server_id,
-                    crate::services::process_manager::StopReason::UpdateRequired,
-                )
-            }),
-        )
-        .await;
-
-        match stop_wait {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(e))) => log_msg(&format!("⚠️ Stop warning before update: {}", e)),
-            Ok(Err(e)) => log_msg(&format!("⚠️ Stop worker join error: {}", e)),
-            Err(_) => log_msg("⚠️ Stop operation timed out after 30s; proceeding with verification..."),
-        }
-
-        // Wait for tracked process exit and ensure any OS server process inside install_path has released binary file locks
-        for _ in 0..12 {
-            if !state.process_manager.is_server_running(server_id) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-        let check_path = install_path.clone();
-        let check_type = server_type.clone();
-        for _ in 0..8 {
-            let p = check_path.clone();
-            let t = check_type.clone();
-            let still_alive = tokio::task::spawn_blocking(move || {
-                crate::services::process_manager::find_game_server_pid_by_install_path(&p, &t, None, None, None, None).is_some()
-            })
-            .await
-            .unwrap_or(false);
-            if !still_alive {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-
-        crate::services::server_installer::emit_install_step(
-            &app_handle,
-            &install_path,
-            "stopping",
-            4.0,
-            "Server process stopped. Preparing update...",
-            Some("info"),
-        );
-
-        // Check backup policy (skipped if caller explicitly disables duplicate pre-update backups)
-        let backup_before_update = if skip_backup {
-            false
-        } else {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT backup_before_update FROM backup_policies WHERE server_id = ?1 AND enabled = 1",
-                [server_id],
-                |row| row.get::<_, bool>(0),
-            ).unwrap_or(false)
-        };
-
-        if backup_before_update {
-            log_msg(&format!("💾 Policy Active: Creating backup before update for server {}...", server_id));
-            crate::services::server_installer::emit_install_step(
-                &app_handle,
-                &install_path,
-                "backing_up",
-                6.0,
-                "Creating pre-update backup (saves, configs & mods)...",
-                Some("info"),
-            );
-            match crate::commands::backup::create_backup(
-                state.clone(),
-                server_id,
-                "pre-update".to_string(),
-                None,
-            ).await {
-                Ok(_) => {
-                    log_msg("✅ Pre-update backup created successfully");
-                    crate::services::server_installer::emit_install_step(
-                        &app_handle,
-                        &install_path,
-                        "preparing",
-                        9.0,
-                        "Pre-update backup completed. Initializing SteamCMD...",
-                        Some("success"),
-                    );
-                }
-                Err(err) => {
-                    log_msg(&format!("⚠️ Pre-update backup failed: {}", err));
-                    crate::services::server_installer::emit_install_step(
-                        &app_handle,
-                        &install_path,
-                        "preparing",
-                        9.0,
-                        &format!("Pre-update backup warning: {}. Proceeding with update...", err),
-                        Some("warning"),
-                    );
-                }
-            }
-        }
-
-        log_msg("Initializing ServerInstaller...");
-
-        // Run the update
-        let installer = ServerInstaller::new(app_handle.clone(), install_path.clone());
-        log_msg("Invoking installer.update_server...");
-        let was_updated = installer
-            .update_server(&PathBuf::from(install_path.clone()), &server_type)
-            .await?;
-
-        // Emit final install-progress completion event
-        let completion_msg = if was_updated { "Server updated!" } else { "Server up to date!" };
-        let _ = app_handle.emit("install-progress", crate::services::server_installer::InstallProgress {
-            install_path: crate::services::server_installer::normalize_install_path_for_display(&install_path),
-            stage: "complete".to_string(),
-            progress: 100.0,
-            message: completion_msg.to_string(),
-            is_complete: true,
-            is_error: false,
-        });
-
-        Ok::<bool, String>(was_updated)
-    }.await;
-
-    // Reset status back to stopped (on both success and failure)
-    {
-        let _ = state.db.lock().map(|db| {
-            let _ = db.get_connection().map(|conn| {
-                let _ = conn.execute("UPDATE servers SET status = 'stopped' WHERE id = ?1", [server_id]);
-            });
-        });
-    }
-
-    let _ = app_handle.emit("server-status-change", serde_json::json!({ "server_id": server_id, "status": "stopped" }));
-
-    match res {
-        Ok(was_updated) => {
-            log_msg(&format!("  ✅ Server update check completed (was_updated={}).", was_updated));
-            println!("  ✅ Server {} update check completed", server_id);
-            Ok(was_updated)
-        }
-        Err(e) => {
-            log_msg(&format!("  ❌ Server update failed: {}", e));
-            // Emit install-progress error event to let progress panel display/handle error
-            let install_path_opt = state.db.lock().ok().and_then(|db| {
-                db.get_connection().ok().and_then(|conn| {
-                    conn.query_row(
-                        "SELECT install_path FROM servers WHERE id = ?1",
-                        [server_id],
-                        |row| row.get::<_, String>(0)
-                    ).ok()
-                })
-            });
-            if let Some(path) = install_path_opt {
-                let _ = app_handle.emit("install-progress", crate::services::server_installer::InstallProgress {
-                    install_path: crate::services::server_installer::normalize_install_path_for_display(&path),
-                    stage: "error".to_string(),
-                    progress: 0.0,
-                    message: e.clone(),
-                    is_complete: false,
-                    is_error: true,
-                });
-            }
-            Err(e)
-        }
-    }
+    let _guard = maintenance::reserve(server_id, false)?;
+    let (root,engine) = maintenance::target(&_state,server_id,false)?;
+    let path=PathBuf::from(&root);
+    let installer=ServerInstaller::new(app_handle.clone(), root.clone());
+    maintenance::patch(&app_handle,server_id,false,&root,&engine,
+        installer.update_server(&path,&engine)).await
 }
 
 #[tauri::command]
@@ -4855,48 +4017,13 @@ pub async fn clear_steamcmd_cache(app_handle: tauri::AppHandle) -> Result<(), St
         SteamCmdService::new(app_handle)
     };
     steamcmd
-        .clear_cache()
+        .clear_cache().await
         .map_err(|e| format!("Failed to clear SteamCMD cache: {}", e))
 }
 
 #[tauri::command]
-pub async fn cancel_installation(
-    app_handle: tauri::AppHandle,
-    install_path: Option<String>,
-    delete_files: Option<bool>,
-    clear_cache: Option<bool>,
-) -> Result<(), String> {
-    use crate::services::steamcmd::SteamCmdService;
-
-    // 1. Terminate all background SteamCMD processes
-    let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {
-        let dir = crate::services::resolve_steamcmd_dir_from_state(&state, &app_handle)?;
-        SteamCmdService::with_custom_dir(app_handle.clone(), dir)
-    } else {
-        SteamCmdService::new(app_handle.clone())
-    };
-
-    println!("  🛑 [CANCEL-INSTALL] Terminating active SteamCMD processes...");
-    let _ = steamcmd.kill_existing_processes_async().await;
-
-    // 2. Optionally clear SteamCMD cache
-    if clear_cache.unwrap_or(false) {
-        println!("  🧹 [CANCEL-INSTALL] Purging SteamCMD download cache...");
-        let _ = steamcmd.clear_cache();
-    }
-
-    // 3. Optionally remove partial server folder
-    if delete_files.unwrap_or(false) {
-        if let Some(path_str) = install_path {
-            let path = std::path::PathBuf::from(&path_str);
-            if path.exists() && path.is_dir() {
-                println!("  🗑️ [CANCEL-INSTALL] Deleting server installation folder: {}", path_str);
-                let _ = std::fs::remove_dir_all(&path);
-            }
-        }
-    }
-
-    Ok(())
+pub async fn cancel_installation(job_id: String) -> Result<(), String> {
+    crate::services::server_installer::cancel_install_job(&job_id)
 }
 
 #[tauri::command]
@@ -6759,164 +5886,29 @@ pub async fn repair_and_recover_server(
 
     emit_log("Initiating server recovery pipeline...");
 
-    // Step 1: Ensure server process is fully halted
-    if state.process_manager.is_running(server_id) {
-        emit_log("Stopping running server process...");
-        let _ = state.process_manager.stop_server_with_reason(server_id, crate::services::process_manager::StopReason::UserAction);
-        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-    }
-    state.process_manager.force_cleanup_server_entry(server_id);
-
-    // Step 2: Quarantine Proxy DLLs
-    if opts.quarantine_proxy_dlls && server_type == "ASA" {
-        emit_log("Quarantining incompatible proxy DLLs (version.dll, dxgi.dll, winhttp.dll, psapi.dll)...");
-        match state.plugin_manager.quarantine_proxy_dlls(server_id) {
-            Ok(quarantined) if !quarantined.is_empty() => {
-                emit_log(&format!("Quarantined {} proxy DLLs -> .disabled", quarantined.len()));
-            }
-            Ok(_) => {
-                emit_log("No active proxy DLLs needed quarantining.");
-            }
-            Err(e) => {
-                emit_log(&format!("Notice on proxy DLL quarantine: {}", e));
-            }
+    let guard = maintenance::reserve(server_id,false)?;
+    maintenance::patch(&app_handle,server_id,false,&install_path,&server_type,async {
+        if opts.validate_steam_files {
+            emit_log("Validating server files with SteamCMD...");
+            let installer=ServerInstaller::new(app_handle.clone(),install_path.clone());
+            installer.repair_server(&install_path_buf,&server_type).await?;
         }
-    }
-
-    // Step 3: Clear CFCore Mod Cache
-    if opts.clear_mod_cache {
-        emit_log("Purging CFCore mod cache and temporary shader/mod compile folders...");
-        let mods_dir = win64_dir.join("ShooterGame").join("Mods");
-        if mods_dir.exists() {
-            let _ = std::fs::remove_dir_all(&mods_dir);
-            emit_log("Purged ShooterGame/Binaries/Win64/ShooterGame/Mods cache.");
+        if opts.quarantine_proxy_dlls && server_type == "ASA" {
+            let quarantined = state.plugin_manager.quarantine_proxy_dlls(server_id).map_err(|e|e.to_string())?;
+            emit_log(&format!("Quarantined {} proxy DLLs.",quarantined.len()));
         }
-        let temp_folder = win64_dir.join("ShooterGame").join(".temp");
-        if temp_folder.exists() {
-            let _ = std::fs::remove_dir_all(&temp_folder);
-        }
-        let alt_temp = install_path_buf.join("ShooterGame").join("Mods").join(".temp");
-        if alt_temp.exists() {
-            let _ = std::fs::remove_dir_all(&alt_temp);
-        }
-    }
-
-    // Step 3b: Clean up rogue non-ASA mods (Mongoland 960144) from DB, arguments, and disk
-    {
-        emit_log("Sanitizing rogue/unavailable mod registrations (960144, 982315, 980421)...");
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                let _ = conn.execute(
-                    "DELETE FROM mods WHERE server_id = ?1 AND (mod_id IN ('960144', '982315', '980421') OR LOWER(name) LIKE '%mongoland%')",
-                    [server_id],
-                );
-                if let Ok(mut stmt) = conn.prepare("SELECT custom_args FROM servers WHERE id = ?1") {
-                    if let Ok(custom_args) = stmt.query_row([server_id], |r| r.get::<_, Option<String>>(0)) {
-                        if let Some(cargs) = custom_args {
-                            let cleaned_args = cargs
-                                .replace("-MapModID=960144", "")
-                                .replace("-MapModID=982315", "")
-                                .replace("-MapModID=980421", "")
-                                .replace("960144", "")
-                                .replace("982315", "")
-                                .replace("980421", "");
-                            let _ = conn.execute("UPDATE servers SET custom_args = ?1 WHERE id = ?2", rusqlite::params![cleaned_args.trim(), server_id]);
-                        }
-                    }
+        if opts.clear_mod_cache {
+            // Preserve installed mods, their order and all user-selected map arguments.
+            for tmp in [win64_dir.join("ShooterGame/.temp"), install_path_buf.join("ShooterGame/Mods/.temp")] {
+                if tmp.try_exists().map_err(|e|e.to_string())? {
+                    std::fs::remove_dir_all(&tmp).map_err(|e|format!("Cannot clear temporary cache {}: {e}",tmp.display()))?;
                 }
             }
+            emit_log("Cleared temporary compile caches. Installed mods preserved.");
         }
-        for rogue_id in &["960144", "982315", "980421"] {
-            let p1 = win64_dir.join("ShooterGame").join("Mods").join(rogue_id);
-            if p1.exists() { let _ = std::fs::remove_dir_all(&p1); }
-            let p2 = install_path_buf.join("ShooterGame").join("Content").join("Mods").join(rogue_id);
-            if p2.exists() { let _ = std::fs::remove_dir_all(&p2); }
-        }
-    }
-
-    // Step 3c: Sanitize conflicting map mods in DB
-    {
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                let is_the_island = map_name.eq_ignore_ascii_case("TheIsland_WP") || map_name.eq_ignore_ascii_case("TheIsland");
-                let is_scorched = map_name.eq_ignore_ascii_case("ScorchedEarth_WP") || map_name.eq_ignore_ascii_case("ScorchedEarth");
-                let is_official = crate::services::config_generator::is_official_map(&map_name);
-
-                let standalone_map_mods = [
-                    "893657", "928623", "962796", "945244", "952876", "965379", "940428",
-                    "939532", "935639", "935048", "932906", "1376189", "949666", "1016843", "944358", "965905"
-                ];
-
-                if is_official {
-                    for mod_id in &standalone_map_mods {
-                        let _ = conn.execute(
-                            "UPDATE mods SET enabled = 0 WHERE server_id = ?1 AND mod_id = ?2",
-                            rusqlite::params![server_id, mod_id],
-                        );
-                    }
-                    if !is_the_island {
-                        let _ = conn.execute("UPDATE mods SET enabled = 0 WHERE server_id = ?1 AND mod_id = '1460513'", [server_id]);
-                    }
-                    if !is_scorched {
-                        let _ = conn.execute("UPDATE mods SET enabled = 0 WHERE server_id = ?1 AND mod_id = '1465909'", [server_id]);
-                    }
-                    emit_log("Sanitized conflicting standalone map mods for official map in database.");
-                }
-            }
-        }
-    }
-
-    // Step 4: Validate SteamCMD files if requested
-    if opts.validate_steam_files {
-        emit_log("Running SteamCMD full file verification (validate)...");
-        let installer = crate::services::server_installer::ServerInstaller::new(app_handle.clone(), install_path.clone());
-        if let Err(e) = installer.update_server(&install_path_buf, &server_type).await {
-            emit_log(&format!("SteamCMD validation returned: {}", e));
-        } else {
-            emit_log("SteamCMD file validation completed successfully.");
-        }
-    }
-
-    // Step 5: Sanitize GameUserSettings.ini / Game.ini legacy keys
-    let sub_dir = crate::platform::Platform::server_config_subdir(&install_path_buf, &server_type);
-    let gus_path = install_path_buf.join("ShooterGame").join("Saved").join("Config").join(sub_dir).join("GameUserSettings.ini");
-    if gus_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&gus_path) {
-            let mut cleaned = content.clone();
-            let mut modded = false;
-            if cleaned.contains("ActiveModMap") {
-                cleaned = crate::services::ini_parser::IniParser::remove_key(&cleaned, "ServerSettings", "ActiveModMap");
-                modded = true;
-            }
-            if cleaned.contains("ActiveMapMods") {
-                cleaned = crate::services::ini_parser::IniParser::remove_key(&cleaned, "ServerSettings", "ActiveMapMods");
-                modded = true;
-            }
-            if let Some(active_mods_val) = crate::services::ini_parser::IniParser::get_value(&cleaned, "ServerSettings", "ActiveMods") {
-                if active_mods_val.contains("960144") || active_mods_val.contains("982315") || active_mods_val.contains("980421") {
-                    let cleaned_mods: Vec<&str> = active_mods_val
-                        .split(',')
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty() && *s != "960144" && *s != "982315" && *s != "980421")
-                        .collect();
-                    cleaned = crate::services::ini_parser::IniParser::update_key(&cleaned, "ServerSettings", "ActiveMods", &cleaned_mods.join(","));
-                    modded = true;
-                }
-            }
-            if modded {
-                let _ = std::fs::write(&gus_path, cleaned);
-                emit_log("Sanitized corrupted ActiveMapMod/ActiveMods keys from GameUserSettings.ini.");
-            }
-        }
-    }
-
-    // Step 5b: Sanitize ShooterGame.uproject and quarantine uncompiled UE4 plugins (e.g. RuntimeMeshComponent)
-    emit_log("Inspecting ShooterGame.uproject and scanning for uncompiled engine plugins...");
-    if crate::services::process_manager::sanitize_ase_project_plugins(&install_path_buf) {
-        emit_log("Successfully disabled missing plugin modules (RuntimeMeshComponent) in ShooterGame.uproject.");
-    }
-
-    emit_log("✅ Server environment healed and ready.");
+        Ok(())
+    }).await?;
+    drop(guard);
 
     // Step 6: Launch map after repair if requested
     if opts.launch_after_repair {

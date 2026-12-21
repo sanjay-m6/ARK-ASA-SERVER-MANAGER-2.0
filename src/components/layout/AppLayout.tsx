@@ -10,7 +10,7 @@ import { optimizeMemory } from '../../utils/tauri';
 import FloatingInstallCenter from '../server/FloatingInstallCenter';
 import InstallServerDialog from '../server/InstallServerDialog';
 import ASEInstallWizard from '../../ase/components/install/ASEInstallWizard';
-import { useInstallStore } from '../../stores/installStore';
+import { useInstallStore, resolveInstallTask } from '../../stores/installStore';
 import { useGameStore } from '../../stores/gameStore';
 import { useServerStore } from '../../stores/serverStore';
 import { useAseServerStore } from '../../ase/stores/aseServerStore';
@@ -24,13 +24,18 @@ export default function AppLayout() {
     const location = useLocation();
     const navigate = useNavigate();
     const { activeInstalls, currentlyViewingPath, setViewingPath, isDraftOpen, setDraftOpen, draftSetup } = useInstallStore();
-    const hasViewingTask = currentlyViewingPath && activeInstalls[currentlyViewingPath];
-    const isAseTask = hasViewingTask && activeInstalls[currentlyViewingPath].serverType === 'ASE';
+    const viewingTask = resolveInstallTask(activeInstalls, currentlyViewingPath);
+    const hasViewingTask = Boolean(viewingTask);
+    const isAseTask = viewingTask?.serverType === 'ASE';
     const isAseDraft = isDraftOpen && draftSetup?.formData?.serverType === 'ASE';
     const isAseRestore = isAseTask || isAseDraft;
     const { activeGame } = useGameStore();
     const isASE = activeGame === 'ASE';
-    const isFullHeightRoute = location.pathname === '/config' || location.pathname === '/ase/config';
+    const isFullHeightRoute =
+        location.pathname === '/config' ||
+        location.pathname === '/ase/config' ||
+        location.pathname === '/clusters' ||
+        location.pathname === '/ase/clusters';
 
     const asaServers = useServerStore(state => state.servers);
     const aseServers = useAseServerStore(state => state.servers);

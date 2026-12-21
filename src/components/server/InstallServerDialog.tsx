@@ -8,7 +8,7 @@ import {
     AlertTriangle, Check, Trash2, PauseCircle, RefreshCw, XCircle, Wand2
 } from 'lucide-react';
 import { useServerStore } from '../../stores/serverStore';
-import { useInstallStore } from '../../stores/installStore';
+import { useInstallStore, resolveInstallTask } from '../../stores/installStore';
 import { installServer, InstallServerParams, selectFolder, updateServerSettings, getInstallSystemSpecs, type SystemHardwareSpecs } from '../../utils/tauri';
 import {
     generateAutoServerName,
@@ -113,7 +113,7 @@ export default function InstallServerDialog({ onClose }: Props) {
     const ALL_MAPS = useMemo(() => [...MAPS_ASA.released, ...MAPS_ASA.dlc, ...MAPS_ASA.premiumMods, ...MAPS_ASA.moddedMaps, ...MAPS_ASA.upcoming], [MAPS_ASA]);
     // Connect to global concurrent installation store
     const { activeInstalls, currentlyViewingPath, startInstall, setViewingPath, removeInstall, draftSetup, setDraftSetup } = useInstallStore();
-    const activeTask = currentlyViewingPath ? activeInstalls[currentlyViewingPath] : null;
+    const activeTask = resolveInstallTask(activeInstalls, currentlyViewingPath);
 
     const [step, setStep] = useState(draftSetup?.step || 1);
     const [showConsole, setShowConsole] = useState(true);
@@ -132,7 +132,7 @@ export default function InstallServerDialog({ onClose }: Props) {
 
     // Skip to console step if we open the dialog and an install is active/viewing
     useEffect(() => {
-        if (currentlyViewingPath && activeInstalls[currentlyViewingPath]) {
+        if (resolveInstallTask(activeInstalls, currentlyViewingPath)) {
             setStep(4);
         }
     }, [currentlyViewingPath, activeInstalls]);
@@ -340,11 +340,11 @@ export default function InstallServerDialog({ onClose }: Props) {
     const handleInstall = async () => {
         setDraftSetup(null); // Clear draft since we're installing
         toast.dismiss(`install-toast-${formData.installPath}`);
-        startInstall(formData.installPath, formData.name, formData.mapName, formData.serverType);
-        setViewingPath(formData.installPath);
+        const jobId = startInstall(formData.installPath, formData.name, formData.mapName, formData.serverType);
+        setViewingPath(jobId);
         setStep(4);
         try {
-            const server = await installServer(formData);
+            const server = await installServer({ ...formData, jobId });
 
             // If it is a modded map, auto-inject launch arguments (never for official maps)
             const officialDynamicIds = officialMaps.filter(m => m.category !== 'upcoming').map(m => m.id);
@@ -530,7 +530,9 @@ export default function InstallServerDialog({ onClose }: Props) {
                                     ? `${t('dialogs.installServer.success')}`
                                     : progress.isError
                                         ? `${t('dialogs.installServer.installationFailed')}: ${progress.message}`
-                                        : `${t('dialogs.installServer.installing')}: ${Math.round(progress.progress)}% - ${progress.message}`
+                                        : progress.progress === null
+                                            ? `${t('dialogs.installServer.installing')}: ${progress.message}`
+                                            : `${t('dialogs.installServer.installing')}: ${Math.round(progress.progress)}% - ${progress.message}`
                                 }
                             </div>
                         )}
@@ -1498,12 +1500,16 @@ export default function InstallServerDialog({ onClose }: Props) {
                                     <div>
                                         <div className="flex justify-between text-xs mb-1.5">
                                             <span className="text-[var(--text-secondary)] capitalize">{progress.stage}</span>
-                                            <span className="text-[var(--text-primary)] font-mono tabular-nums">{Math.round(progress.progress)}%</span>
+                                            <span className="text-[var(--text-primary)] font-mono tabular-nums">
+                                                {progress.progress === null ? '—' : `${Math.round(progress.progress)}%`}
+                                            </span>
                                         </div>
                                         <div className="h-2 bg-[var(--bg-deep)] border border-[var(--border)] rounded-full overflow-hidden">
                                             <div
-                                                className="h-full w-full origin-left rounded-full transition-transform duration-300"
-                                                style={{
+                                                className={progress.progress === null
+                                                    ? 'h-full w-2/5 rounded-full bg-sky-500 animate-pulse'
+                                                    : 'h-full w-full origin-left rounded-full transition-transform duration-300'}
+                                                style={progress.progress === null ? undefined : {
                                                     transform: `scaleX(${Math.max(0, Math.min(100, progress.progress)) / 100})`,
                                                     backgroundColor: progress.isComplete ? '#30a46c' : '#0ea5e9'
                                                 }}

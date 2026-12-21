@@ -195,14 +195,15 @@ pub async fn start_log_stream(
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
             conn.query_row(
-                "SELECT install_path FROM servers WHERE id = ?1",
+                if server_id < 0 { "SELECT install_path FROM ase_servers WHERE id = -?1" }
+                else { "SELECT install_path FROM servers WHERE id = ?1" },
                 [server_id],
                 |row| row.get(0),
             )
             .map_err(|e| format!("Failed to find server install path in DB: {}", e))?
         };
         
-        let has_mods = {
+        let has_mods = server_id > 0 && {
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
             conn.query_row(
@@ -212,7 +213,7 @@ pub async fn start_log_stream(
             ).map(|count| count > 0).unwrap_or(false)
         };
 
-        let _ = state.log_watcher.start_watching(server_id, std::path::PathBuf::from(install_path), has_mods);
+        state.log_watcher.start_watching(server_id, std::path::PathBuf::from(install_path), has_mods)?;
     }
 
     state.log_watcher.enable_streaming(server_id);
@@ -225,6 +226,9 @@ pub async fn stop_log_stream(
     server_id: i64,
 ) -> Result<(), String> {
     state.log_watcher.disable_streaming(server_id);
+    if server_id < 0 {
+        state.log_watcher.stop_watching(server_id);
+    }
     Ok(())
 }
 

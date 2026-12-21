@@ -88,11 +88,11 @@ export default function CrashDoctorModal({
     }, [isOpen, serverId, runDiagnosis]);
 
     // Listen to real-time server logs during recovery without leaking on rapid close
-    useTauriEvent<{ server_id: number; line: string }>(
+    useTauriEvent<{ server_id: number; line: string; lines?: string[] }>(
         'server_log',
         useCallback((payload) => {
             if (payload.server_id === serverId) {
-                setRepairLogs((prev) => [...prev.slice(-40), payload.line]);
+                setRepairLogs(prev => prev.concat(payload.lines ?? [payload.line]).slice(-40));
             }
         }, [serverId]),
         Boolean(isOpen && serverId)

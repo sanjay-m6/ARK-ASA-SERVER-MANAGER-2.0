@@ -147,8 +147,8 @@ impl ArkRconClient {
 
             match timeout(timeout_duration, self.read_packet()).await {
                 Ok(Ok(packet)) => {
-                    // Accept packets matching request id, id 0, or the first packet response
-                    if packet.id == id || packet.id == 0 || first_packet {
+                    if packet.id < 0 {return Err("RCON command rejected".into());}
+                    if packet.id == id || packet.id == 0 {
                         response_body.push_str(&packet.body);
                         first_packet = false;
                     } else {
@@ -170,6 +170,7 @@ impl ArkRconClient {
             }
         }
 
+        if first_packet {return Err("Timeout waiting for matching RCON response".into());}
         Ok(response_body)
     }
 
@@ -191,7 +192,8 @@ impl ArkRconClient {
             .map_err(|e| format!("Failed to send shutdown command: {}", e))?;
 
         match timeout(read_timeout, self.read_packet()).await {
-            Ok(Ok(packet)) => Ok(ShutdownCommandResult::Acknowledged(packet.body)),
+            Ok(Ok(packet)) if packet.id == id || packet.id == 0 => Ok(ShutdownCommandResult::Acknowledged(packet.body)),
+            Ok(Ok(_)) => Err("Shutdown command rejected or reply out of sequence".into()),
             Ok(Err(e)) => {
                 let kind = e.kind();
                 if matches!(
@@ -298,6 +300,26 @@ impl ArkRconClient {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn delayed_doexit_times_out_without_confirming_process_exit() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream=TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (_peer,_)=listener.accept().await.unwrap();
+        let mut client=ArkRconClient {stream,next_id:1,buffer:BytesMut::new()};
+        assert_eq!(client.send_shutdown_command("DoExit",Duration::from_millis(15)).await.unwrap(),
+            ShutdownCommandResult::TimedOutAfterSend);
+    }
+
+    #[tokio::test]
+    async fn disconnected_saveworld_is_not_an_acknowledgement() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream=TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (peer,_)=listener.accept().await.unwrap();
+        let mut client=ArkRconClient {stream,next_id:1,buffer:BytesMut::new()};
+        drop(peer);
+        assert!(client.send_command("SaveWorld").await.is_err());
+    }
 
     #[tokio::test]
     async fn send_shutdown_command_treats_post_write_eof_as_success() {

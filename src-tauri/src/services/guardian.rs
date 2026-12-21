@@ -591,6 +591,7 @@ impl GuardianService {
         server_id: i64,
         reason: &str,
     ) -> bool {
+        if crate::commands::server::ServerUpdateGuard::is_active(server_id) { return false; }
         // 1. Check if intentionally stopping
         let is_intentionally_stopping = {
             let mut stopping = self.stopping_servers.lock().await;
@@ -863,6 +864,7 @@ impl GuardianService {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let mut last_error: Option<String> = None;
                 for attempt in 1..=AUTO_RESTART_MAX_ATTEMPTS {
+                    if crate::commands::server::ServerUpdateGuard::is_active(server_id) {return;}
                     if let Some(state) = h.try_state::<crate::AppState>() {
                         let fut: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> = Box::pin(crate::ase::commands::server::start_ase_server(h.clone(), real_id, state));
                         match fut.await {
@@ -934,6 +936,7 @@ impl GuardianService {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let mut last_error: Option<String> = None;
                 for attempt in 1..=AUTO_RESTART_MAX_ATTEMPTS {
+                    if crate::commands::server::ServerUpdateGuard::is_active(server_id) {return;}
                     let fut: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> = Box::pin(crate::commands::server::start_server(h.clone(), server_id, false));
                     match fut.await {
                         Ok(_) => return,

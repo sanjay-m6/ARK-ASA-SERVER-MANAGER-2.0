@@ -303,7 +303,7 @@ export default function BottomBar() {
                             </span>
                             {primaryTask && (
                                 <span className={cn('font-mono tabular-nums font-medium', engineTokens.accentText)}>
-                                    {Math.round(primaryTask.progress)}%
+                                    {primaryTask.progress === null ? '—' : `${Math.round(primaryTask.progress)}%`}
                                 </span>
                             )}
                             {bgCount > 1 && (
@@ -314,10 +314,15 @@ export default function BottomBar() {
                             {primaryTask && (
                                 <span
                                     className={cn(
-                                        'absolute bottom-0 left-0 right-0 h-[2px] origin-left transition-transform duration-200',
+                                        'absolute bottom-0 left-0 h-[2px] origin-left transition-transform duration-200',
+                                        primaryTask.progress === null ? 'w-2/5 animate-pulse' : 'right-0',
                                         engineTokens.progressBar
                                     )}
-                                    style={{ transform: `scaleX(${Math.min(1, Math.max(0, primaryTask.progress / 100))})` }}
+                                    style={
+                                        primaryTask.progress === null
+                                            ? undefined
+                                            : { transform: `scaleX(${Math.min(1, Math.max(0, primaryTask.progress / 100))})` }
+                                    }
                                 />
                             )}
                         </button>
@@ -325,7 +330,7 @@ export default function BottomBar() {
                             type="button"
                             onClick={() => {
                                 if (primaryTask) {
-                                    setViewingPath(primaryTask.installPath);
+                                    setViewingPath(primaryTask.jobId);
                                 } else if (draftSetup) {
                                     setDraftOpen(true);
                                 }

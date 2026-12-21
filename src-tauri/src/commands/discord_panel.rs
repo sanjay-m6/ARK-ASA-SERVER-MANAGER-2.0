@@ -20,6 +20,41 @@ pub struct ServerHealthInfo {
     pub last_started: Option<String>,
     pub mods: Vec<String>,
     pub crashed: bool,
+    // Extended topology inspector metadata (honest availability flags — no fake zeros)
+    #[serde(default)]
+    pub cpu_available: bool,
+    #[serde(default)]
+    pub ram_available: bool,
+    #[serde(default)]
+    pub players_available: bool,
+    #[serde(default)]
+    pub process_id: Option<u32>,
+    #[serde(default)]
+    pub last_backup: Option<String>,
+    #[serde(default)]
+    pub mod_count: usize,
+    #[serde(default)]
+    pub mod_ids: Vec<String>,
+    #[serde(default)]
+    pub map_name: String,
+    #[serde(default)]
+    pub game_port: u16,
+    #[serde(default)]
+    pub query_port: u16,
+    #[serde(default)]
+    pub rcon_port: u16,
+    #[serde(default)]
+    pub rcon_enabled: bool,
+    #[serde(default)]
+    pub ip_address: Option<String>,
+    #[serde(default)]
+    pub install_path: String,
+    #[serde(default)]
+    pub server_type: String,
+    #[serde(default)]
+    pub ram_bytes: Option<u64>,
+    #[serde(default)]
+    pub total_ram_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,9 +79,27 @@ pub async fn get_cluster_servers_health(
     // Get player counts before opening DB connection to avoid holding non-Send types across await
     let player_counts = state.player_intelligence.get_player_counts().await;
 
+    struct RawServerRow {
+        id: i64,
+        name: String,
+        status: String,
+        max_players: i32,
+        last_started: Option<String>,
+        pid: Option<u32>,
+        map_name: String,
+        game_port: u16,
+        query_port: u16,
+        rcon_port: u16,
+        rcon_enabled: bool,
+        ip_address: Option<String>,
+        install_path: String,
+    }
+
     let mut is_ase_resolved = is_ase.unwrap_or(false);
-    let mut raw_rows: Vec<(i64, String, String, i32, Option<String>, Option<u32>)> = Vec::new();
+    let mut raw_rows: Vec<RawServerRow> = Vec::new();
     let mut mod_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+    let mut mod_id_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+    let mut last_backup_map: std::collections::HashMap<i64, Option<String>> = std::collections::HashMap::new();
 
     {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -54,7 +107,9 @@ pub async fn get_cluster_servers_health(
 
         if is_ase != Some(true) {
             if let Ok(mut stmt) = conn.prepare(
-                "SELECT s.id, s.name, s.status, s.max_players, s.last_started, s.process_id
+                "SELECT s.id, s.name, s.status, s.max_players, s.last_started, s.process_id,
+                        s.map_name, s.game_port, s.query_port, s.rcon_port, COALESCE(s.rcon_enabled, 1),
+                        s.ip_address, s.install_path
                  FROM servers s
                  WHERE s.cluster_id = ?1
                     OR s.id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1)
@@ -62,14 +117,21 @@ pub async fn get_cluster_servers_health(
             ) {
                 if let Ok(mut rows) = stmt.query([cluster_id]) {
                     while let Ok(Some(row)) = rows.next() {
-                        raw_rows.push((
-                            row.get(0).unwrap_or(0),
-                            row.get(1).unwrap_or_default(),
-                            row.get(2).unwrap_or_default(),
-                            row.get(3).unwrap_or(0),
-                            row.get(4).unwrap_or_default(),
-                            row.get(5).unwrap_or_default(),
-                        ));
+                        raw_rows.push(RawServerRow {
+                            id: row.get(0).unwrap_or(0),
+                            name: row.get(1).unwrap_or_default(),
+                            status: row.get(2).unwrap_or_default(),
+                            max_players: row.get(3).unwrap_or(0),
+                            last_started: row.get(4).unwrap_or_default(),
+                            pid: row.get(5).unwrap_or_default(),
+                            map_name: row.get(6).unwrap_or_default(),
+                            game_port: row.get(7).unwrap_or(7777),
+                            query_port: row.get(8).unwrap_or(27015),
+                            rcon_port: row.get(9).unwrap_or(27020),
+                            rcon_enabled: row.get::<_, i32>(10).unwrap_or(1) != 0,
+                            ip_address: row.get(11).unwrap_or_default(),
+                            install_path: row.get(12).unwrap_or_default(),
+                        });
                     }
                 }
             }
@@ -77,7 +139,8 @@ pub async fn get_cluster_servers_health(
 
         if is_ase == Some(true) || (is_ase.is_none() && raw_rows.is_empty()) {
             if let Ok(mut stmt) = conn.prepare(
-                "SELECT s.id, s.name, s.status, s.max_players, NULL AS last_started, s.process_id
+                "SELECT s.id, s.name, s.status, s.max_players, NULL AS last_started, s.process_id,
+                        s.map_name, s.port, s.query_port, s.rcon_port, s.install_path
                  FROM ase_servers s
                  WHERE s.cluster_id = ?1
                     OR CAST(s.cluster_id AS INTEGER) = ?1
@@ -86,14 +149,21 @@ pub async fn get_cluster_servers_health(
             ) {
                 if let Ok(mut rows) = stmt.query([cluster_id]) {
                     while let Ok(Some(row)) = rows.next() {
-                        raw_rows.push((
-                            row.get(0).unwrap_or(0),
-                            row.get(1).unwrap_or_default(),
-                            row.get(2).unwrap_or_default(),
-                            row.get(3).unwrap_or(0),
-                            row.get(4).unwrap_or_default(),
-                            row.get(5).unwrap_or_default(),
-                        ));
+                        raw_rows.push(RawServerRow {
+                            id: row.get(0).unwrap_or(0),
+                            name: row.get(1).unwrap_or_default(),
+                            status: row.get(2).unwrap_or_default(),
+                            max_players: row.get(3).unwrap_or(0),
+                            last_started: row.get(4).unwrap_or_default(),
+                            pid: row.get(5).unwrap_or_default(),
+                            map_name: row.get(6).unwrap_or_default(),
+                            game_port: row.get(7).unwrap_or(7777),
+                            query_port: row.get(8).unwrap_or(27015),
+                            rcon_port: row.get(9).unwrap_or(27020),
+                            rcon_enabled: true,
+                            ip_address: None,
+                            install_path: row.get(10).unwrap_or_default(),
+                        });
                     }
                 }
             }
@@ -103,27 +173,44 @@ pub async fn get_cluster_servers_health(
         }
 
         let mod_table = if is_ase_resolved { "ase_mods" } else { "mods" };
-        for (id, _, _, _, _, _) in &raw_rows {
-            let mods: Vec<String> = conn
-                .prepare(&format!("SELECT name FROM {} WHERE server_id = ?1 AND enabled = 1", mod_table))
+        let mod_id_col = if is_ase_resolved { "workshop_id" } else { "mod_id" };
+        let backup_table = if is_ase_resolved { "ase_backups" } else { "backups" };
+        for r in &raw_rows {
+            let mut mods: Vec<String> = Vec::new();
+            let mut mod_ids: Vec<String> = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(&format!(
+                "SELECT name, {} FROM {} WHERE server_id = ?1 AND enabled = 1 ORDER BY load_order ASC",
+                mod_id_col, mod_table
+            )) {
+                if let Ok(mut rows) = stmt.query([r.id]) {
+                    while let Ok(Some(row)) = rows.next() {
+                        mods.push(row.get::<_, String>(0).unwrap_or_default());
+                        mod_ids.push(row.get::<_, String>(1).unwrap_or_default());
+                    }
+                }
+            }
+            mod_map.insert(r.id, mods);
+            mod_id_map.insert(r.id, mod_ids);
+
+            let last_bk: Option<String> = conn
+                .query_row(
+                    &format!("SELECT MAX(created_at) FROM {} WHERE server_id = ?1", backup_table),
+                    [r.id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
                 .ok()
-                .and_then(|mut stmt| {
-                    stmt.query_map([*id], |row| row.get::<_, String>(0))
-                        .ok()
-                        .map(|rows| rows.filter_map(|r| r.ok()).collect())
-                })
-                .unwrap_or_default();
-            mod_map.insert(*id, mods);
+                .flatten();
+            last_backup_map.insert(r.id, last_bk);
         }
     }
 
     // Refresh process metrics once for all active PIDs
     let pids: Vec<sysinfo::Pid> = raw_rows
         .iter()
-        .filter_map(|(_, _, _, _, _, pid)| pid.map(sysinfo::Pid::from_u32))
+        .filter_map(|r| r.pid.map(sysinfo::Pid::from_u32))
         .collect();
 
-    let (metrics_by_pid, started_by_pid) = {
+    let (metrics_by_pid, started_by_pid, total_memory_bytes) = {
         let mut sys = state.sys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         sys.refresh_memory();
         if !pids.is_empty() {
@@ -137,12 +224,13 @@ pub async fn get_cluster_servers_health(
         for pid in &pids {
             if let Some(proc_info) = sys.process(*pid) {
                 let cpu_pct = (proc_info.cpu_usage() as f64 / num_cpus).clamp(0.0, 100.0);
-                let ram_pct = ((proc_info.memory() as f64 / total_memory) * 100.0).clamp(0.0, 100.0);
-                metrics.insert(pid.as_u32(), (cpu_pct, ram_pct));
+                let mem_bytes = proc_info.memory();
+                let ram_pct = ((mem_bytes as f64 / total_memory) * 100.0).clamp(0.0, 100.0);
+                metrics.insert(pid.as_u32(), (cpu_pct, ram_pct, mem_bytes));
                 started.insert(pid.as_u32(), proc_info.start_time() as i64);
             }
         }
-        (metrics, started)
+        (metrics, started, sys.total_memory())
     };
 
     log::info!(
@@ -153,61 +241,82 @@ pub async fn get_cluster_servers_health(
     );
 
     let mut servers = Vec::with_capacity(raw_rows.len());
-    for (id, name, status, max_players, last_started, pid_opt) in raw_rows {
-        let lookup_id = if is_ase_resolved { -id.abs() } else { id };
-        let player_count = player_counts
+    for r in raw_rows {
+        let lookup_id = if is_ase_resolved { -r.id.abs() } else { r.id };
+        let player_count_opt = player_counts
             .get(&lookup_id)
             .copied()
-            .or_else(|| if is_ase_resolved { player_counts.get(&id).copied() } else { None })
-            .unwrap_or(0);
-
+            .or_else(|| if is_ase_resolved { player_counts.get(&r.id).copied() } else { None });
         let is_active = matches!(
-            status.to_lowercase().as_str(),
+            r.status.to_lowercase().as_str(),
             "running" | "online" | "starting"
         );
+        let players_available = is_active && player_count_opt.is_some();
+        let player_count = player_count_opt.unwrap_or(0);
 
         let uptime: String = if !is_active {
             "Not running".to_string()
-        } else if let Some(started_ts_str) = &last_started {
+        } else if let Some(started_ts_str) = &r.last_started {
             if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(started_ts_str, "%Y-%m-%d %H:%M:%S") {
                 format_uptime(chrono::Utc::now().timestamp() - dt.and_utc().timestamp())
-            } else if let Some(start_epoch) = pid_opt.and_then(|p| started_by_pid.get(&p).copied()) {
+            } else if let Some(start_epoch) = r.pid.and_then(|p| started_by_pid.get(&p).copied()) {
                 format_uptime(chrono::Utc::now().timestamp() - start_epoch)
             } else {
-                "Online".to_string()
+                "N/A".to_string()
             }
-        } else if let Some(start_epoch) = pid_opt.and_then(|p| started_by_pid.get(&p).copied()) {
+        } else if let Some(start_epoch) = r.pid.and_then(|p| started_by_pid.get(&p).copied()) {
             format_uptime(chrono::Utc::now().timestamp() - start_epoch)
         } else {
-            "Online".to_string()
+            "N/A".to_string()
         };
 
-        let (cpu_usage, ram_usage, fps) = if is_active {
-            if let Some((cpu, ram)) = pid_opt.and_then(|p| metrics_by_pid.get(&p).copied()) {
-                (cpu, ram, 0.0)
-            } else {
-                (0.0, 0.0, 0.0)
-            }
+        let proc_metrics = if is_active {
+            r.pid.and_then(|p| metrics_by_pid.get(&p).copied())
         } else {
-            (0.0, 0.0, 0.0)
+            None
         };
+        let (cpu_usage, ram_usage, ram_bytes, cpu_available, ram_available) = match proc_metrics {
+            Some((cpu, ram, mem_bytes)) => (cpu, ram, Some(mem_bytes), true, true),
+            None => (0.0, 0.0, None, false, false),
+        };
+        let fps = 0.0;
 
-        let crashed = status.contains("crashed");
-        let mods = mod_map.remove(&id).unwrap_or_default();
+        let crashed = r.status.contains("crashed");
+        let mods = mod_map.remove(&r.id).unwrap_or_default();
+        let mod_ids = mod_id_map.remove(&r.id).unwrap_or_default();
+        let mod_count = mod_ids.len();
+        let last_backup = last_backup_map.remove(&r.id).flatten();
 
         servers.push(ServerHealthInfo {
-            id,
-            name,
-            status,
+            id: r.id,
+            name: r.name,
+            status: r.status,
             player_count,
-            max_players,
+            max_players: r.max_players,
             cpu_usage,
             ram_usage,
             fps,
             uptime,
-            last_started,
+            last_started: r.last_started,
             mods,
             crashed,
+            cpu_available,
+            ram_available,
+            players_available,
+            process_id: if is_active { r.pid } else { None },
+            last_backup,
+            mod_count,
+            mod_ids,
+            map_name: r.map_name,
+            game_port: r.game_port,
+            query_port: r.query_port,
+            rcon_port: r.rcon_port,
+            rcon_enabled: r.rcon_enabled,
+            ip_address: r.ip_address,
+            install_path: r.install_path,
+            server_type: if is_ase_resolved { "ASE".to_string() } else { "ASA".to_string() },
+            ram_bytes,
+            total_ram_bytes: if ram_bytes.is_some() { Some(total_memory_bytes) } else { None },
         });
     }
 
