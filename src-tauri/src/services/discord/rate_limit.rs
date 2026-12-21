@@ -31,6 +31,14 @@ impl RateLimiter {
         let now = Instant::now();
         let mut map = self.records.lock().await;
 
+        // Opportunistically prune expired entries so memory stays bounded during long uptimes.
+        if map.len() > 256 {
+            map.retain(|_, ts| {
+                ts.retain(|&t| now.duration_since(t) <= window);
+                !ts.is_empty()
+            });
+        }
+
         let timestamps = map.entry(key).or_default();
 
         // Prune timestamps older than window

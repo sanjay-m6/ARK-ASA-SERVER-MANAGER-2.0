@@ -123,49 +123,54 @@ impl SetupWizard {
         config.admin_channel_id = admin_ch.to_string();
         config.enabled = true;
 
-        // 4. Persist to SQLite DB
-        if let Some(state) = app_handle.try_state::<AppState>() {
-            if let Ok(db) = state.db.lock() {
-                if let Ok(conn) = db.get_connection() {
-                    let _ = conn.execute(
-                        "INSERT INTO discord_bridge_config (
-                            cluster_id, enabled, bot_token, guild_id, channel_id, admin_channel_id,
-                            game_to_discord, discord_to_game, server_list_enabled, server_list_channel_id,
-                            player_list_enabled, player_list_channel_id, show_tribe_names, show_playtime,
-                            notifications_channel_id, updated_at
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CURRENT_TIMESTAMP)
-                        ON CONFLICT(cluster_id) DO UPDATE SET
-                            enabled=excluded.enabled,
-                            guild_id=excluded.guild_id,
-                            channel_id=excluded.channel_id,
-                            admin_channel_id=excluded.admin_channel_id,
-                            server_list_enabled=excluded.server_list_enabled,
-                            server_list_channel_id=excluded.server_list_channel_id,
-                            player_list_enabled=excluded.player_list_enabled,
-                            player_list_channel_id=excluded.player_list_channel_id,
-                            notifications_channel_id=excluded.notifications_channel_id,
-                            updated_at=CURRENT_TIMESTAMP",
-                        rusqlite::params![
-                            config.cluster_id,
-                            1,
-                            config.bot_token,
-                            config.guild_id,
-                            config.channel_id,
-                            config.admin_channel_id,
-                            if config.game_to_discord { 1 } else { 0 },
-                            if config.discord_to_game { 1 } else { 0 },
-                            1,
-                            config.server_list_channel_id,
-                            1,
-                            config.player_list_channel_id,
-                            if config.show_tribe_names { 1 } else { 0 },
-                            if config.show_playtime { 1 } else { 0 },
-                            config.notifications_channel_id,
-                        ],
-                    );
+        // 4. Persist to SQLite DB on blocking worker
+        let ah_db = app_handle.clone();
+        let cfg_db = config.clone();
+        let _ = super::bridge_core::run_db_blocking("ASA", "setup_persist_config", move || {
+            if let Some(state) = ah_db.try_state::<AppState>() {
+                if let Ok(db) = state.db.lock() {
+                    if let Ok(conn) = db.get_connection() {
+                        let _ = conn.execute(
+                            "INSERT INTO discord_bridge_config (
+                                cluster_id, enabled, bot_token, guild_id, channel_id, admin_channel_id,
+                                game_to_discord, discord_to_game, server_list_enabled, server_list_channel_id,
+                                player_list_enabled, player_list_channel_id, show_tribe_names, show_playtime,
+                                notifications_channel_id, updated_at
+                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CURRENT_TIMESTAMP)
+                            ON CONFLICT(cluster_id) DO UPDATE SET
+                                enabled=excluded.enabled,
+                                guild_id=excluded.guild_id,
+                                channel_id=excluded.channel_id,
+                                admin_channel_id=excluded.admin_channel_id,
+                                server_list_enabled=excluded.server_list_enabled,
+                                server_list_channel_id=excluded.server_list_channel_id,
+                                player_list_enabled=excluded.player_list_enabled,
+                                player_list_channel_id=excluded.player_list_channel_id,
+                                notifications_channel_id=excluded.notifications_channel_id,
+                                updated_at=CURRENT_TIMESTAMP",
+                            rusqlite::params![
+                                cfg_db.cluster_id,
+                                1,
+                                cfg_db.bot_token,
+                                cfg_db.guild_id,
+                                cfg_db.channel_id,
+                                cfg_db.admin_channel_id,
+                                if cfg_db.game_to_discord { 1 } else { 0 },
+                                if cfg_db.discord_to_game { 1 } else { 0 },
+                                1,
+                                cfg_db.server_list_channel_id,
+                                1,
+                                cfg_db.player_list_channel_id,
+                                if cfg_db.show_tribe_names { 1 } else { 0 },
+                                if cfg_db.show_playtime { 1 } else { 0 },
+                                cfg_db.notifications_channel_id,
+                            ],
+                        );
+                    }
                 }
             }
-        }
+        })
+        .await;
 
         // 5. Emit event to Tauri frontend
         let payload = serde_json::json!({
@@ -330,47 +335,66 @@ impl SetupWizard {
         let (alerts_ch, _) = get_or_create_channel("🚨-server-alerts", "Automated crash, recovery, and mod watchdog alerts", false, true).await?;
         let (admin_ch, _) = get_or_create_channel("🔒-admin-console", "Restricted remote RCON administrative console", true, false).await?;
 
-        // 3. Update DB
-        {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let table_name = if is_ase {
-                            "ase_discord_bridge_config"
-                        } else {
-                            "discord_bridge_config"
-                        };
-                        let sql = format!(
-                            "UPDATE {} SET
-                                guild_id = ?1,
-                                channel_id = ?2,
-                                admin_channel_id = ?3,
-                                server_list_enabled = 1,
-                                server_list_channel_id = ?4,
-                                player_list_enabled = 1,
-                                player_list_channel_id = ?5,
-                                notifications_channel_id = ?6,
-                                enabled = 1,
-                                updated_at = CURRENT_TIMESTAMP
-                            WHERE cluster_id = ?7",
-                            table_name
-                        );
-                        let _ = conn.execute(
-                            &sql,
-                            rusqlite::params![
-                                guild_id_str,
-                                cross_chat_ch.to_string(),
-                                admin_ch.to_string(),
-                                status_ch.to_string(),
-                                roster_ch.to_string(),
-                                alerts_ch.to_string(),
-                                cluster_id
-                            ],
-                        );
+        // 3. Update DB on blocking worker
+        let ah_db = app_handle.clone();
+        let guild_id_db = guild_id_str.to_string();
+        let cross_chat_str = cross_chat_ch.to_string();
+        let admin_ch_str = admin_ch.to_string();
+        let status_ch_str = status_ch.to_string();
+        let roster_ch_str = roster_ch.to_string();
+        let alerts_ch_str = alerts_ch.to_string();
+        let _ = super::bridge_core::run_db_blocking(
+            if is_ase { "ASE" } else { "ASA" },
+            "setup_desktop_persist_config",
+            move || {
+                if let Some(state) = ah_db.try_state::<AppState>() {
+                    if let Ok(db) = state.db.lock() {
+                        if let Ok(conn) = db.get_connection() {
+                            let sql = if is_ase {
+                                "UPDATE ase_discord_bridge_config SET
+                                    guild_id = ?1,
+                                    channel_id = ?2,
+                                    admin_channel_id = ?3,
+                                    server_list_enabled = 1,
+                                    server_list_channel_id = ?4,
+                                    player_list_enabled = 1,
+                                    player_list_channel_id = ?5,
+                                    notifications_channel_id = ?6,
+                                    enabled = 1,
+                                    updated_at = CURRENT_TIMESTAMP
+                                WHERE cluster_id = ?7"
+                            } else {
+                                "UPDATE discord_bridge_config SET
+                                    guild_id = ?1,
+                                    channel_id = ?2,
+                                    admin_channel_id = ?3,
+                                    server_list_enabled = 1,
+                                    server_list_channel_id = ?4,
+                                    player_list_enabled = 1,
+                                    player_list_channel_id = ?5,
+                                    notifications_channel_id = ?6,
+                                    enabled = 1,
+                                    updated_at = CURRENT_TIMESTAMP
+                                WHERE cluster_id = ?7"
+                            };
+                            let _ = conn.execute(
+                                sql,
+                                rusqlite::params![
+                                    guild_id_db,
+                                    cross_chat_str,
+                                    admin_ch_str,
+                                    status_ch_str,
+                                    roster_ch_str,
+                                    alerts_ch_str,
+                                    cluster_id
+                                ],
+                            );
+                        }
                     }
                 }
-            }
-        }
+            },
+        )
+        .await;
 
         // 4. Emit event
         let payload = serde_json::json!({

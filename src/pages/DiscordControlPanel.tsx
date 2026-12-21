@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import {
@@ -60,6 +60,8 @@ interface DiscordBridgeStatus {
   commands_processed: number;
   last_command: string | null;
   last_command_user: string | null;
+  lifecycle_state?: string;
+  last_error_category?: string | null;
 }
 
 interface DiscordControlPanelProps {
@@ -82,6 +84,17 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   const [selectedServer, setSelectedServer] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const refreshInFlightRef = useRef(false);
+  const requestGenRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (propClusterId) return;
@@ -107,20 +120,21 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
     };
   }, [propClusterId, isAse]);
 
-  const fetchServerHealth = useCallback(async () => {
+  const fetchServerHealth = useCallback(async (gen?: number) => {
     if (effectiveClusterId === null) return;
     try {
       const result = await invoke<ServerHealth[]>('get_cluster_servers_health', {
         clusterId: effectiveClusterId,
         isAse,
       });
+      if (!mountedRef.current || (gen !== undefined && gen !== requestGenRef.current)) return;
       setServers(result);
     } catch (err) {
       console.error('Failed to fetch server health:', err);
     }
   }, [effectiveClusterId, isAse]);
 
-  const fetchPlayers = useCallback(async (serverId?: number) => {
+  const fetchPlayers = useCallback(async (serverId?: number, gen?: number) => {
     if (effectiveClusterId === null) return;
     try {
       const result = await invoke<PlayerInfo[]>('get_active_players', {
@@ -128,41 +142,67 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
         clusterId: effectiveClusterId,
         isAse,
       });
+      if (!mountedRef.current || (gen !== undefined && gen !== requestGenRef.current)) return;
       setPlayers(result);
     } catch (err) {
       console.error('Failed to fetch players:', err);
     }
   }, [effectiveClusterId, isAse]);
 
-  const fetchBridgeStatus = useCallback(async () => {
+  const fetchBridgeStatus = useCallback(async (gen?: number) => {
     if (effectiveClusterId === null) return;
     try {
       const result = await invoke<DiscordBridgeStatus>(
         'get_discord_bridge_status',
         { clusterId: effectiveClusterId, isAse }
       );
+      if (!mountedRef.current || (gen !== undefined && gen !== requestGenRef.current)) return;
       setBridgeStatus(result);
+      if (result.lifecycle_state === 'failed' || result.last_error_category) {
+        setBridgeError(result.last_error_category ? `Bridge error: ${result.last_error_category}` : 'Discord bridge failed.');
+      } else {
+        setBridgeError(null);
+      }
     } catch (err) {
+      if (!mountedRef.current || (gen !== undefined && gen !== requestGenRef.current)) return;
       console.error('Failed to fetch bridge status:', err);
+      const msg = String(err);
+      if (!msg.toLowerCase().includes('not configured')) {
+        setBridgeError(msg);
+      }
     }
   }, [effectiveClusterId, isAse]);
 
+  const refreshAll = useCallback(async (force = false) => {
+    if (effectiveClusterId === null) return;
+    if (refreshInFlightRef.current && !force) return;
+    refreshInFlightRef.current = true;
+    const gen = ++requestGenRef.current;
+    try {
+      await Promise.allSettled([
+        fetchServerHealth(gen),
+        fetchPlayers(undefined, gen),
+        fetchBridgeStatus(gen),
+      ]);
+    } finally {
+      if (gen === requestGenRef.current) {
+        refreshInFlightRef.current = false;
+      }
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [effectiveClusterId, fetchServerHealth, fetchPlayers, fetchBridgeStatus]);
+
   useEffect(() => {
     if (effectiveClusterId === null) return;
-    let cancelled = false;
-    const init = async () => {
-      await Promise.all([fetchServerHealth(), fetchPlayers(), fetchBridgeStatus()]);
-      if (!cancelled) setLoading(false);
-    };
+    void refreshAll(true);
 
-    void init();
-
-    const interval = autoRefresh ? setInterval(() => { void init(); }, 5000) : null;
+    const interval = autoRefresh ? setInterval(() => { void refreshAll(false); }, 5000) : null;
     return () => {
-      cancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, [effectiveClusterId, autoRefresh, fetchServerHealth, fetchPlayers, fetchBridgeStatus]);
+  }, [effectiveClusterId, autoRefresh, refreshAll]);
 
   useTauriEvent('server-health-update', useCallback(async () => {
     await fetchServerHealth();
@@ -311,7 +351,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
             <span>{t('discordControlPanel.autoRefresh', 'Auto-refresh (5s)')}</span>
           </label>
           <button
-            onClick={() => Promise.all([fetchServerHealth(), fetchPlayers(), fetchBridgeStatus()])}
+            onClick={() => void refreshAll(true)}
             className={cn(
               'inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer',
               theme.primaryButton
@@ -352,6 +392,39 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
           ) : undefined
         }
       />
+
+      {bridgeError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" strokeWidth={1.5} />
+            <span className="truncate">{bridgeError}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  if (isAse) {
+                    await invoke('stop_ase_discord_bridge');
+                    await invoke('start_ase_discord_bridge');
+                  } else {
+                    await invoke('stop_discord_bridge');
+                    await invoke('start_discord_bridge');
+                  }
+                  setBridgeError(null);
+                  void refreshAll(true);
+                } catch (e) {
+                  toast.error(String(e));
+                }
+              }}
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-medium cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
+              <span>{t('discordHub.restartBridge', 'Restart Bridge')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {bridgeStatus && (
         <section className="p-5 bg-[var(--surface)] border border-[var(--border)] rounded-xl space-y-4">

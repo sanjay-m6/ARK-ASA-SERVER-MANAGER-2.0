@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
     Settings,
     Eye,
@@ -61,23 +61,29 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
     const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'error'>('idle');
     const [connectionMessage, setConnectionMessage] = useState('');
     const [showGuide, setShowGuide] = useState(false);
+    const mountedRef = useRef(true);
+    const configReqGenRef = useRef(0);
 
     useEffect(() => {
-        let active = true;
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        const reqGen = ++configReqGenRef.current;
         const fetchConfig = async () => {
             try {
                 const existingConfig = await getAseDiscordBridgeConfig(clusterId);
-                if (existingConfig && active) {
+                if (existingConfig && mountedRef.current && reqGen === configReqGenRef.current) {
                     setConfig(existingConfig);
                 }
             } catch (error) {
                 console.error('Failed to load Discord config:', error);
             }
         };
-        fetchConfig();
-        return () => {
-            active = false;
-        };
+        void fetchConfig();
     }, [clusterId]);
 
     const handleTestConnection = async () => {
@@ -92,23 +98,29 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
         setConnectionStatus('idle');
         try {
             const result = await testAseDiscordBridgeConnection(token, channelId);
-            setConnectionStatus('success');
-            setConnectionMessage(
-                result
-                    ? t('ase.discordBridge.connSuccess', 'Connection successful')
-                    : t('ase.discordBridge.connFailed', 'Connection failed')
-            );
+            if (mountedRef.current) {
+                setConnectionStatus('success');
+                setConnectionMessage(
+                    result
+                        ? t('ase.discordBridge.connSuccess', 'Connection successful')
+                        : t('ase.discordBridge.connFailed', 'Connection failed')
+                );
+            }
             toast.success(
                 result
                     ? t('ase.discordBridge.connSuccess', 'Connection successful')
                     : t('ase.discordBridge.connFailed', 'Connection failed')
             );
         } catch (error) {
-            setConnectionStatus('error');
-            setConnectionMessage(String(error));
+            if (mountedRef.current) {
+                setConnectionStatus('error');
+                setConnectionMessage(String(error));
+            }
             toast.error(String(error));
         } finally {
-            setIsTesting(false);
+            if (mountedRef.current) {
+                setIsTesting(false);
+            }
         }
     };
 
@@ -125,14 +137,18 @@ export default function ASEDiscordBridgeSettings({ clusterId, clusterName }: Dis
         setIsSaving(true);
         try {
             await saveAseDiscordBridgeConfig(payload);
-            setConfig(payload);
+            if (mountedRef.current) {
+                setConfig(payload);
+            }
             toast.success(t('discord.settingsSaved'));
         } catch (error) {
             console.error(error);
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('discord.saveFailed', { error: message }));
         } finally {
-            setIsSaving(false);
+            if (mountedRef.current) {
+                setIsSaving(false);
+            }
         }
     };
 

@@ -272,16 +272,12 @@ pub async fn save_discord_bridge_config(
         }
     }
 
-    // 2. Update In-Memory Service Config
+    // 2. Update In-Memory Service Config (does not mark running or spawn duplicate gateway)
     state.discord_bridge.configure(config.clone()).await;
 
-    // 3. Restart Service if enabled (always restart to apply config changes + gateway)
+    // 3. Restart Service atomically if enabled (cancels previous generation immediately, no flaky sleep)
     if config.enabled {
-        // Stop first to reset state, then start fresh with new config
-        state.discord_bridge.stop();
-        // Wait for the old gateway connection to fully shut down before reconnecting
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        state.discord_bridge.clone().start();
+        state.discord_bridge.clone().restart();
     } else {
         state.discord_bridge.stop();
     }
@@ -414,11 +410,18 @@ pub async fn get_discord_bridge_config(
 /// Start the Discord Bridge manually
 #[tauri::command]
 pub async fn start_discord_bridge(state: State<'_, AppState>) -> Result<(), String> {
-    let active_cfg = state
-        .discord_bridge
-        .get_config()
-        .await
-        .or_else(|| state.discord_bridge.load_config_from_db());
+    let active_cfg = match state.discord_bridge.get_config().await {
+        Some(cfg) => Some(cfg),
+        None => {
+            let bridge = state.discord_bridge.clone();
+            crate::services::discord::bridge_core::run_db_blocking("ASA", "start_load_config", move || {
+                bridge.load_config_from_db()
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+    };
 
     let Some(cfg) = active_cfg else {
         state.discord_bridge.stop();
@@ -468,8 +471,8 @@ pub async fn generate_bot_invite_url(bot_token: String) -> Result<String, String
         return Err("Bot token is required".to_string());
     }
 
-    // Fetch bot's application ID via /users/@me
-    let client = reqwest::Client::new();
+    // Fetch bot's application ID via /users/@me with bounded timeout
+    let client = crate::services::discord::bridge_core::build_discord_http_client();
     let response = client
         .get("https://discord.com/api/v10/users/@me")
         .header("Authorization", format!("Bot {}", bot_token))
@@ -789,85 +792,87 @@ pub struct DiscordDiagnosticsInfo {
     pub admin_channel_id: String,
     pub pending_actions_count: i64,
     pub linked_players_count: i64,
+    #[serde(default)]
+    pub lifecycle_state: String,
+    #[serde(default)]
+    pub config_available: bool,
+    #[serde(default)]
+    pub last_command: Option<String>,
+    #[serde(default)]
+    pub last_successful_dashboard_refresh: Option<String>,
+    #[serde(default)]
+    pub last_gateway_event: Option<String>,
+    #[serde(default)]
+    pub last_error_category: Option<String>,
+    #[serde(default)]
+    pub active_worker_count: u64,
+    #[serde(default)]
+    pub reconnect_count: u64,
 }
 
-/// Get detailed diagnostics for the Discord bridge
+/// Get detailed diagnostics for the Discord bridge.
+/// Reads the lightweight non-blocking health snapshot so diagnostics NEVER wait behind
+/// the bridge configuration mutex or any network operation. Credentials are never included.
 #[tauri::command]
 pub async fn get_discord_diagnostics(
-    state: State<'_, AppState>,
+    app_handle: tauri::AppHandle,
+    _state: State<'_, AppState>,
     cluster_id: i64,
 ) -> Result<DiscordDiagnosticsInfo, String> {
-    let is_running = state.discord_bridge.is_running();
-    let gateway_connected = state.discord_bridge.gateway_running.load(std::sync::atomic::Ordering::Relaxed);
-    let commands_processed = state.discord_bridge.commands_processed.load(std::sync::atomic::Ordering::Relaxed);
-    
-    let uptime_seconds = {
-        let started = state.discord_bridge.started_at.lock().await;
-        started.map(|t| t.elapsed().as_secs()).unwrap_or(0)
-    };
+    let snap = _state.discord_bridge.get_health_info();
 
-    let config_opt = state.discord_bridge.get_config().await;
-
-    let (pending_actions_count, linked_players_count) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-        let pending: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM discord_pending_actions WHERE status = 'pending'",
-            [],
-            |r| r.get(0),
-        ).unwrap_or(0);
-        let linked: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM discord_player_links WHERE cluster_id = ?1",
-            [cluster_id],
-            |r| r.get(0),
-        ).unwrap_or(0);
-        (pending, linked)
-    };
-
-    let cfg = config_opt.unwrap_or(DiscordBridgeConfig {
-        cluster_id,
-        enabled: false,
-        bot_token: String::new(),
-        guild_id: String::new(),
-        channel_id: String::new(),
-        game_to_discord: false,
-        discord_to_game: false,
-        server_list_enabled: false,
-        server_list_channel_id: String::new(),
-        server_list_message_id: String::new(),
-        player_list_enabled: false,
-        player_list_channel_id: String::new(),
-        player_list_message_id: String::new(),
-        show_tribe_names: false,
-        show_playtime: false,
-        admin_channel_id: String::new(),
-        admin_role_ids: vec![],
-        moderator_role_ids: vec![],
-        notifications_channel_id: String::new(),
-        notify_player_join_leave: true,
-        notify_server_crashes: true,
-        notify_server_recovery: true,
-        notify_scheduled_restarts: true,
-        notify_backup_completion: true,
-        notify_performance_alerts: true,
-        notify_mod_watchdog: true,
-        notify_anti_cheat: true,
-        status_update_interval: 60,
-    });
+    let (db_pending_actions, linked_players_count) =
+        crate::services::discord::bridge_core::run_db_blocking("ASA", "diagnostics_counts", move || {
+            use tauri::Manager;
+            let Some(st) = app_handle.try_state::<AppState>() else {
+                return (0i64, 0i64);
+            };
+            let Ok(db) = st.db.lock() else {
+                return (0i64, 0i64);
+            };
+            let Ok(conn) = db.get_connection() else {
+                return (0i64, 0i64);
+            };
+            let pending: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM discord_pending_actions WHERE status = 'pending'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let linked: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM discord_player_links WHERE cluster_id = ?1",
+                    [cluster_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            (pending, linked)
+        })
+        .await
+        .unwrap_or((0, 0));
 
     Ok(DiscordDiagnosticsInfo {
-        is_running,
-        gateway_connected,
-        commands_processed,
-        uptime_seconds,
-        guild_id: cfg.guild_id,
-        status_channel_id: cfg.server_list_channel_id,
-        player_channel_id: cfg.player_list_channel_id,
-        cross_chat_channel_id: cfg.channel_id,
-        alerts_channel_id: cfg.notifications_channel_id,
-        admin_channel_id: cfg.admin_channel_id,
-        pending_actions_count,
+        is_running: snap.is_running,
+        gateway_connected: snap.gateway_connected,
+        commands_processed: snap.commands_processed,
+        uptime_seconds: snap.uptime_seconds,
+        guild_id: snap.guild_id,
+        status_channel_id: snap.status_channel_id,
+        player_channel_id: snap.player_channel_id,
+        cross_chat_channel_id: snap.cross_chat_channel_id,
+        alerts_channel_id: snap.alerts_channel_id,
+        admin_channel_id: snap.admin_channel_id,
+        pending_actions_count: db_pending_actions + snap.pending_command_count as i64,
         linked_players_count,
+        lifecycle_state: snap.lifecycle_state.as_str().to_string(),
+        config_available: snap.config_available,
+        last_command: snap.last_command,
+        last_successful_dashboard_refresh: snap.last_successful_dashboard_refresh,
+        last_gateway_event: snap.last_gateway_event,
+        last_error_category: snap.last_error_category,
+        active_worker_count: snap.active_worker_count,
+        reconnect_count: snap.reconnect_count,
     })
 }
 
@@ -947,10 +952,7 @@ pub async fn refresh_discord_dashboard(
 /// Measure real HTTPS round-trip latency (ms) to the Discord gateway endpoint
 #[tauri::command]
 pub async fn measure_discord_gateway_ping() -> Result<u64, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let client = crate::services::discord::bridge_core::build_discord_http_client();
 
     let start = std::time::Instant::now();
     let resp = client
@@ -1028,7 +1030,7 @@ pub async fn send_discord_hub_message(
 
     if let (Some(token), Some(channel_id)) = (bot_token_opt, channel_id_opt) {
         if !token.trim().is_empty() && !channel_id.trim().is_empty() {
-            let client = reqwest::Client::new();
+            let client = crate::services::discord::bridge_core::build_discord_http_client();
             let url = format!("https://discord.com/api/v10/channels/{}/messages", channel_id.trim());
             let payload = serde_json::json!({
                 "content": format!("**[Admin Broadcast]** {}", trimmed)

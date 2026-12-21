@@ -204,34 +204,45 @@ pub async fn get_cluster_servers_health(
         }
     }
 
-    // Refresh process metrics once for all active PIDs
+    // Refresh process metrics once for all active PIDs off the async worker pool
     let pids: Vec<sysinfo::Pid> = raw_rows
         .iter()
         .filter_map(|r| r.pid.map(sysinfo::Pid::from_u32))
         .collect();
 
-    let (metrics_by_pid, started_by_pid, total_memory_bytes) = {
-        let mut sys = state.sys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        sys.refresh_memory();
-        if !pids.is_empty() {
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
-        }
-        let num_cpus = sys.cpus().len().max(1) as f64;
-        let total_memory = (sys.total_memory().max(1)) as f64;
-
-        let mut metrics = std::collections::HashMap::new();
-        let mut started = std::collections::HashMap::new();
-        for pid in &pids {
-            if let Some(proc_info) = sys.process(*pid) {
-                let cpu_pct = (proc_info.cpu_usage() as f64 / num_cpus).clamp(0.0, 100.0);
-                let mem_bytes = proc_info.memory();
-                let ram_pct = ((mem_bytes as f64 / total_memory) * 100.0).clamp(0.0, 100.0);
-                metrics.insert(pid.as_u32(), (cpu_pct, ram_pct, mem_bytes));
-                started.insert(pid.as_u32(), proc_info.start_time() as i64);
+    let app_handle_opt = Some(state.app_handle.clone());
+    let (metrics_by_pid, started_by_pid, total_memory_bytes) =
+        crate::services::discord::bridge_core::run_db_blocking("panel", "cluster_process_metrics", move || {
+            use tauri::Manager;
+            let Some(app_handle) = app_handle_opt else {
+                return (std::collections::HashMap::new(), std::collections::HashMap::new(), 0u64);
+            };
+            let Some(st) = app_handle.try_state::<AppState>() else {
+                return (std::collections::HashMap::new(), std::collections::HashMap::new(), 0u64);
+            };
+            let mut sys = st.sys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            sys.refresh_memory();
+            if !pids.is_empty() {
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
             }
-        }
-        (metrics, started, sys.total_memory())
-    };
+            let num_cpus = sys.cpus().len().max(1) as f64;
+            let total_memory = (sys.total_memory().max(1)) as f64;
+
+            let mut metrics = std::collections::HashMap::new();
+            let mut started = std::collections::HashMap::new();
+            for pid in &pids {
+                if let Some(proc_info) = sys.process(*pid) {
+                    let cpu_pct = (proc_info.cpu_usage() as f64 / num_cpus).clamp(0.0, 100.0);
+                    let mem_bytes = proc_info.memory();
+                    let ram_pct = ((mem_bytes as f64 / total_memory) * 100.0).clamp(0.0, 100.0);
+                    metrics.insert(pid.as_u32(), (cpu_pct, ram_pct, mem_bytes));
+                    started.insert(pid.as_u32(), proc_info.start_time() as i64);
+                }
+            }
+            (metrics, started, sys.total_memory())
+        })
+        .await
+        .unwrap_or_default();
 
     log::info!(
         "🔍 [DiscordPanel] get_cluster_servers_health for cluster {}: found {} servers (is_ase: {})",
@@ -428,7 +439,8 @@ pub async fn get_active_players(
     resolve_player_infos(&state, active_sessions, cluster_id, server_id, is_ase)
 }
 
-/// Get Discord bridge status (supports both ASA and ASE bridges)
+/// Get Discord bridge status (supports both ASA and ASE bridges).
+/// Uses non-blocking health snapshots so IPC never hangs behind a config mutex or network call.
 #[tauri::command]
 pub async fn get_discord_bridge_status(
     state: State<'_, AppState>,
@@ -436,19 +448,19 @@ pub async fn get_discord_bridge_status(
     is_ase: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if is_ase == Some(true) {
-        let cfg = state.ase_discord_bridge.get_config().await;
-        if cfg.as_ref().map(|c| c.cluster_id) != Some(cluster_id) {
+        let snap = state.ase_discord_bridge.get_health_info();
+        if snap.cluster_id != Some(cluster_id) {
             return Err("ASE Discord bridge not configured for this cluster".to_string());
         }
         let status = state.ase_discord_bridge.get_status().await;
         return serde_json::to_value(status).map_err(|e| e.to_string());
     }
 
-    let cfg = state.discord_bridge.get_config().await;
-    if cfg.as_ref().map(|c| c.cluster_id) != Some(cluster_id) {
+    let snap = state.discord_bridge.get_health_info();
+    if snap.cluster_id != Some(cluster_id) {
         if is_ase.is_none() {
-            let ase_cfg = state.ase_discord_bridge.get_config().await;
-            if ase_cfg.as_ref().map(|c| c.cluster_id) == Some(cluster_id) {
+            let ase_snap = state.ase_discord_bridge.get_health_info();
+            if ase_snap.cluster_id == Some(cluster_id) {
                 let status = state.ase_discord_bridge.get_status().await;
                 return serde_json::to_value(status).map_err(|e| e.to_string());
             }

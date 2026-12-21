@@ -127,40 +127,42 @@ impl DashboardBuilder {
         app_handle: &AppHandle,
         cluster_id: i64,
     ) -> Result<serde_json::Value, String> {
-        let servers = Self::fetch_servers(app_handle, cluster_id)?;
-        
+        let ah_for_db = app_handle.clone();
+        let servers = super::bridge_core::run_db_blocking("ASA", "dashboard_fetch_servers", move || {
+            Self::fetch_servers(&ah_for_db, cluster_id)
+        })
+        .await??;
+
         let player_counts = if let Some(state) = app_handle.try_state::<AppState>() {
             state.player_intelligence.get_player_counts().await
         } else {
             std::collections::HashMap::new()
         };
 
-        // System CPU and Memory Telemetry
-        let (cpu_usage, ram_usage, ram_used_gb, ram_total_gb) = {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(mut sys) = state.sys.lock() {
-                    sys.refresh_cpu_usage();
-                    sys.refresh_memory();
-                    let cpus = sys.cpus();
-                    let cpu_u = if !cpus.is_empty() {
-                        cpus.iter().map(|c| c.cpu_usage()).sum::<f32>() as f64 / cpus.len() as f64
-                    } else {
-                        0.0
-                    };
-                    let used_gb = sys.used_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
-                    let total_gb = sys.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
-                    let ram_u = if total_gb > 0.0 { (used_gb / total_gb) * 100.0 } else { 0.0 };
-                    (cpu_u, ram_u, used_gb, total_gb)
-                } else {
-                    (0.0, 0.0, 0.0, 0.0)
-                }
-            } else {
-                (0.0, 0.0, 0.0, 0.0)
+        // Reuse cached system metrics (refreshed off-thread with coalescing and TTL)
+        let metrics_opt = super::bridge_core::SystemMetricsCache::global()
+            .get_or_refresh(app_handle)
+            .await;
+        let (cpu_field_value, ram_field_value) = match metrics_opt {
+            Some(m) => {
+                let stale_suffix = if m.is_stale { " *(cached)*" } else { "" };
+                (
+                    format!("`{}` `{:.1}%`{}", render_bar(m.cpu_usage, 10), m.cpu_usage, stale_suffix),
+                    format!(
+                        "`{}` `{:.1}%` ({:.1}/{:.1} GB){}",
+                        render_bar(m.ram_usage, 10),
+                        m.ram_usage,
+                        m.ram_used_gb,
+                        m.ram_total_gb,
+                        stale_suffix
+                    ),
+                )
             }
+            None => (
+                "`Unavailable`".to_string(),
+                "`Unavailable`".to_string(),
+            ),
         };
-
-        let cpu_bar = render_bar(cpu_usage, 10);
-        let ram_bar = render_bar(ram_usage, 10);
 
         let mut desc = format!("⏱️ **Cluster Command Center** • Updated: <t:{}:R>\n\n", chrono::Utc::now().timestamp());
         let mut select_options = Vec::new();
@@ -281,12 +283,12 @@ impl DashboardBuilder {
                 "fields": [
                     {
                         "name": "💻 Host CPU Usage",
-                        "value": format!("`{}` `{:.1}%`", cpu_bar, cpu_usage),
+                        "value": cpu_field_value,
                         "inline": true
                     },
                     {
                         "name": "🧠 Host RAM Usage",
-                        "value": format!("`{}` `{:.1}%` ({:.1}/{:.1} GB)", ram_bar, ram_usage, ram_used_gb, ram_total_gb),
+                        "value": ram_field_value,
                         "inline": true
                     },
                     {
@@ -310,17 +312,17 @@ impl DashboardBuilder {
         app_handle: &AppHandle,
         server_id: i64,
     ) -> Result<(serenity::all::CreateEmbed, Vec<serenity::all::CreateActionRow>), String> {
-        let state = app_handle.try_state::<AppState>().ok_or("AppState not found")?;
-        
-        let server_info: Option<(String, String, String, i32, Option<String>)> = {
-            let db_opt = state.db.lock().ok();
-            db_opt.and_then(|db| {
+        let ah_for_db = app_handle.clone();
+        let server_info: Option<(String, String, String, i32, Option<String>)> =
+            super::bridge_core::run_db_blocking("ASA", "dashboard_server_controls", move || {
+                let state = ah_for_db.try_state::<AppState>()?;
+                let db = state.db.lock().ok()?;
                 let conn = db.get_connection().ok()?;
                 // Try ASA
                 if let Ok(info) = conn.query_row(
                     "SELECT name, status, map_name, max_players, last_started FROM servers WHERE id = ?1",
                     [server_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 ) {
                     return Some(info);
                 }
@@ -328,10 +330,15 @@ impl DashboardBuilder {
                 conn.query_row(
                     "SELECT name, status, map_name, max_players, NULL FROM ase_servers WHERE id = ?1",
                     [server_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
-                ).ok()
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .ok()
             })
-        };
+            .await
+            .ok()
+            .flatten();
+
+        let state = app_handle.try_state::<AppState>().ok_or("AppState not found")?;
 
         let (name, status, map_name, max_players, last_started) = server_info.ok_or_else(|| format!("Server #{} not found", server_id))?;
         

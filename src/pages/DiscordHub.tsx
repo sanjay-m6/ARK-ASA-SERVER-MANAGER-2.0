@@ -134,6 +134,14 @@ interface DiscordBridgeStatus {
     commands_processed: number;
     last_command: string | null;
     last_command_user: string | null;
+    lifecycle_state?: string;
+    config_available?: boolean;
+    last_successful_dashboard_refresh?: string | null;
+    last_gateway_event?: string | null;
+    last_error_category?: string | null;
+    pending_command_count?: number;
+    active_worker_count?: number;
+    reconnect_count?: number;
 }
 
 type HubTabId =
@@ -251,27 +259,61 @@ export default function DiscordHub() {
     const [commandSearch, setCommandSearch] = useState('');
     const [commandCategory, setCommandCategory] = useState<CommandCategory>('all');
     const [simulatedServerIndex, setSimulatedServerIndex] = useState(0);
+    const [bridgeError, setBridgeError] = useState<string | null>(null);
+
+    const mountedRef = useRef(true);
+    const pollInFlightRef = useRef(false);
+    const pollGenRef = useRef(0);
+    const configGenRef = useRef(0);
+    const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (copyTimeoutRef.current) {
+                clearTimeout(copyTimeoutRef.current);
+                copyTimeoutRef.current = null;
+            }
+        };
+    }, []);
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
         setCopiedSnippet(text);
         toast.success(t('discordHub.copied', { defaultValue: 'Copied "{{text}}" to clipboard', text }));
-        setTimeout(() => setCopiedSnippet(null), 2200);
+        if (copyTimeoutRef.current) {
+            clearTimeout(copyTimeoutRef.current);
+        }
+        copyTimeoutRef.current = setTimeout(() => {
+            if (mountedRef.current) {
+                setCopiedSnippet(null);
+            }
+        }, 2200);
     };
 
     const refreshRealPing = useCallback(async () => {
         try {
             const ms = await measureDiscordGatewayPing();
-            setGatewayPing(ms);
+            if (mountedRef.current) {
+                setGatewayPing(ms);
+            }
             return ms;
         } catch {
-            setGatewayPing(null);
+            if (mountedRef.current) {
+                setGatewayPing(null);
+            }
             return null;
         }
     }, []);
 
     const fetchHealthAndBridge = useCallback(
-        async (clusterId: number) => {
+        async (clusterId: number, force = false) => {
+            if (pollInFlightRef.current && !force) {
+                return;
+            }
+            pollInFlightRef.current = true;
+            const myGen = ++pollGenRef.current;
             try {
                 const [health, playersList, status, links, logs, rl] = await Promise.allSettled([
                     invoke<ServerHealthInfo[]>('get_cluster_servers_health', { clusterId, isAse }),
@@ -282,6 +324,10 @@ export default function DiscordHub() {
                     isAse ? getAseDiscordRateLimitConfig(clusterId) : getDiscordRateLimitConfig(clusterId),
                 ]);
 
+                if (!mountedRef.current || myGen !== pollGenRef.current) {
+                    return;
+                }
+
                 if (health.status === 'fulfilled' && Array.isArray(health.value)) {
                     setServerHealth(health.value);
                 }
@@ -290,11 +336,27 @@ export default function DiscordHub() {
                 }
                 if (status.status === 'fulfilled' && status.value) {
                     setBridgeStatus(status.value);
-                    if (status.value.is_running) {
+                    if (status.value.lifecycle_state === 'failed' || status.value.last_error_category) {
+                        setBridgeError(
+                            status.value.last_error_category
+                                ? `Bridge reported: ${status.value.last_error_category}`
+                                : 'Discord bridge entered a failed state.'
+                        );
+                    } else {
+                        setBridgeError(null);
+                    }
+                    if (status.value.lifecycle_state === 'failed') {
+                        setConnectionState('disconnected');
+                    } else if (status.value.is_running) {
                         setConnectionState(status.value.gateway_connected ? 'connected' : 'checking');
-                        refreshRealPing();
+                        void refreshRealPing();
                     } else {
                         setConnectionState('disconnected');
+                    }
+                } else if (status.status === 'rejected') {
+                    const reason = String(status.reason ?? '');
+                    if (!reason.toLowerCase().includes('not configured')) {
+                        setBridgeError(reason || 'Failed to read Discord bridge status');
                     }
                 }
                 if (links.status === 'fulfilled' && Array.isArray(links.value)) {
@@ -309,21 +371,28 @@ export default function DiscordHub() {
                 }
             } catch (e) {
                 console.warn('Health poll warning:', e);
+            } finally {
+                if (myGen === pollGenRef.current) {
+                    pollInFlightRef.current = false;
+                }
             }
         },
         [isAse, refreshRealPing]
     );
 
     const loadData = useCallback(async (withSpinner = false) => {
+        const reqGen = ++configGenRef.current;
         if (withSpinner) setIsLoading(true);
         try {
             const wh = await getSetting('discord_webhook_url');
+            if (!mountedRef.current || reqGen !== configGenRef.current) return;
             if (wh) {
                 setWebhookUrl(wh);
                 setSavedWebhookUrl(wh);
             }
 
             const clusterList = (isAse ? await getAseClusters() : await getClusters()) || [];
+            if (!mountedRef.current || reqGen !== configGenRef.current) return;
             setClusters(clusterList);
 
             const currentSelected = selectedClusterIdRef.current;
@@ -341,6 +410,7 @@ export default function DiscordHub() {
                     const newCluster = isAse
                         ? await createAseCluster('Main Cluster', [])
                         : await createCluster('Main Cluster', []);
+                    if (!mountedRef.current || reqGen !== configGenRef.current) return;
                     clusterId = newCluster.id;
                     setSelectedClusterId(clusterId);
                     setClusters([newCluster]);
@@ -353,6 +423,7 @@ export default function DiscordHub() {
                 const fetchedConfig = isAse
                     ? await getAseDiscordBridgeConfig(clusterId)
                     : await getDiscordBridgeConfig(clusterId);
+                if (!mountedRef.current || reqGen !== configGenRef.current) return;
                 if (fetchedConfig) {
                     setConfig(fetchedConfig);
                     setConnectionState(
@@ -362,13 +433,15 @@ export default function DiscordHub() {
                     setConfig({ ...DEFAULT_BRIDGE_CONFIG, cluster_id: clusterId });
                     setConnectionState('disconnected');
                 }
-                fetchHealthAndBridge(clusterId);
+                void fetchHealthAndBridge(clusterId, true);
             }
         } catch (error) {
             console.error('Failed to load Discord Hub data:', error);
             toast.error(t('discordHub.loadFailed', 'Failed to load Discord settings'));
         } finally {
-            setIsLoading(false);
+            if (mountedRef.current) {
+                setIsLoading(false);
+            }
         }
     }, [isAse, fetchHealthAndBridge, t]);
 
@@ -404,15 +477,38 @@ export default function DiscordHub() {
     }, [messages]);
 
     const handleClusterChange = async (clusterId: number) => {
+        const reqGen = ++configGenRef.current;
         setSelectedClusterId(clusterId);
+        setBridgeError(null);
         try {
             const fetched = isAse
                 ? await getAseDiscordBridgeConfig(clusterId)
                 : await getDiscordBridgeConfig(clusterId);
+            if (!mountedRef.current || reqGen !== configGenRef.current) return;
             setConfig(fetched || { ...DEFAULT_BRIDGE_CONFIG, cluster_id: clusterId });
-            fetchHealthAndBridge(clusterId);
+            void fetchHealthAndBridge(clusterId, true);
         } catch (e) {
             console.error('Failed to switch cluster config:', e);
+        }
+    };
+
+    const handleRestartBridge = async () => {
+        if (!selectedClusterId) return;
+        try {
+            setBridgeError(null);
+            if (isAse) {
+                await stopAseDiscordBridge();
+                await startAseDiscordBridge();
+            } else {
+                await stopDiscordBridge();
+                await startDiscordBridge();
+            }
+            toast.success(t('discordHub.serviceRestarted', 'Discord Bridge restarted'));
+            void fetchHealthAndBridge(selectedClusterId, true);
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            setBridgeError(msg);
+            toast.error(msg || 'Failed to restart Discord Bridge');
         }
     };
 
@@ -811,6 +907,42 @@ export default function DiscordHub() {
 
     return (
         <div className="space-y-6 pb-10">
+            {bridgeError && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" strokeWidth={1.5} />
+                        <span className="truncate">{bridgeError}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleRestartBridge}
+                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-medium cursor-pointer"
+                        >
+                            <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
+                            <span>{t('discordHub.restartBridge', 'Restart Bridge')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={async () => {
+                                try {
+                                    if (isAse) await stopAseDiscordBridge();
+                                    else await stopDiscordBridge();
+                                    setBridgeError(null);
+                                    setConnectionState('disconnected');
+                                    setBridgeStatus((prev) => ({ ...prev, is_running: false, gateway_connected: false }));
+                                } catch (err) {
+                                    toast.error(String(err));
+                                }
+                            }}
+                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] font-medium cursor-pointer"
+                        >
+                            <Square className="w-3 h-3" strokeWidth={1.5} />
+                            <span>{t('common.stop', 'Stop')}</span>
+                        </button>
+                    </div>
+                </div>
+            )}
             <PageHeader
                 title={t('discordHub.title', 'Discord Remote Management')}
                 subtitle={t(

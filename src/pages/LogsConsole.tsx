@@ -11,22 +11,17 @@ import {
     Users,
     Save,
     Radio,
-    AlertTriangle,
-    Info,
-    Bug,
     RefreshCw,
     Copy,
     Check,
     WrapText,
     Server,
     Sun,
-    Activity,
     X,
-    Layers,
     Clock,
     ChevronDown,
     ChevronUp,
-    ShieldAlert
+    ShieldAlert,
 } from 'lucide-react';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
@@ -38,9 +33,11 @@ import toast from 'react-hot-toast';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
+type LogLevel = 'info' | 'warning' | 'error' | 'debug' | 'cfcore' | 'rcon';
+
 interface LogEntry {
     timestamp: string;
-    level: 'info' | 'warning' | 'error' | 'debug' | 'cfcore' | 'rcon';
+    level: LogLevel;
     source?: string;
     message: string;
     raw: string;
@@ -62,18 +59,43 @@ const QUICK_COMMANDS = [
     { labelKey: 'logs.quickCommands.doExit', label: 'Save & exit', command: 'DoExit', icon: ShieldAlert },
 ];
 
-function parseLogLevel(line: string): 'info' | 'warning' | 'error' | 'debug' | 'cfcore' | 'rcon' {
+const LEVEL_LABEL: Record<LogLevel, string> = {
+    info: 'info',
+    warning: 'warn',
+    error: 'error',
+    debug: 'debug',
+    cfcore: 'mods',
+    rcon: 'rcon',
+};
+
+function parseLogLevel(line: string): LogLevel {
     const lowerLine = line.toLowerCase();
     if (lowerLine.startsWith('[rcon]') || lowerLine.includes('rcon:')) {
         return 'rcon';
     }
-    if (lowerLine.includes('error') || lowerLine.includes('failed') || lowerLine.includes('exception') || lowerLine.includes('fatal') || lowerLine.includes('crash')) {
+    if (
+        lowerLine.includes('error') ||
+        lowerLine.includes('failed') ||
+        lowerLine.includes('exception') ||
+        lowerLine.includes('fatal') ||
+        lowerLine.includes('crash')
+    ) {
         return 'error';
     }
-    if (lowerLine.includes('warning') || lowerLine.includes('warn') || lowerLine.includes('not found') || lowerLine.includes('missing')) {
+    if (
+        lowerLine.includes('warning') ||
+        lowerLine.includes('warn') ||
+        lowerLine.includes('not found') ||
+        lowerLine.includes('missing')
+    ) {
         return 'warning';
     }
-    if (lowerLine.includes('cfcore') || lowerLine.includes('curseforge') || lowerLine.includes('mod')) {
+    // Only tag real CFCore/CurseForge log lines, not raw JSON continuation fields
+    if (
+        lowerLine.includes('logcfcore') ||
+        lowerLine.includes('loadgamemods') ||
+        lowerLine.includes('cfcore:')
+    ) {
         return 'cfcore';
     }
     if (lowerLine.includes('debug') || lowerLine.includes('verbose') || lowerLine.includes('trace')) {
@@ -87,7 +109,10 @@ function parseSource(line: string): string | undefined {
     if (match && match.length > 0) {
         for (const token of match) {
             const inner = token.replace(/[[\]]/g, '');
-            if (!['INFO', 'WARN', 'WARNING', 'ERROR', 'DEBUG', 'CFCORE'].includes(inner.toUpperCase()) && isNaN(Number(inner))) {
+            if (
+                !['INFO', 'WARN', 'WARNING', 'ERROR', 'DEBUG', 'CFCORE'].includes(inner.toUpperCase()) &&
+                Number.isNaN(Number(inner))
+            ) {
                 return inner;
             }
         }
@@ -95,6 +120,10 @@ function parseSource(line: string): string | undefined {
     return undefined;
 }
 
+/**
+ * Extract only genuine timestamps from log lines. Returns an empty string for
+ * continuation lines (such as multi-line JSON blocks) instead of inventing a clock time.
+ */
 function parseTimestamp(line: string): string {
     const match = line.match(/\[(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2}):\d{3}\]/);
     if (match) {
@@ -105,22 +134,26 @@ function parseTimestamp(line: string): string {
     if (timeMatch) {
         return timeMatch[1];
     }
-    const d = new Date();
-    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+    return '';
 }
 
 export default function LogsConsole() {
-    const servers = useServerStore(s => s.servers);
-    const activeId = useServerStore(s => s.activeServer?.id);
+    const servers = useServerStore((s) => s.servers);
+    const activeId = useServerStore((s) => s.activeServer?.id);
     const [override, select] = useState<{ active?: number; id: number } | null>(null);
     const selectedId = override && override.active === activeId ? override.id : activeId;
-    const selected = servers.find(s => s.id === selectedId) ?? servers[0];
+    const selected = servers.find((s) => s.id === selectedId) ?? servers[0];
     useEffect(() => {
         if (!servers.length) void useServerStore.getState().refreshServers();
     }, [servers.length]);
-    return <ProfileConsole key={JSON.stringify([selected?.id, selected?.installPath])}
-        servers={servers} selectedServer={selected}
-        setSelectedServerId={id => select({ active: activeId, id })} />;
+    return (
+        <ProfileConsole
+            key={JSON.stringify([selected?.id, selected?.installPath])}
+            servers={servers}
+            selectedServer={selected}
+            setSelectedServerId={(id) => select({ active: activeId, id })}
+        />
+    );
 }
 
 function parseEntry(line: string): LogEntry {
@@ -135,19 +168,32 @@ function parseEntry(line: string): LogEntry {
 
 const raw = (entry: LogEntry) => entry.raw;
 
-function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
+function ProfileConsole({
+    servers,
+    selectedServer,
+    setSelectedServerId,
+}: {
     servers: Profile[];
     selectedServer?: Profile;
     setSelectedServerId: (id: number) => void;
 }) {
     const { t } = useTranslation();
     const selectedServerId = selectedServer?.id;
-    const { logs, clear, append } = useConsoleLogs('server_log', selectedServerId, selectedServer?.installPath, 2500, parseEntry, raw);
+    const { logs, clear, append } = useConsoleLogs(
+        'server_log',
+        selectedServerId,
+        selectedServer?.installPath,
+        2500,
+        parseEntry,
+        raw,
+    );
     const [command, setCommand] = useState('');
     const [commandHistory, setCommandHistory] = useState<string[]>([]);
     const [historyIndex, setHistoryIndex] = useState(-1);
     const [searchQuery, setSearchQuery] = useState('');
-    const [activeFilters, setActiveFilters] = useState<Set<string>>(new Set(['info', 'warning', 'error', 'cfcore', 'debug', 'rcon']));
+    const [activeFilters, setActiveFilters] = useState<Set<string>>(
+        new Set(['info', 'warning', 'error', 'cfcore', 'debug', 'rcon']),
+    );
     const [autoScroll, setAutoScroll] = useState(true);
     const [wordWrap, setWordWrap] = useState(true);
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -157,27 +203,36 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
     const [isExecutingRcon, setIsExecutingRcon] = useState(false);
 
     const filteredLogs = useMemo(() => {
-        return logs.filter(log => {
+        const query = searchQuery.trim().toLowerCase();
+        return logs.filter((log) => {
             if (!activeFilters.has(log.level)) return false;
-            if (searchQuery.trim()) {
-                const query = searchQuery.toLowerCase();
+            if (query) {
                 return log.raw.toLowerCase().includes(query) || log.message.toLowerCase().includes(query);
             }
             return true;
         });
     }, [logs, activeFilters, searchQuery]);
 
-    const logStats = useMemo(() => ({
-        total: logs.length,
-        info: logs.filter(l => l.level === 'info').length,
-        warning: logs.filter(l => l.level === 'warning').length,
-        error: logs.filter(l => l.level === 'error').length,
-        cfcore: logs.filter(l => l.level === 'cfcore').length,
-        rcon: logs.filter(l => l.level === 'rcon').length,
-    }), [logs]);
+    const logStats = useMemo(() => {
+        let info = 0;
+        let warning = 0;
+        let error = 0;
+        let cfcore = 0;
+        let rcon = 0;
+        let lastTimestamp = '';
+        for (const l of logs) {
+            if (l.level === 'info') info++;
+            else if (l.level === 'warning') warning++;
+            else if (l.level === 'error') error++;
+            else if (l.level === 'cfcore') cfcore++;
+            else if (l.level === 'rcon') rcon++;
+            if (l.timestamp) lastTimestamp = l.timestamp;
+        }
+        return { total: logs.length, info, warning, error, cfcore, rcon, lastTimestamp };
+    }, [logs]);
 
     const toggleFilter = (level: string) => {
-        setActiveFilters(prev => {
+        setActiveFilters((prev) => {
             const next = new Set(prev);
             if (next.has(level)) {
                 if (next.size > 1) next.delete(level);
@@ -197,11 +252,14 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
 
     const handleCopyAll = () => {
         if (filteredLogs.length === 0) return;
-        const fullContent = filteredLogs.map(l => l.raw).join('\n');
+        const fullContent = filteredLogs.map((l) => l.raw).join('\n');
         navigator.clipboard.writeText(fullContent);
         setCopiedAll(true);
         setTimeout(() => setCopiedAll(false), 2000);
-        toast.success(t('logs.allCopied', 'Copied {{count}} log entries', { count: filteredLogs.length }), { id: 'copy-all' });
+        toast.success(
+            t('logs.allCopied', 'Copied {{count}} log entries', { count: filteredLogs.length }),
+            { id: 'copy-all' },
+        );
     };
 
     const handleSendCommand = async (cmdToSend?: string) => {
@@ -209,7 +267,8 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
         if (!finalCmd || !selectedServerId) return;
 
         setIsExecutingRcon(true);
-        const execTime = new Date().toLocaleTimeString();
+        const now = new Date();
+        const execTime = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
         try {
             const response = await invoke<{ success: boolean; message: string }>('rcon_send_command', {
@@ -217,12 +276,16 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                 command: finalCmd,
             });
 
-            setCommandHistory(prev => [finalCmd, ...prev.filter(c => c !== finalCmd)].slice(0, 50));
+            setCommandHistory((prev) => [finalCmd, ...prev.filter((c) => c !== finalCmd)].slice(0, 50));
             setHistoryIndex(-1);
 
             const rconResult: RconResponse = {
                 command: finalCmd,
-                response: response.message || (response.success ? t('logs.commandExecuted', 'Command executed') : t('logs.executionFailedNoOutput', 'Execution failed with no output')),
+                response:
+                    response.message ||
+                    (response.success
+                        ? t('logs.commandExecuted', 'Command executed')
+                        : t('logs.executionFailedNoOutput', 'Execution failed with no output')),
                 success: response.success,
                 timestamp: execTime,
             };
@@ -240,9 +303,11 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                     timestamp: execTime,
                     level: response.success ? 'info' : 'error',
                     source: 'RCON',
-                    message: response.message || (response.success ? t('common.success', 'Success') : t('logs.failed', 'Failed')),
+                    message:
+                        response.message ||
+                        (response.success ? t('common.success', 'Success') : t('logs.failed', 'Failed')),
                     raw: `[RCON Response] ${response.message}`,
-                }
+                },
             ]);
 
             if (!cmdToSend) setCommand('');
@@ -287,7 +352,7 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
             toast.error(t('logs.noLogsToExport', 'No logs available to export'));
             return;
         }
-        const content = logs.map(l => l.raw).join('\n');
+        const content = logs.map((l) => l.raw).join('\n');
         const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -301,46 +366,66 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
 
     const isServerOnline = selectedServer?.status === 'running' || selectedServer?.status === 'online';
 
+    const filterItems: Array<{ id: LogLevel; label: string; count: number; dotClass?: string }> = [
+        { id: 'info', label: t('logs.levels.info', 'Info'), count: logStats.info },
+        { id: 'warning', label: t('logs.filterWarn', 'Warn'), count: logStats.warning, dotClass: 'bg-[#e5933a]' },
+        { id: 'error', label: t('logs.levels.error', 'Error'), count: logStats.error, dotClass: 'bg-[#e5484d]' },
+        { id: 'cfcore', label: t('logs.filterMods', 'Mods'), count: logStats.cfcore },
+        { id: 'rcon', label: 'RCON', count: logStats.rcon },
+    ];
+
     return (
         <div className="space-y-4 h-full flex flex-col max-w-[1600px] mx-auto pb-2">
             <PageHeader
-                title={t('logs.title', 'Logs & RCON console')}
-                subtitle={t('logs.realTimeLogs', 'Real-time Unreal Engine 5 log output and direct RCON terminal')}
+                title={t('logs.title', 'Logs console')}
+                subtitle={t('logs.realTimeLogs', 'Server log output and RCON terminal')}
                 icon={Terminal}
                 engine="ASA"
                 meta={
-                    <span className={cn(
-                        'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border',
-                        autoScroll
-                            ? 'bg-[#30a46c]/15 text-[#4cc38a] border-[#30a46c]/30'
-                            : 'bg-[#e5933a]/15 text-[#e5933a] border-[#e5933a]/30'
-                    )}>
-                        <Activity className="w-3 h-3" strokeWidth={1.5} />
-                        {autoScroll ? t('logs.liveStreaming', 'Streaming') : t('logs.streamPaused', 'Paused')}
+                    <span className="inline-flex items-center gap-2 px-2 py-1 rounded-[6px] text-xs font-mono text-[var(--text-secondary)] bg-[var(--bg-deep)] border border-[var(--border)]">
+                        <span
+                            className={cn(
+                                'w-1.5 h-1.5 rounded-full',
+                                autoScroll && isServerOnline ? 'bg-sky-400' : 'bg-[var(--text-muted)]',
+                            )}
+                        />
+                        <span>
+                            {autoScroll
+                                ? t('logs.following', 'Following')
+                                : t('logs.streamPaused', 'Paused')}
+                        </span>
                     </span>
                 }
                 actions={
-                    <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
                         {servers.length > 1 && (
                             <div className="relative min-w-[200px]">
                                 <select
                                     value={selectedServerId || ''}
                                     onChange={(e) => setSelectedServerId(Number(e.target.value))}
-                                    className="w-full pl-3 pr-8 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-xs font-medium text-[var(--text-primary)] appearance-none focus:outline-none focus:border-sky-500 cursor-pointer"
+                                    className="w-full pl-3 pr-8 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-[8px] text-xs font-medium text-[var(--text-primary)] appearance-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 cursor-pointer"
                                 >
-                                    {servers.map(s => (
+                                    {servers.map((s) => (
                                         <option key={s.id} value={s.id}>
-                                            {s.name} ({s.config?.mapName || t('logs.map', 'Map')} - {t('logs.portLabel', { defaultValue: 'Port {{port}}', port: s.ports?.gamePort || '7777' })})
+                                            {s.name} ({s.config?.mapName || t('logs.map', 'Map')} ·{' '}
+                                            {t('logs.portLabel', {
+                                                defaultValue: 'Port {{port}}',
+                                                port: s.ports?.gamePort || '7777',
+                                            })}
+                                            )
                                         </option>
                                     ))}
                                 </select>
-                                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none" strokeWidth={1.5} />
+                                <ChevronDown
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)] pointer-events-none"
+                                    strokeWidth={1.5}
+                                />
                             </div>
                         )}
 
                         {selectedServer && (
-                            <div className="flex items-center gap-2 px-3 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-lg text-xs text-[var(--text-primary)]">
-                                <Server className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
+                            <div className="flex items-center gap-2 px-3 h-9 bg-[var(--surface)] border border-[var(--border)] rounded-[8px] text-xs text-[var(--text-primary)]">
+                                <Server className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                 <span className="font-medium truncate max-w-[140px]">{selectedServer.name}</span>
                                 <StatusBadge status={selectedServer.status} />
                             </div>
@@ -349,148 +434,136 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                 }
             />
 
-            {/* Smart Toolbar */}
+            {/* Toolbar */}
             <div className="bg-[var(--surface)] p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 border border-[var(--border)]">
-                {/* Search Bar */}
+                {/* Search */}
                 <div className="relative flex-1 min-w-[200px] max-w-sm">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <Search
+                        className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]"
+                        strokeWidth={1.5}
+                    />
                     <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={t('logs.searchLogs', 'Search logs...')}
-                        className="w-full pl-9 pr-8 h-9 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] text-xs font-mono placeholder:text-[var(--text-muted)] focus:outline-none focus:border-sky-500/60"
+                        placeholder={t('logs.searchLogs', 'Search logs')}
+                        className="w-full pl-9 pr-8 h-8 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] text-[var(--text-primary)] text-xs font-mono placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                     />
                     {searchQuery && (
                         <button
                             type="button"
                             onClick={() => setSearchQuery('')}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            aria-label={t('common.clear', 'Clear search')}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-[4px] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                             <X className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>
                     )}
                 </div>
 
-                {/* Filter Pills */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                        type="button"
-                        onClick={() => toggleFilter('info')}
-                        className={cn(
-                            'flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none tabular-nums',
-                            activeFilters.has('info')
-                                ? 'bg-sky-500/15 text-sky-400 border-sky-500/35'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                    >
-                        <Info className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
-                        <span>{t('logs.levels.info', 'Info')}</span>
-                        <span className="px-1.5 py-0.5 bg-sky-500/15 rounded text-[11px] font-mono leading-none">{logStats.info}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => toggleFilter('warning')}
-                        className={cn(
-                            'flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none tabular-nums',
-                            activeFilters.has('warning')
-                                ? 'bg-[#e5933a]/15 text-[#e5933a] border-[#e5933a]/35'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                    >
-                        <AlertTriangle className="w-3.5 h-3.5 text-[#e5933a]" strokeWidth={1.5} />
-                        <span>{t('logs.filterWarn', 'Warn')}</span>
-                        <span className="px-1.5 py-0.5 bg-[#e5933a]/15 rounded text-[11px] font-mono leading-none">{logStats.warning}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => toggleFilter('error')}
-                        className={cn(
-                            'flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none tabular-nums',
-                            activeFilters.has('error')
-                                ? 'bg-red-500/15 text-red-400 border-red-500/35'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                    >
-                        <Bug className="w-3.5 h-3.5 text-red-400" strokeWidth={1.5} />
-                        <span>{t('logs.levels.error', 'Error')}</span>
-                        <span className="px-1.5 py-0.5 bg-red-500/15 rounded text-[11px] font-mono leading-none">{logStats.error}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => toggleFilter('cfcore')}
-                        className={cn(
-                            'flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none tabular-nums',
-                            activeFilters.has('cfcore')
-                                ? 'bg-sky-500/15 text-sky-400 border-sky-500/35'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                    >
-                        <Layers className="w-3.5 h-3.5 text-sky-400" strokeWidth={1.5} />
-                        <span>{t('logs.filterMods', 'Mods')}</span>
-                        <span className="px-1.5 py-0.5 bg-sky-500/15 rounded text-[11px] font-mono leading-none">{logStats.cfcore}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => toggleFilter('rcon')}
-                        className={cn(
-                            'flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none tabular-nums',
-                            activeFilters.has('rcon')
-                                ? 'bg-[#30a46c]/15 text-[#4cc38a] border-[#30a46c]/35'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                    >
-                        <Terminal className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
-                        <span>RCON</span>
-                        <span className="px-1.5 py-0.5 bg-[#30a46c]/15 rounded text-[11px] font-mono leading-none">{logStats.rcon}</span>
-                    </button>
+                {/* Level Filters */}
+                <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Log level filters">
+                    {filterItems.map((item) => {
+                        const active = activeFilters.has(item.id);
+                        return (
+                            <button
+                                key={item.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => toggleFilter(item.id)}
+                                className={cn(
+                                    'inline-flex items-center gap-2 px-3 h-8 rounded-[8px] text-xs font-medium transition-colors border shrink-0 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60',
+                                    active
+                                        ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-[var(--border-hover)]'
+                                        : 'bg-[var(--bg-deep)] text-[var(--text-muted)] border-[var(--border)] opacity-60 hover:opacity-100 hover:text-[var(--text-primary)]',
+                                )}
+                            >
+                                {item.dotClass && (
+                                    <span
+                                        className={cn(
+                                            'w-1.5 h-1.5 rounded-full shrink-0',
+                                            active ? item.dotClass : 'bg-[var(--text-muted)]',
+                                        )}
+                                    />
+                                )}
+                                <span>{item.label}</span>
+                                <span className="font-mono tabular-nums text-[var(--text-muted)]">{item.count}</span>
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {/* Console Actions */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => setWordWrap(!wordWrap)}
-                        className={cn(
-                            'px-2.5 h-8 rounded-lg transition-colors border text-xs font-medium flex items-center gap-1.5 cursor-pointer select-none',
-                            wordWrap
-                                ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-[var(--border-hover)]'
-                                : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]'
-                        )}
-                        title={wordWrap ? t('logs.disableWordWrap', 'Disable word wrap') : t('logs.enableWordWrap', 'Enable word wrap')}
-                    >
-                        <WrapText className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        <span>{wordWrap ? t('logs.wrap', 'Wrap') : t('logs.noWrap', 'No wrap')}</span>
-                    </button>
+                <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1">
+                        <button
+                            type="button"
+                            onClick={() => setWordWrap(!wordWrap)}
+                            className={cn(
+                                'px-3 h-8 rounded-[8px] transition-colors border text-xs font-medium inline-flex items-center gap-2 cursor-pointer select-none',
+                                wordWrap
+                                    ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-[var(--border-hover)]'
+                                    : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]',
+                            )}
+                            title={
+                                wordWrap
+                                    ? t('logs.disableWordWrap', 'Disable word wrap')
+                                    : t('logs.enableWordWrap', 'Enable word wrap')
+                            }
+                        >
+                            <WrapText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span>{wordWrap ? t('logs.wrap', 'Wrap') : t('logs.noWrap', 'No wrap')}</span>
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={() => setAutoScroll(!autoScroll)}
-                        className={cn(
-                            'px-2.5 h-8 rounded-lg transition-colors border text-xs font-medium flex items-center gap-1.5 cursor-pointer select-none',
-                            autoScroll
-                                ? 'bg-[#30a46c]/15 text-[#4cc38a] border-[#30a46c]/35'
-                                : 'bg-[#e5933a]/15 text-[#e5933a] border-[#e5933a]/35'
-                        )}
-                        title={autoScroll ? t('logs.pauseAutoScroll', 'Pause auto-scroll') : t('logs.resumeAutoScroll', 'Resume auto-scroll')}
-                    >
-                        {autoScroll ? <Pause className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                        <span>{autoScroll ? t('logs.autoScrollShort', 'Auto-scroll') : t('logs.paused', 'Paused')}</span>
-                    </button>
+                        <button
+                            type="button"
+                            onClick={() => setAutoScroll(!autoScroll)}
+                            className={cn(
+                                'px-3 h-8 rounded-[8px] transition-colors border text-xs font-medium inline-flex items-center gap-2 cursor-pointer select-none',
+                                autoScroll
+                                    ? 'bg-[var(--surface-hover)] text-[var(--text-primary)] border-sky-500/40'
+                                    : 'bg-[var(--bg-deep)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text-primary)]',
+                            )}
+                            title={
+                                autoScroll
+                                    ? t('logs.pauseAutoScroll', 'Pause following')
+                                    : t('logs.resumeAutoScroll', 'Resume following')
+                            }
+                        >
+                            {autoScroll ? (
+                                <Pause className="w-4 h-4 text-sky-400" strokeWidth={1.5} />
+                            ) : (
+                                <Play className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            )}
+                            <span>{autoScroll ? t('logs.following', 'Following') : t('logs.paused', 'Paused')}</span>
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={handleCopyAll}
-                        className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-lg transition-colors text-xs font-medium flex items-center gap-1.5 cursor-pointer select-none"
-                        title={t('logs.copyAllLogs', 'Copy all logs')}
-                    >
-                        {copiedAll ? <Check className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />}
-                        <span>{copiedAll ? t('logs.copiedShort', 'Copied') : t('common.copy', 'Copy')}</span>
-                    </button>
+                        <button
+                            type="button"
+                            onClick={handleCopyAll}
+                            className="px-3 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium inline-flex items-center gap-2 cursor-pointer select-none"
+                            title={t('logs.copyAllLogs', 'Copy all logs')}
+                        >
+                            {copiedAll ? (
+                                <Check className="w-4 h-4 text-[#4cc38a]" strokeWidth={1.5} />
+                            ) : (
+                                <Copy className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            )}
+                            <span>{copiedAll ? t('logs.copiedShort', 'Copied') : t('common.copy', 'Copy')}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={exportLogs}
+                            className="px-3 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] rounded-[8px] transition-colors text-xs font-medium inline-flex items-center gap-2 cursor-pointer select-none"
+                            title={t('logs.exportLogs', 'Download log file')}
+                        >
+                            <Download className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <span>{t('logs.export', 'Export')}</span>
+                        </button>
+                    </div>
+
+                    <div className="w-px h-5 bg-[var(--border)]" />
 
                     <button
                         type="button"
@@ -498,176 +571,186 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                             clear();
                             toast.success(t('logs.cleared', 'Console cleared'));
                         }}
-                        className="p-2 bg-[var(--bg-deep)] hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 border border-[var(--border)] hover:border-red-500/30 rounded-lg transition-colors text-xs cursor-pointer select-none"
+                        aria-label={t('logs.clearLogs', 'Clear logs')}
                         title={t('logs.clearLogs', 'Clear logs')}
+                        className="w-8 h-8 flex items-center justify-center bg-[var(--bg-deep)] hover:bg-rose-500/12 text-[var(--text-muted)] hover:text-[#e5484d] border border-[var(--border)] rounded-[8px] transition-colors cursor-pointer select-none"
                     >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={exportLogs}
-                        className="px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-sky-400 border border-[var(--border)] rounded-lg transition-colors text-xs font-medium flex items-center gap-1.5 cursor-pointer select-none"
-                        title={t('logs.exportLogs', 'Download log file')}
-                    >
-                        <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        <span>{t('logs.export', 'Export')}</span>
+                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                     </button>
                 </div>
             </div>
 
             {/* Log Stream Terminal */}
             <div className="flex-1 flex flex-col min-h-[380px] bg-[#0f0f10] border border-[var(--border)] rounded-xl overflow-hidden relative font-mono">
-                <div className="px-4 py-2 bg-[var(--bg-deep)] border-b border-[var(--border)] flex items-center justify-between text-xs text-[var(--text-secondary)] select-none">
-                    <div className="flex items-center gap-2">
-                        <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
-                        <span className="font-semibold text-[var(--text-primary)]">ShooterGame.log</span>
-                        <span className="text-[var(--text-muted)]">•</span>
-                        <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                <div className="px-4 h-10 bg-[var(--bg-deep)] border-b border-[var(--border)] flex items-center justify-between text-xs text-[var(--text-secondary)] select-none">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Terminal className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                        <span className="font-medium text-[var(--text-primary)]">ShooterGame.log</span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="text-xs text-[var(--text-muted)] tabular-nums">
                             {filteredLogs.length} / {logs.length} {t('logs.entries', 'entries')}
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-[11px]">
+                    <div className="flex items-center gap-3 text-xs">
                         {searchQuery && (
-                            <span className="text-[#e5933a] bg-[#e5933a]/15 px-2 py-0.5 rounded border border-[#e5933a]/30 font-mono tabular-nums">
+                            <span className="text-[#e5933a] font-mono tabular-nums">
                                 {t('logs.matches', { defaultValue: '{{count}} matches', count: filteredLogs.length })}
                             </span>
                         )}
-                        <span className="text-[var(--text-muted)] flex items-center gap-1 tabular-nums">
-                            <Clock className="w-3 h-3" strokeWidth={1.5} />
-                            {new Date().toLocaleTimeString()}
+                        <span className="text-[var(--text-muted)] inline-flex items-center gap-2 tabular-nums">
+                            <Clock className="w-4 h-4" strokeWidth={1.5} />
+                            <span>{logStats.lastTimestamp || '—'}</span>
                         </span>
                     </div>
                 </div>
 
-                {/* Log Lines Container */}
+                {/* Virtualized Aligned Rows */}
                 <VirtualLogRows
-                    rows={filteredLogs} follow={autoScroll} onPause={() => setAutoScroll(false)}
-                    className="flex-1 p-3 sm:p-4 overflow-y-auto text-xs leading-relaxed custom-scrollbar"
+                    rows={filteredLogs}
+                    follow={autoScroll}
+                    onPause={() => setAutoScroll(false)}
+                    className="flex-1 p-4 overflow-y-auto text-xs leading-5 custom-scrollbar"
                     empty={
                         <div className="flex flex-col items-center justify-center h-full py-16 text-center text-[var(--text-muted)] select-none font-sans">
-                            <div className="p-3 bg-[var(--surface)] rounded-xl border border-[var(--border)] mb-3">
-                                <Terminal className="w-8 h-8 text-[var(--text-muted)]" strokeWidth={1.5} />
+                            <div className="w-12 h-12 rounded-xl bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center mb-3">
+                                <Terminal className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                             </div>
-                            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                                {searchQuery ? t('logs.noSearchResults', 'No logs matching query') : t('logs.waitingForLogs', 'Awaiting server output')}
+                            <h3 className="text-sm font-medium text-[var(--text-primary)]">
+                                {searchQuery
+                                    ? t('logs.noSearchResults', 'No matching logs')
+                                    : t('logs.waitingForLogs', 'Awaiting server output')}
                             </h3>
                             <p className="text-xs text-[var(--text-secondary)] max-w-md mt-1">
                                 {searchQuery
-                                    ? t('logs.clearQueryHint', 'Try adjusting search keywords or active log level filters.')
-                                    : t('logs.startServerHint', 'Logs stream here once the server starts and writes to ShooterGame.log.')}
+                                    ? t('logs.clearQueryHint', 'Adjust your search term or active level filters')
+                                    : t('logs.startServerHint', 'Output appears here once ShooterGame.log receives entries')}
                             </p>
                         </div>
                     }
                 >
                     {(log, index) => {
-                            const isSearchMatch = searchQuery && log.raw.toLowerCase().includes(searchQuery.toLowerCase());
+                        const isSearchMatch =
+                            Boolean(searchQuery.trim()) &&
+                            log.raw.toLowerCase().includes(searchQuery.trim().toLowerCase());
 
-                            return (
-                                <div
-                                    key={index}
+                        return (
+                            <div
+                                key={index}
+                                className={cn(
+                                    'group flex items-start gap-3 px-2 py-0.5 rounded-[4px] hover:bg-white/[0.03] transition-colors relative',
+                                    wordWrap ? 'break-words whitespace-pre-wrap' : 'whitespace-pre overflow-x-auto',
+                                    log.level === 'error' && 'bg-rose-500/[0.08]',
+                                    log.level === 'warning' && 'bg-[#e5933a]/[0.07]',
+                                    isSearchMatch && 'ring-1 ring-sky-500/40 bg-sky-500/[0.07]',
+                                )}
+                            >
+                                {/* Line number gutter */}
+                                <span className="text-[#5c5c63] select-none w-9 shrink-0 text-right tabular-nums">
+                                    {index + 1}
+                                </span>
+
+                                {/* Genuine timestamp gutter (blank on continuation lines) */}
+                                <span className="text-[#6d6d75] shrink-0 w-[108px] select-none tabular-nums">
+                                    {log.timestamp}
+                                </span>
+
+                                {/* Fixed-width quiet level column */}
+                                <span
                                     className={cn(
-                                        'group flex items-start gap-2 py-0.5 px-2 rounded hover:bg-white/[0.03] transition-colors relative',
-                                        wordWrap ? 'break-words whitespace-pre-wrap' : 'whitespace-pre overflow-x-auto',
-                                        log.level === 'error' && 'bg-red-500/5 text-red-300',
-                                        log.level === 'warning' && 'bg-amber-500/5 text-amber-200',
-                                        log.level === 'cfcore' && 'bg-sky-500/5 text-sky-200',
-                                        log.level === 'rcon' && 'bg-[#30a46c]/5 text-[#4cc38a]',
-                                        isSearchMatch && 'ring-1 ring-amber-500/40 bg-amber-500/10'
+                                        'w-12 shrink-0 select-none',
+                                        log.level === 'error' && 'text-[#e5484d] font-medium',
+                                        log.level === 'warning' && 'text-[#e5933a] font-medium',
+                                        log.level === 'rcon' && 'text-sky-400',
+                                        (log.level === 'info' || log.level === 'cfcore' || log.level === 'debug') &&
+                                            'text-[#71717a]',
                                     )}
                                 >
-                                    <span className="text-slate-600 select-none text-[11px] w-7 shrink-0 text-right font-mono tabular-nums opacity-60 group-hover:opacity-100">
-                                        {index + 1}
-                                    </span>
+                                    {LEVEL_LABEL[log.level]}
+                                </span>
 
-                                    <span className="text-slate-500 text-[11px] shrink-0 select-none font-mono tabular-nums">
-                                        [{log.timestamp}]
-                                    </span>
-
-                                    <span className={cn(
-                                        'font-semibold text-[10px] px-1.5 py-0.5 rounded shrink-0 uppercase select-none',
-                                        log.level === 'info' && 'bg-sky-500/15 text-sky-400',
-                                        log.level === 'warning' && 'bg-[#e5933a]/15 text-[#e5933a]',
-                                        log.level === 'error' && 'bg-red-500/20 text-red-400',
-                                        log.level === 'cfcore' && 'bg-sky-500/15 text-sky-400',
-                                        log.level === 'debug' && 'bg-white/5 text-slate-400',
-                                        log.level === 'rcon' && 'bg-[#30a46c]/15 text-[#4cc38a]'
-                                    )}>
-                                        {log.level}
-                                    </span>
-
-                                    {log.source && (
-                                        <span className="text-slate-400 bg-white/5 px-1.5 py-0.5 rounded text-[11px] border border-white/10 shrink-0 select-none">
-                                            [{log.source}]
-                                        </span>
+                                {/* Aligned message column */}
+                                <span
+                                    className={cn(
+                                        'flex-1 min-w-0',
+                                        log.level === 'error' && 'text-rose-200',
+                                        log.level === 'warning' && 'text-amber-100',
+                                        log.level === 'rcon' && 'text-sky-200',
+                                        log.level === 'debug' && 'text-[#85858b]',
+                                        (log.level === 'info' || log.level === 'cfcore') && 'text-[#d4d4d8]',
                                     )}
+                                >
+                                    {log.message}
+                                </span>
 
-                                    <span className={cn(
-                                        'flex-1 font-mono',
-                                        log.level === 'info' && 'text-slate-200',
-                                        log.level === 'warning' && 'text-amber-200',
-                                        log.level === 'error' && 'text-red-300 font-medium',
-                                        log.level === 'cfcore' && 'text-sky-200',
-                                        log.level === 'debug' && 'text-slate-400',
-                                        log.level === 'rcon' && 'text-[#4cc38a]'
-                                    )}>
-                                        {log.message}
-                                    </span>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => handleCopyLine(log.raw, index)}
-                                        className="opacity-0 group-hover:opacity-100 p-1 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded transition-opacity shrink-0 select-none cursor-pointer"
-                                        title={t('logs.copyThisLine', 'Copy line')}
-                                    >
-                                        {copiedIndex === index ? <Check className="w-3 h-3 text-[#4cc38a]" strokeWidth={1.5} /> : <Copy className="w-3 h-3" strokeWidth={1.5} />}
-                                    </button>
-                                </div>
-                            );
+                                <button
+                                    type="button"
+                                    onClick={() => handleCopyLine(log.raw, index)}
+                                    aria-label={t('logs.copyThisLine', 'Copy line')}
+                                    title={t('logs.copyThisLine', 'Copy line')}
+                                    className="opacity-0 group-hover:opacity-100 w-6 h-5 flex items-center justify-center bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-[4px] transition-opacity shrink-0 select-none cursor-pointer"
+                                >
+                                    {copiedIndex === index ? (
+                                        <Check className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} />
+                                    ) : (
+                                        <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    )}
+                                </button>
+                            </div>
+                        );
                     }}
                 </VirtualLogRows>
             </div>
 
-            {/* RCON Console & Command Suite */}
+            {/* RCON Command Dock */}
             <div className="bg-[var(--surface)] rounded-xl border border-[var(--border)] overflow-hidden">
-                <div
+                <button
+                    type="button"
                     onClick={() => setIsRconExpanded(!isRconExpanded)}
-                    className="px-4 py-3 bg-[var(--bg-deep)] border-b border-[var(--border)] flex items-center justify-between cursor-pointer select-none hover:bg-[var(--surface-hover)]/40 transition-colors"
+                    className="w-full px-4 h-12 bg-[var(--bg-deep)] border-b border-[var(--border)] flex items-center justify-between cursor-pointer select-none hover:bg-[var(--surface-hover)]/50 transition-colors"
                 >
-                    <div className="flex items-center gap-2.5">
-                        <div className="p-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-[#4cc38a]">
-                            <Terminal className="w-4 h-4" strokeWidth={1.5} />
-                        </div>
-                        <span className="font-semibold text-xs text-[var(--text-primary)]">{t('logs.rconSuite', 'RCON admin terminal')}</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                        <Terminal className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+                        <span className="font-medium text-xs text-[var(--text-primary)]">
+                            {t('logs.rconSuite', 'RCON terminal')}
+                        </span>
                         {selectedServer && (
-                            <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 ml-2 font-mono tabular-nums">
-                                <span className={cn('w-2 h-2 rounded-full', isServerOnline ? 'bg-[#30a46c]' : 'bg-[var(--text-muted)]')} />
-                                <span>{selectedServer.name} ({t('logs.portLabel', { defaultValue: 'Port {{port}}', port: selectedServer.ports?.rconPort || '27020' })})</span>
+                            <span className="text-xs text-[var(--text-muted)] inline-flex items-center gap-2 font-mono tabular-nums truncate">
+                                <span
+                                    className={cn(
+                                        'w-1.5 h-1.5 rounded-full shrink-0',
+                                        isServerOnline ? 'bg-[#4cc38a]' : 'bg-[var(--text-muted)]',
+                                    )}
+                                />
+                                <span>
+                                    {selectedServer.name} ·{' '}
+                                    {selectedServer.ports?.rconPort || '27020'}
+                                </span>
                             </span>
                         )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                         {isExecutingRcon && (
-                            <span className="text-xs text-[#4cc38a] flex items-center gap-1">
-                                <RefreshCw className="w-3 h-3 animate-spin" strokeWidth={1.5} />
-                                {t('logs.executing', 'Executing...')}
+                            <span className="text-xs text-[var(--text-secondary)] inline-flex items-center gap-2">
+                                <RefreshCw className="w-4 h-4 animate-spin text-[var(--text-muted)]" strokeWidth={1.5} />
+                                <span>{t('logs.executing', 'Executing')}</span>
                             </span>
                         )}
-                        <span className="p-1 text-[var(--text-muted)]">
-                            {isRconExpanded ? <ChevronUp className="w-4 h-4" strokeWidth={1.5} /> : <ChevronDown className="w-4 h-4" strokeWidth={1.5} />}
-                        </span>
+                        {isRconExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                        ) : (
+                            <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                        )}
                     </div>
-                </div>
+                </button>
 
                 {isRconExpanded && (
-                    <div className="p-3 sm:p-4 space-y-3">
-                        {/* Quick Command Chips */}
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-medium text-[var(--text-muted)] mr-1 select-none flex items-center gap-1">
-                                <Radio className="w-3 h-3 text-sky-400" strokeWidth={1.5} />
-                                {t('logs.quickActions', 'Quick actions:')}
+                    <div className="p-4 space-y-3">
+                        {/* Quick Actions */}
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-[var(--text-muted)] select-none">
+                                {t('logs.quickActions', 'Quick commands')}
                             </span>
                             {QUICK_COMMANDS.map((cmd) => (
                                 <button
@@ -681,34 +764,43 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                                         }
                                     }}
                                     disabled={!isServerOnline || isExecutingRcon}
-                                    className="flex items-center gap-1.5 px-2.5 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] hover:border-sky-500/40 text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium rounded-md transition-colors border border-[var(--border)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                    className="inline-flex items-center gap-2 px-3 h-8 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium rounded-[8px] transition-colors border border-[var(--border)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                 >
-                                    <cmd.icon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    <cmd.icon className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                                     <span>{t(cmd.labelKey, cmd.label)}</span>
                                 </button>
                             ))}
                         </div>
 
-                        {/* Latest Response Card */}
+                        {/* Latest Response */}
                         {latestRcon && (
-                            <div className={cn(
-                                'p-2.5 rounded-lg border text-xs font-mono flex items-start gap-2',
-                                latestRcon.success
-                                    ? 'bg-[#30a46c]/10 border-[#30a46c]/30 text-[#4cc38a]'
-                                    : 'bg-red-500/10 border-red-500/30 text-red-400'
-                            )}>
-                                <span className="font-semibold shrink-0 tabular-nums">[{latestRcon.timestamp}] &gt; {latestRcon.command}:</span>
-                                <span className="flex-1 select-text">{latestRcon.response}</span>
-                                <button type="button" onClick={() => setLatestRcon(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer">
-                                    <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <div
+                                className={cn(
+                                    'px-3 py-2 rounded-[8px] border text-xs font-mono flex items-start gap-2',
+                                    latestRcon.success
+                                        ? 'bg-[var(--bg-deep)] border-[var(--border-hover)] text-[#4cc38a]'
+                                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300',
+                                )}
+                            >
+                                <span className="font-medium shrink-0 tabular-nums">
+                                    [{latestRcon.timestamp}] &gt; {latestRcon.command}:
+                                </span>
+                                <span className="flex-1 select-text break-words">{latestRcon.response}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setLatestRcon(null)}
+                                    aria-label={t('common.dismiss', 'Dismiss response')}
+                                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                                >
+                                    <X className="w-4 h-4" strokeWidth={1.5} />
                                 </button>
                             </div>
                         )}
 
-                        {/* Command Input Dock */}
+                        {/* Command Input */}
                         <div className="flex items-center gap-2">
                             <div className="relative flex-1">
-                                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[#4cc38a] font-semibold select-none text-xs">
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[var(--text-muted)] font-medium select-none text-xs">
                                     &gt;_
                                 </span>
                                 <input
@@ -716,9 +808,13 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                                     value={command}
                                     onChange={(e) => setCommand(e.target.value)}
                                     onKeyDown={handleKeyDown}
-                                    placeholder={isServerOnline ? t('logs.enterCommandPlaceholder', 'Enter RCON command... (Up/Down for history, Enter to send)') : t('logs.serverOfflinePlaceholder', 'Server must be running to send RCON commands')}
+                                    placeholder={
+                                        isServerOnline
+                                            ? t('logs.enterCommandPlaceholder', 'Enter RCON command')
+                                            : t('logs.serverOfflinePlaceholder', 'Start server to send RCON commands')
+                                    }
                                     disabled={!isServerOnline || isExecutingRcon}
-                                    className="w-full pl-10 pr-4 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg text-[var(--text-primary)] font-mono text-xs placeholder:text-[var(--text-muted)] focus:outline-none focus:border-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="w-full pl-9 pr-4 h-10 bg-[var(--bg-deep)] border border-[var(--border)] rounded-[8px] text-[var(--text-primary)] font-mono text-xs placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 disabled:opacity-50 disabled:cursor-not-allowed"
                                 />
                             </div>
 
@@ -726,9 +822,9 @@ function ProfileConsole({ servers, selectedServer, setSelectedServerId }: {
                                 type="button"
                                 onClick={() => handleSendCommand()}
                                 disabled={!command.trim() || !isServerOnline || isExecutingRcon}
-                                className="flex items-center gap-2 px-4 h-10 bg-[#30a46c] hover:bg-[#38b87b] disabled:bg-[var(--bg-deep)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border)] disabled:cursor-not-allowed text-slate-950 rounded-lg transition-colors font-semibold text-xs shrink-0 cursor-pointer"
+                                className="inline-flex items-center gap-2 px-4 h-10 bg-sky-500 hover:bg-sky-400 disabled:bg-[var(--bg-deep)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border)] disabled:cursor-not-allowed text-slate-950 rounded-[8px] transition-colors font-medium text-xs shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                             >
-                                <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                <Send className="w-4 h-4" strokeWidth={1.5} />
                                 <span>{t('logs.send', 'Send')}</span>
                             </button>
                         </div>

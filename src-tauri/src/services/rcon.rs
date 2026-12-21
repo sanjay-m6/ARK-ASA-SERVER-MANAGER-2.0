@@ -17,6 +17,10 @@ use tokio::time::Duration;
 /// Maximum number of retry attempts when connecting
 const MAX_RETRIES: u32 = 2;
 
+/// Bounded timeout budgets for RCON operations
+const RCON_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const RCON_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Base delay between retries (multiplied by attempt number for linear backoff)
 const RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
 
@@ -109,11 +113,14 @@ impl RconService {
                     }
                 }
             } else {
-                // Port or password changed: close previous connection cleanly
-                let mut sessions = self.sessions.lock().await;
-                if let Some(s) = sessions.remove(&server_id) {
+                // Port or password changed: remove session first, drop global map lock, then close socket.
+                let removed = {
+                    let mut sessions = self.sessions.lock().await;
+                    sessions.remove(&server_id)
+                };
+                if let Some(s) = removed {
                     if let Ok(mut c) = s.connection.try_lock() {
-                        let _ = c.close().await;
+                        let _ = tokio::time::timeout(Duration::from_secs(2), c.close()).await;
                     }
                 }
             }
@@ -146,8 +153,13 @@ impl RconService {
                     addr
                 );
 
-                match ArkRconClient::connect(addr, password).await {
-                    Ok(conn) => {
+                match tokio::time::timeout(
+                    RCON_CONNECT_TIMEOUT,
+                    ArkRconClient::connect(addr, password),
+                )
+                .await
+                {
+                    Ok(Ok(conn)) => {
                         let mut sessions = self.sessions.lock().await;
                         sessions.insert(
                             server_id,
@@ -174,7 +186,7 @@ impl RconService {
                             data: None,
                         });
                     }
-                    Err(err_str) => {
+                    Ok(Err(err_str)) => {
                         if err_str.contains("Authentication Failed") {
                             log::error!(
                                 "[RCON] Authentication failed for server {} at {} — wrong admin password",
@@ -194,6 +206,16 @@ impl RconService {
                             server_id,
                             addr,
                             last_error
+                        );
+                    }
+                    Err(_) => {
+                        last_error = format!("RCON connection timed out after {:?}", RCON_CONNECT_TIMEOUT);
+                        log::warn!(
+                            "[RCON] Attempt {}/{} timed out for server {} at {}",
+                            attempt,
+                            MAX_RETRIES,
+                            server_id,
+                            addr
                         );
                     }
                 }
@@ -353,19 +375,44 @@ impl RconService {
         };
 
         if let Some((conn, address, port, password)) = session_info {
-            log::debug!("[RCON] Sending command to server {}",server_id);
-            let mut client = conn.lock().await;
+            log::debug!("[RCON] Sending command to server {}", server_id);
+            let mut client = match tokio::time::timeout(RCON_COMMAND_TIMEOUT, conn.lock()).await {
+                Ok(c) => c,
+                Err(_) => {
+                    return Err(format!(
+                        "RCON connection for server #{} is busy (command timed out waiting for lock)",
+                        server_id
+                    ));
+                }
+            };
 
             // In ASA, native RCON Broadcast commands are bugged/suppressed in ArkAscendedServer.exe.
             // Dual-dispatch ServerChat so announcements render reliably in the in-game chat box for players.
             if let Some(clean_msg) = &broadcast_msg {
                 if !clean_msg.is_empty() {
                     let chat_cmd = format!("ServerChat \"[ANNOUNCEMENT] {}\"", clean_msg);
-                    let _ = client.send_command(&chat_cmd).await;
+                    let _ = tokio::time::timeout(
+                        RCON_COMMAND_TIMEOUT,
+                        client.send_command(&chat_cmd),
+                    )
+                    .await;
                 }
             }
 
-            match client.send_command(&command_owned).await {
+            let send_res = match tokio::time::timeout(
+                RCON_COMMAND_TIMEOUT,
+                client.send_command(&command_owned),
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => Err(format!(
+                    "RCON command timed out after {:?} (execution outcome uncertain; not auto-retried)",
+                    RCON_COMMAND_TIMEOUT
+                )),
+            };
+
+            match send_res {
                 Ok(response) => {
                     check_reply(&response)?;
                     Ok(RconResponse {
@@ -375,9 +422,9 @@ impl RconService {
                     })
                 }
                 Err(e) => {
-                    let _ = client.close().await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), client.close()).await;
                     drop(client);
-                    // A command may have run before the connection closed. Never replay writes.
+                    // A command may have run before the connection closed/timed out. Never replay writes.
                     if !matches!(command_owned.trim().to_ascii_lowercase().as_str(),"listplayers"|"getchat"|"gettimeofday") {
                         self.sessions.lock().await.remove(&server_id);
                         return Err(e);
@@ -395,51 +442,59 @@ impl RconService {
             let mut pwd = String::new();
 
             if let Some(app_handle) = self.app_handle.try_lock().ok().and_then(|guard| guard.clone()) {
-                if let Some(state) = app_handle.try_state::<crate::AppState>() {
-                    if let Ok(db) = state.db.lock() {
-                        if let Ok(conn) = db.get_connection() {
-                            if server_id > 0 {
-                                // 1. Try ASA servers
-                                if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, admin_password, status FROM servers WHERE id = ?1") {
-                                    if let Ok(mut rows) = stmt.query([server_id]) {
-                                        if let Ok(Some(row)) = rows.next() {
-                                            let status = row.get::<_, String>(3).unwrap_or_default();
-                                            if status != "online" && status != "running" {
-                                                return Err(format!("Server #{} is currently {} (not running). Cannot connect to RCON.", server_id, status));
-                                            }
-                                            if let (Ok(db_ip), Ok(db_port), Ok(db_pwd)) = (row.get::<_, String>(0), row.get::<_, i64>(1), row.get::<_, String>(2)) {
-                                                ip = db_ip;
-                                                port = db_port as u16;
-                                                pwd = db_pwd;
-                                                auto_connected = true;
-                                            }
+                let db_res = crate::services::discord::bridge_core::run_db_blocking(
+                    "RCON",
+                    "auto_connect_lookup",
+                    move || {
+                        let Some(state) = app_handle.try_state::<crate::AppState>() else {
+                            return Ok(None);
+                        };
+                        let Ok(db) = state.db.lock() else {
+                            return Ok(None);
+                        };
+                        let Ok(conn) = db.get_connection() else {
+                            return Ok(None);
+                        };
+                        if server_id > 0 {
+                            if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, admin_password, status FROM servers WHERE id = ?1") {
+                                if let Ok(mut rows) = stmt.query([server_id]) {
+                                    if let Ok(Some(row)) = rows.next() {
+                                        let status = row.get::<_, String>(3).unwrap_or_default();
+                                        if status != "online" && status != "running" {
+                                            return Err(format!("Server #{} is currently {} (not running). Cannot connect to RCON.", server_id, status));
+                                        }
+                                        if let (Ok(db_ip), Ok(db_port), Ok(db_pwd)) = (row.get::<_, String>(0), row.get::<_, i64>(1), row.get::<_, String>(2)) {
+                                            return Ok(Some((db_ip, db_port as u16, db_pwd)));
                                         }
                                     }
                                 }
                             }
-
-                            // ASE sessions always use a negative key.
-                            if server_id < 0 {
-                                let clean_id = server_id.abs();
-                                if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), status FROM ase_servers WHERE id = ?1") {
-                                    if let Ok(mut rows) = stmt.query([clean_id]) {
-                                        if let Ok(Some(row)) = rows.next() {
-                                            let status = row.get::<_, String>(3).unwrap_or_default();
-                                            if status != "online" && status != "running" {
-                                                return Err(format!("Server #{} is currently {} (not running). Cannot connect to RCON.", clean_id, status));
-                                            }
-                                            if let (Ok(db_ip), Ok(db_port), Ok(db_pwd)) = (row.get::<_, String>(0), row.get::<_, i64>(1), row.get::<_, String>(2)) {
-                                                ip = db_ip;
-                                                port = db_port as u16;
-                                                pwd = db_pwd;
-                                                auto_connected = true;
-                                            }
+                        } else if server_id < 0 {
+                            let clean_id = server_id.abs();
+                            if let Ok(mut stmt) = conn.prepare("SELECT COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1'), rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password), status FROM ase_servers WHERE id = ?1") {
+                                if let Ok(mut rows) = stmt.query([clean_id]) {
+                                    if let Ok(Some(row)) = rows.next() {
+                                        let status = row.get::<_, String>(3).unwrap_or_default();
+                                        if status != "online" && status != "running" {
+                                            return Err(format!("Server #{} is currently {} (not running). Cannot connect to RCON.", clean_id, status));
+                                        }
+                                        if let (Ok(db_ip), Ok(db_port), Ok(db_pwd)) = (row.get::<_, String>(0), row.get::<_, i64>(1), row.get::<_, String>(2)) {
+                                            return Ok(Some((db_ip, db_port as u16, db_pwd)));
                                         }
                                     }
                                 }
                             }
                         }
-                    }
+                        Ok(None)
+                    },
+                )
+                .await?;
+
+                if let Some((db_ip, db_port, db_pwd)) = db_res? {
+                    ip = db_ip;
+                    port = db_port;
+                    pwd = db_pwd;
+                    auto_connected = true;
                 }
             }
 
@@ -465,8 +520,18 @@ impl RconService {
                             sessions.get(&server_id).map(|s| s.connection.clone())
                         };
                         if let Some(conn) = conn_opt {
-                            let mut client = conn.lock().await;
-                            match client.send_command(&command_owned).await {
+                            let mut client = match tokio::time::timeout(RCON_COMMAND_TIMEOUT, conn.lock()).await {
+                                Ok(c) => c,
+                                Err(_) => return Err("RCON connection busy after auto-connect".to_string()),
+                            };
+                            let send_res = tokio::time::timeout(
+                                RCON_COMMAND_TIMEOUT,
+                                client.send_command(&command_owned),
+                            )
+                            .await
+                            .map_err(|_| "Command timed out after auto-connect".to_string())
+                            .and_then(|r| r);
+                            match send_res {
                                 Ok(response) => {
                                     check_reply(&response)?;
                                     return Ok(RconResponse {
@@ -498,7 +563,15 @@ impl RconService {
         password: &str,
         command: &str,
     ) -> Result<RconResponse, String> {
-        let conn_res = ArkRconClient::connect(addr, password).await;
+        let conn_res = match tokio::time::timeout(
+            RCON_CONNECT_TIMEOUT,
+            ArkRconClient::connect(addr, password),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => Err(format!("RCON reconnect timed out after {:?}", RCON_CONNECT_TIMEOUT)),
+        };
         match conn_res {
             Ok(new_conn) => {
                 log::info!("[RCON] Auto-reconnect successful for server {}", server_id);
@@ -510,8 +583,18 @@ impl RconService {
                     }
                 }
 
-                let mut client = new_conn_arc.lock().await;
-                match client.send_command(command).await {
+                let mut client = match tokio::time::timeout(RCON_COMMAND_TIMEOUT, new_conn_arc.lock()).await {
+                    Ok(c) => c,
+                    Err(_) => return Err("Connection lost — reconnect lock timed out".to_string()),
+                };
+                let retry_res = tokio::time::timeout(
+                    RCON_COMMAND_TIMEOUT,
+                    client.send_command(command),
+                )
+                .await
+                .map_err(|_| "Command timed out after auto-reconnect".to_string())
+                .and_then(|r| r);
+                match retry_res {
                     Ok(response) => {
                         check_reply(&response)?;
                         Ok(RconResponse {

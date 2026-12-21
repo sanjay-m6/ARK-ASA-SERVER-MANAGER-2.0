@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Settings, Eye, EyeOff, CheckCircle, XCircle, Loader2, ChevronDown, BookOpen, ExternalLink, Copy, Shield, Hash, Server as ServerIcon } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import {
@@ -47,23 +47,29 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
     const [connectionStatus, setConnectionStatus] = useState<'idle' | 'success' | 'error'>('idle');
     const [connectionMessage, setConnectionMessage] = useState('');
     const [showGuide, setShowGuide] = useState(false);
+    const mountedRef = useRef(true);
+    const configReqGenRef = useRef(0);
 
     useEffect(() => {
-        let active = true;
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        const reqGen = ++configReqGenRef.current;
         const fetchConfig = async () => {
             try {
                 const existingConfig = await getDiscordBridgeConfig(clusterId);
-                if (existingConfig && active) {
+                if (existingConfig && mountedRef.current && reqGen === configReqGenRef.current) {
                     setConfig(existingConfig);
                 }
             } catch (error) {
                 console.error('Failed to load Discord config:', error);
             }
         };
-        fetchConfig();
-        return () => {
-            active = false;
-        };
+        void fetchConfig();
     }, [clusterId]);
 
     const handleTestConnection = async () => {
@@ -78,15 +84,21 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
         setConnectionStatus('idle');
         try {
             const result = await testDiscordConnection(token, channelId);
-            setConnectionStatus('success');
-            setConnectionMessage(result);
+            if (mountedRef.current) {
+                setConnectionStatus('success');
+                setConnectionMessage(result);
+            }
             toast.success(result);
         } catch (error) {
-            setConnectionStatus('error');
-            setConnectionMessage(String(error));
+            if (mountedRef.current) {
+                setConnectionStatus('error');
+                setConnectionMessage(String(error));
+            }
             toast.error(String(error));
         } finally {
-            setIsTesting(false);
+            if (mountedRef.current) {
+                setIsTesting(false);
+            }
         }
     };
 
@@ -103,14 +115,18 @@ export default function DiscordBridgeSettings({ clusterId, clusterName }: Discor
         setIsSaving(true);
         try {
             await saveDiscordBridgeConfig(payload);
-            setConfig(payload);
+            if (mountedRef.current) {
+                setConfig(payload);
+            }
             toast.success(t('discord.settingsSaved'));
         } catch (error) {
             console.error(error);
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('discord.saveFailed', { error: message }));
         } finally {
-            setIsSaving(false);
+            if (mountedRef.current) {
+                setIsSaving(false);
+            }
         }
     };
 

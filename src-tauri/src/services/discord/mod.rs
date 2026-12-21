@@ -11,9 +11,9 @@ pub mod components;
 pub mod player;
 pub mod whitelist;
 pub mod audit;
+pub mod bridge_core;
 
 use crate::AppState;
-use reqwest::Client;
 use serde_json::json;
 use tauri::Manager;
 
@@ -31,13 +31,16 @@ pub async fn send_discord_webhook(
     );
 
     // 1. Read webhook URL from settings
-    let webhook_url = match read_setting(app_handle, "discord_webhook_url") {
+    let app_for_url = app_handle.clone();
+    let webhook_url = match bridge_core::run_db_blocking("shared", "read_webhook_url", move || {
+        read_setting(&app_for_url, "discord_webhook_url")
+    })
+    .await
+    .ok()
+    .flatten()
+    {
         Some(url) if !url.is_empty() => {
-            println!(
-                "  🔔 [DISCORD] Webhook URL found: {}...{}",
-                url.chars().take(40).collect::<String>(),
-                if url.len() > 40 { "..." } else { "" }
-            );
+            println!("  🔔 [DISCORD] Webhook URL found (configured)");
             url
         }
         Some(_) => {
@@ -51,7 +54,13 @@ pub async fn send_discord_webhook(
     };
 
     // 2. Read alerts config and check if this event type is enabled
-    let alerts_config = read_setting(app_handle, "discord_alerts_config");
+    let app_for_alerts = app_handle.clone();
+    let alerts_config = bridge_core::run_db_blocking("shared", "read_alerts_config", move || {
+        read_setting(&app_for_alerts, "discord_alerts_config")
+    })
+    .await
+    .ok()
+    .flatten();
     if let Some(config_json) = &alerts_config {
         println!("  🔔 [DISCORD] Alerts config found: {}", config_json);
         if let Ok(config) = serde_json::from_str::<serde_json::Value>(config_json) {
@@ -86,7 +95,7 @@ pub async fn send_discord_webhook(
         event_key
     );
 
-    let client = Client::new();
+    let client = bridge_core::build_discord_http_client();
     let mut attempts = 0;
     const MAX_ATTEMPTS: u32 = 4;
 
@@ -99,20 +108,14 @@ pub async fn send_discord_webhook(
                     println!("  ✅ [DISCORD] Webhook SENT successfully: '{}'", event_key);
                     break;
                 } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                    let mut wait_secs = 2.0;
-                    if let Some(retry_after_hdr) = resp.headers().get("Retry-After") {
-                        if let Ok(val_str) = retry_after_hdr.to_str() {
-                            if let Ok(val) = val_str.parse::<f64>() {
-                                wait_secs = val.max(0.5);
-                            }
-                        }
-                    } else if let Ok(body) = resp.text().await {
-                        if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&body) {
-                            if let Some(retry_after) = json_val.get("retry_after").and_then(|v| v.as_f64()) {
-                                wait_secs = retry_after.max(0.5);
-                            }
-                        }
-                    }
+                    let retry_hdr = resp
+                        .headers()
+                        .get("Retry-After")
+                        .and_then(|v| v.to_str().ok())
+                        .map(ToOwned::to_owned);
+                    let body = resp.text().await.unwrap_or_default();
+                    let wait_secs = bridge_core::parse_retry_after(retry_hdr.as_deref(), &body)
+                        .as_secs_f64();
                     println!(
                         "  ⏳ [DISCORD] Rate limited (429) for '{}'. Waiting {:.2}s before retry (attempt {}/{})",
                         event_key, wait_secs, attempts, MAX_ATTEMPTS
@@ -130,9 +133,10 @@ pub async fn send_discord_webhook(
                 }
             }
             Err(e) => {
+                let safe_err = bridge_core::redact_secrets(&e.to_string(), &[&webhook_url]);
                 println!(
                     "  ❌ [DISCORD] Webhook FAILED for '{}' (attempt {}/{}): {}",
-                    event_key, attempts, MAX_ATTEMPTS, e
+                    event_key, attempts, MAX_ATTEMPTS, safe_err
                 );
                 if attempts < MAX_ATTEMPTS {
                     tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;

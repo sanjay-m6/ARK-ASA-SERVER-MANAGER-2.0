@@ -64,14 +64,22 @@ pub async fn get_system_info(state: State<'_, AppState>) -> Result<SystemInfo, S
         total / cpus.len() as f32
     };
 
+    let used_mem = sys.used_memory();
+    let total_mem = sys.total_memory();
+    drop(sys);
+
+    // Opportunistically populate shared cached metrics so Discord dashboard avoids redundant scans.
+    crate::services::discord::bridge_core::SystemMetricsCache::global()
+        .record(cpu as f64, used_mem, total_mem);
+
     let (total_disk, available_disk) = get_cached_disk_info();
     let used_disk = total_disk.saturating_sub(available_disk);
 
     Ok(SystemInfo {
         cpu_usage: (cpu * 100.0).round() / 100.0,
-        ram_usage: ((sys.used_memory() as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
+        ram_usage: ((used_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
             / 100.0,
-        ram_total: ((sys.total_memory() as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
+        ram_total: ((total_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
             / 100.0,
         disk_usage: ((used_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,
         disk_total: ((total_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,

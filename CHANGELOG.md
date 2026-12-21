@@ -5,6 +5,36 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.0] — 2026-12-21
+
+### Bug Fixes & Stability
+- **Discord Bot Deadlock & Freeze Fix (D1–D10 — `bridge_core.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `discord/*`, `commands/discord.rs`, `ase/commands/discord.rs`, `commands/discord_panel.rs`, `rcon.rs`)**:
+  - Eliminated all four confirmed non-reentrant Tokio `Mutex` self-deadlocks in ASA and ASE `send_to_discord()` and `should_relay_from_discord()` by capturing immutable config snapshots before echo detection, DB writes, or HTTP requests.
+  - Released Discord configuration locks before HTTP/RCON/DB work across `test_connection()`, `check_permission()`, `/setup`, slash commands, components, and modals; extracted generation-tagged `ShardManager` before awaiting `shutdown_all()` with a 15s timeout.
+  - Added shared `bridge_core.rs` with explicit gateway lifecycle state machine (`Stopped` → `Starting` → `Connecting` → `Connected`/`Reconnecting` → `Stopping`/`Failed`), monotonic generations, `watch` cancellation, fatal 401/intent error handling, bounded exponential backoff with jitter, and `Retry-After` clamping.
+  - Offloaded Discord-path SQLite queries to `spawn_blocking` via `run_db_blocking`, replaced inline async `sysinfo` refreshes with a cached `SystemMetricsCache` (15s TTL), coalesced overlapping dashboard refreshes (30s timeout), and added a bounded `CommandExecutor` with per-server serialization and interaction deduplication.
+  - Fixed substring-based echo filtering (now bounded per-cluster normalized hash + Discord message ID tracking with rollback on HTTP failure), fixed `configure()` falsely marking the bridge running, replaced racy `stop(); sleep(); start();` saves with `restart()`, added 5s/15s HTTP timeouts across webhooks/notifications/invites, fixed ASE slash-command negative RCON server IDs, added atomic pending-action claims, and added rate-limiter map pruning.
+  - Added bounded RCON connect (5s) and command (10s) timeouts, released `rcon.sessions` before closing old sockets, and added non-blocking `BridgeHealthSnapshot` diagnostics plus recoverable frontend error banners and polling/mount guards in `DiscordHub`, `DiscordControlPanel`, `DiscordBridgeSettings`, and `ASEDiscordBridgeSettings`.
+- **8 MB Windows Stack & Repair Pass (B1–B6, U1–U6, S1–S7, I1–I3, X1–X2)**:
+  - Increased Windows stack size via `src-tauri/build.rs`, hardened backup safety and restore validation (`backup/safety.rs`, `backup_service/restore.rs`), server maintenance guards (`server/maintenance.rs`), installer job cancellation and resume protection (`server_installer/job.rs`, `server_installer/protection.rs`), SteamCMD serialization, scheduler `SaveWorld` error gating, and log tailing rotation/partial-UTF-8 handling (`log_watcher/tail.rs`).
+
+### New Features
+- **Cluster Topology Rework (`ClusterManager/*`, `commands/cluster_ops.rs`)**:
+  - Added interactive cluster topology canvas with layout engine, connection layer, inspector, activity & health panels, `ClusterSyncWizard`, `ClusterBackupDialog`, `RollingRestartDialog`, and `SelectiveRestoreModal`.
+- **Virtualized Logs Console (`VirtualLogRows.tsx`, `useConsoleLogs.ts`, `logBuffer.ts`)**:
+  - Added bounded ring-buffered virtualized log streaming for ASA & ASE consoles.
+
+### UI & UX Polish
+- **Crash Doctor & Map Recovery (`/unslop` — `CrashDoctorModal.tsx`, `en.json`)**:
+  - Redesigned the modal using canonical Graphite tokens, truthful severity accent rail, `font-mono tabular-nums` diagnostic cards, Lucide `strokeWidth={1.5}` icons, `framer-motion` transitions, Escape/backdrop handling, and clean sentence-case copy.
+- **Logs Console Polish (`LogsConsole.tsx`)**:
+  - Refined spacing, filter badges, focus rings, and accessibility; stopped inventing timestamps for continuation lines and tightened CFCore log-level matching.
+
+### Tests
+- Added 15 regression tests in `bridge_core.rs` covering D1–D10 (single-thread and multi-thread Tokio), HTTP error classification/redaction, `CommandExecutor` isolation/serialization, and gateway backoff/fatal-error rules (`cargo test --lib`: 133 passed; `vitest`: 17 files / 90 tests passed).
+
+---
+
 ## [5.1.1] — 2026-12-19
 
 ### Bug Fixes & Stability

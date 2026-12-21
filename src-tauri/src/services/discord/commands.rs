@@ -119,29 +119,39 @@ impl CommandHandler {
             }
         }
 
-        // 2. Load Bridge Configuration
-        let config = {
-            let mut cfg_guard = config_arc.lock().await;
-            if cfg_guard.is_none() {
-                // Auto-load config from database if missing in memory
-                if let Some(state) = app_handle.try_state::<AppState>() {
-                    if let Some(loaded) = state.discord_bridge.load_config_from_db() {
-                        *cfg_guard = Some(loaded);
-                    }
+        // 2. Load Bridge Configuration (never hold config lock across DB I/O or Discord HTTP)
+        let ah_for_cfg = app_handle.clone();
+        let health_ref = app_handle
+            .try_state::<AppState>()
+            .map(|s| s.discord_bridge.health_handle());
+        let config_opt = super::bridge_core::load_config_with_fallback(
+            config_arc,
+            "ASA",
+            health_ref.as_ref(),
+            || async move {
+                super::bridge_core::run_db_blocking("ASA", "slash_load_config", move || {
+                    ah_for_cfg
+                        .try_state::<AppState>()
+                        .and_then(|s| s.discord_bridge.load_config_from_db())
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+        )
+        .await;
+
+        let config = match config_opt {
+            Some(c) => c,
+            None => {
+                let msg = "⚠️ Discord Bridge configuration is not loaded.";
+                if is_modal_interaction {
+                    let resp = CreateInteractionResponseMessage::new().content(msg).ephemeral(true);
+                    let _ = command.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
+                } else {
+                    let _ = command.edit_response(&ctx.http, EditInteractionResponse::new().content(msg)).await;
                 }
-            }
-            match cfg_guard.clone() {
-                Some(c) => c,
-                None => {
-                    let msg = "⚠️ Discord Bridge configuration is not loaded.";
-                    if is_modal_interaction {
-                        let resp = CreateInteractionResponseMessage::new().content(msg).ephemeral(true);
-                        let _ = command.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
-                    } else {
-                        let _ = command.edit_response(&ctx.http, EditInteractionResponse::new().content(msg)).await;
-                    }
-                    return;
-                }
+                return;
             }
         };
 
@@ -207,12 +217,17 @@ impl CommandHandler {
                 let mut cfg_copy = config.clone();
                 match SetupWizard::execute(ctx, g_id, user_id, app_handle, &mut cfg_copy).await {
                     Ok(embed) => {
-                        // Update in-memory config
-                        {
-                            let mut cfg_lock = config_arc.lock().await;
-                            *cfg_lock = Some(cfg_copy);
+                        // Publish updated in-memory config and release lock before HTTP edit response
+                        super::bridge_core::publish_config_snapshot(
+                            config_arc,
+                            "ASA",
+                            health_ref.as_ref(),
+                            cfg_copy,
+                        )
+                        .await;
+                        if let Err(e) = command.edit_response(&ctx.http, EditInteractionResponse::new().content("").embed(embed)).await {
+                            log::error!("❌ [Discord] Failed to send /setup completion response: {}", e);
                         }
-                        let _ = command.edit_response(&ctx.http, EditInteractionResponse::new().content("").embed(embed)).await;
                     }
                     Err(e) => {
                         let err_embed = CreateEmbed::new()
@@ -270,7 +285,13 @@ impl CommandHandler {
                     }
                 };
 
-                let servers = DashboardBuilder::fetch_servers(app_handle, config.cluster_id).unwrap_or_default();
+                let ah_servers = app_handle.clone();
+                let cid = config.cluster_id;
+                let servers = super::bridge_core::run_db_blocking("ASA", "slash_players_servers", move || {
+                    DashboardBuilder::fetch_servers(&ah_servers, cid).unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default();
 
                 let mut embed = CreateEmbed::new()
                     .title(format!("👥 Online Players ({})", active_sessions.len()))
@@ -311,8 +332,14 @@ impl CommandHandler {
                         return;
                     }
 
-                    // Pre-check server online status to avoid 90-second TCP timeouts
-                    if !Self::check_is_server_running(app_handle, srv_id) {
+                    // Pre-check server online status off-thread to avoid stalling Tokio workers or 90s TCP timeouts
+                    let ah_chk = app_handle.clone();
+                    let is_online = super::bridge_core::run_db_blocking("ASA", "slash_rcon_check_online", move || {
+                        Self::check_is_server_running(&ah_chk, srv_id)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !is_online {
                         let _ = command.edit_response(
                             &ctx.http,
                             EditInteractionResponse::new().content(format!("❌ **Server #{} is currently offline/stopped.** RCON commands can only be sent to running servers.", srv_id)),
@@ -409,65 +436,82 @@ impl CommandHandler {
                     let u_str = user_id.to_string();
                     let http = ctx.http.clone();
                     let cmd_clone = command.clone();
+                    let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                        state
+                            .discord_bridge
+                            .command_executor()
+                            .run_mutating("ASA", "slash_backup", Some(srv_id), move |_corr_id| async move {
+                                let start_time = std::time::Instant::now();
 
-                    tokio::spawn(async move {
-                        let start_time = std::time::Instant::now();
-                        
-                        // 1. Trigger SaveWorld via RCON if available
-                        if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
-                            let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
-                            tokio::time::sleep(Duration::from_secs(3)).await;
-                        }
-
-                        // 2. Call backup creation
-                        if let Some(state) = ah.try_state::<AppState>() {
-                            match crate::commands::backup::create_backup(state, srv_id, "manual".to_string(), None).await {
-                                Ok(backup_record) => {
-                                    let duration = start_time.elapsed().as_secs();
-                                    let size_mb = (backup_record.size as f64) / (1024.0 * 1024.0);
-
-                                    let path_str = backup_record.file_path.to_string_lossy().to_string();
-                                    AuditLogger::log(
-                                        &ah,
-                                        &g_str,
-                                        &u_str,
-                                        Some(srv_id),
-                                        "BACKUP",
-                                        Some(&path_str),
-                                        "SUCCESS",
-                                        None,
-                                        Some(&serde_json::json!({
-                                            "size_mb": size_mb,
-                                            "duration_s": duration
-                                        })),
-                                    );
-
-                                    let embed = CreateEmbed::new()
-                                        .title("✅ Remote Backup Completed")
-                                        .description(format!(
-                                            "**Server:** `#{}`\n\
-                                            **Archive Size:** `{:.2} MB`\n\
-                                            **Duration:** `{}s`\n\
-                                            **Local Archive:** ✅ Verified\n\
-                                            **Path:** `{}`",
-                                            srv_id, size_mb, duration, backup_record.file_path.display()
-                                        ))
-                                        .color(0x10B981)
-                                        .footer(CreateEmbedFooter::new("ARK Server Manager • Backup Subsystem"))
-                                        .timestamp(serenity::model::Timestamp::now());
-
-                                    let _ = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await;
+                                // 1. Trigger SaveWorld via RCON if available
+                                if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
+                                    let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
+                                    tokio::time::sleep(Duration::from_secs(3)).await;
                                 }
-                                Err(e) => {
-                                    let embed = CreateEmbed::new()
-                                        .title("❌ Backup Failed")
-                                        .description(format!("Failed to generate server backup: {}", e))
-                                        .color(0xEF4444);
-                                    let _ = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await;
+
+                                // 2. Call backup creation (preserves existing backup safety locks)
+                                if let Some(state) = ah.try_state::<AppState>() {
+                                    match crate::commands::backup::create_backup(state, srv_id, "manual".to_string(), None).await {
+                                        Ok(backup_record) => {
+                                            let duration = start_time.elapsed().as_secs();
+                                            let size_mb = (backup_record.size as f64) / (1024.0 * 1024.0);
+
+                                            let path_str = backup_record.file_path.to_string_lossy().to_string();
+                                            AuditLogger::log(
+                                                &ah,
+                                                &g_str,
+                                                &u_str,
+                                                Some(srv_id),
+                                                "BACKUP",
+                                                Some(&path_str),
+                                                "SUCCESS",
+                                                None,
+                                                Some(&serde_json::json!({
+                                                    "size_mb": size_mb,
+                                                    "duration_s": duration
+                                                })),
+                                            );
+
+                                            let embed = CreateEmbed::new()
+                                                .title("✅ Remote Backup Completed")
+                                                .description(format!(
+                                                    "**Server:** `#{}`\n\
+                                                    **Archive Size:** `{:.2} MB`\n\
+                                                    **Duration:** `{}s`\n\
+                                                    **Local Archive:** ✅ Verified\n\
+                                                    **Path:** `{}`",
+                                                    srv_id, size_mb, duration, backup_record.file_path.display()
+                                                ))
+                                                .color(0x10B981)
+                                                .footer(CreateEmbedFooter::new("ARK Server Manager • Backup Subsystem"))
+                                                .timestamp(serenity::model::Timestamp::now());
+
+                                            if let Err(e) = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await {
+                                                log::warn!("⚠️ [Discord] Failed to edit /backup completion response: {}", e);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let embed = CreateEmbed::new()
+                                                .title("❌ Backup Failed")
+                                                .description(format!("Failed to generate server backup: {}", e))
+                                                .color(0xEF4444);
+                                            if let Err(err) = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await {
+                                                log::warn!("⚠️ [Discord] Failed to edit /backup failure response: {}", err);
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    });
+                            })
+                            .await
+                    } else {
+                        Err("Application state is unavailable.".to_string())
+                    };
+                    if let Err(busy_err) = exec_res {
+                        let _ = command.edit_response(
+                            &ctx.http,
+                            EditInteractionResponse::new().content(format!("⏳ **Backup Busy:** {}", busy_err)),
+                        ).await;
+                    }
                 } else {
                     let _ = command.edit_response(
                         &ctx.http,
@@ -502,14 +546,25 @@ impl CommandHandler {
             "link" => {
                 if let Some(ref sid) = steam_id {
                     let g_str = guild_id.map(|g| g.to_string()).unwrap_or_default();
-                    match PlayerManager::link_player(
-                        app_handle,
-                        &g_str,
-                        &user_id.to_string(),
-                        &command.user.name,
-                        sid,
-                        config.cluster_id,
-                    ) {
+                    let ah_link = app_handle.clone();
+                    let g_link = g_str.clone();
+                    let u_link = user_id.to_string();
+                    let uname_link = command.user.name.clone();
+                    let sid_link = sid.clone();
+                    let cid = config.cluster_id;
+                    let link_res = super::bridge_core::run_db_blocking("ASA", "slash_link_player", move || {
+                        PlayerManager::link_player(
+                            &ah_link,
+                            &g_link,
+                            &u_link,
+                            &uname_link,
+                            &sid_link,
+                            cid,
+                        )
+                    })
+                    .await
+                    .and_then(|r| r);
+                    match link_res {
                         Ok(msg) => {
                             let embed = CreateEmbed::new()
                                 .title("🔗 Player Account Linked")
@@ -572,7 +627,13 @@ impl CommandHandler {
 
             "kick" => {
                 if let (Some(srv_id), Some(sid)) = (server_id, steam_id) {
-                    if !Self::check_is_server_running(app_handle, srv_id) {
+                    let ah_chk = app_handle.clone();
+                    let is_online = super::bridge_core::run_db_blocking("ASA", "slash_kick_check_online", move || {
+                        Self::check_is_server_running(&ah_chk, srv_id)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !is_online {
                         let _ = command.edit_response(
                             &ctx.http,
                             EditInteractionResponse::new().content(format!("❌ **Server #{} is currently offline/stopped.** Cannot kick player.", srv_id)),
@@ -609,7 +670,13 @@ impl CommandHandler {
 
             "ban" => {
                 if let (Some(srv_id), Some(sid)) = (server_id, steam_id) {
-                    if !Self::check_is_server_running(app_handle, srv_id) {
+                    let ah_chk = app_handle.clone();
+                    let is_online = super::bridge_core::run_db_blocking("ASA", "slash_ban_check_online", move || {
+                        Self::check_is_server_running(&ah_chk, srv_id)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !is_online {
                         let _ = command.edit_response(
                             &ctx.http,
                             EditInteractionResponse::new().content(format!("❌ **Server #{} is currently offline/stopped.** Cannot ban player.", srv_id)),
@@ -661,32 +728,40 @@ impl CommandHandler {
                         &format!("Server #{}", srv_id),
                     );
 
-                    // Record pending action in SQLite
-                    if let Some(state) = app_handle.try_state::<AppState>() {
-                        if let Ok(db) = state.db.lock() {
-                            if let Ok(conn) = db.get_connection() {
-                                let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
-                                let payload = serde_json::json!({
-                                    "action": cmd_name,
-                                    "server_id": srv_id
-                                }).to_string();
+                    // Record pending action in SQLite off-thread
+                    let ah_db = app_handle.clone();
+                    let action_id_db = action_id.clone();
+                    let cmd_name_db = cmd_name.to_string();
+                    let guild_db = guild_id.map(|g| g.to_string()).unwrap_or_default();
+                    let user_db = user_id.to_string();
+                    let _ = super::bridge_core::run_db_blocking("ASA", "slash_insert_pending_action", move || {
+                        if let Some(state) = ah_db.try_state::<AppState>() {
+                            if let Ok(db) = state.db.lock() {
+                                if let Ok(conn) = db.get_connection() {
+                                    let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
+                                    let payload = serde_json::json!({
+                                        "action": cmd_name_db,
+                                        "server_id": srv_id
+                                    }).to_string();
 
-                                let _ = conn.execute(
-                                    "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
-                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
-                                    rusqlite::params![
-                                        action_id,
-                                        cmd_name,
-                                        guild_id.map(|g| g.to_string()).unwrap_or_default(),
-                                        user_id.to_string(),
-                                        srv_id,
-                                        payload,
-                                        expires_at
-                                    ],
-                                );
+                                    let _ = conn.execute(
+                                        "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
+                                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
+                                        rusqlite::params![
+                                            action_id_db,
+                                            cmd_name_db,
+                                            guild_db,
+                                            user_db,
+                                            srv_id,
+                                            payload,
+                                            expires_at
+                                        ],
+                                    );
+                                }
                             }
                         }
-                    }
+                    })
+                    .await;
 
                     if let Err(e) = command.edit_response(
                         &ctx.http,

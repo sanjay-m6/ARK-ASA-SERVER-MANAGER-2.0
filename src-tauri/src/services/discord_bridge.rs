@@ -4,17 +4,25 @@
 
 #![allow(dead_code)]
 
+use crate::services::discord::bridge_core::{
+    self, build_discord_http_client, classify_http_status, compute_backoff_delay,
+    is_fatal_gateway_error, lock_with_diag, publish_config_snapshot, redact_secrets,
+    run_bounded_fanout, run_db_blocking, send_game_message_to_discord,
+    should_relay_discord_message, snapshot_test_credentials, wait_or_cancelled, BridgeConfigView,
+    BridgeHealthSnapshot, BridgeHealthState, BridgeLifecycle, BridgeLifecycleState,
+    CommandExecutor, ConfigMetadata, DashboardRefreshCoordinator, EchoTracker,
+    SystemMetricsCache, DEFAULT_DISCORD_API_BASE, GATEWAY_SHUTDOWN_TIMEOUT,
+    MAX_RECENT_COMMAND_LOGS, MAX_RELAY_BROADCAST_CONCURRENCY,
+};
 use reqwest::Client;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Sha256, Digest};
-use base64::Engine;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
-use tokio::sync::Mutex;
+use std::time::{Duration, Instant};
+use tokio::sync::{watch, Mutex};
 
 use serenity::all::{
     Client as SerenityClient, Command, CommandOptionType,
@@ -121,6 +129,55 @@ pub struct DiscordBridgeStatus {
     pub last_command_user: Option<String>,
     pub last_command_time: Option<String>,
     pub recent_commands: Vec<DiscordCommandLog>,
+    #[serde(default)]
+    pub lifecycle_state: BridgeLifecycleState,
+    #[serde(default)]
+    pub config_available: bool,
+    #[serde(default)]
+    pub last_successful_dashboard_refresh: Option<String>,
+    #[serde(default)]
+    pub last_gateway_event: Option<String>,
+    #[serde(default)]
+    pub last_error_category: Option<String>,
+    #[serde(default)]
+    pub pending_command_count: u64,
+    #[serde(default)]
+    pub active_worker_count: u64,
+    #[serde(default)]
+    pub reconnect_count: u64,
+}
+
+impl BridgeConfigView for DiscordBridgeConfig {
+    fn cluster_id(&self) -> i64 {
+        self.cluster_id
+    }
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn bot_token(&self) -> &str {
+        &self.bot_token
+    }
+    fn channel_id(&self) -> &str {
+        &self.channel_id
+    }
+    fn game_to_discord(&self) -> bool {
+        self.game_to_discord
+    }
+    fn discord_to_game(&self) -> bool {
+        self.discord_to_game
+    }
+    fn to_metadata(&self) -> ConfigMetadata {
+        ConfigMetadata {
+            cluster_id: self.cluster_id,
+            enabled: self.enabled,
+            guild_id: self.guild_id.clone(),
+            status_channel_id: self.server_list_channel_id.clone(),
+            player_channel_id: self.player_list_channel_id.clone(),
+            cross_chat_channel_id: self.channel_id.clone(),
+            alerts_channel_id: self.notifications_channel_id.clone(),
+            admin_channel_id: self.admin_channel_id.clone(),
+        }
+    }
 }
 
 impl Default for DiscordBridgeConfig {
@@ -184,10 +241,17 @@ impl RateLimiter {
 
     fn is_allowed(&mut self, user_id: &str) -> bool {
         let now = Instant::now();
+        let window = self.window_seconds;
+        if self.messages.len() > 256 {
+            self.messages.retain(|_, ts| {
+                ts.retain(|t| now.duration_since(*t).as_secs() < window);
+                !ts.is_empty()
+            });
+        }
         let timestamps = self.messages.entry(user_id.to_string()).or_default();
 
         // Remove old entries
-        timestamps.retain(|t| now.duration_since(*t).as_secs() < self.window_seconds);
+        timestamps.retain(|t| now.duration_since(*t).as_secs() < window);
 
         if timestamps.len() < self.max_messages {
             timestamps.push(now);
@@ -228,6 +292,10 @@ struct GatewayHandler {
     commands_processed: Arc<AtomicU64>,
     command_log: Arc<Mutex<Vec<DiscordCommandLog>>>,
     rate_limiter: crate::services::discord::rate_limit::RateLimiter,
+    health: BridgeHealthState,
+    lifecycle: BridgeLifecycle,
+    command_executor: CommandExecutor,
+    my_gen: u64,
 }
 
 /// Permission level required for a command
@@ -253,17 +321,24 @@ fn error_embed(msg: &str) -> CreateEmbed {
 }
 
 impl GatewayHandler {
-    /// Check if the message author has the required permission level
+    /// Check if the message author has the required permission level.
+    /// Copies role/guild configuration in a short scope and releases the mutex before any HTTP call.
     async fn check_permission(&self, ctx: &Context, msg: &Message, level: PermLevel) -> bool {
-        let cfg = self.config.lock().await;
-        let cfg = match cfg.as_ref() {
-            Some(c) => c,
-            None => return false,
+        let (admin_role_ids, moderator_role_ids, guild_id_str) = {
+            let cfg = lock_with_diag(&self.config, "ASA", "config").await;
+            let Some(c) = cfg.as_ref() else {
+                return false;
+            };
+            (
+                c.admin_role_ids.clone(),
+                c.moderator_role_ids.clone(),
+                c.guild_id.clone(),
+            )
         };
 
         // If no roles configured, deny (fail closed) so anyone in the channel
         // cannot control servers
-        if cfg.admin_role_ids.is_empty() && cfg.moderator_role_ids.is_empty() {
+        if admin_role_ids.is_empty() && moderator_role_ids.is_empty() {
             log::warn!(
                 "Discord command from '{}' denied: no admin/moderator roles configured. Configure Discord bot roles in settings to enable commands.",
                 msg.author.name
@@ -271,41 +346,43 @@ impl GatewayHandler {
             return false;
         }
 
-        // Get member roles
-        let member = match msg.member.as_ref() {
-            Some(m) => m,
+        // Get member roles without holding config lock
+        let role_strs: Vec<String> = match msg.member.as_ref() {
+            Some(m) => m.roles.iter().map(|r| r.to_string()).collect(),
             None => {
-                // Try fetching from guild
-                if let Ok(guild_id) = cfg.guild_id.parse::<u64>() {
-                    match ctx.http.get_member(
-                        serenity::model::id::GuildId::new(guild_id),
-                        msg.author.id,
-                    ).await {
-                        Ok(m) => {
-                            let role_strs: Vec<String> = m.roles.iter().map(|r| r.to_string()).collect();
-                            return Self::roles_match(&role_strs, cfg, level);
-                        }
+                if let Ok(guild_id) = guild_id_str.parse::<u64>() {
+                    match ctx
+                        .http
+                        .get_member(serenity::model::id::GuildId::new(guild_id), msg.author.id)
+                        .await
+                    {
+                        Ok(m) => m.roles.iter().map(|r| r.to_string()).collect(),
                         Err(_) => return false,
                     }
+                } else {
+                    return false;
                 }
-                return false;
             }
         };
 
-        let role_strs: Vec<String> = member.roles.iter().map(|r| r.to_string()).collect();
-        Self::roles_match(&role_strs, cfg, level)
+        Self::roles_match(&role_strs, &admin_role_ids, &moderator_role_ids, level)
     }
 
-    fn roles_match(user_roles: &[String], cfg: &DiscordBridgeConfig, level: PermLevel) -> bool {
+    fn roles_match(
+        user_roles: &[String],
+        admin_role_ids: &[String],
+        moderator_role_ids: &[String],
+        level: PermLevel,
+    ) -> bool {
         // Admin roles always have full access
-        if user_roles.iter().any(|r| cfg.admin_role_ids.contains(r)) {
+        if user_roles.iter().any(|r| admin_role_ids.contains(r)) {
             return true;
         }
         // Moderator roles only for Moderator-level commands
-        if level == PermLevel::Moderator {
-            if user_roles.iter().any(|r| cfg.moderator_role_ids.contains(r)) {
-                return true;
-            }
+        if level == PermLevel::Moderator
+            && user_roles.iter().any(|r| moderator_role_ids.contains(r))
+        {
+            return true;
         }
         false
     }
@@ -313,17 +390,23 @@ impl GatewayHandler {
     /// Log a command execution for the activity feed
     async fn log_command(&self, user: &str, command: &str, result: &str) {
         self.commands_processed.fetch_add(1, Ordering::Relaxed);
+        let timestamp = chrono::Utc::now().to_rfc3339();
         let entry = DiscordCommandLog {
             command: command.to_string(),
             user: user.to_string(),
             result: result.to_string(),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: timestamp.clone(),
         };
-        let mut log = self.command_log.lock().await;
-        log.push(entry.clone());
-        if log.len() > 50 { log.remove(0); }
+        self.health.record_command(command, user, &timestamp);
+        {
+            let mut log = lock_with_diag(&self.command_log, "ASA", "command_log").await;
+            log.push(entry.clone());
+            if log.len() > MAX_RECENT_COMMAND_LOGS {
+                log.remove(0);
+            }
+        }
 
-        // Emit event to frontend
+        // Emit event to frontend outside mutex
         let _ = self.app_handle.emit("discord-command-executed", entry);
     }
 }
@@ -331,7 +414,15 @@ impl GatewayHandler {
 #[serenity::async_trait]
 impl SerenityEventHandler for GatewayHandler {
     async fn ready(&self, ctx: Context, ready: Ready) {
-        log::info!("🟢 Discord bot '{}' is now ONLINE", ready.user.name);
+        if !self.lifecycle.is_generation_current(self.my_gen) {
+            log::info!("ℹ️ Ignoring stale ASA Discord ready event (gen {})", self.my_gen);
+            return;
+        }
+        self.lifecycle
+            .set_gateway_state_if_current(self.my_gen, BridgeLifecycleState::Connected);
+        self.health.record_gateway_event();
+        self.health.clear_error();
+        log::info!("🟢 Discord bot '{}' is now ONLINE (gen {})", ready.user.name, self.my_gen);
 
         let commands = vec![
             CreateCommand::new("setup")
@@ -445,11 +536,44 @@ impl SerenityEventHandler for GatewayHandler {
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
+        if !self.lifecycle.is_generation_current(self.my_gen) {
+            return;
+        }
+        self.health.record_gateway_event();
+
+        let interaction_id = match &interaction {
+            Interaction::Command(c) => c.id.to_string(),
+            Interaction::Component(c) => c.id.to_string(),
+            Interaction::Modal(m) => m.id.to_string(),
+            _ => return,
+        };
+        if !self.command_executor.try_claim_interaction(&interaction_id) {
+            log::debug!("Skipping duplicate Discord interaction {}", interaction_id);
+            return;
+        }
+
         let app_handle = self.app_handle.clone();
         let config = self.config.clone();
         let rate_limiter = self.rate_limiter.clone();
+        let executor = self.command_executor.clone();
+        let is_read = matches!(
+            &interaction,
+            Interaction::Command(c) if matches!(c.data.name.as_str(), "status" | "players" | "player")
+        );
 
+        let Some(permit) = (if is_read {
+            executor.try_acquire_read()
+        } else {
+            executor.try_acquire_write()
+        }) else {
+            log::warn!("[DiscordDiag] bridge=ASA event=interaction_rejected_busy id={}", interaction_id);
+            return;
+        };
+
+        let health = self.health.clone();
+        health.inc_active();
         tauri::async_runtime::spawn(async move {
+            let _permit = permit;
             match interaction {
                 Interaction::Command(command) => {
                     crate::services::discord::commands::CommandHandler::handle(
@@ -479,39 +603,64 @@ impl SerenityEventHandler for GatewayHandler {
                 }
                 _ => {}
             }
+            health.dec_active();
         });
     }
 
     async fn message(&self, ctx: Context, msg: Message) {
+        if !self.lifecycle.is_generation_current(self.my_gen) {
+            return;
+        }
         if msg.author.bot {
             return;
         }
+        self.health.record_gateway_event();
 
-        let config = {
-            let cfg = self.config.lock().await;
-            cfg.clone()
-        };
-        let config = match config {
-            Some(c) => c,
-            None => return,
+        let (enabled, admin_channel_id, channel_id, cluster_id) = {
+            let cfg = lock_with_diag(&self.config, "ASA", "config").await;
+            let Some(c) = cfg.as_ref() else {
+                return;
+            };
+            (
+                c.enabled,
+                c.admin_channel_id.clone(),
+                c.channel_id.clone(),
+                c.cluster_id,
+            )
         };
 
-        if !config.enabled {
+        if !enabled {
             return;
         }
 
-        if !config.admin_channel_id.is_empty() && msg.channel_id.to_string() == config.admin_channel_id {
+        if !admin_channel_id.is_empty() && msg.channel_id.to_string() == admin_channel_id {
             if !msg.content.starts_with('!') {
                 return;
             }
-        } else if !config.channel_id.is_empty() && msg.channel_id.to_string() == config.channel_id {
-            let state = self.app_handle.state::<AppState>();
+        } else if !channel_id.is_empty() && msg.channel_id.to_string() == channel_id {
+            let Some(state) = self.app_handle.try_state::<AppState>() else {
+                return;
+            };
             let service = state.discord_bridge.clone();
-            
-            if service.should_relay_from_discord(&msg.author.id.to_string(), &msg.content, msg.author.bot).await {
+            let msg_id_str = msg.id.to_string();
+
+            if service
+                .should_relay_from_discord_with_id(
+                    &msg.author.id.to_string(),
+                    Some(&msg_id_str),
+                    &msg.content,
+                    msg.author.bot,
+                )
+                .await
+            {
                 let formatted = DiscordBridgeService::format_for_game(&msg.author.name, &msg.content);
-                
-                let servers = match service.fetch_cluster_servers(config.cluster_id) {
+                let svc_for_db = service.clone();
+                let servers = match run_db_blocking("ASA", "relay_fetch_servers", move || {
+                    svc_for_db.fetch_cluster_servers(cluster_id)
+                })
+                .await
+                .and_then(|r| r)
+                {
                     Ok(s) => s,
                     Err(e) => {
                         log::error!("Failed to fetch cluster servers for Discord relay: {}", e);
@@ -519,21 +668,26 @@ impl SerenityEventHandler for GatewayHandler {
                     }
                 };
 
-                let rcon_state = self.app_handle.state::<crate::commands::rcon::RconState>();
-                let rcon_service = &rcon_state.inner().0;
+                let Some(rcon_state) = self.app_handle.try_state::<crate::commands::rcon::RconState>() else {
+                    return;
+                };
+                let rcon_base = rcon_state.inner().0.clone();
+                let online_ids: Vec<i64> = servers
+                    .into_iter()
+                    .filter(|s| s.status == "online" || s.status == "running")
+                    .map(|s| s.id)
+                    .collect();
 
-                for server in servers {
-                    if server.status == "online" || server.status == "running" {
-                        let server_id = server.id;
-                        let rcon = rcon_service.clone();
-                        let msg_content = formatted.clone();
-                        tokio::spawn(async move {
-                            if let Err(e) = rcon.broadcast(server_id, &msg_content).await {
-                                log::error!("Failed to relay Discord message to server {}: {}", server_id, e);
-                            }
-                        });
+                run_bounded_fanout(online_ids, MAX_RELAY_BROADCAST_CONCURRENCY, |server_id| {
+                    let rcon = rcon_base.clone();
+                    let msg_content = formatted.clone();
+                    async move {
+                        if let Err(e) = rcon.broadcast(server_id, &msg_content).await {
+                            log::error!("Failed to relay Discord message to server {}: {}", server_id, e);
+                        }
                     }
-                }
+                })
+                .await;
             }
             return;
         } else {
@@ -573,14 +727,21 @@ impl SerenityEventHandler for GatewayHandler {
                     let _ = msg.channel_id.send_message(&ctx.http, CreateMessage::new().embed(error_embed("You don't have permission."))).await;
                     return;
                 }
-                let state = self.app_handle.state::<AppState>();
-                let servers = match get_all_servers_status(&state).await {
+                let ah_servers = self.app_handle.clone();
+                let servers = match run_db_blocking("ASA", "prefix_status_query", move || {
+                    let st = ah_servers.try_state::<AppState>().ok_or("AppState not found")?;
+                    get_all_servers_status_sync(&st)
+                })
+                .await
+                .and_then(|r| r)
+                {
                     Ok(s) => s,
                     Err(e) => {
                         let _ = msg.channel_id.send_message(&ctx.http, CreateMessage::new().embed(error_embed(&e))).await;
                         return;
                     }
                 };
+                let state = self.app_handle.state::<AppState>();
                 let pi = state.player_intelligence.clone();
                 let counts = pi.get_player_counts().await;
                 let mut desc = String::new();
@@ -605,11 +766,17 @@ impl SerenityEventHandler for GatewayHandler {
                     return;
                 }
                 if let Ok(id) = args[0].parse::<i64>() {
-                    let current_status: Option<String> = {
-                        let state = self.app_handle.state::<AppState>();
-                        let locked = state.db.lock().ok();
-                        locked.as_ref().and_then(|db| db.get_connection().ok().and_then(|conn| conn.query_row("SELECT status FROM servers WHERE id = ?1", [id], |row| row.get::<_, String>(0)).ok()))
-                    };
+                    let ah_chk = self.app_handle.clone();
+                    let current_status: Option<String> = run_db_blocking("ASA", "prefix_start_check", move || {
+                        let state = ah_chk.try_state::<AppState>()?;
+                        let locked = state.db.lock().ok()?;
+                        let db = locked;
+                        let conn = db.get_connection().ok()?;
+                        conn.query_row("SELECT status FROM servers WHERE id = ?1", [id], |row| row.get::<_, String>(0)).ok()
+                    })
+                    .await
+                    .ok()
+                    .flatten();
                     match current_status.as_deref() {
                         Some("running") | Some("online") | Some("starting") => {
                             let _ = msg.channel_id.send_message(&ctx.http, CreateMessage::new().embed(build_embed("⚠️ Already Running", &format!("Server {} is already `{}`.", id, current_status.unwrap_or_default()), 0xF59E0B))).await;
@@ -626,8 +793,15 @@ impl SerenityEventHandler for GatewayHandler {
                     let app = self.app_handle.clone();
                     let http = ctx.http.clone();
                     let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
                     tauri::async_runtime::spawn(async move {
-                        match crate::commands::server::start_server(app, id, false).await {
+                        let res = executor
+                            .run_mutating("ASA", "!start", Some(id), move |_corr| async move {
+                                crate::commands::server::start_server(app, id, false).await
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
                             Ok(_) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(build_embed("✅ Server Started", &format!("Server `{}` started successfully.", id), 0x22C55E))).await; }
                             Err(e) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(error_embed(&format!("Failed to start server {}: {}", id, e)))).await; }
                         }
@@ -651,9 +825,16 @@ impl SerenityEventHandler for GatewayHandler {
                     let app = self.app_handle.clone();
                     let http = ctx.http.clone();
                     let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
                     tauri::async_runtime::spawn(async move {
-                        let state = app.state::<AppState>();
-                        match crate::commands::server::stop_server(state, id).await {
+                        let res = executor
+                            .run_mutating("ASA", "!stop", Some(id), move |_corr| async move {
+                                let state = app.state::<AppState>();
+                                crate::commands::server::stop_server(state, id).await
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
                             Ok(_) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(build_embed("✅ Server Stopped", &format!("Server `{}` stopped.", id), 0x22C55E))).await; }
                             Err(e) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(error_embed(&format!("Failed to stop server {}: {}", id, e)))).await; }
                         }
@@ -677,9 +858,16 @@ impl SerenityEventHandler for GatewayHandler {
                     let app = self.app_handle.clone();
                     let http = ctx.http.clone();
                     let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
                     tauri::async_runtime::spawn(async move {
-                        let state = app.state::<AppState>();
-                        match crate::commands::server::restart_server(state, id, None).await {
+                        let res = executor
+                            .run_mutating("ASA", "!restart", Some(id), move |_corr| async move {
+                                let state = app.state::<AppState>();
+                                crate::commands::server::restart_server(state, id, None).await
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
                             Ok(_) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(build_embed("✅ Server Restarted", &format!("Server `{}` restarted.", id), 0x22C55E))).await; }
                             Err(e) => { let _ = channel_id.send_message(&http, CreateMessage::new().embed(error_embed(&format!("Failed to restart server {}: {}", id, e)))).await; }
                         }
@@ -706,10 +894,17 @@ impl SerenityEventHandler for GatewayHandler {
                     let app = self.app_handle.clone();
                     let http = ctx.http.clone();
                     let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
 
                     tauri::async_runtime::spawn(async move {
-                        let state = app.state::<AppState>();
-                        match crate::commands::server::update_server(app.clone(), state, id).await {
+                        let res = executor
+                            .run_mutating("ASA", "!update", Some(id), move |_corr| async move {
+                                let state = app.state::<AppState>();
+                                crate::commands::server::update_server(app.clone(), state, id).await
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
                             Ok(_) => {
                                 log::info!("✅ Discord !update: Server {} updated successfully", id);
                                 let _ = channel_id.say(&http, format!("✅ Server {} updated.", id)).await;
@@ -807,8 +1002,8 @@ impl SerenityEventHandler for GatewayHandler {
     }
 }
 
-// Helper to get all servers status
-async fn get_all_servers_status(state: &AppState) -> Result<Vec<ClusterServerInfo>, String> {
+// Helper to get all servers status (sync, call via run_db_blocking)
+fn get_all_servers_status_sync(state: &AppState) -> Result<Vec<ClusterServerInfo>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     let mut servers = Vec::new();
@@ -854,14 +1049,19 @@ pub struct DiscordBridgeService {
     app_handle: AppHandle,
     player_intelligence: Arc<PlayerIntelligenceService>,
     http_client: Client,
+    api_base_url: String,
     config: Arc<Mutex<Option<DiscordBridgeConfig>>>,
     running: Arc<AtomicBool>,
     pub gateway_running: Arc<AtomicBool>,
     gateway_generation: Arc<AtomicU64>,
     pub rate_limiter: Arc<Mutex<RateLimiter>>,
     pub rate_limiter_service: crate::services::discord::rate_limit::RateLimiter,
-    sent_messages: Arc<Mutex<Vec<String>>>,
-    shard_manager: Arc<Mutex<Option<Arc<ShardManager>>>>,
+    echo_tracker: EchoTracker,
+    shard_manager: Arc<Mutex<Option<(u64, Arc<ShardManager>)>>>,
+    health: BridgeHealthState,
+    lifecycle: BridgeLifecycle,
+    refresh_coordinator: DashboardRefreshCoordinator,
+    command_executor: CommandExecutor,
     // Phase 4: Status tracking
     pub commands_processed: Arc<AtomicU64>,
     pub started_at: Arc<Mutex<Option<Instant>>>,
@@ -870,58 +1070,81 @@ pub struct DiscordBridgeService {
 
 impl DiscordBridgeService {
     pub fn new(app_handle: AppHandle, player_intelligence: Arc<PlayerIntelligenceService>) -> Self {
+        let running = Arc::new(AtomicBool::new(false));
+        let gateway_running = Arc::new(AtomicBool::new(false));
+        let gateway_generation = Arc::new(AtomicU64::new(0));
+        let commands_processed = Arc::new(AtomicU64::new(0));
+        let health = BridgeHealthState::new(
+            "ASA",
+            running.clone(),
+            gateway_running.clone(),
+            commands_processed.clone(),
+            gateway_generation.clone(),
+        );
+        let lifecycle = BridgeLifecycle::new(
+            gateway_generation.clone(),
+            running.clone(),
+            gateway_running.clone(),
+            health.clone(),
+        );
+        let command_executor = CommandExecutor::new(Some(health.clone()));
+
         Self {
             app_handle,
             player_intelligence,
-            http_client: Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(5))
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .unwrap_or_else(|_| Client::new()),
+            http_client: build_discord_http_client(),
+            api_base_url: DEFAULT_DISCORD_API_BASE.to_string(),
             config: Arc::new(Mutex::new(None)),
-            running: Arc::new(AtomicBool::new(false)),
-            gateway_running: Arc::new(AtomicBool::new(false)),
-            gateway_generation: Arc::new(AtomicU64::new(0)),
+            running,
+            gateway_running,
+            gateway_generation,
             rate_limiter: Arc::new(Mutex::new(RateLimiter::new(5, 10))),
             rate_limiter_service: crate::services::discord::rate_limit::RateLimiter::new(),
-            sent_messages: Arc::new(Mutex::new(Vec::new())),
+            echo_tracker: EchoTracker::new(),
             shard_manager: Arc::new(Mutex::new(None)),
-            commands_processed: Arc::new(AtomicU64::new(0)),
+            health,
+            lifecycle,
+            refresh_coordinator: DashboardRefreshCoordinator::new(),
+            command_executor,
+            commands_processed,
             started_at: Arc::new(Mutex::new(None)),
             command_log: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
-    /// Configure the bridge
-    pub async fn configure(&self, config: DiscordBridgeConfig) {
-        let is_enabled = config.enabled && !config.bot_token.is_empty();
-        {
-            let mut cfg = self.config.lock().await;
-            *cfg = Some(config);
-        }
+    pub fn health_handle(&self) -> BridgeHealthState {
+        self.health.clone()
+    }
 
-        if is_enabled {
-            self.running.store(true, Ordering::SeqCst);
-            if !self.gateway_running.load(Ordering::Relaxed) {
-                self.start_gateway_connection().await;
-            }
-        }
+    pub fn command_executor(&self) -> CommandExecutor {
+        self.command_executor.clone()
+    }
+
+    /// Non-blocking health snapshot readable without acquiring the config mutex or doing network I/O.
+    pub fn get_health_info(&self) -> BridgeHealthSnapshot {
+        self.health.snapshot()
+    }
+
+    /// Configure the bridge in memory without falsely marking the service running or spawning
+    /// duplicate workers. Call `start()` or `restart()` explicitly to manage lifecycle.
+    pub async fn configure(&self, config: DiscordBridgeConfig) {
+        publish_config_snapshot(&self.config, "ASA", Some(&self.health), config).await;
     }
 
     /// Get current configuration
     pub async fn get_config(&self) -> Option<DiscordBridgeConfig> {
-        let cfg = self.config.lock().await;
+        let cfg = lock_with_diag(&self.config, "ASA", "config").await;
         cfg.clone()
     }
 
-    /// Send a DiscordEmbed notification to the dedicated notifications channel
+    /// Send a DiscordEmbed notification to the dedicated notifications channel using the
+    /// timeout-bounded HTTP client without holding the config mutex.
     pub async fn send_notification(
         &self,
         event_key: &str,
         embed: crate::services::discord::DiscordEmbed,
     ) {
-        let config = self.config.lock().await.clone();
-        let config = match config {
+        let config = match self.get_config().await {
             Some(c) => c,
             None => return,
         };
@@ -947,22 +1170,17 @@ impl DiscordBridgeService {
             return;
         }
 
-        let channel_id_u64 = match config.notifications_channel_id.parse::<u64>() {
-            Ok(id) => id,
-            Err(_) => {
-                log::error!("[Discord] Invalid notifications channel ID: {}", config.notifications_channel_id);
-                return;
-            }
-        };
+        if config.notifications_channel_id.parse::<u64>().is_err() {
+            log::error!("[Discord] Invalid notifications channel ID: {}", config.notifications_channel_id);
+            return;
+        }
 
-        let serenity_embed = discord_embed_to_serenity(embed);
-
-        let http = serenity::all::Http::new(&config.bot_token);
-        let channel = serenity::model::id::ChannelId::new(channel_id_u64);
-        let message = serenity::all::CreateMessage::new().embed(serenity_embed);
-
-        if let Err(e) = channel.send_message(&http, message).await {
-            log::error!("[Discord] Failed to send bot notification: {:?}", e);
+        let payload = json!({ "embeds": [embed.to_json()] });
+        if let Err(e) = self
+            .send_discord_message(&config.notifications_channel_id, &config.bot_token, &payload)
+            .await
+        {
+            log::error!("[Discord] Failed to send bot notification: {}", e);
         }
     }
 
@@ -1066,12 +1284,10 @@ impl DiscordBridgeService {
         ).ok()
     }
 
-    /// Test Discord connection by fetching channel info
+    /// Test Discord connection by fetching channel info (releases config lock before network I/O)
     pub async fn test_connection(&self) -> Result<String, String> {
-        let config = self.config.lock().await;
-        let config = config.as_ref().ok_or("No configuration set")?;
-
-        self.test_connection_with_credentials(&config.bot_token, &config.channel_id)
+        let (bot_token, channel_id) = snapshot_test_credentials(&self.config, "ASA").await?;
+        self.test_connection_with_credentials(&bot_token, &channel_id)
             .await
     }
 
@@ -1090,26 +1306,32 @@ impl DiscordBridgeService {
             return Err("Channel ID is required".to_string());
         }
 
+        let base = self.api_base_url.trim_end_matches('/');
+
         // Stage 1: Validate bot token by checking /users/@me
-        let me_url = "https://discord.com/api/v10/users/@me";
+        let me_url = format!("{}/users/@me", base);
         let me_response = self
             .http_client
-            .get(me_url)
+            .get(&me_url)
             .header("Authorization", format!("Bot {}", bot_token))
             .send()
             .await
-            .map_err(|e| format!("Connection failed: {}", e))?;
+            .map_err(|e| format!("Connection failed: {}", redact_secrets(&e.to_string(), &[bot_token])))?;
 
         if !me_response.status().is_success() {
             let status = me_response.status();
-            if status.as_u16() == 401 {
+            let retry_hdr = me_response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            let body = me_response.text().await.unwrap_or_default();
+            let err = classify_http_status(status, retry_hdr.as_deref(), &body, bot_token);
+            self.health.record_error(err.category());
+            if err.is_auth_invalid() {
                 return Err("Invalid bot token. Please check your token in the Discord Developer Portal → Bot → Reset Token.".to_string());
             }
-            let body = me_response.text().await.unwrap_or_default();
-            return Err(format!(
-                "Bot token validation failed ({}): {}",
-                status, body
-            ));
+            return Err(format!("Bot token validation failed: {}", err.display_sanitized()));
         }
 
         let bot_info: serde_json::Value = me_response
@@ -1119,14 +1341,14 @@ impl DiscordBridgeService {
         let bot_name = bot_info["username"].as_str().unwrap_or("Unknown Bot");
 
         // Stage 2: Check channel access
-        let channel_url = format!("https://discord.com/api/v10/channels/{}", channel_id);
+        let channel_url = format!("{}/channels/{}", base, channel_id);
         let channel_response = self
             .http_client
             .get(&channel_url)
             .header("Authorization", format!("Bot {}", bot_token))
             .send()
             .await
-            .map_err(|e| format!("Connection failed: {}", e))?;
+            .map_err(|e| format!("Connection failed: {}", redact_secrets(&e.to_string(), &[bot_token])))?;
 
         if channel_response.status().is_success() {
             let channel: serde_json::Value = channel_response
@@ -1135,12 +1357,21 @@ impl DiscordBridgeService {
                 .map_err(|e| format!("Failed to parse response: {}", e))?;
 
             let channel_name = channel["name"].as_str().unwrap_or("Unknown");
+            self.health.clear_error();
             Ok(format!(
                 "✅ Bot \"{}\" connected to #{}",
                 bot_name, channel_name
             ))
         } else {
             let status = channel_response.status();
+            let retry_hdr = channel_response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            let body = channel_response.text().await.unwrap_or_default();
+            let err = classify_http_status(status, retry_hdr.as_deref(), &body, bot_token);
+            self.health.record_error(err.category());
             if status.as_u16() == 403 {
                 return Err(
                     "Bot does not have access to this channel. Fix:\n\
@@ -1152,126 +1383,84 @@ impl DiscordBridgeService {
             if status.as_u16() == 404 {
                 return Err("Channel not found. Please check the Channel ID. Right-click the channel in Discord → Copy Channel ID.".to_string());
             }
-            let body = channel_response.text().await.unwrap_or_default();
-            Err(format!("Discord API error {}: {}", status, body))
+            Err(err.display_sanitized())
         }
     }
 
-    /// Send a message to Discord (Game → Discord)
+    /// Send a message to Discord (Game → Discord).
+    /// Acquires config exactly once and releases the mutex before echo tracking, HTTP, hashing, and DB I/O.
     pub async fn send_to_discord(
         &self,
         server_name: &str,
         player_name: &str,
         message: &str,
     ) -> Result<(), String> {
-        let config = self.config.lock().await;
-        let config = config.as_ref().ok_or("No configuration set")?;
-
-        if !config.enabled || !config.game_to_discord {
-            return Ok(());
-        }
-
-        // Format: **[ServerName]** PlayerName: message
-        let formatted = format!("**[{}]** {}: {}", server_name, player_name, message);
-
-        // Track this message to prevent echo
-        {
-            let mut sent = self.sent_messages.lock().await;
-            sent.push(formatted.clone());
-            // Keep only last 100 messages
-            if sent.len() > 100 {
-                sent.remove(0);
-            }
-        }
-
-        let url = format!(
-            "https://discord.com/api/v10/channels/{}/messages",
-            config.channel_id
-        );
-
-        let payload = json!({
-            "content": formatted
-        });
-
-        let response = self
-            .http_client
-            .post(&url)
-            .header("Authorization", format!("Bot {}", config.bot_token))
-            .header("Content-Type", "application/json")
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to send message: {}", e))?;
-
-        if response.status().is_success() {
-            println!("📤 Sent to Discord: {}", formatted);
-
-            // Persist sent message to DB for cross-restart echo prevention
-            if let Some(cfg) = self.config.lock().await.clone() {
-                let cluster_id = cfg.cluster_id;
-                // Compute a stable hash of the formatted message
-                let mut hasher = Sha256::new();
-                hasher.update(formatted.as_bytes());
-                let digest = hasher.finalize();
-                let hash_b64 = base64::engine::general_purpose::STANDARD.encode(digest);
-                // Save to DB (best-effort)
-                self.save_sent_message_to_db(cluster_id, &hash_b64, &formatted.chars().take(200).collect::<String>());
-            }
-
-            Ok(())
-        } else {
-            let error = response.text().await.unwrap_or_default();
-            Err(format!("Discord API error: {}", error))
-        }
+        let this = self.clone();
+        send_game_message_to_discord(
+            &self.config,
+            &self.http_client,
+            &self.api_base_url,
+            &self.echo_tracker,
+            Some(&self.health),
+            "ASA",
+            server_name,
+            player_name,
+            message,
+            move |cluster_id, hash_b64, excerpt| async move {
+                let _ = run_db_blocking("ASA", "save_sent_message_to_db", move || {
+                    this.save_sent_message_to_db(cluster_id, &hash_b64, &excerpt);
+                })
+                .await;
+            },
+        )
+        .await
     }
 
-    /// Check if a message should be relayed (not from us, passes rate limit)
+    /// Check if a message should be relayed (not from us, passes rate limit).
+    /// Rejects bots immediately, acquires config once, and releases all locks before DB or rate-limit checks.
     pub async fn should_relay_from_discord(
         &self,
         author_id: &str,
         content: &str,
         is_bot: bool,
     ) -> bool {
-        let config = self.config.lock().await;
-        let config = match config.as_ref() {
-            Some(c) => c,
-            None => return false,
-        };
+        self.should_relay_from_discord_with_id(author_id, None, content, is_bot)
+            .await
+    }
 
-        if !config.enabled || !config.discord_to_game {
-            return false;
-        }
-
-        // Skip bot messages
-        if is_bot {
-            return false;
-        }
-
-        // Check if this is our own message (echo prevention)
-        // First check in-memory recent messages
-        {
-            let sent = self.sent_messages.lock().await;
-            if sent.iter().any(|m| m.contains(content)) {
-                return false;
-            }
-        }
-
-        // Then check persistent DB-backed recent messages (last 60s)
-        if let Some(cfg) = self.config.lock().await.clone() {
-            let cluster_id = cfg.cluster_id;
-            // Compute hash of the incoming content to compare
-            let mut hasher = Sha256::new();
-            hasher.update(content.as_bytes());
-            let digest = hasher.finalize();
-            let hash_b64 = base64::engine::general_purpose::STANDARD.encode(digest);
-            if self.recent_message_exists(cluster_id, &hash_b64, 60).unwrap_or(false) {
-                return false;
-            }
-        }
-
-        // Rate limit check
-        let mut limiter = self.rate_limiter.lock().await;
-        limiter.is_allowed(author_id)
+    /// Variant that also deduplicates by Discord message ID to prevent duplicate broadcasts on reconnects.
+    pub async fn should_relay_from_discord_with_id(
+        &self,
+        author_id: &str,
+        message_id: Option<&str>,
+        content: &str,
+        is_bot: bool,
+    ) -> bool {
+        let this_db = self.clone();
+        let limiter_arc = self.rate_limiter.clone();
+        should_relay_discord_message(
+            &self.config,
+            &self.echo_tracker,
+            "ASA",
+            author_id,
+            message_id,
+            content,
+            is_bot,
+            move |cluster_id, hash_b64| async move {
+                run_db_blocking("ASA", "recent_message_exists", move || {
+                    this_db
+                        .recent_message_exists(cluster_id, &hash_b64, 60)
+                        .unwrap_or(false)
+                })
+                .await
+                .unwrap_or(false)
+            },
+            move |uid| async move {
+                let mut limiter = lock_with_diag(&limiter_arc, "ASA", "rate_limiter").await;
+                limiter.is_allowed(&uid)
+            },
+        )
+        .await
     }
 
     /// Format a Discord message for in-game display
@@ -1280,32 +1469,81 @@ impl DiscordBridgeService {
         msg
     }
 
-    /// Start the bridge (HTTP updates loop + Gateway for online status)
+    /// Start the bridge (idempotent: spawns at most one live updates loop and one gateway runner).
     pub fn start(self: Arc<Self>) {
-        // Atomic swap: only proceed if we transition from false → true
-        if self.running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        let Some((my_gen, cancel_rx)) = self.lifecycle.begin_start() else {
             log::info!("🌉 Discord bridge already running, skipping duplicate start");
             return;
-        }
-        log::info!("🌉 Discord bridge started");
+        };
+        let started_arc = self.started_at.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut g = started_arc.lock().await;
+            *g = Some(Instant::now());
+        });
 
+        log::info!("🌉 Discord bridge started (gen {})", my_gen);
+        self.spawn_workers(my_gen, cancel_rx);
+    }
+
+    /// Atomically restarts the bridge with a new generation, cancelling older workers immediately.
+    pub fn restart(self: Arc<Self>) {
+        let (new_gen, cancel_rx) = self.lifecycle.begin_restart();
+        self.spawn_shard_shutdown(new_gen);
+        let started_arc = self.started_at.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut g = started_arc.lock().await;
+            *g = Some(Instant::now());
+        });
+
+        log::info!("🔄 Discord bridge restarted (gen {})", new_gen);
+        self.spawn_workers(new_gen, cancel_rx);
+    }
+
+    fn spawn_workers(self: &Arc<Self>, my_gen: u64, cancel_rx: watch::Receiver<u64>) {
         // Spawn HTTP-based live updates loop
         let service = self.clone();
+        let dash_rx = cancel_rx.clone();
         tauri::async_runtime::spawn(async move {
-            service.start_live_updates_loop().await;
+            service.start_live_updates_loop(my_gen, dash_rx).await;
         });
 
         // Spawn Gateway connection to make bot appear online
         let service2 = self.clone();
         tauri::async_runtime::spawn(async move {
-            service2.start_gateway_connection().await;
+            service2.start_gateway_connection(my_gen, cancel_rx).await;
         });
     }
 
-    /// Connect to Discord Gateway via serenity with automatic reconnection
-    async fn start_gateway_connection(&self) {
-        if self.gateway_running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-            log::info!("🟢 Gateway already connected or starting");
+    fn spawn_shard_shutdown(&self, stop_gen: u64) {
+        let sm = self.shard_manager.clone();
+        tauri::async_runtime::spawn(async move {
+            // Extract manager only if it belongs to an older generation and release mutex BEFORE awaiting shutdown.
+            let manager_opt = {
+                let mut guard = sm.lock().await;
+                if guard.as_ref().is_some_and(|(gen, _)| *gen < stop_gen) {
+                    guard.take().map(|(_, mgr)| mgr)
+                } else {
+                    None
+                }
+            };
+            if let Some(manager) = manager_opt {
+                log::info!("🔌 Shutting down Discord Gateway shards (stop_gen {})...", stop_gen);
+                if tokio::time::timeout(GATEWAY_SHUTDOWN_TIMEOUT, manager.shutdown_all())
+                    .await
+                    .is_err()
+                {
+                    log::warn!("⚠️ Discord Gateway shard shutdown timed out after {:?}", GATEWAY_SHUTDOWN_TIMEOUT);
+                } else {
+                    log::info!("✅ Discord Gateway shards shut down");
+                }
+            }
+        });
+    }
+
+    /// Connect to Discord Gateway via serenity with generation-scoped automatic reconnection.
+    async fn start_gateway_connection(&self, my_gen: u64, mut cancel_rx: watch::Receiver<u64>) {
+        if !self.lifecycle.try_claim_gateway(my_gen) {
+            log::info!("🟢 Gateway already connected or generation {} superseded", my_gen);
             return;
         }
 
@@ -1315,262 +1553,290 @@ impl DiscordBridgeService {
         let command_log = self.command_log.clone();
         let shard_manager = self.shard_manager.clone();
         let rate_limiter = self.rate_limiter_service.clone();
-        let running = self.running.clone();
-        let gateway_running = self.gateway_running.clone();
-        let gateway_generation = self.gateway_generation.clone();
-        let my_gen = gateway_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let lifecycle = self.lifecycle.clone();
+        let health = self.health.clone();
+        let command_executor = self.command_executor.clone();
 
-        tauri::async_runtime::spawn(async move {
-            let intents = GatewayIntents::GUILDS
-                | GatewayIntents::GUILD_MESSAGES
-                | GatewayIntents::MESSAGE_CONTENT;
+        let intents = GatewayIntents::GUILDS
+            | GatewayIntents::GUILD_MESSAGES
+            | GatewayIntents::MESSAGE_CONTENT;
 
-            let mut backoff_secs: u64 = 5;
+        let mut attempt: u32 = 0;
+        let mut fatal_reason: Option<&'static str> = None;
 
-            while running.load(Ordering::Relaxed) && gateway_generation.load(Ordering::SeqCst) == my_gen {
-                let token = {
-                    let mut config_guard = config_arc.lock().await;
-                    if config_guard.is_none() {
-                        if let Some(state) = app_handle.try_state::<AppState>() {
-                            if let Some(loaded) = state.discord_bridge.load_config_from_db() {
-                                if loaded.enabled && !loaded.bot_token.trim().is_empty() {
-                                    *config_guard = Some(loaded);
-                                }
-                            }
-                        }
-                    }
-                    match config_guard.as_ref() {
-                        Some(c) if c.enabled && !c.bot_token.trim().is_empty() => {
-                            c.bot_token.trim().to_string()
-                        }
-                        _ => {
-                            log::info!("🔌 [Discord] No enabled config with bot token; stopping gateway runner.");
-                            running.store(false, Ordering::SeqCst);
-                            break;
-                        }
-                    }
-                };
-
-                log::info!("🔌 Connecting to Discord Gateway...");
-
-                match SerenityClient::builder(&token, intents)
-                    .event_handler(GatewayHandler { 
-                        app_handle: app_handle.clone(), 
-                        config: config_arc.clone(),
-                        commands_processed: commands_processed.clone(),
-                        command_log: command_log.clone(),
-                        rate_limiter: rate_limiter.clone(),
+        while lifecycle.is_generation_current(my_gen) {
+            let ah_cfg = app_handle.clone();
+            let loaded_opt = bridge_core::load_config_with_fallback(
+                &config_arc,
+                "ASA",
+                Some(&health),
+                || async move {
+                    run_db_blocking("ASA", "gateway_load_config", move || {
+                        ah_cfg
+                            .try_state::<AppState>()
+                            .and_then(|s| s.discord_bridge.load_config_from_db())
                     })
                     .await
-                {
-                    Ok(mut client) => {
-                        {
-                            let mut sm = shard_manager.lock().await;
-                            *sm = Some(client.shard_manager.clone());
-                        }
+                    .ok()
+                    .flatten()
+                },
+            )
+            .await;
 
-                        // Connected successfully; reset backoff
-                        backoff_secs = 5;
+            let token = match loaded_opt {
+                Some(c) if c.enabled && !c.bot_token.trim().is_empty() => {
+                    c.bot_token.trim().to_string()
+                }
+                _ => {
+                    log::info!("🔌 [Discord] No enabled config with bot token; stopping gateway runner (gen {}).", my_gen);
+                    lifecycle.stop_if_current(my_gen, None);
+                    break;
+                }
+            };
 
-                        if let Err(e) = client.start().await {
-                            let err_str = format!("{:?}", e);
-                            if err_str.contains("DisallowedGatewayIntents") {
-                                log::error!(
-                                    "❌ Discord Gateway error: DisallowedGatewayIntents\n\
-                                    ➡️  FIX: The bot requires the 'Message Content' privileged intent.\n\
-                                    ➡️  Go to: https://discord.com/developers/applications\n\
-                                    ➡️  Select your app → Bot → Privileged Gateway Intents\n\
-                                    ➡️  Enable: ✅ MESSAGE CONTENT INTENT → Save Changes\n\
-                                    ➡️  Then restart the Discord Bridge."
-                                );
-                                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            if !lifecycle.is_generation_current(my_gen) {
+                break;
+            }
+
+            lifecycle.set_gateway_state_if_current(
+                my_gen,
+                if attempt == 0 {
+                    BridgeLifecycleState::Connecting
+                } else {
+                    BridgeLifecycleState::Reconnecting
+                },
+            );
+
+            log::info!("🔌 Connecting to Discord Gateway (gen {}, attempt {})...", my_gen, attempt + 1);
+
+            match SerenityClient::builder(&token, intents)
+                .event_handler(GatewayHandler {
+                    app_handle: app_handle.clone(),
+                    config: config_arc.clone(),
+                    commands_processed: commands_processed.clone(),
+                    command_log: command_log.clone(),
+                    rate_limiter: rate_limiter.clone(),
+                    health: health.clone(),
+                    lifecycle: lifecycle.clone(),
+                    command_executor: command_executor.clone(),
+                    my_gen,
+                })
+                .await
+            {
+                Ok(mut client) => {
+                    if !lifecycle.is_generation_current(my_gen) {
+                        break;
+                    }
+                    {
+                        let mut sm = lock_with_diag(&shard_manager, "ASA", "shard_manager").await;
+                        *sm = Some((my_gen, client.shard_manager.clone()));
+                    }
+
+                    // Serenity manages transient WebSocket resumes internally; only loop if start() exits.
+                    match client.start().await {
+                        Err(e) => {
+                            let err_str = redact_secrets(&format!("{:?}", e), &[&token]);
+                            if let Some(fatal) = is_fatal_gateway_error(&err_str) {
+                                if fatal == "disallowed_gateway_intents" {
+                                    log::error!(
+                                        "❌ Discord Gateway error: DisallowedGatewayIntents\n\
+                                        ➡️  FIX: Enable 'MESSAGE CONTENT INTENT' in Discord Developer Portal → Bot → Privileged Gateway Intents."
+                                    );
+                                } else {
+                                    log::error!("❌ Discord Gateway authentication failed (not retrying invalid credentials): {}", err_str);
+                                }
+                                fatal_reason = Some(fatal);
                             } else {
-                                log::warn!("⚠️ Discord Gateway connection lost ({:?}). Auto-reconnecting in {}s...", e, backoff_secs);
+                                log::warn!("⚠️ Discord Gateway connection lost (gen {}): {}", my_gen, err_str);
+                                health.record_error("gateway_disconnected");
                             }
-                        } else {
-                            log::info!("ℹ️ Discord Gateway disconnected. Auto-reconnecting in {}s...", backoff_secs);
                         }
+                        Ok(()) => {
+                            log::info!("ℹ️ Discord Gateway disconnected cleanly (gen {}).", my_gen);
+                        }
+                    }
 
-                        if gateway_generation.load(Ordering::SeqCst) == my_gen {
-                            let mut sm = shard_manager.lock().await;
+                    // Only clear shard_manager if it still belongs to this generation.
+                    {
+                        let mut sm = lock_with_diag(&shard_manager, "ASA", "shard_manager").await;
+                        if sm.as_ref().is_some_and(|(gen, _)| *gen == my_gen) {
                             *sm = None;
                         }
                     }
-                    Err(e) => {
-                        log::error!("❌ Failed to build Discord client: {:?}. Retrying in {}s...", e, backoff_secs);
+
+                    if fatal_reason.is_some() {
+                        lifecycle.stop_if_current(my_gen, fatal_reason);
+                        break;
                     }
+                    attempt = 0;
                 }
-
-                if !running.load(Ordering::Relaxed) || gateway_generation.load(Ordering::SeqCst) != my_gen {
-                    break;
+                Err(e) => {
+                    let err_str = redact_secrets(&format!("{:?}", e), &[&token]);
+                    if let Some(fatal) = is_fatal_gateway_error(&err_str) {
+                        log::error!("❌ Fatal Discord client build error (not retrying): {}", err_str);
+                        fatal_reason = Some(fatal);
+                        lifecycle.stop_if_current(my_gen, fatal_reason);
+                        break;
+                    }
+                    health.record_error("gateway_build_failed");
+                    log::error!("❌ Failed to build Discord client (gen {}): {}", my_gen, err_str);
                 }
-
-                tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
-                backoff_secs = (backoff_secs * 2).min(60);
             }
 
-            if gateway_generation.load(Ordering::SeqCst) == my_gen {
-                gateway_running.store(false, Ordering::SeqCst);
+            if !lifecycle.is_generation_current(my_gen) {
+                break;
             }
-            log::info!("🔌 Discord Gateway runner terminated.");
-        });
+
+            health.increment_reconnect();
+            lifecycle.set_gateway_state_if_current(my_gen, BridgeLifecycleState::Reconnecting);
+            let delay = compute_backoff_delay(attempt, 5, 60);
+            attempt = attempt.saturating_add(1);
+            log::info!("⏳ [Discord] Reconnecting gateway (gen {}) in {:.1}s...", my_gen, delay.as_secs_f64());
+            if wait_or_cancelled(&mut cancel_rx, my_gen, delay).await {
+                break;
+            }
+        }
+
+        lifecycle.release_gateway(my_gen, fatal_reason);
+        log::info!("🔌 Discord Gateway runner terminated (gen {}).", my_gen);
     }
 
-    /// Stop the bridge — shuts down the live serenity Gateway connection
+    /// Stop the bridge — cancels all workers immediately and shuts down older shards outside the lock.
     pub fn stop(&self) {
-        self.gateway_generation.fetch_add(1, Ordering::SeqCst);
-        self.running.store(false, Ordering::SeqCst);
-        self.gateway_running.store(false, Ordering::SeqCst);
-
-        // Shut down the actual serenity Gateway so the old handler stops receiving messages
-        let sm = self.shard_manager.clone();
+        let stop_gen = self.lifecycle.begin_stop(None);
+        let started_arc = self.started_at.clone();
         tauri::async_runtime::spawn(async move {
-            let mut guard = sm.lock().await;
-            if let Some(manager) = guard.take() {
-                log::info!("🔌 Shutting down Discord Gateway shards...");
-                manager.shutdown_all().await;
-                log::info!("✅ Discord Gateway shards shut down");
-            }
+            let mut g = started_arc.lock().await;
+            *g = None;
         });
 
-        log::info!("🌉 Discord bridge stopped");
+        self.spawn_shard_shutdown(stop_gen);
+        log::info!("🌉 Discord bridge stopped (stop_gen {})", stop_gen);
     }
 
-    /// Explicitly trigger a refresh of the Discord live status dashboard
+    /// Explicitly trigger a coalesced refresh of the Discord live status dashboard.
     pub async fn trigger_dashboard_refresh(&self) -> Result<(), String> {
         let config = self.get_config().await.ok_or("No Discord configuration found")?;
         if !config.enabled {
             return Err("Discord bridge is disabled".to_string());
         }
 
-        if config.server_list_enabled && !config.server_list_channel_id.is_empty() {
-            self.update_server_list(&config).await?;
-        }
-        if config.player_list_enabled && !config.player_list_channel_id.is_empty() {
-            self.update_player_list(&config).await?;
-        }
-        Ok(())
+        self.refresh_coordinator
+            .run_coalesced("ASA", Some(&self.health), || async {
+                let latest = self.get_config().await.unwrap_or_else(|| config.clone());
+                if !latest.enabled {
+                    return Ok(());
+                }
+                if latest.server_list_enabled && !latest.server_list_channel_id.is_empty() {
+                    self.update_server_list(&latest).await?;
+                }
+                if latest.player_list_enabled && !latest.player_list_channel_id.is_empty() {
+                    self.update_player_list(&latest).await?;
+                }
+                Ok(())
+            })
+            .await
+            .map(|_| ())
     }
 
-    /// Main loop for live updates
-    async fn start_live_updates_loop(&self) {
-        log::info!("🔄 Discord Live Updates loop started");
+    /// Main loop for live updates (exactly one per generation, cancellable immediately on stop).
+    async fn start_live_updates_loop(&self, my_gen: u64, mut cancel_rx: watch::Receiver<u64>) {
+        if !self.lifecycle.try_claim_dashboard(my_gen) {
+            log::info!("🔄 Discord Live Updates loop skipped (already running or gen {} superseded)", my_gen);
+            return;
+        }
+        log::info!("🔄 Discord Live Updates loop started (gen {})", my_gen);
 
-        // Auto-load config from DB if not already in memory, and stop cleanly if disabled/unconfigured
-        let active_cfg = match self.get_config().await {
-            Some(cfg) => Some(cfg),
-            None => {
-                log::info!("[Discord] No config in memory, attempting DB auto-load...");
-                if let Some(loaded) = self.load_config_from_db() {
-                    if loaded.enabled && !loaded.bot_token.trim().is_empty() {
-                        log::info!(
-                            "[Discord] Auto-loaded config for cluster {}",
-                            loaded.cluster_id
-                        );
-
-                        // Also load rate limit config for this cluster
-                        if let Some((max_msgs, window_secs)) =
-                            self.load_rate_limit_config(loaded.cluster_id)
-                        {
-                            log::info!(
-                                "[Discord] Loaded rate limit config: {} messages per {} seconds",
-                                max_msgs,
-                                window_secs
-                            );
-                            let mut limiter = self.rate_limiter.lock().await;
-                            limiter.update_config(max_msgs, window_secs);
-                        }
-
-                        self.configure(loaded.clone()).await;
-                        Some(loaded)
-                    } else {
-                        Some(loaded)
-                    }
-                } else {
-                    None
-                }
-            }
-        };
+        let ah_cfg = self.app_handle.clone();
+        let active_cfg = bridge_core::load_config_with_fallback(
+            &self.config,
+            "ASA",
+            Some(&self.health),
+            || async move {
+                run_db_blocking("ASA", "dashboard_load_config", move || {
+                    ah_cfg
+                        .try_state::<AppState>()
+                        .and_then(|s| s.discord_bridge.load_config_from_db())
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+        )
+        .await;
 
         let is_valid_active = active_cfg
             .as_ref()
             .is_some_and(|c| c.enabled && !c.bot_token.trim().is_empty());
         if !is_valid_active {
-            log::info!("[Discord] Bridge not enabled or missing bot token; stopping idle live updates loop");
-            self.stop();
+            log::info!("[Discord] Bridge not enabled or missing bot token; stopping idle live updates loop (gen {})", my_gen);
+            self.lifecycle.stop_if_current(my_gen, None);
+            self.lifecycle.release_dashboard(my_gen);
             return;
         }
 
-        while self.running.load(Ordering::Relaxed) {
-            self.run_status_loop().await;
-            if self.running.load(Ordering::Relaxed) {
-                log::warn!("⚠️ [Discord] Live updates status loop stopped unexpectedly. Auto-recovering in 5s...");
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        if let Some(loaded) = active_cfg.as_ref() {
+            let cid = loaded.cluster_id;
+            let svc_rl = self.clone();
+            if let Ok(Some((max_msgs, window_secs))) =
+                run_db_blocking("ASA", "load_rate_limit_config", move || {
+                    svc_rl.load_rate_limit_config(cid)
+                })
+                .await
+            {
+                let mut limiter = lock_with_diag(&self.rate_limiter, "ASA", "rate_limiter").await;
+                limiter.update_config(max_msgs, window_secs);
             }
         }
-    }
 
-    // Status update loop
-    async fn run_status_loop(&self) {
-        loop {
-            if !self.running.load(Ordering::Relaxed) {
-                break;
-            }
-
-            // 1. Get Config
+        while self.lifecycle.is_generation_current(my_gen) {
             let config = self.get_config().await;
             let mut interval_sec = 60;
 
-            if let Some(config) = config {
-                interval_sec = config.status_update_interval.clamp(10, 3600);
-                if config.enabled {
-                    // 2. Server List Update
-                    if config.server_list_enabled && !config.server_list_channel_id.is_empty() {
-                        if let Err(e) = self.update_server_list(&config).await {
-                            log::error!("❌ Failed to update Discord Server List: {}", e);
-                        }
-                    }
-
-                    // 3. Player List Update
-                    if config.player_list_enabled && !config.player_list_channel_id.is_empty() {
-                        if let Err(e) = self.update_player_list(&config).await {
-                            log::error!("❌ Failed to update Discord Player List: {}", e);
-                        }
+            if let Some(cfg) = config {
+                interval_sec = cfg.status_update_interval.clamp(10, 3600);
+                if cfg.enabled
+                    && ((cfg.server_list_enabled && !cfg.server_list_channel_id.is_empty())
+                        || (cfg.player_list_enabled && !cfg.player_list_channel_id.is_empty()))
+                {
+                    if let Err(e) = self.trigger_dashboard_refresh().await {
+                        log::error!("❌ Failed to refresh Discord dashboard: {}", e);
                     }
                 }
             }
 
-            tokio::time::sleep(std::time::Duration::from_secs(interval_sec)).await;
+            if wait_or_cancelled(&mut cancel_rx, my_gen, Duration::from_secs(interval_sec)).await {
+                break;
+            }
         }
+
+        self.lifecycle.release_dashboard(my_gen);
+        log::info!("🔄 Discord Live Updates loop terminated (gen {})", my_gen);
     }
 
     async fn update_server_list(&self, config: &DiscordBridgeConfig) -> Result<(), String> {
-        let servers = self.fetch_cluster_servers(config.cluster_id)?;
+        let svc_db = self.clone();
+        let cid = config.cluster_id;
+        let servers = run_db_blocking("ASA", "update_server_list_db", move || {
+            svc_db.fetch_cluster_servers(cid)
+        })
+        .await??;
         let player_counts = self.player_intelligence.get_player_counts().await;
 
-        // Fetch System Metrics
-        let (cpu_usage, ram_usage) = {
-            if let Some(state) = self.app_handle.try_state::<AppState>() {
-                let mut sys = state.sys.lock().unwrap_or_else(|poisoned| {
-                    log::warn!("⚠️ state.sys mutex was poisoned, recovering inner state");
-                    poisoned.into_inner()
-                });
-                sys.refresh_cpu_usage();
-                let cpus = sys.cpus();
-                let cpu_u = if !cpus.is_empty() {
-                    cpus.iter().map(|c| c.cpu_usage()).sum::<f32>() as f64 / cpus.len() as f64
-                } else {
-                    0.0
-                };
-                let ram_u = (sys.used_memory() as f64 / sys.total_memory() as f64) * 100.0;
-                (cpu_u, ram_u)
-            } else {
-                (0.0, 0.0)
+        // Reuse cached monitoring metrics snapshot (refreshed off-thread with coalescing & TTL).
+        let metrics_opt = SystemMetricsCache::global()
+            .get_or_refresh(&self.app_handle)
+            .await;
+        let (cpu_field_val, ram_field_val) = match metrics_opt {
+            Some(m) => {
+                let stale = if m.is_stale { " *(cached)*" } else { "" };
+                (
+                    format!("`{}` `{:.1}%`{}", render_bar(m.cpu_usage, 10), m.cpu_usage, stale),
+                    format!("`{}` `{:.1}%`{}", render_bar(m.ram_usage, 10), m.ram_usage, stale),
+                )
             }
+            None => ("`Unavailable`".to_string(), "`Unavailable`".to_string()),
         };
-
-                let cpu_bar = render_bar(cpu_usage, 10);
-        let ram_bar = render_bar(ram_usage, 10);
 
         log::info!("📊 [DiscordBridge] update_server_list for cluster {}: found {} servers", config.cluster_id, servers.len());
         for s in &servers {
@@ -1684,12 +1950,12 @@ impl DiscordBridgeService {
                 "fields": [
                     {
                         "name": "💻 Host CPU Usage",
-                        "value": format!("`{}` `{:.1}%`", cpu_bar, cpu_usage),
+                        "value": cpu_field_val,
                         "inline": true
                     },
                     {
                         "name": "🧠 Host RAM Usage",
-                        "value": format!("`{}` `{:.1}%`", ram_bar, ram_usage),
+                        "value": ram_field_val,
                         "inline": true
                     }
                 ],
@@ -1712,8 +1978,13 @@ impl DiscordBridgeService {
     async fn update_player_list(&self, config: &DiscordBridgeConfig) -> Result<(), String> {
         let active_sessions = self.player_intelligence.get_all_active_sessions().await;
 
-        // Fetch server names synchronously to avoid non-Send across await
-        let server_names = self.fetch_server_names(config.cluster_id)?;
+        // Fetch server names off-thread to avoid stalling Tokio workers
+        let svc_db = self.clone();
+        let cid = config.cluster_id;
+        let server_names = run_db_blocking("ASA", "update_player_list_names", move || {
+            svc_db.fetch_server_names(cid)
+        })
+        .await??;
 
         let mut message_lines = Vec::new();
         message_lines.push(format!(
@@ -1764,41 +2035,47 @@ impl DiscordBridgeService {
         payload: &serde_json::Value,
         msg_type: &str,
     ) -> Result<(), String> {
-        let config_guard = self.config.lock().await;
-        let (bot_token, cluster_id) = if let Some(c) = config_guard.as_ref() {
-            (c.bot_token.clone(), c.cluster_id)
-        } else {
-            return Err("No config".to_string());
-        };
-        drop(config_guard);
-
-        // Determine column name upfront
-        let col_name = if msg_type == "server_list" {
-            "server_list_message_id"
-        } else {
-            "player_list_message_id"
+        let (bot_token, cluster_id) = {
+            let config_guard = lock_with_diag(&self.config, "ASA", "config").await;
+            if let Some(c) = config_guard.as_ref() {
+                (c.bot_token.clone(), c.cluster_id)
+            } else {
+                return Err("No config".to_string());
+            }
         };
 
+        let is_server_list = msg_type == "server_list";
         if message_id.is_empty() {
             let new_id = self
                 .send_discord_message(channel_id, &bot_token, payload)
                 .await?;
-            // Update DB and in-memory config with new message ID
-            self.save_message_id_to_db(cluster_id, col_name, &new_id);
+            let svc_db = self.clone();
+            let id_save = new_id.clone();
+            let _ = run_db_blocking("ASA", "save_message_id_to_db", move || {
+                svc_db.save_message_id_to_db(cluster_id, is_server_list, &id_save);
+            })
+            .await;
             self.update_in_memory_message_id(msg_type, &new_id).await;
-        } else if let Err(e) = self
+        } else if let Err(err) = self
             .edit_discord_message(channel_id, message_id, &bot_token, payload)
             .await
         {
-            println!("⚠️ Failed to edit Discord message ({}), checking fallback...", e);
-            // If it's a rate limit (429), DO NOT immediately send a new message
-            if !e.contains("429") {
+            log::warn!("⚠️ Failed to edit Discord message ({}): {}", msg_type, err.display_sanitized());
+            self.health.record_error(err.category());
+            // Only create a replacement message when Discord confirms the old message no longer exists (404).
+            if err.is_not_found() {
                 let new_id = self
                     .send_discord_message(channel_id, &bot_token, payload)
                     .await?;
-                // Update DB and in-memory config with new message ID
-                self.save_message_id_to_db(cluster_id, col_name, &new_id);
+                let svc_db = self.clone();
+                let id_save = new_id.clone();
+                let _ = run_db_blocking("ASA", "save_message_id_to_db", move || {
+                    svc_db.save_message_id_to_db(cluster_id, is_server_list, &id_save);
+                })
+                .await;
                 self.update_in_memory_message_id(msg_type, &new_id).await;
+            } else if !err.is_rate_limited() {
+                return Err(err.display_sanitized());
             }
         }
         Ok(())
@@ -1806,7 +2083,7 @@ impl DiscordBridgeService {
 
     /// Update in-memory message ID so subsequent loop iterations use message.edit()
     async fn update_in_memory_message_id(&self, msg_type: &str, new_id: &str) {
-        let mut config_guard = self.config.lock().await;
+        let mut config_guard = lock_with_diag(&self.config, "ASA", "config").await;
         if let Some(cfg) = config_guard.as_mut() {
             if msg_type == "server_list" {
                 cfg.server_list_message_id = new_id.to_string();
@@ -1816,16 +2093,19 @@ impl DiscordBridgeService {
         }
     }
 
-    /// Helper to save message ID to database (sync, no await)
-    fn save_message_id_to_db(&self, cluster_id: i64, col_name: &str, new_id: &str) {
-        let state = self.app_handle.state::<AppState>();
+    /// Helper to save message ID to database using static SQL (sync, call via run_db_blocking)
+    fn save_message_id_to_db(&self, cluster_id: i64, is_server_list: bool, new_id: &str) {
+        let Some(state) = self.app_handle.try_state::<AppState>() else {
+            return;
+        };
         if let Ok(db) = state.db.lock() {
             if let Ok(conn) = db.get_connection() {
-                let sql = format!(
-                    "UPDATE discord_bridge_config SET {} = ?1 WHERE cluster_id = ?2",
-                    col_name
-                );
-                let _ = conn.execute(&sql, params![new_id, cluster_id]);
+                let sql = if is_server_list {
+                    "UPDATE discord_bridge_config SET server_list_message_id = ?1 WHERE cluster_id = ?2"
+                } else {
+                    "UPDATE discord_bridge_config SET player_list_message_id = ?1 WHERE cluster_id = ?2"
+                };
+                let _ = conn.execute(sql, params![new_id, cluster_id]);
             };
         };
     }
@@ -1987,7 +2267,8 @@ impl DiscordBridgeService {
         payload: &serde_json::Value,
     ) -> Result<String, String> {
         let url = format!(
-            "https://discord.com/api/v10/channels/{}/messages",
+            "{}/channels/{}/messages",
+            self.api_base_url.trim_end_matches('/'),
             channel_id
         );
 
@@ -1999,7 +2280,10 @@ impl DiscordBridgeService {
             .json(payload)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                self.health.record_error("network_error");
+                redact_secrets(&e.to_string(), &[token])
+            })?;
 
         if response.status().is_success() {
             let json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
@@ -2007,11 +2291,15 @@ impl DiscordBridgeService {
             Ok(id)
         } else {
             let status = response.status();
+            let retry_hdr = response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
             let body = response.text().await.unwrap_or_default();
-            Err(format!(
-                "Status: {} (channel: {}) - {}",
-                status, channel_id, body
-            ))
+            let err = classify_http_status(status, retry_hdr.as_deref(), &body, token);
+            self.health.record_error(err.category());
+            Err(err.display_sanitized())
         }
     }
 
@@ -2021,10 +2309,12 @@ impl DiscordBridgeService {
         message_id: &str,
         token: &str,
         payload: &serde_json::Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), bridge_core::DiscordHttpError> {
         let url = format!(
-            "https://discord.com/api/v10/channels/{}/messages/{}",
-            channel_id, message_id
+            "{}/channels/{}/messages/{}",
+            self.api_base_url.trim_end_matches('/'),
+            channel_id,
+            message_id
         );
 
         // Use PATCH for editing
@@ -2036,14 +2326,19 @@ impl DiscordBridgeService {
             .json(payload)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| bridge_core::DiscordHttpError::Network(redact_secrets(&e.to_string(), &[token])))?;
 
         if response.status().is_success() {
             Ok(())
         } else {
             let status = response.status();
+            let retry_hdr = response
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
             let body = response.text().await.unwrap_or_default();
-            Err(format!("Status: {} - {}", status, body))
+            Err(classify_http_status(status, retry_hdr.as_deref(), &body, token))
         }
     }
 
@@ -2057,41 +2352,35 @@ impl DiscordBridgeService {
         self.gateway_running.load(Ordering::Relaxed)
     }
 
-    /// Get active bridge status snapshot
-    pub async fn get_status(&self) -> DiscordBridgeStatus {
-        let is_running = self.is_running();
-        let gateway_connected = self.gateway_running.load(Ordering::Relaxed);
-        let commands_processed = self.commands_processed.load(Ordering::Relaxed);
-        
-        let started_at = self.started_at.lock().await;
-        let uptime_seconds = started_at
-            .map(|start| start.elapsed().as_secs())
-            .unwrap_or(0);
-
-        let command_log = self.command_log.lock().await;
-        let (last_command, last_command_user, last_command_time) = command_log
-            .last()
-            .map(|cmd| {
-                (
-                    Some(cmd.command.clone()),
-                    Some(cmd.user.clone()),
-                    Some(cmd.timestamp.clone()),
-                )
-            })
-            .unwrap_or_default();
-
-        let recent_commands = command_log.iter().rev().take(10).cloned().collect();
-
+    /// Non-blocking status snapshot safe to call even if `config` mutex or network is blocked.
+    pub fn get_status_snapshot(&self) -> DiscordBridgeStatus {
+        let snap = self.health.snapshot();
         DiscordBridgeStatus {
-            is_running,
-            gateway_connected,
-            uptime_seconds,
-            commands_processed,
-            last_command,
-            last_command_user,
-            last_command_time,
-            recent_commands,
+            is_running: snap.is_running,
+            gateway_connected: snap.gateway_connected,
+            uptime_seconds: snap.uptime_seconds,
+            commands_processed: snap.commands_processed,
+            last_command: snap.last_command,
+            last_command_user: snap.last_command_user,
+            last_command_time: snap.last_command_time,
+            recent_commands: Vec::new(),
+            lifecycle_state: snap.lifecycle_state,
+            config_available: snap.config_available,
+            last_successful_dashboard_refresh: snap.last_successful_dashboard_refresh,
+            last_gateway_event: snap.last_gateway_event,
+            last_error_category: snap.last_error_category,
+            pending_command_count: snap.pending_command_count,
+            active_worker_count: snap.active_worker_count,
+            reconnect_count: snap.reconnect_count,
         }
+    }
+
+    /// Get active bridge status snapshot (never touches config mutex or network).
+    pub async fn get_status(&self) -> DiscordBridgeStatus {
+        let mut status = self.get_status_snapshot();
+        let command_log = lock_with_diag(&self.command_log, "ASA", "command_log").await;
+        status.recent_commands = command_log.iter().rev().take(10).cloned().collect();
+        status
     }
 }
 

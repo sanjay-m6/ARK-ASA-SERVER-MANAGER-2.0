@@ -17,22 +17,27 @@ impl WhitelistService {
         player_name: Option<&str>,
         target_server_id: Option<i64>,
     ) -> Result<CreateEmbed, String> {
-        let clean_id = steam_or_eos_id.trim();
-        let display_name = player_name.unwrap_or("Survivor");
+        let clean_id = steam_or_eos_id.trim().to_string();
+        let display_name = player_name.unwrap_or("Survivor").to_string();
 
-        let state = app_handle.try_state::<AppState>().ok_or("AppState not found")?;
-        
-        // 1. Update Database
-        {
+        // 1. Update Database off-thread
+        let ah_db = app_handle.clone();
+        let cid_db = clean_id.clone();
+        let dname_db = display_name.clone();
+        super::bridge_core::run_db_blocking("ASA", "whitelist_add_db", move || {
+            let state = ah_db.try_state::<AppState>().ok_or("AppState not found")?;
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
             conn.execute(
                 "INSERT INTO player_stats (steam_id, display_name, is_whitelisted) 
                  VALUES (?1, ?2, 1) 
                  ON CONFLICT(steam_id) DO UPDATE SET is_whitelisted = 1, display_name = excluded.display_name",
-                rusqlite::params![clean_id, display_name],
-            ).map_err(|e| format!("DB Error: {}", e))?;
-        }
+                rusqlite::params![cid_db, dname_db],
+            )
+            .map_err(|e| format!("DB Error: {}", e))?;
+            Ok::<_, String>(())
+        })
+        .await??;
 
         // 2. If servers are running, attempt live RCON AllowPlayerToJoinNoCheck
         let rcon_state = app_handle.try_state::<crate::commands::rcon::RconState>();
@@ -49,7 +54,7 @@ impl WhitelistService {
             admin_discord_id,
             target_server_id,
             "WHITELIST_ADD",
-            Some(clean_id),
+            Some(&clean_id),
             "SUCCESS",
             None,
             Some(&serde_json::json!({ "player_name": display_name })),
@@ -78,17 +83,22 @@ impl WhitelistService {
         admin_discord_id: &str,
         steam_or_eos_id: &str,
     ) -> Result<String, String> {
-        let clean_id = steam_or_eos_id.trim();
+        let clean_id = steam_or_eos_id.trim().to_string();
 
-        let state = app_handle.try_state::<AppState>().ok_or("AppState not found")?;
-        {
+        let ah_db = app_handle.clone();
+        let cid_db = clean_id.clone();
+        super::bridge_core::run_db_blocking("ASA", "whitelist_remove_db", move || {
+            let state = ah_db.try_state::<AppState>().ok_or("AppState not found")?;
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection().map_err(|e| e.to_string())?;
             conn.execute(
                 "UPDATE player_stats SET is_whitelisted = 0 WHERE steam_id = ?1",
-                [clean_id],
-            ).map_err(|e| format!("DB Error: {}", e))?;
-        }
+                [cid_db],
+            )
+            .map_err(|e| format!("DB Error: {}", e))?;
+            Ok::<_, String>(())
+        })
+        .await??;
 
         AuditLogger::log(
             app_handle,
@@ -96,7 +106,7 @@ impl WhitelistService {
             admin_discord_id,
             None,
             "WHITELIST_REMOVE",
-            Some(clean_id),
+            Some(&clean_id),
             "SUCCESS",
             None,
             None,

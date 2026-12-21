@@ -1,6 +1,5 @@
 use crate::AppState;
 use tauri::State;
-use reqwest::Client;
 use serde_json::json;
 use crate::models::ServerStatus;
 use crate::services::ase_discord_bridge::AseDiscordBridgeConfig;
@@ -71,7 +70,7 @@ pub async fn test_ase_discord_webhook(
         }]
     });
 
-    let client = Client::new();
+    let client = crate::services::discord::bridge_core::build_discord_http_client();
     match client.post(&webhook_url).json(&payload).send().await {
         Ok(resp) => {
             if resp.status().is_success() {
@@ -250,16 +249,12 @@ pub async fn save_ase_discord_bridge_config(
         }
     }
 
-    // 2. Update In-Memory Service Config
+    // 2. Update In-Memory Service Config (does not mark running or spawn duplicate gateway)
     state.ase_discord_bridge.configure(config.clone()).await;
 
-    // 3. Restart Service if enabled (always restart to apply config changes + gateway)
+    // 3. Restart Service atomically if enabled (cancels previous generation immediately, no flaky sleep)
     if config.enabled {
-        // Stop first to reset state, then start fresh with new config
-        state.ase_discord_bridge.stop();
-        // Wait for the old gateway connection to fully shut down before reconnecting
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        state.ase_discord_bridge.clone().start();
+        state.ase_discord_bridge.clone().restart();
     } else {
         state.ase_discord_bridge.stop();
     }
@@ -368,11 +363,18 @@ pub async fn get_ase_discord_bridge_config(
 /// Start the Discord Bridge manually
 #[tauri::command]
 pub async fn start_ase_discord_bridge(state: State<'_, AppState>) -> Result<(), String> {
-    let active_cfg = state
-        .ase_discord_bridge
-        .get_config()
-        .await
-        .or_else(|| state.ase_discord_bridge.load_config_from_db());
+    let active_cfg = match state.ase_discord_bridge.get_config().await {
+        Some(cfg) => Some(cfg),
+        None => {
+            let bridge = state.ase_discord_bridge.clone();
+            crate::services::discord::bridge_core::run_db_blocking("ASE", "start_load_config", move || {
+                bridge.load_config_from_db()
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+    };
 
     let Some(cfg) = active_cfg else {
         state.ase_discord_bridge.stop();
@@ -434,7 +436,7 @@ pub async fn generate_ase_bot_invite_url(
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Discord Client ID or Bot Token is required".to_string())?;
 
-        let client = reqwest::Client::new();
+        let client = crate::services::discord::bridge_core::build_discord_http_client();
         let response = client
             .get("https://discord.com/api/v10/users/@me")
             .header("Authorization", format!("Bot {}", token))

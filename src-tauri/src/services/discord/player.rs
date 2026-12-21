@@ -171,46 +171,54 @@ impl PlayerManager {
         app_handle: &AppHandle,
         query: &str,
     ) -> Result<CreateEmbed, String> {
-        let q = query.trim();
-        let state = app_handle.try_state::<AppState>().ok_or("AppState not found")?;
-        let (db_record, active_session) = {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
+        let q = query.trim().to_string();
+        let ah_db = app_handle.clone();
+        let q_db = q.clone();
+        let (db_record, active_session) =
+            super::bridge_core::run_db_blocking("ASA", "player_dossier_lookup", move || {
+                let state = ah_db.try_state::<AppState>().ok_or("AppState not found")?;
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-            let search_like = format!("%{}%", q);
-            let mut stmt = conn.prepare(
-                "SELECT steam_id, display_name, first_seen, last_seen, total_playtime_minutes, total_sessions, is_whitelisted, is_banned, notes 
-                 FROM player_stats 
-                 WHERE steam_id = ?1 OR display_name LIKE ?2 LIMIT 1"
-            ).map_err(|e| e.to_string())?;
+                let search_like = format!("%{}%", q_db);
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT steam_id, display_name, first_seen, last_seen, total_playtime_minutes, total_sessions, is_whitelisted, is_banned, notes 
+                         FROM player_stats 
+                         WHERE steam_id = ?1 OR display_name LIKE ?2 LIMIT 1",
+                    )
+                    .map_err(|e| e.to_string())?;
 
-            let record = stmt.query_row(rusqlite::params![q, search_like], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, i32>(4)?,
-                    row.get::<_, i32>(5)?,
-                    row.get::<_, i32>(6)?,
-                    row.get::<_, i32>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                ))
-            }).ok();
+                let record = stmt
+                    .query_row(rusqlite::params![q_db, search_like], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, i32>(4)?,
+                            row.get::<_, i32>(5)?,
+                            row.get::<_, i32>(6)?,
+                            row.get::<_, i32>(7)?,
+                            row.get::<_, Option<String>>(8)?,
+                        ))
+                    })
+                    .ok();
 
-            // Look up active session
-            let active = if let Some((ref sid, _, _, _, _, _, _, _, _)) = record {
-                conn.query_row(
-                    "SELECT server_id, joined_at FROM player_sessions WHERE steam_id = ?1 AND left_at IS NULL ORDER BY joined_at DESC LIMIT 1",
-                    [sid],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                ).ok()
-            } else {
-                None
-            };
+                let active = if let Some((ref sid, _, _, _, _, _, _, _, _)) = record {
+                    conn.query_row(
+                        "SELECT server_id, joined_at FROM player_sessions WHERE steam_id = ?1 AND left_at IS NULL ORDER BY joined_at DESC LIMIT 1",
+                        [sid],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .ok()
+                } else {
+                    None
+                };
 
-            (record, active)
-        };
+                Ok::<_, String>((record, active))
+            })
+            .await??;
 
         let (sid, name, first_seen, last_seen, playtime, sessions, wl, banned, notes) =
             db_record.ok_or_else(|| format!("No survivor found matching `{}` in database archives.", q))?;
@@ -307,18 +315,23 @@ impl PlayerManager {
 
         rcon_service.ban_player(server_id, steam_id).await?;
 
-        // Update database ban record
-        if let Some(state) = app_handle.try_state::<AppState>() {
-            if let Ok(db) = state.db.lock() {
-                if let Ok(conn) = db.get_connection() {
-                    let _ = conn.execute(
-                        "INSERT INTO player_stats (steam_id, display_name, is_banned) VALUES (?1, 'Banned Player', 1)
-                         ON CONFLICT(steam_id) DO UPDATE SET is_banned = 1",
-                        [steam_id],
-                    );
+        // Update database ban record off-thread
+        let ah_db = app_handle.clone();
+        let steam_db = steam_id.to_string();
+        let _ = super::bridge_core::run_db_blocking("ASA", "ban_player_db", move || {
+            if let Some(state) = ah_db.try_state::<AppState>() {
+                if let Ok(db) = state.db.lock() {
+                    if let Ok(conn) = db.get_connection() {
+                        let _ = conn.execute(
+                            "INSERT INTO player_stats (steam_id, display_name, is_banned) VALUES (?1, 'Banned Player', 1)
+                             ON CONFLICT(steam_id) DO UPDATE SET is_banned = 1",
+                            [steam_db],
+                        );
+                    }
                 }
             }
-        }
+        })
+        .await;
 
         let ban_reason = reason.unwrap_or("Banned by Administrator via Discord");
         AuditLogger::log(

@@ -33,17 +33,36 @@ impl ComponentHandler {
         let user_id = interaction.user.id;
         let guild_id = interaction.guild_id;
 
-        let config = {
-            let cfg = config_arc.lock().await;
-            match cfg.clone() {
-                Some(c) => c,
-                None => {
-                    let resp = CreateInteractionResponseMessage::new()
-                        .content("⚠️ Discord Bridge configuration is not loaded.")
-                        .ephemeral(true);
-                    let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
-                    return;
-                }
+        // Never hold config mutex across DB fallback or Discord HTTP responses.
+        let ah_for_cfg = app_handle.clone();
+        let health_ref = app_handle
+            .try_state::<AppState>()
+            .map(|s| s.discord_bridge.health_handle());
+        let config_opt = super::bridge_core::load_config_with_fallback(
+            config_arc,
+            "ASA",
+            health_ref.as_ref(),
+            || async move {
+                super::bridge_core::run_db_blocking("ASA", "component_load_config", move || {
+                    ah_for_cfg
+                        .try_state::<AppState>()
+                        .and_then(|s| s.discord_bridge.load_config_from_db())
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+        )
+        .await;
+
+        let config = match config_opt {
+            Some(c) => c,
+            None => {
+                let resp = CreateInteractionResponseMessage::new()
+                    .content("⚠️ Discord Bridge configuration is not loaded.")
+                    .ephemeral(true);
+                let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
+                return;
             }
         };
 
@@ -118,31 +137,40 @@ impl ComponentHandler {
                 "All Servers in Cluster",
             );
 
-            // Record pending action in SQLite
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
-                        let payload = serde_json::json!({
-                            "action": format!("cluster_{}", action_name),
-                            "cluster_id": config.cluster_id
-                        }).to_string();
+            // Record pending action in SQLite off-thread
+            let ah_db = app_handle.clone();
+            let action_id_db = action_id.clone();
+            let action_name_db = action_name.to_string();
+            let guild_db = guild_id.map(|g| g.to_string()).unwrap_or_default();
+            let user_db = user_id.to_string();
+            let cid_db = config.cluster_id;
+            let _ = super::bridge_core::run_db_blocking("ASA", "component_insert_cluster_action", move || {
+                if let Some(state) = ah_db.try_state::<AppState>() {
+                    if let Ok(db) = state.db.lock() {
+                        if let Ok(conn) = db.get_connection() {
+                            let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
+                            let payload = serde_json::json!({
+                                "action": format!("cluster_{}", action_name_db),
+                                "cluster_id": cid_db
+                            }).to_string();
 
-                        let _ = conn.execute(
-                            "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
-                             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 'pending')",
-                            rusqlite::params![
-                                action_id,
-                                format!("cluster_{}", action_name),
-                                guild_id.map(|g| g.to_string()).unwrap_or_default(),
-                                user_id.to_string(),
-                                payload,
-                                expires_at
-                            ],
-                        );
+                            let _ = conn.execute(
+                                "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
+                                 VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 'pending')",
+                                rusqlite::params![
+                                    action_id_db,
+                                    format!("cluster_{}", action_name_db),
+                                    guild_db,
+                                    user_db,
+                                    payload,
+                                    expires_at
+                                ],
+                            );
+                        }
                     }
                 }
-            }
+            })
+            .await;
 
             let resp = CreateInteractionResponseMessage::new()
                 .embed(embed)
@@ -202,58 +230,74 @@ impl ComponentHandler {
                     let http = ctx.http.clone();
                     let int_clone = interaction.clone();
 
-                    tokio::spawn(async move {
-                        let start_time = std::time::Instant::now();
-                        if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
-                            let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
-                            tokio::time::sleep(Duration::from_secs(3)).await;
-                        }
-
-                        if let Some(state) = ah.try_state::<AppState>() {
-                            match crate::commands::backup::create_backup(state, srv_id, "manual".to_string(), None).await {
-                                Ok(backup_record) => {
-                                    let duration = start_time.elapsed().as_secs();
-                                    let size_mb = (backup_record.size as f64) / (1024.0 * 1024.0);
-
-                                    let path_str = backup_record.file_path.to_string_lossy().to_string();
-                                    AuditLogger::log(
-                                        &ah,
-                                        &g_str,
-                                        &u_str,
-                                        Some(srv_id),
-                                        "BACKUP",
-                                        Some(&path_str),
-                                        "SUCCESS",
-                                        None,
-                                        Some(&serde_json::json!({
-                                            "size_mb": size_mb,
-                                            "duration_s": duration
-                                        })),
-                                    );
-
-                                    let embed = CreateEmbed::new()
-                                        .title("✅ Backup Complete")
-                                        .description(format!(
-                                            "**Server:** `#{}`\n\
-                                            **Size:** `{:.2} MB`\n\
-                                            **Duration:** `{}s`\n\
-                                            **Status:** Saved & Archived",
-                                            srv_id, size_mb, duration
-                                        ))
-                                        .color(0x10B981)
-                                        .timestamp(serenity::model::Timestamp::now());
-
-                                    let _ = int_clone.edit_response(&http, EditInteractionResponse::new().embed(embed)).await;
+                    let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                        state
+                            .discord_bridge
+                            .command_executor()
+                            .run_mutating("ASA", "component_backup", Some(srv_id), move |_corr_id| async move {
+                                let start_time = std::time::Instant::now();
+                                if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
+                                    let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
+                                    tokio::time::sleep(Duration::from_secs(3)).await;
                                 }
-                                Err(e) => {
-                                    let _ = int_clone.edit_response(
-                                        &http,
-                                        EditInteractionResponse::new().content(format!("❌ Backup failed: {}", e))
-                                    ).await;
+
+                                if let Some(state) = ah.try_state::<AppState>() {
+                                    match crate::commands::backup::create_backup(state, srv_id, "manual".to_string(), None).await {
+                                        Ok(backup_record) => {
+                                            let duration = start_time.elapsed().as_secs();
+                                            let size_mb = (backup_record.size as f64) / (1024.0 * 1024.0);
+
+                                            let path_str = backup_record.file_path.to_string_lossy().to_string();
+                                            AuditLogger::log(
+                                                &ah,
+                                                &g_str,
+                                                &u_str,
+                                                Some(srv_id),
+                                                "BACKUP",
+                                                Some(&path_str),
+                                                "SUCCESS",
+                                                None,
+                                                Some(&serde_json::json!({
+                                                    "size_mb": size_mb,
+                                                    "duration_s": duration
+                                                })),
+                                            );
+
+                                            let embed = CreateEmbed::new()
+                                                .title("✅ Backup Complete")
+                                                .description(format!(
+                                                    "**Server:** `#{}`\n\
+                                                    **Size:** `{:.2} MB`\n\
+                                                    **Duration:** `{}s`\n\
+                                                    **Status:** Saved & Archived",
+                                                    srv_id, size_mb, duration
+                                                ))
+                                                .color(0x10B981)
+                                                .timestamp(serenity::model::Timestamp::now());
+
+                                            if let Err(e) = int_clone.edit_response(&http, EditInteractionResponse::new().embed(embed)).await {
+                                                log::warn!("⚠️ [Discord] Failed to edit backup button response: {}", e);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let _ = int_clone.edit_response(
+                                                &http,
+                                                EditInteractionResponse::new().content(format!("❌ Backup failed: {}", e))
+                                            ).await;
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    });
+                            })
+                            .await
+                    } else {
+                        Err("Application state is unavailable.".to_string())
+                    };
+                    if let Err(busy_err) = exec_res {
+                        let _ = interaction.edit_response(
+                            &ctx.http,
+                            EditInteractionResponse::new().content(format!("⏳ **Backup Busy:** {}", busy_err))
+                        ).await;
+                    }
                     return;
                 }
 
@@ -282,32 +326,40 @@ impl ComponentHandler {
                     &format!("Server #{}", srv_id),
                 );
 
-                // Save pending action
-                if let Some(state) = app_handle.try_state::<AppState>() {
-                    if let Ok(db) = state.db.lock() {
-                        if let Ok(conn) = db.get_connection() {
-                            let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
-                            let payload = serde_json::json!({
-                                "action": action,
-                                "server_id": srv_id
-                            }).to_string();
+                // Save pending action off-thread
+                let ah_db = app_handle.clone();
+                let action_id_db = action_id.clone();
+                let action_db = action.to_string();
+                let guild_db = guild_id.map(|g| g.to_string()).unwrap_or_default();
+                let user_db = user_id.to_string();
+                let _ = super::bridge_core::run_db_blocking("ASA", "component_insert_server_action", move || {
+                    if let Some(state) = ah_db.try_state::<AppState>() {
+                        if let Ok(db) = state.db.lock() {
+                            if let Ok(conn) = db.get_connection() {
+                                let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
+                                let payload = serde_json::json!({
+                                    "action": action_db,
+                                    "server_id": srv_id
+                                }).to_string();
 
-                            let _ = conn.execute(
-                                "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
-                                rusqlite::params![
-                                    action_id,
-                                    action,
-                                    guild_id.map(|g| g.to_string()).unwrap_or_default(),
-                                    user_id.to_string(),
-                                    srv_id,
-                                    payload,
-                                    expires_at
-                                ],
-                            );
+                                let _ = conn.execute(
+                                    "INSERT INTO discord_pending_actions (id, action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status)
+                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
+                                    rusqlite::params![
+                                        action_id_db,
+                                        action_db,
+                                        guild_db,
+                                        user_db,
+                                        srv_id,
+                                        payload,
+                                        expires_at
+                                    ],
+                                );
+                            }
                         }
                     }
-                }
+                })
+                .await;
 
                 let resp = CreateInteractionResponseMessage::new()
                     .embed(embed)
@@ -321,17 +373,22 @@ impl ComponentHandler {
         // 4. Confirmation Flow Actions
         if custom_id.starts_with("cancel_") {
             let action_id = custom_id.trim_start_matches("cancel_");
-            // Mark pending action cancelled
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let _ = conn.execute(
-                            "UPDATE discord_pending_actions SET status = 'cancelled' WHERE id = ?1",
-                            [action_id],
-                        );
+            // Mark pending action cancelled off-thread
+            let ah_db = app_handle.clone();
+            let action_id_db = action_id.to_string();
+            let _ = super::bridge_core::run_db_blocking("ASA", "component_cancel_action", move || {
+                if let Some(state) = ah_db.try_state::<AppState>() {
+                    if let Ok(db) = state.db.lock() {
+                        if let Ok(conn) = db.get_connection() {
+                            let _ = conn.execute(
+                                "UPDATE discord_pending_actions SET status = 'cancelled' WHERE id = ?1",
+                                [action_id_db],
+                            );
+                        }
                     }
                 }
-            }
+            })
+            .await;
 
             let resp = CreateInteractionResponseMessage::new()
                 .content("❌ **Action cancelled.** No changes were made.")
@@ -344,27 +401,39 @@ impl ComponentHandler {
         if custom_id.starts_with("confirm_") {
             let action_id = custom_id.trim_start_matches("confirm_");
 
-            // Look up and validate pending action from SQLite
-            let pending_opt = if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        conn.query_row(
-                            "SELECT action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status 
-                             FROM discord_pending_actions WHERE id = ?1",
-                            [action_id],
-                            |row| Ok((
-                                row.get::<_, String>(0)?,
-                                row.get::<_, String>(1)?,
-                                row.get::<_, String>(2)?,
-                                row.get::<_, Option<i64>>(3)?,
-                                row.get::<_, Option<String>>(4)?,
-                                row.get::<_, String>(5)?,
-                                row.get::<_, String>(6)?,
-                            ))
-                        ).ok()
-                    } else { None }
-                } else { None }
-            } else { None };
+            // Look up and validate pending action from SQLite off-thread
+            let ah_lookup = app_handle.clone();
+            let action_id_lookup = action_id.to_string();
+            let pending_opt = super::bridge_core::run_db_blocking("ASA", "component_lookup_action", move || {
+                if let Some(state) = ah_lookup.try_state::<AppState>() {
+                    if let Ok(db) = state.db.lock() {
+                        if let Ok(conn) = db.get_connection() {
+                            return conn
+                                .query_row(
+                                    "SELECT action_type, guild_id, discord_user_id, server_id, payload_json, expires_at, status 
+                                     FROM discord_pending_actions WHERE id = ?1",
+                                    [action_id_lookup],
+                                    |row| {
+                                        Ok((
+                                            row.get::<_, String>(0)?,
+                                            row.get::<_, String>(1)?,
+                                            row.get::<_, String>(2)?,
+                                            row.get::<_, Option<i64>>(3)?,
+                                            row.get::<_, Option<String>>(4)?,
+                                            row.get::<_, String>(5)?,
+                                            row.get::<_, String>(6)?,
+                                        ))
+                                    },
+                                )
+                                .ok();
+                        }
+                    }
+                }
+                None
+            })
+            .await
+            .ok()
+            .flatten();
 
             let (action_type, g_id_str, creator_user_id, srv_id_opt, payload_json_opt, expires_at_str, status) = match pending_opt {
                 Some(p) => p,
@@ -408,16 +477,35 @@ impl ComponentHandler {
                 return;
             }
 
-            // Mark as executing
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        let _ = conn.execute(
-                            "UPDATE discord_pending_actions SET status = 'executed' WHERE id = ?1",
-                            [action_id],
-                        );
+            // Atomically claim pending action as executing off-thread (prevents double execution)
+            let ah_mark = app_handle.clone();
+            let action_id_mark = action_id.to_string();
+            let claimed = super::bridge_core::run_db_blocking("ASA", "component_claim_action", move || {
+                if let Some(state) = ah_mark.try_state::<AppState>() {
+                    if let Ok(db) = state.db.lock() {
+                        if let Ok(conn) = db.get_connection() {
+                            return conn
+                                .execute(
+                                    "UPDATE discord_pending_actions SET status = 'executed' WHERE id = ?1 AND status = 'pending'",
+                                    [action_id_mark],
+                                )
+                                .map(|n| n > 0)
+                                .unwrap_or(false);
+                        }
                     }
                 }
+                false
+            })
+            .await
+            .unwrap_or(false);
+
+            if !claimed {
+                let resp = CreateInteractionResponseMessage::new()
+                    .content("⚠️ This action has already been claimed or expired.")
+                    .components(vec![])
+                    .ephemeral(true);
+                let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::UpdateMessage(resp)).await;
+                return;
             }
 
             let defer = CreateInteractionResponseMessage::new()
@@ -429,83 +517,96 @@ impl ComponentHandler {
             let ah = app_handle.clone();
             let http = ctx.http.clone();
             let int_clone = interaction.clone();
+            let target_cluster_id = config.cluster_id;
 
-            tokio::spawn(async move {
+            let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                state
+                    .discord_bridge
+                    .command_executor()
+                    .run_mutating("ASA", "component_confirm", srv_id_opt, move |_corr_id| async move {
                 let mut exec_result = Ok("Operation completed successfully.".to_string());
 
                 if action_type.starts_with("cluster_") {
                     let sub_action = action_type.trim_start_matches("cluster_");
                     if let Some(state) = ah.try_state::<AppState>() {
-                        let is_ase = {
-                            if let Ok(db) = state.db.lock() {
-                                if let Ok(conn) = db.get_connection() {
-                                    conn.query_row(
-                                        "SELECT COUNT(*) > 0 FROM ase_clusters WHERE id = ?1",
-                                        [config.cluster_id],
-                                        |r| r.get(0),
-                                    ).unwrap_or(false)
-                                } else {
-                                    false
+                        let ah_meta = ah.clone();
+                        let is_ase = super::bridge_core::run_db_blocking("ASA", "confirm_cluster_is_ase", move || {
+                            if let Some(st) = ah_meta.try_state::<AppState>() {
+                                if let Ok(db) = st.db.lock() {
+                                    if let Ok(conn) = db.get_connection() {
+                                        return conn
+                                            .query_row(
+                                                "SELECT COUNT(*) > 0 FROM ase_clusters WHERE id = ?1",
+                                                [target_cluster_id],
+                                                |r| r.get(0),
+                                            )
+                                            .unwrap_or(false);
+                                    }
                                 }
-                            } else {
-                                false
                             }
-                        };
+                            false
+                        })
+                        .await
+                        .unwrap_or(false);
 
                         if is_ase {
                             match sub_action {
                                 "start_all" => {
-                                    let _ = crate::ase::commands::cluster::start_ase_cluster(state, config.cluster_id).await;
+                                    if let Err(e) = crate::ase::commands::cluster::start_ase_cluster(state, target_cluster_id).await {
+                                        exec_result = Err(e);
+                                    }
                                 }
                                 "stop_all" => {
-                                    let _ = crate::ase::commands::cluster::stop_ase_cluster(state, config.cluster_id).await;
+                                    if let Err(e) = crate::ase::commands::cluster::stop_ase_cluster(state, target_cluster_id).await {
+                                        exec_result = Err(e);
+                                    }
                                 }
                                 "restart_all" => {
-                                    let server_ids = {
-                                        if let Ok(db) = state.db.lock() {
-                                            if let Ok(conn) = db.get_connection() {
-                                                if let Ok(mut stmt) = conn.prepare("SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1") {
-                                                    if let Ok(rows) = stmt.query_map([config.cluster_id], |r| r.get::<_, i64>(0)) {
-                                                        rows.flatten().collect::<Vec<_>>()
-                                                    } else {
-                                                        Vec::new()
+                                    let ah_ids = ah.clone();
+                                    let server_ids = super::bridge_core::run_db_blocking("ASA", "confirm_ase_cluster_ids", move || {
+                                        if let Some(st) = ah_ids.try_state::<AppState>() {
+                                            if let Ok(db) = st.db.lock() {
+                                                if let Ok(conn) = db.get_connection() {
+                                                    if let Ok(mut stmt) = conn.prepare("SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1") {
+                                                        if let Ok(rows) = stmt.query_map([target_cluster_id], |r| r.get::<_, i64>(0)) {
+                                                            return rows.flatten().collect::<Vec<_>>();
+                                                        }
                                                     }
-                                                } else {
-                                                    Vec::new()
                                                 }
-                                            } else {
-                                                Vec::new()
                                             }
-                                        } else {
-                                            Vec::new()
                                         }
-                                    };
+                                        Vec::new()
+                                    })
+                                    .await
+                                    .unwrap_or_default();
                                     for sid in server_ids {
-                                        let _ = crate::ase::commands::server::restart_ase_server(ah.clone(), sid, None, state.clone()).await;
+                                        if let Err(e) = crate::ase::commands::server::restart_ase_server(ah.clone(), sid, None, state.clone()).await {
+                                            exec_result = Err(e);
+                                        }
                                     }
                                 }
                                 "update_all" => {
-                                    let server_ids = {
-                                        if let Ok(db) = state.db.lock() {
-                                            if let Ok(conn) = db.get_connection() {
-                                                if let Ok(mut stmt) = conn.prepare("SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1") {
-                                                    if let Ok(rows) = stmt.query_map([config.cluster_id], |r| r.get::<_, i64>(0)) {
-                                                        rows.flatten().collect::<Vec<_>>()
-                                                    } else {
-                                                        Vec::new()
+                                    let ah_ids = ah.clone();
+                                    let server_ids = super::bridge_core::run_db_blocking("ASA", "confirm_ase_update_ids", move || {
+                                        if let Some(st) = ah_ids.try_state::<AppState>() {
+                                            if let Ok(db) = st.db.lock() {
+                                                if let Ok(conn) = db.get_connection() {
+                                                    if let Ok(mut stmt) = conn.prepare("SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1") {
+                                                        if let Ok(rows) = stmt.query_map([target_cluster_id], |r| r.get::<_, i64>(0)) {
+                                                            return rows.flatten().collect::<Vec<_>>();
+                                                        }
                                                     }
-                                                } else {
-                                                    Vec::new()
                                                 }
-                                            } else {
-                                                Vec::new()
                                             }
-                                        } else {
-                                            Vec::new()
                                         }
-                                    };
+                                        Vec::new()
+                                    })
+                                    .await
+                                    .unwrap_or_default();
                                     for sid in server_ids {
-                                        let _ = crate::ase::commands::server::update_ase_server_install(ah.clone(), sid, state.clone()).await;
+                                        if let Err(e) = crate::ase::commands::server::update_ase_server_install(ah.clone(), sid, state.clone()).await {
+                                            exec_result = Err(e);
+                                        }
                                     }
                                 }
                                 _ => {}
@@ -513,36 +614,42 @@ impl ComponentHandler {
                         } else {
                             match sub_action {
                                 "start_all" => {
-                                    let _ = crate::commands::cluster::start_cluster(state, config.cluster_id, None).await;
+                                    if let Err(e) = crate::commands::cluster::start_cluster(state, target_cluster_id, None).await {
+                                        exec_result = Err(e);
+                                    }
                                 }
                                 "stop_all" => {
-                                    let _ = crate::commands::cluster::stop_cluster(state, config.cluster_id).await;
+                                    if let Err(e) = crate::commands::cluster::stop_cluster(state, target_cluster_id).await {
+                                        exec_result = Err(e);
+                                    }
                                 }
                                 "restart_all" => {
-                                    let _ = crate::commands::cluster::restart_cluster(state, config.cluster_id, None).await;
+                                    if let Err(e) = crate::commands::cluster::restart_cluster(state, target_cluster_id, None).await {
+                                        exec_result = Err(e);
+                                    }
                                 }
                                 "update_all" => {
-                                    let server_ids = {
-                                        if let Ok(db) = state.db.lock() {
-                                            if let Ok(conn) = db.get_connection() {
-                                                if let Ok(mut stmt) = conn.prepare("SELECT id FROM servers WHERE cluster_id = ?1") {
-                                                    if let Ok(rows) = stmt.query_map([config.cluster_id], |r| r.get::<_, i64>(0)) {
-                                                        rows.flatten().collect::<Vec<_>>()
-                                                    } else {
-                                                        Vec::new()
+                                    let ah_ids = ah.clone();
+                                    let server_ids = super::bridge_core::run_db_blocking("ASA", "confirm_asa_update_ids", move || {
+                                        if let Some(st) = ah_ids.try_state::<AppState>() {
+                                            if let Ok(db) = st.db.lock() {
+                                                if let Ok(conn) = db.get_connection() {
+                                                    if let Ok(mut stmt) = conn.prepare("SELECT id FROM servers WHERE cluster_id = ?1") {
+                                                        if let Ok(rows) = stmt.query_map([target_cluster_id], |r| r.get::<_, i64>(0)) {
+                                                            return rows.flatten().collect::<Vec<_>>();
+                                                        }
                                                     }
-                                                } else {
-                                                    Vec::new()
                                                 }
-                                            } else {
-                                                Vec::new()
                                             }
-                                        } else {
-                                            Vec::new()
                                         }
-                                    };
+                                        Vec::new()
+                                    })
+                                    .await
+                                    .unwrap_or_default();
                                     for sid in server_ids {
-                                        let _ = crate::commands::server::update_server(ah.clone(), state.clone(), sid).await;
+                                        if let Err(e) = crate::commands::server::update_server(ah.clone(), state.clone(), sid).await {
+                                            exec_result = Err(e);
+                                        }
                                     }
                                 }
                                 _ => {}
@@ -551,21 +658,25 @@ impl ComponentHandler {
                     }
                 } else if let Some(srv_id) = srv_id_opt {
                     if let Some(state) = ah.try_state::<AppState>() {
-                        let is_ase = {
-                            if let Ok(db) = state.db.lock() {
-                                if let Ok(conn) = db.get_connection() {
-                                    conn.query_row(
-                                        "SELECT COUNT(*) > 0 FROM ase_servers WHERE id = ?1",
-                                        [srv_id],
-                                        |r| r.get(0),
-                                    ).unwrap_or(false)
-                                } else {
-                                    false
+                        let ah_meta = ah.clone();
+                        let is_ase = super::bridge_core::run_db_blocking("ASA", "confirm_srv_is_ase", move || {
+                            if let Some(st) = ah_meta.try_state::<AppState>() {
+                                if let Ok(db) = st.db.lock() {
+                                    if let Ok(conn) = db.get_connection() {
+                                        return conn
+                                            .query_row(
+                                                "SELECT COUNT(*) > 0 FROM ase_servers WHERE id = ?1",
+                                                [srv_id],
+                                                |r| r.get(0),
+                                            )
+                                            .unwrap_or(false);
+                                    }
                                 }
-                            } else {
-                                false
                             }
-                        };
+                            false
+                        })
+                        .await
+                        .unwrap_or(false);
 
                         if is_ase {
                             match action_type.as_str() {
@@ -638,13 +749,25 @@ impl ComponentHandler {
                     Ok(m) => format!("✅ **Execution Complete:** {}", m),
                     Err(e) => format!("❌ **Execution Failed:** {}", e),
                 };
-                let _ = int_clone.edit_response(&http, EditInteractionResponse::new().content(msg)).await;
+                if let Err(e) = int_clone.edit_response(&http, EditInteractionResponse::new().content(msg)).await {
+                    log::warn!("⚠️ [Discord] Failed to edit confirmation outcome response: {}", e);
+                }
 
-                // Trigger live dashboard refresh
+                // Trigger live dashboard refresh (coalesced)
                 if let Some(state) = ah.try_state::<AppState>() {
                     let _ = state.discord_bridge.trigger_dashboard_refresh().await;
                 }
-            });
+            })
+            .await
+            } else {
+                Err("Application state is unavailable.".to_string())
+            };
+            if let Err(busy_err) = exec_res {
+                let _ = interaction.edit_response(
+                    &ctx.http,
+                    EditInteractionResponse::new().content(format!("⏳ **Operation Busy:** {}", busy_err)),
+                ).await;
+            }
             return;
         }
 
@@ -681,30 +804,48 @@ impl ComponentHandler {
                     let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::UpdateMessage(defer)).await;
 
                     let ah = app_handle.clone();
-                    tokio::spawn(async move {
-                        if let Some(state) = ah.try_state::<AppState>() {
-                            let is_ase = {
-                                if let Ok(db) = state.db.lock() {
-                                    if let Ok(conn) = db.get_connection() {
-                                        conn.query_row(
-                                            "SELECT COUNT(*) > 0 FROM ase_servers WHERE id = ?1",
-                                            [srv_id],
-                                            |r| r.get(0),
-                                        ).unwrap_or(false)
-                                    } else {
-                                        false
+                    let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                        state
+                            .discord_bridge
+                            .command_executor()
+                            .run_mutating("ASA", "component_mod_update", Some(srv_id), move |_corr_id| async move {
+                                let ah_meta = ah.clone();
+                                let is_ase = super::bridge_core::run_db_blocking("ASA", "mod_update_is_ase", move || {
+                                    if let Some(st) = ah_meta.try_state::<AppState>() {
+                                        if let Ok(db) = st.db.lock() {
+                                            if let Ok(conn) = db.get_connection() {
+                                                return conn
+                                                    .query_row(
+                                                        "SELECT COUNT(*) > 0 FROM ase_servers WHERE id = ?1",
+                                                        [srv_id],
+                                                        |r| r.get(0),
+                                                    )
+                                                    .unwrap_or(false);
+                                            }
+                                        }
                                     }
-                                } else {
                                     false
+                                })
+                                .await
+                                .unwrap_or(false);
+                                if let Some(state) = ah.try_state::<AppState>() {
+                                    if is_ase {
+                                        let _ = crate::ase::commands::server::update_ase_server_install(ah.clone(), srv_id, state).await;
+                                    } else {
+                                        let _ = crate::commands::server::update_server(ah.clone(), state, srv_id).await;
+                                    }
                                 }
-                            };
-                            if is_ase {
-                                let _ = crate::ase::commands::server::update_ase_server_install(ah.clone(), srv_id, state).await;
-                            } else {
-                                let _ = crate::commands::server::update_server(ah.clone(), state, srv_id).await;
-                            }
-                        }
-                    });
+                            })
+                            .await
+                    } else {
+                        Err("Application state is unavailable.".to_string())
+                    };
+                    if let Err(busy_err) = exec_res {
+                        let _ = interaction.edit_response(
+                            &ctx.http,
+                            EditInteractionResponse::new().content(format!("⏳ **Update Busy:** {}", busy_err)),
+                        ).await;
+                    }
                     return;
                 }
             }
@@ -722,17 +863,36 @@ impl ComponentHandler {
         let user_id = interaction.user.id;
         let guild_id = interaction.guild_id;
 
-        let config = {
-            let cfg = config_arc.lock().await;
-            match cfg.clone() {
-                Some(c) => c,
-                None => {
-                    let resp = CreateInteractionResponseMessage::new()
-                        .content("⚠️ Discord Bridge configuration is not loaded.")
-                        .ephemeral(true);
-                    let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
-                    return;
-                }
+        // Never hold config mutex across DB fallback or Discord HTTP responses.
+        let ah_for_cfg = app_handle.clone();
+        let health_ref = app_handle
+            .try_state::<AppState>()
+            .map(|s| s.discord_bridge.health_handle());
+        let config_opt = super::bridge_core::load_config_with_fallback(
+            config_arc,
+            "ASA",
+            health_ref.as_ref(),
+            || async move {
+                super::bridge_core::run_db_blocking("ASA", "modal_load_config", move || {
+                    ah_for_cfg
+                        .try_state::<AppState>()
+                        .and_then(|s| s.discord_bridge.load_config_from_db())
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+        )
+        .await;
+
+        let config = match config_opt {
+            Some(c) => c,
+            None => {
+                let resp = CreateInteractionResponseMessage::new()
+                    .content("⚠️ Discord Bridge configuration is not loaded.")
+                    .ephemeral(true);
+                let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
+                return;
             }
         };
 
