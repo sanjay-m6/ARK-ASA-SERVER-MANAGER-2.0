@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARK Server Manager</title>
+  <link rel="stylesheet" href="/src/splash/splash.css" />
+</head>
+
+<body>
+  <main id="splash-root" class="splash-card" data-tauri-drag-region>
+    <div class="splash-bg-effects" aria-hidden="true">
+      <div class="splash-glow-left"></div>
+      <div class="splash-glow-right"></div>
+      <svg class="splash-circuit" viewBox="0 0 520 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M0 78H68L92 102H154" stroke="#248BFF" stroke-opacity="0.35" stroke-width="1" />
+        <circle cx="154" cy="102" r="2.2" fill="#00D9FF" fill-opacity="0.45" />
+        <path d="M18 222H86L108 200H174" stroke="#00D9FF" stroke-opacity="0.22" stroke-width="1" />
+        <circle cx="174" cy="200" r="1.8" fill="#248BFF" fill-opacity="0.35" />
+        <path d="M520 84H448L422 110H364" stroke="#83F542" stroke-opacity="0.26" stroke-width="1" />
+        <circle cx="364" cy="110" r="2.2" fill="#83F542" fill-opacity="0.4" />
+        <path d="M500 226H432L408 202H352" stroke="#00D9FF" stroke-opacity="0.22" stroke-width="1" />
+        <circle cx="352" cy="202" r="1.8" fill="#83F542" fill-opacity="0.35" />
+        <path d="M62 0V34L86 58" stroke="#248BFF" stroke-opacity="0.18" stroke-width="1" />
+        <path d="M458 300V266L434 242" stroke="#83F542" stroke-opacity="0.16" stroke-width="1" />
+      </svg>
+      <div class="splash-inner-highlight"></div>
+    </div>
+
+    <div id="splash-content" class="splash-content" data-tauri-drag-region>
+      <div class="splash-logo-wrap" data-tauri-drag-region>
+        <div class="splash-logo-glow" aria-hidden="true"></div>
+        <img
+          src="/src/assets/splash-logo.png"
+          alt="ARK Server Manager"
+          class="splash-logo"
+          draggable="false"
+          decoding="async"
+        />
+      </div>
+
+      <div class="splash-brand" data-tauri-drag-region>
+        <h1 class="splash-title">ARK Server Manager</h1>
+        <p class="splash-tagline">Manage. Monitor. Control.</p>
+      </div>
+
+      <div class="splash-status-section" data-tauri-drag-region>
+        <p id="splash-status" class="splash-status" role="status" aria-live="polite">
+          Initializing application...
+        </p>
+        <progress
+          id="splash-progress"
+          class="splash-progress"
+          max="100"
+          aria-label="Startup progress"
+        ></progress>
+        <div class="splash-meta" data-tauri-drag-region>
+          <span id="splash-version" class="splash-version"></span>
+          <span id="splash-percent" class="splash-percent" hidden></span>
+        </div>
+      </div>
+    </div>
+
+    <section id="splash-error" class="splash-error" role="alert" hidden>
+      <div class="splash-error-icon" aria-hidden="true">!</div>
+      <h2 class="splash-error-title">Unable to start ARK Server Manager</h2>
+      <p id="splash-error-desc" class="splash-error-desc"></p>
+      <div class="splash-error-actions">
+        <button id="btn-retry" type="button" class="splash-btn splash-btn-primary">Retry</button>
+        <button id="btn-logs" type="button" class="splash-btn">View Logs</button>
+        <button id="btn-exit" type="button" class="splash-btn splash-btn-ghost">Exit</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/src/splash/splash.ts"></script>
+</body>
+
+</html>

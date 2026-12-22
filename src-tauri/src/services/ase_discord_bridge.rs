@@ -142,6 +142,14 @@ pub struct DiscordBridgeStatus {
     pub active_worker_count: u64,
     #[serde(default)]
     pub reconnect_count: u64,
+    #[serde(default)]
+    pub server_list_last_result: Option<String>,
+    #[serde(default)]
+    pub server_list_last_updated: Option<String>,
+    #[serde(default)]
+    pub player_list_last_result: Option<String>,
+    #[serde(default)]
+    pub player_list_last_updated: Option<String>,
 }
 
 impl BridgeConfigView for AseDiscordBridgeConfig {
@@ -342,13 +350,15 @@ impl GatewayHandler {
             Some(m) => m.roles.iter().map(|r| r.to_string()).collect(),
             None => {
                 if let Ok(guild_id) = guild_id_str.parse::<u64>() {
-                    match ctx
-                        .http
-                        .get_member(serenity::model::id::GuildId::new(guild_id), msg.author.id)
-                        .await
+                    match tokio::time::timeout(
+                        bridge_core::DISCORD_HTTP_TIMEOUT,
+                        ctx.http
+                            .get_member(serenity::model::id::GuildId::new(guild_id), msg.author.id),
+                    )
+                    .await
                     {
-                        Ok(m) => m.roles.iter().map(|r| r.to_string()).collect(),
-                        Err(_) => return false,
+                        Ok(Ok(m)) => m.roles.iter().map(|r| r.to_string()).collect(),
+                        Ok(Err(_)) | Err(_) => return false,
                     }
                 } else {
                     return false;
@@ -472,14 +482,26 @@ impl SerenityEventHandler for GatewayHandler {
         if let Some(gid_str) = guild_id_str {
             if let Ok(gid) = gid_str.parse::<u64>() {
                 let guild_id = serenity::model::id::GuildId::new(gid);
-                match guild_id.set_commands(&ctx.http, commands.clone()).await {
-                    Ok(_) => log::info!("✅ Slash commands registered for guild {}", gid),
-                    Err(e) => log::error!("❌ Failed to register slash commands for guild: {}", e),
+                match tokio::time::timeout(
+                    bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.set_commands(&ctx.http, commands.clone()),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => log::info!("✅ Slash commands registered for guild {}", gid),
+                    Ok(Err(e)) => log::error!("❌ Failed to register slash commands for guild: {}", e),
+                    Err(_) => log::error!("❌ Timed out registering slash commands for guild {}", gid),
                 }
             } else {
-                match Command::set_global_commands(&ctx.http, commands).await {
-                    Ok(_) => log::info!("✅ Global slash commands registered successfully"),
-                    Err(e) => log::error!("❌ Failed to register global slash commands: {}", e),
+                match tokio::time::timeout(
+                    bridge_core::DISCORD_HTTP_TIMEOUT,
+                    Command::set_global_commands(&ctx.http, commands),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => log::info!("✅ Global slash commands registered successfully"),
+                    Ok(Err(e)) => log::error!("❌ Failed to register global slash commands: {}", e),
+                    Err(_) => log::error!("❌ Timed out registering global slash commands"),
                 }
             }
         }
@@ -514,9 +536,25 @@ impl SerenityEventHandler for GatewayHandler {
         let Some(permit) = (if is_read {
             executor.try_acquire_read()
         } else {
-            executor.try_acquire_write()
+            executor.try_acquire_dispatch()
         }) else {
             log::warn!("[DiscordDiag] bridge=ASE event=interaction_rejected_busy id={}", interaction_id);
+            let http = ctx.http.clone();
+            tauri::async_runtime::spawn(async move {
+                let busy_msg = CreateInteractionResponse::Message(
+                    CreateInteractionResponseMessage::new()
+                        .content("⏳ Bot is currently busy handling other requests. Please try again in a moment.")
+                        .ephemeral(true),
+                );
+                let _ = tokio::time::timeout(Duration::from_secs(3), async move {
+                    match interaction {
+                        Interaction::Command(c) => { let _ = c.create_response(&http, busy_msg).await; }
+                        Interaction::Component(c) => { let _ = c.create_response(&http, busy_msg).await; }
+                        _ => {}
+                    }
+                })
+                .await;
+            });
             return;
         };
 
@@ -1197,18 +1235,25 @@ impl SerenityEventHandler for GatewayHandler {
                             format!("📢 Broadcasting to server {}: {}", server_id, message),
                         )
                         .await;
-
-                    let rcon_state = self.app_handle.state::<crate::commands::rcon::RconState>();
-                    let rcon_service = &rcon_state.inner().0;
-
-                    match rcon_service.broadcast(server_id, &message).await {
-                        Ok(_) => {
-                            let _ = msg.reply(&ctx.http, "✅ Message sent.").await;
+                    let app = self.app_handle.clone();
+                    let http = ctx.http.clone();
+                    let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let res = executor
+                            .run_mutating("ASE", "!broadcast", Some(server_id), move |_corr| async move {
+                                let Some(rcon_state) = app.try_state::<crate::commands::rcon::RconState>() else {
+                                    return Err("RCON service unavailable".to_string());
+                                };
+                                rcon_state.inner().0.broadcast(server_id, &message).await.map(|_| ())
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
+                            Ok(()) => { let _ = channel_id.say(&http, "✅ Message sent.").await; }
+                            Err(e) => { let _ = channel_id.say(&http, format!("❌ Failed: {}", e)).await; }
                         }
-                        Err(e) => {
-                            let _ = msg.reply(&ctx.http, format!("❌ Failed: {}", e)).await;
-                        }
-                    }
+                    });
                 } else {
                     let _ = msg.reply(&ctx.http, "❌ Invalid Server ID").await;
                 }
@@ -1225,7 +1270,7 @@ impl SerenityEventHandler for GatewayHandler {
                     return;
                 }
                 if let Ok(server_id) = args[0].parse::<i64>() {
-                    let steam_id = args[1];
+                    let steam_id = args[1].to_string();
                     let _ = msg
                         .reply(
                             &ctx.http,
@@ -1235,21 +1280,30 @@ impl SerenityEventHandler for GatewayHandler {
                             ),
                         )
                         .await;
-
-                    let rcon_state = self.app_handle.state::<crate::commands::rcon::RconState>();
-                    let rcon_service = &rcon_state.inner().0;
-
-                    match rcon_service
-                        .kick_player(server_id, steam_id, Some("Kicked by Admin via Discord"))
-                        .await
-                    {
-                        Ok(_) => {
-                            let _ = msg.reply(&ctx.http, "✅ Player kicked.").await;
+                    let app = self.app_handle.clone();
+                    let http = ctx.http.clone();
+                    let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let res = executor
+                            .run_mutating("ASE", "!kick", Some(server_id), move |_corr| async move {
+                                let Some(rcon_state) = app.try_state::<crate::commands::rcon::RconState>() else {
+                                    return Err("RCON service unavailable".to_string());
+                                };
+                                rcon_state
+                                    .inner()
+                                    .0
+                                    .kick_player(server_id, &steam_id, Some("Kicked by Admin via Discord"))
+                                    .await
+                                    .map(|_| ())
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
+                            Ok(()) => { let _ = channel_id.say(&http, "✅ Player kicked.").await; }
+                            Err(e) => { let _ = channel_id.say(&http, format!("❌ Failed: {}", e)).await; }
                         }
-                        Err(e) => {
-                            let _ = msg.reply(&ctx.http, format!("❌ Failed: {}", e)).await;
-                        }
-                    };
+                    });
                 } else {
                     let _ = msg.reply(&ctx.http, "❌ Invalid Server ID").await;
                 }
@@ -1462,17 +1516,17 @@ impl AseDiscordBridgeService {
                 Ok(AseDiscordBridgeConfig {
                     cluster_id: row.get(0)?,
                     enabled: row.get::<_, i32>(1)? != 0,
-                    bot_token: row.get(2)?,
-                    guild_id: row.get(3)?,
-                    channel_id: row.get(4)?,
+                    bot_token: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    guild_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    channel_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
                     game_to_discord: row.get::<_, i32>(5)? != 0,
                     discord_to_game: row.get::<_, i32>(6)? != 0,
                     server_list_enabled: row.get::<_, i32>(7)? != 0,
-                    server_list_channel_id: row.get(8)?,
-                    server_list_message_id: row.get(9)?,
+                    server_list_channel_id: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    server_list_message_id: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
                     player_list_enabled: row.get::<_, i32>(10)? != 0,
-                    player_list_channel_id: row.get(11)?,
-                    player_list_message_id: row.get(12)?,
+                    player_list_channel_id: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                    player_list_message_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
                     show_tribe_names: row.get::<_, i32>(13)? != 0,
                     show_playtime: row.get::<_, i32>(14)? != 0,
                     admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
@@ -1818,7 +1872,7 @@ impl AseDiscordBridgeService {
                 }
             };
 
-            // Check duplicate gateway against unified bridge without blocking async threads on SQLite.
+            // Only skip ASE gateway when ASA is running the exact same bot token.
             let is_duplicate = {
                 if let Some(state) = app_handle.try_state::<crate::AppState>() {
                     let unified_token = if let Some(unified_cfg) = state.discord_bridge.get_config().await {
@@ -1830,8 +1884,7 @@ impl AseDiscordBridgeService {
                     } else {
                         String::new()
                     };
-                    (!unified_token.is_empty() && unified_token == token)
-                        || state.discord_bridge.is_gateway_running()
+                    Self::is_duplicate_gateway(&unified_token, &token, state.discord_bridge.is_gateway_running())
                 } else {
                     false
                 }
@@ -1975,11 +2028,25 @@ impl AseDiscordBridgeService {
                 if !latest.enabled {
                     return Ok(());
                 }
+                let mut errs = Vec::new();
                 if latest.server_list_enabled && !latest.server_list_channel_id.is_empty() {
-                    self.update_server_list(&latest).await?;
+                    if let Err(e) = self.update_server_list(&latest).await {
+                        log::error!("❌ [ASE Discord] server_list refresh failed: {}", e);
+                        errs.push(format!("server_list: {}", e));
+                    }
+                } else {
+                    self.health.record_dashboard_target("server_list", "skipped");
                 }
                 if latest.player_list_enabled && !latest.player_list_channel_id.is_empty() {
-                    self.update_player_list(&latest).await?;
+                    if let Err(e) = self.update_player_list(&latest).await {
+                        log::error!("❌ [ASE Discord] player_list refresh failed: {}", e);
+                        errs.push(format!("player_list: {}", e));
+                    }
+                } else {
+                    self.health.record_dashboard_target("player_list", "skipped");
+                }
+                if !errs.is_empty() {
+                    return Err(errs.join(" | "));
                 }
                 Ok(())
             })
@@ -2251,9 +2318,16 @@ impl AseDiscordBridgeService {
 
         let is_server_list = msg_type == "server_list";
         if message_id.is_empty() {
-            let new_id = self
+            let new_id = match self
                 .send_discord_message(channel_id, &bot_token, payload)
-                .await?;
+                .await
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    self.health.record_dashboard_target(msg_type, "error");
+                    return Err(e);
+                }
+            };
             let svc_db = self.clone();
             let id_save = new_id.clone();
             let _ = run_db_blocking("ASE", "save_message_id_to_db", move || {
@@ -2261,17 +2335,47 @@ impl AseDiscordBridgeService {
             })
             .await;
             self.update_in_memory_message_id(msg_type, &new_id).await;
+            self.health.record_dashboard_target(msg_type, "created");
+            let _ = self.app_handle.emit(
+                "discord-dashboard-message-updated",
+                json!({
+                    "cluster_id": cluster_id,
+                    "is_ase": true,
+                    "msg_type": msg_type,
+                    "message_id": new_id,
+                }),
+            );
+            log::info!(
+                "📊 [ASE Discord] Created {} message {} in channel {} (cluster {})",
+                msg_type,
+                new_id,
+                channel_id,
+                cluster_id
+            );
         } else if let Err(err) = self
             .edit_discord_message(channel_id, message_id, &bot_token, payload)
             .await
         {
-            log::warn!("⚠️ Failed to edit ASE Discord message ({}): {}", msg_type, err.display_sanitized());
+            log::warn!(
+                "⚠️ Failed to edit ASE Discord message ({}, channel={}, message={}): {}",
+                msg_type,
+                channel_id,
+                message_id,
+                err.display_sanitized()
+            );
             self.health.record_error(err.category());
             // Only create a replacement message when Discord confirms the old message no longer exists (404).
             if err.is_not_found() {
-                let new_id = self
+                let new_id = match self
                     .send_discord_message(channel_id, &bot_token, payload)
-                    .await?;
+                    .await
+                {
+                    Ok(id) => id,
+                    Err(e) => {
+                        self.health.record_dashboard_target(msg_type, "error");
+                        return Err(e);
+                    }
+                };
                 let svc_db = self.clone();
                 let id_save = new_id.clone();
                 let _ = run_db_blocking("ASE", "save_message_id_to_db", move || {
@@ -2279,9 +2383,58 @@ impl AseDiscordBridgeService {
                 })
                 .await;
                 self.update_in_memory_message_id(msg_type, &new_id).await;
-            } else if !err.is_rate_limited() {
+                self.health.record_dashboard_target(msg_type, "created");
+                let _ = self.app_handle.emit(
+                    "discord-dashboard-message-updated",
+                    json!({
+                        "cluster_id": cluster_id,
+                        "is_ase": true,
+                        "msg_type": msg_type,
+                        "message_id": new_id,
+                    }),
+                );
+                log::info!(
+                    "📊 [ASE Discord] Replaced missing {} message {} -> {} in channel {} (cluster {})",
+                    msg_type,
+                    message_id,
+                    new_id,
+                    channel_id,
+                    cluster_id
+                );
+            } else if err.is_rate_limited() {
+                self.health.record_dashboard_target(msg_type, "rate_limited");
+                if let Some(delay) = err.retry_after().filter(|d| *d <= Duration::from_secs(5)) {
+                    tokio::time::sleep(delay).await;
+                    if let Err(retry_err) = self
+                        .edit_discord_message(channel_id, message_id, &bot_token, payload)
+                        .await
+                    {
+                        self.health.record_dashboard_target(msg_type, "rate_limited");
+                        return Err(retry_err.display_sanitized());
+                    }
+                    self.health.record_dashboard_target(msg_type, "edited");
+                    log::info!(
+                        "📊 [ASE Discord] Edited {} message {} in channel {} after rate-limit retry",
+                        msg_type,
+                        message_id,
+                        channel_id
+                    );
+                    return Ok(());
+                }
+                return Err(err.display_sanitized());
+            } else {
+                self.health.record_dashboard_target(msg_type, "error");
                 return Err(err.display_sanitized());
             }
+        } else {
+            self.health.record_dashboard_target(msg_type, "edited");
+            log::info!(
+                "📊 [ASE Discord] Edited {} message {} in channel {} (cluster {})",
+                msg_type,
+                message_id,
+                channel_id,
+                cluster_id
+            );
         }
         Ok(())
     }
@@ -2310,7 +2463,15 @@ impl AseDiscordBridgeService {
                 } else {
                     "UPDATE ase_discord_bridge_config SET player_list_message_id = ?1 WHERE cluster_id = ?2"
                 };
-                let _ = conn.execute(sql, params![new_id, cluster_id]);
+                if let Err(e) = conn.execute(sql, params![new_id, cluster_id]) {
+                    log::error!(
+                        "❌ [ASE Discord] Failed to persist {} message ID {} for cluster {}: {}",
+                        if is_server_list { "server_list" } else { "player_list" },
+                        new_id,
+                        cluster_id,
+                        e
+                    );
+                }
             };
         };
     }
@@ -2487,6 +2648,13 @@ impl AseDiscordBridgeService {
         }
     }
 
+    /// True only when the unified ASA gateway is actively managing the exact same bot token.
+    pub fn is_duplicate_gateway(unified_token: &str, ase_token: &str, unified_gateway_running: bool) -> bool {
+        let u = unified_token.trim();
+        let a = ase_token.trim();
+        unified_gateway_running && !u.is_empty() && u == a
+    }
+
     /// Check if running
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
@@ -2517,6 +2685,10 @@ impl AseDiscordBridgeService {
             pending_command_count: snap.pending_command_count,
             active_worker_count: snap.active_worker_count,
             reconnect_count: snap.reconnect_count,
+            server_list_last_result: snap.server_list_last_result,
+            server_list_last_updated: snap.server_list_last_updated,
+            player_list_last_result: snap.player_list_last_result,
+            player_list_last_updated: snap.player_list_last_updated,
         }
     }
 
@@ -2548,6 +2720,18 @@ mod tests {
     fn test_message_format() {
         let formatted = AseDiscordBridgeService::format_for_game("TestUser", "Hello world");
         assert_eq!(formatted, "[Discord] TestUser: Hello world");
+    }
+
+    #[test]
+    fn is_duplicate_allows_distinct_bot_tokens() {
+        // Distinct bot tokens must BOTH run even when ASA gateway is active
+        assert!(!AseDiscordBridgeService::is_duplicate_gateway("asa-token-1", "ase-token-2", true));
+        // Empty ASA token must not block ASE bot
+        assert!(!AseDiscordBridgeService::is_duplicate_gateway("", "ase-token-2", true));
+        // Same token while ASA gateway is stopped must allow ASE bot
+        assert!(!AseDiscordBridgeService::is_duplicate_gateway("same-token", "same-token", false));
+        // Exact same token while ASA gateway is actively running skips duplicate gateway
+        assert!(AseDiscordBridgeService::is_duplicate_gateway("same-token", "same-token", true));
     }
 }
 

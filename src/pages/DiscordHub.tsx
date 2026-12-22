@@ -89,6 +89,7 @@ import {
 import { useServerStore } from '../stores/serverStore';
 import { useAseServerStore } from '../ase/stores/aseServerStore';
 import { useGameStore } from '../stores/gameStore';
+import { useTauriEvent } from '../hooks/useTauriEvent';
 
 interface LiveChatMessage {
     id: string;
@@ -142,6 +143,10 @@ interface DiscordBridgeStatus {
     pending_command_count?: number;
     active_worker_count?: number;
     reconnect_count?: number;
+    server_list_last_result?: string | null;
+    server_list_last_updated?: string | null;
+    player_list_last_result?: string | null;
+    player_list_last_updated?: string | null;
 }
 
 type HubTabId =
@@ -278,6 +283,23 @@ export default function DiscordHub() {
         };
     }, []);
 
+    useTauriEvent<{ cluster_id: number; is_ase: boolean; msg_type: string; message_id: string }>(
+        'discord-dashboard-message-updated',
+        useCallback(
+            (payload) => {
+                if (!mountedRef.current || !payload) return;
+                if (payload.is_ase !== isAse) return;
+                if (selectedClusterIdRef.current !== payload.cluster_id) return;
+                if (payload.msg_type === 'server_list') {
+                    setConfig((prev) => ({ ...prev, server_list_message_id: payload.message_id }));
+                } else if (payload.msg_type === 'player_list') {
+                    setConfig((prev) => ({ ...prev, player_list_message_id: payload.message_id }));
+                }
+            },
+            [isAse]
+        )
+    );
+
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
         setCopiedSnippet(text);
@@ -336,12 +358,28 @@ export default function DiscordHub() {
                 }
                 if (status.status === 'fulfilled' && status.value) {
                     setBridgeStatus(status.value);
+                    const targetIssues: string[] = [];
+                    if (
+                        status.value.server_list_last_result === 'rate_limited' ||
+                        status.value.server_list_last_result === 'error'
+                    ) {
+                        targetIssues.push(`server_list: ${status.value.server_list_last_result}`);
+                    }
+                    if (
+                        status.value.player_list_last_result === 'rate_limited' ||
+                        status.value.player_list_last_result === 'error'
+                    ) {
+                        targetIssues.push(`player_list: ${status.value.player_list_last_result}`);
+                    }
                     if (status.value.lifecycle_state === 'failed' || status.value.last_error_category) {
+                        const base = status.value.last_error_category
+                            ? `Bridge reported: ${status.value.last_error_category}`
+                            : 'Discord bridge entered a failed state.';
                         setBridgeError(
-                            status.value.last_error_category
-                                ? `Bridge reported: ${status.value.last_error_category}`
-                                : 'Discord bridge entered a failed state.'
+                            targetIssues.length > 0 ? `${base} (${targetIssues.join(', ')})` : base
                         );
+                    } else if (targetIssues.length > 0) {
+                        setBridgeError(`Dashboard refresh issue (${targetIssues.join(', ')})`);
                     } else {
                         setBridgeError(null);
                     }
@@ -526,11 +564,14 @@ export default function DiscordHub() {
             if (isAse) {
                 await saveAseDiscordBridgeConfig(payload);
                 await setAseDiscordRateLimitConfig(selectedClusterId, maxMsgsPerWindow, windowSeconds);
+                const persisted = await getAseDiscordBridgeConfig(selectedClusterId);
+                if (mountedRef.current) setConfig(persisted || payload);
             } else {
                 await saveDiscordBridgeConfig(payload);
                 await setDiscordRateLimitConfig(selectedClusterId, maxMsgsPerWindow, windowSeconds);
+                const persisted = await getDiscordBridgeConfig(selectedClusterId);
+                if (mountedRef.current) setConfig(persisted || payload);
             }
-            setConfig(payload);
 
             if (webhookUrl.trim() && webhookUrl !== savedWebhookUrl) {
                 await setSetting('discord_webhook_url', webhookUrl.trim());
@@ -566,10 +607,18 @@ export default function DiscordHub() {
                     cluster_id: selectedClusterId || config.cluster_id,
                 });
                 if (selectedClusterId) {
-                    if (isAse) await saveAseDiscordBridgeConfig(updated);
-                    else await saveDiscordBridgeConfig(updated);
+                    if (isAse) {
+                        await saveAseDiscordBridgeConfig(updated);
+                        const persisted = await getAseDiscordBridgeConfig(selectedClusterId);
+                        if (mountedRef.current) setConfig(persisted || updated);
+                    } else {
+                        await saveDiscordBridgeConfig(updated);
+                        const persisted = await getDiscordBridgeConfig(selectedClusterId);
+                        if (mountedRef.current) setConfig(persisted || updated);
+                    }
+                } else {
+                    setConfig(updated);
                 }
-                setConfig(updated);
                 setConnectionState('disconnected');
                 setBridgeStatus((prev) => ({ ...prev, is_running: false, gateway_connected: false }));
                 toast.success(t('discordHub.serviceStopped', 'Discord Bridge service stopped'));
@@ -586,11 +635,14 @@ export default function DiscordHub() {
                 if (isAse) {
                     await saveAseDiscordBridgeConfig(updated);
                     await startAseDiscordBridge();
+                    const persisted = await getAseDiscordBridgeConfig(selectedClusterId);
+                    if (mountedRef.current) setConfig(persisted || updated);
                 } else {
                     await saveDiscordBridgeConfig(updated);
                     await startDiscordBridge();
+                    const persisted = await getDiscordBridgeConfig(selectedClusterId);
+                    if (mountedRef.current) setConfig(persisted || updated);
                 }
-                setConfig(updated);
                 setConnectionState('checking');
                 setBridgeStatus((prev) => ({ ...prev, is_running: true }));
                 refreshRealPing();

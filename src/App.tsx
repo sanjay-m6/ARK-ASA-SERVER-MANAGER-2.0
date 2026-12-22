@@ -1,4 +1,5 @@
 import { useState, Suspense, lazy, useEffect } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Navigate } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
 import WelcomeOverlay from './components/layout/WelcomeOverlay';
@@ -144,12 +145,40 @@ const router = createBrowserRouter(
 );
 
 let standardUserNoticeShown = false;
+let mainReadyReported = false;
 
 function App() {
     // Skip the game picker when the user asked to remember their ASA/ASE choice
     const [appState, setAppState] = useState<'welcome' | 'app'>(() =>
         useGameStore.getState().rememberGame ? 'app' : 'welcome'
     );
+
+    useEffect(() => {
+        if (mainReadyReported) return;
+        // Set mainReadyReported only when invoking so React StrictMode's dev remount
+        // doesn't cancel the first scheduled callback and suppress the ready signal forever.
+        // Also pair rAF with a short timeout because Chromium throttles rAF on hidden windows.
+        let raf1 = 0;
+        let raf2 = 0;
+        let fallbackTimer = 0;
+        const notifyReady = () => {
+            if (mainReadyReported) return;
+            mainReadyReported = true;
+            if (raf1) cancelAnimationFrame(raf1);
+            if (raf2) cancelAnimationFrame(raf2);
+            if (fallbackTimer) window.clearTimeout(fallbackTimer);
+            void invoke('report_main_ready').catch(() => {});
+        };
+        raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(notifyReady);
+        });
+        fallbackTimer = window.setTimeout(notifyReady, 150);
+        return () => {
+            if (raf1) cancelAnimationFrame(raf1);
+            if (raf2) cancelAnimationFrame(raf2);
+            if (fallbackTimer) window.clearTimeout(fallbackTimer);
+        };
+    }, []);
 
     useEffect(() => {
         // Initialize global theme

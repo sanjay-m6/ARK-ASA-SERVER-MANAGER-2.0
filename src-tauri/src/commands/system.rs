@@ -44,46 +44,53 @@ fn get_cached_disk_info() -> (u64, u64) {
 }
 
 #[tauri::command]
-pub async fn get_system_info(state: State<'_, AppState>) -> Result<SystemInfo, String> {
-    let mut sys = state
-        .sys
-        .lock()
-        .map_err(|_| "Failed to lock system info".to_string())?;
+pub async fn get_system_info(app_handle: tauri::AppHandle) -> Result<SystemInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app_handle
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let mut sys = state
+            .sys
+            .lock()
+            .map_err(|_| "Failed to lock system info".to_string())?;
 
-    // We rely on the frontend polling (every 10s) to provide the time delta
-    // sysinfo will compute the CPU usage since the *last* time this was called.
-    sys.refresh_cpu_all();
-    sys.refresh_memory();
+        // We rely on the frontend polling (every 10s) to provide the time delta
+        // sysinfo will compute the CPU usage since the *last* time this was called.
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
 
-    // Compute CPU from per-core values (more reliable than global_cpu_usage on Windows)
-    let cpus = sys.cpus();
-    let cpu = if cpus.is_empty() {
-        sys.global_cpu_usage()
-    } else {
-        let total: f32 = cpus.iter().map(|c| c.cpu_usage()).sum();
-        total / cpus.len() as f32
-    };
+        // Compute CPU from per-core values (more reliable than global_cpu_usage on Windows)
+        let cpus = sys.cpus();
+        let cpu = if cpus.is_empty() {
+            sys.global_cpu_usage()
+        } else {
+            let total: f32 = cpus.iter().map(|c| c.cpu_usage()).sum();
+            total / cpus.len() as f32
+        };
 
-    let used_mem = sys.used_memory();
-    let total_mem = sys.total_memory();
-    drop(sys);
+        let used_mem = sys.used_memory();
+        let total_mem = sys.total_memory();
+        drop(sys);
 
-    // Opportunistically populate shared cached metrics so Discord dashboard avoids redundant scans.
-    crate::services::discord::bridge_core::SystemMetricsCache::global()
-        .record(cpu as f64, used_mem, total_mem);
+        // Opportunistically populate shared cached metrics so Discord dashboard avoids redundant scans.
+        crate::services::discord::bridge_core::SystemMetricsCache::global()
+            .record(cpu as f64, used_mem, total_mem);
 
-    let (total_disk, available_disk) = get_cached_disk_info();
-    let used_disk = total_disk.saturating_sub(available_disk);
+        let (total_disk, available_disk) = get_cached_disk_info();
+        let used_disk = total_disk.saturating_sub(available_disk);
 
-    Ok(SystemInfo {
-        cpu_usage: (cpu * 100.0).round() / 100.0,
-        ram_usage: ((used_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
-            / 100.0,
-        ram_total: ((total_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
-            / 100.0,
-        disk_usage: ((used_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,
-        disk_total: ((total_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,
+        Ok(SystemInfo {
+            cpu_usage: (cpu * 100.0).round() / 100.0,
+            ram_usage: ((used_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
+                / 100.0,
+            ram_total: ((total_mem as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round()
+                / 100.0,
+            disk_usage: ((used_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,
+            disk_total: ((total_disk as f64) / (1024.0 * 1024.0 * 1024.0) * 100.0).round() / 100.0,
+        })
     })
+    .await
+    .map_err(|e| format!("Failed to read system info: {}", e))?
 }
 
 /// Returns live RAM, CPU, and target-drive capacity for pre-flight install & same-PC readiness checks.

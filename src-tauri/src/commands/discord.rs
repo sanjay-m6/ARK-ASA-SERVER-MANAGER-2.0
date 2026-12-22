@@ -1,7 +1,7 @@
 use crate::services::discord::{send_discord_webhook, DiscordEmbed};
 use crate::services::discord_bridge::DiscordBridgeConfig;
 use crate::AppState;
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Ensure `discord_bridge_config` or `ase_discord_bridge_config` exists with all required columns.
 pub(crate) fn ensure_discord_bridge_table_schema(
@@ -131,152 +131,193 @@ pub async fn save_discord_bridge_config(
         return Err("Bot Token is required to enable Discord Bridge".to_string());
     }
 
-    // 1. Save to Database
-    {
-        let cx_db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = cx_db.get_connection().map_err(|e| e.to_string())?;
+    // 1. Save to Database off the Tokio worker thread, preserving live dashboard message IDs
+    // when a stale UI snapshot saves the same unchanged channel.
+    let ah_db = state.app_handle.clone();
+    let cfg_db = config.clone();
+    let saved_config = crate::services::discord::bridge_core::run_db_blocking(
+        "ASA",
+        "save_discord_bridge_config",
+        move || -> Result<DiscordBridgeConfig, String> {
+            let st = ah_db
+                .try_state::<AppState>()
+                .ok_or_else(|| "Application state unavailable".to_string())?;
+            let cx_db = st.db.lock().map_err(|e| e.to_string())?;
+            let conn = cx_db.get_connection().map_err(|e| e.to_string())?;
 
-        // 0. Verify Cluster Exists (check both ASA clusters and ASE ase_clusters)
-        let asa_cluster_exists: i32 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM clusters WHERE id = ?1",
-                [config.cluster_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+            let asa_cluster_exists: i32 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM clusters WHERE id = ?1",
+                    [cfg_db.cluster_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
 
-        let ase_cluster_exists: i32 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM ase_clusters WHERE id = ?1",
-                [config.cluster_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+            let ase_cluster_exists: i32 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM ase_clusters WHERE id = ?1",
+                    [cfg_db.cluster_id],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
 
-        if asa_cluster_exists == 0 && ase_cluster_exists == 0 {
-            return Err(format!(
-                "Cluster ID {} not found. Please create a cluster first.",
-                config.cluster_id
-            ));
-        }
+            if asa_cluster_exists == 0 && ase_cluster_exists == 0 {
+                return Err(format!(
+                    "Cluster ID {} not found. Please create a cluster first.",
+                    cfg_db.cluster_id
+                ));
+            }
 
-        let is_ase = ase_cluster_exists > 0 && asa_cluster_exists == 0;
-        let table_name = if is_ase { "ase_discord_bridge_config" } else { "discord_bridge_config" };
+            let is_ase = ase_cluster_exists > 0 && asa_cluster_exists == 0;
+            let table_name = if is_ase {
+                "ase_discord_bridge_config"
+            } else {
+                "discord_bridge_config"
+            };
 
-        ensure_discord_bridge_table_schema(&conn, is_ase).map_err(|e| e.to_string())?;
+            ensure_discord_bridge_table_schema(&conn, is_ase).map_err(|e| e.to_string())?;
 
-        // Check if config exists for this cluster
-        let exists: i32 = conn
-            .query_row(
-                &format!("SELECT COUNT(*) FROM {} WHERE cluster_id = ?1", table_name),
-                [config.cluster_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+            let existing_row: Option<(String, String, String, String)> = conn
+                .query_row(
+                    &format!(
+                        "SELECT COALESCE(server_list_channel_id,''), COALESCE(server_list_message_id,''), \
+                                COALESCE(player_list_channel_id,''), COALESCE(player_list_message_id,'') \
+                         FROM {} WHERE cluster_id = ?1",
+                        table_name
+                    ),
+                    [cfg_db.cluster_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .ok();
 
-        let admin_roles_json = serde_json::to_string(&config.admin_role_ids).unwrap_or_else(|_| "[]".to_string());
-        let mod_roles_json = serde_json::to_string(&config.moderator_role_ids).unwrap_or_else(|_| "[]".to_string());
+            let mut final_cfg = cfg_db;
+            if let Some((ext_sl_ch, ext_sl_msg, ext_pl_ch, ext_pl_msg)) = &existing_row {
+                final_cfg.server_list_message_id =
+                    crate::services::discord::bridge_core::resolve_preserved_message_id(
+                        &final_cfg.server_list_channel_id,
+                        ext_sl_ch,
+                        &final_cfg.server_list_message_id,
+                        ext_sl_msg,
+                        false,
+                    );
+                final_cfg.player_list_message_id =
+                    crate::services::discord::bridge_core::resolve_preserved_message_id(
+                        &final_cfg.player_list_channel_id,
+                        ext_pl_ch,
+                        &final_cfg.player_list_message_id,
+                        ext_pl_msg,
+                        false,
+                    );
+            }
 
-        if exists > 0 {
-            conn.execute(
-                &format!("UPDATE {} SET 
-                    enabled = ?1, bot_token = ?2, guild_id = ?3, channel_id = ?4,
-                    game_to_discord = ?5, discord_to_game = ?6,
-                    server_list_enabled = ?7, server_list_channel_id = ?8, server_list_message_id = ?9,
-                    player_list_enabled = ?10, player_list_channel_id = ?11, player_list_message_id = ?12,
-                    show_tribe_names = ?13, show_playtime = ?14, admin_channel_id = ?15,
-                    admin_role_ids = ?16, moderator_role_ids = ?17,
-                    notifications_channel_id = ?18, notify_player_join_leave = ?19, notify_server_crashes = ?20,
-                    notify_server_recovery = ?21, notify_scheduled_restarts = ?22, notify_backup_completion = ?23,
-                    notify_performance_alerts = ?24, notify_mod_watchdog = ?25, notify_anti_cheat = ?26,
-                    status_update_interval = ?27,
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE cluster_id = ?28", table_name),
-                rusqlite::params![
-                    config.enabled,
-                    config.bot_token,
-                    config.guild_id,
-                    config.channel_id,
-                    config.game_to_discord,
-                    config.discord_to_game,
-                    config.server_list_enabled,
-                    config.server_list_channel_id,
-                    config.server_list_message_id,
-                    config.player_list_enabled,
-                    config.player_list_channel_id,
-                    config.player_list_message_id,
-                    config.show_tribe_names,
-                    config.show_playtime,
-                    config.admin_channel_id,
-                    admin_roles_json,
-                    mod_roles_json,
-                    config.notifications_channel_id,
-                    config.notify_player_join_leave,
-                    config.notify_server_crashes,
-                    config.notify_server_recovery,
-                    config.notify_scheduled_restarts,
-                    config.notify_backup_completion,
-                    config.notify_performance_alerts,
-                    config.notify_mod_watchdog,
-                    config.notify_anti_cheat,
-                    config.status_update_interval,
-                    config.cluster_id
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        } else {
-            conn.execute(
-                &format!("INSERT INTO {} (
-                    cluster_id, enabled, bot_token, guild_id, channel_id,
-                    game_to_discord, discord_to_game,
-                    server_list_enabled, server_list_channel_id, server_list_message_id,
-                    player_list_enabled, player_list_channel_id, player_list_message_id,
-                    show_tribe_names, show_playtime, admin_channel_id,
-                    admin_role_ids, moderator_role_ids,
-                    notifications_channel_id, notify_player_join_leave, notify_server_crashes,
-                    notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
-                    notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)", table_name),
-                rusqlite::params![
-                    config.cluster_id,
-                    config.enabled,
-                    config.bot_token,
-                    config.guild_id,
-                    config.channel_id,
-                    config.game_to_discord,
-                    config.discord_to_game,
-                    config.server_list_enabled,
-                    config.server_list_channel_id,
-                    config.server_list_message_id,
-                    config.player_list_enabled,
-                    config.player_list_channel_id,
-                    config.player_list_message_id,
-                    config.show_tribe_names,
-                    config.show_playtime,
-                    config.admin_channel_id,
-                    admin_roles_json,
-                    mod_roles_json,
-                    config.notifications_channel_id,
-                    config.notify_player_join_leave,
-                    config.notify_server_crashes,
-                    config.notify_server_recovery,
-                    config.notify_scheduled_restarts,
-                    config.notify_backup_completion,
-                    config.notify_performance_alerts,
-                    config.notify_mod_watchdog,
-                    config.notify_anti_cheat,
-                    config.status_update_interval
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-    }
+            let admin_roles_json =
+                serde_json::to_string(&final_cfg.admin_role_ids).unwrap_or_else(|_| "[]".to_string());
+            let mod_roles_json =
+                serde_json::to_string(&final_cfg.moderator_role_ids).unwrap_or_else(|_| "[]".to_string());
+
+            if existing_row.is_some() {
+                conn.execute(
+                    &format!("UPDATE {} SET 
+                        enabled = ?1, bot_token = ?2, guild_id = ?3, channel_id = ?4,
+                        game_to_discord = ?5, discord_to_game = ?6,
+                        server_list_enabled = ?7, server_list_channel_id = ?8, server_list_message_id = ?9,
+                        player_list_enabled = ?10, player_list_channel_id = ?11, player_list_message_id = ?12,
+                        show_tribe_names = ?13, show_playtime = ?14, admin_channel_id = ?15,
+                        admin_role_ids = ?16, moderator_role_ids = ?17,
+                        notifications_channel_id = ?18, notify_player_join_leave = ?19, notify_server_crashes = ?20,
+                        notify_server_recovery = ?21, notify_scheduled_restarts = ?22, notify_backup_completion = ?23,
+                        notify_performance_alerts = ?24, notify_mod_watchdog = ?25, notify_anti_cheat = ?26,
+                        status_update_interval = ?27,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE cluster_id = ?28", table_name),
+                    rusqlite::params![
+                        final_cfg.enabled,
+                        final_cfg.bot_token,
+                        final_cfg.guild_id,
+                        final_cfg.channel_id,
+                        final_cfg.game_to_discord,
+                        final_cfg.discord_to_game,
+                        final_cfg.server_list_enabled,
+                        final_cfg.server_list_channel_id,
+                        final_cfg.server_list_message_id,
+                        final_cfg.player_list_enabled,
+                        final_cfg.player_list_channel_id,
+                        final_cfg.player_list_message_id,
+                        final_cfg.show_tribe_names,
+                        final_cfg.show_playtime,
+                        final_cfg.admin_channel_id,
+                        admin_roles_json,
+                        mod_roles_json,
+                        final_cfg.notifications_channel_id,
+                        final_cfg.notify_player_join_leave,
+                        final_cfg.notify_server_crashes,
+                        final_cfg.notify_server_recovery,
+                        final_cfg.notify_scheduled_restarts,
+                        final_cfg.notify_backup_completion,
+                        final_cfg.notify_performance_alerts,
+                        final_cfg.notify_mod_watchdog,
+                        final_cfg.notify_anti_cheat,
+                        final_cfg.status_update_interval,
+                        final_cfg.cluster_id
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                conn.execute(
+                    &format!("INSERT INTO {} (
+                        cluster_id, enabled, bot_token, guild_id, channel_id,
+                        game_to_discord, discord_to_game,
+                        server_list_enabled, server_list_channel_id, server_list_message_id,
+                        player_list_enabled, player_list_channel_id, player_list_message_id,
+                        show_tribe_names, show_playtime, admin_channel_id,
+                        admin_role_ids, moderator_role_ids,
+                        notifications_channel_id, notify_player_join_leave, notify_server_crashes,
+                        notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
+                        notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)", table_name),
+                    rusqlite::params![
+                        final_cfg.cluster_id,
+                        final_cfg.enabled,
+                        final_cfg.bot_token,
+                        final_cfg.guild_id,
+                        final_cfg.channel_id,
+                        final_cfg.game_to_discord,
+                        final_cfg.discord_to_game,
+                        final_cfg.server_list_enabled,
+                        final_cfg.server_list_channel_id,
+                        final_cfg.server_list_message_id,
+                        final_cfg.player_list_enabled,
+                        final_cfg.player_list_channel_id,
+                        final_cfg.player_list_message_id,
+                        final_cfg.show_tribe_names,
+                        final_cfg.show_playtime,
+                        final_cfg.admin_channel_id,
+                        admin_roles_json,
+                        mod_roles_json,
+                        final_cfg.notifications_channel_id,
+                        final_cfg.notify_player_join_leave,
+                        final_cfg.notify_server_crashes,
+                        final_cfg.notify_server_recovery,
+                        final_cfg.notify_scheduled_restarts,
+                        final_cfg.notify_backup_completion,
+                        final_cfg.notify_performance_alerts,
+                        final_cfg.notify_mod_watchdog,
+                        final_cfg.notify_anti_cheat,
+                        final_cfg.status_update_interval
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(final_cfg)
+        },
+    )
+    .await??;
 
     // 2. Update In-Memory Service Config (does not mark running or spawn duplicate gateway)
-    state.discord_bridge.configure(config.clone()).await;
+    state.discord_bridge.configure(saved_config.clone()).await;
 
     // 3. Restart Service atomically if enabled (cancels previous generation immediately, no flaky sleep)
-    if config.enabled {
+    if saved_config.enabled {
         state.discord_bridge.clone().restart();
     } else {
         state.discord_bridge.stop();
@@ -302,79 +343,70 @@ pub async fn get_discord_bridge_config(
         }
     }
 
-    // 2. Fallback to DB (check discord_bridge_config then ase_discord_bridge_config)
-    let result = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
+    // 2. Fallback to DB off the Tokio worker thread (check discord_bridge_config then ase_discord_bridge_config)
+    let ah_db = state.app_handle.clone();
+    let result = crate::services::discord::bridge_core::run_db_blocking(
+        "ASA",
+        "get_discord_bridge_config",
+        move || -> Result<Option<DiscordBridgeConfig>, String> {
+            let st = ah_db
+                .try_state::<AppState>()
+                .ok_or_else(|| "Application state unavailable".to_string())?;
+            let db = st.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        ensure_discord_bridge_table_schema(&conn, false).map_err(|e| e.to_string())?;
-        ensure_discord_bridge_table_schema(&conn, true).map_err(|e| e.to_string())?;
+            ensure_discord_bridge_table_schema(&conn, false).map_err(|e| e.to_string())?;
+            ensure_discord_bridge_table_schema(&conn, true).map_err(|e| e.to_string())?;
 
-        let parse_row = |row: &rusqlite::Row| -> rusqlite::Result<DiscordBridgeConfig> {
-            let admin_roles_json: Option<String> = row.get(16)?;
-            let mod_roles_json: Option<String> = row.get(17)?;
-            
-            let admin_role_ids = admin_roles_json
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
-                
-            let moderator_role_ids = mod_roles_json
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
+            let parse_row = |row: &rusqlite::Row| -> rusqlite::Result<DiscordBridgeConfig> {
+                let admin_roles_json: Option<String> = row.get(16)?;
+                let mod_roles_json: Option<String> = row.get(17)?;
 
-            let interval: u64 = row.get::<_, Option<i64>>(27)?.unwrap_or(60) as u64;
-            let bot_token: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
-            let raw_enabled = row.get::<_, i32>(1)? != 0;
+                let admin_role_ids = admin_roles_json
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
 
-            Ok(normalize_asa_config(DiscordBridgeConfig {
-                cluster_id: row.get(0)?,
-                enabled: raw_enabled && !bot_token.trim().is_empty(),
-                bot_token,
-                guild_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                channel_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                game_to_discord: row.get::<_, i32>(5)? != 0,
-                discord_to_game: row.get::<_, i32>(6)? != 0,
-                server_list_enabled: row.get::<_, i32>(7)? != 0,
-                server_list_channel_id: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-                server_list_message_id: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
-                player_list_enabled: row.get::<_, i32>(10)? != 0,
-                player_list_channel_id: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                player_list_message_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
-                show_tribe_names: row.get::<_, i32>(13)? != 0,
-                show_playtime: row.get::<_, i32>(14)? != 0,
-                admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
-                admin_role_ids,
-                moderator_role_ids,
-                notifications_channel_id: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
-                notify_player_join_leave: row.get::<_, i32>(19)? != 0,
-                notify_server_crashes: row.get::<_, i32>(20)? != 0,
-                notify_server_recovery: row.get::<_, i32>(21)? != 0,
-                notify_scheduled_restarts: row.get::<_, i32>(22)? != 0,
-                notify_backup_completion: row.get::<_, i32>(23)? != 0,
-                notify_performance_alerts: row.get::<_, i32>(24)? != 0,
-                notify_mod_watchdog: row.get::<_, i32>(25)? != 0,
-                notify_anti_cheat: row.get::<_, i32>(26)? != 0,
-                status_update_interval: if interval == 0 { 60 } else { interval },
-            }))
-        };
+                let moderator_role_ids = mod_roles_json
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
 
-        if let Ok(cfg) = conn.query_row(
-            "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
-                    game_to_discord, discord_to_game,
-                    server_list_enabled, server_list_channel_id, server_list_message_id,
-                    player_list_enabled, player_list_channel_id, player_list_message_id,
-                    show_tribe_names, show_playtime, admin_channel_id,
-                    admin_role_ids, moderator_role_ids,
-                    notifications_channel_id, notify_player_join_leave, notify_server_crashes,
-                    notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
-                    notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
-             FROM discord_bridge_config WHERE cluster_id = ?1",
-            [cluster_id],
-            &parse_row,
-        ) {
-            Ok(Some(cfg))
-        } else {
-            conn.query_row(
+                let interval: u64 = row.get::<_, Option<i64>>(27)?.unwrap_or(60) as u64;
+                let bot_token: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
+                let raw_enabled = row.get::<_, i32>(1)? != 0;
+
+                Ok(normalize_asa_config(DiscordBridgeConfig {
+                    cluster_id: row.get(0)?,
+                    enabled: raw_enabled && !bot_token.trim().is_empty(),
+                    bot_token,
+                    guild_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    channel_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    game_to_discord: row.get::<_, i32>(5)? != 0,
+                    discord_to_game: row.get::<_, i32>(6)? != 0,
+                    server_list_enabled: row.get::<_, i32>(7)? != 0,
+                    server_list_channel_id: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    server_list_message_id: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                    player_list_enabled: row.get::<_, i32>(10)? != 0,
+                    player_list_channel_id: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                    player_list_message_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                    show_tribe_names: row.get::<_, i32>(13)? != 0,
+                    show_playtime: row.get::<_, i32>(14)? != 0,
+                    admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
+                    admin_role_ids,
+                    moderator_role_ids,
+                    notifications_channel_id: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
+                    notify_player_join_leave: row.get::<_, i32>(19)? != 0,
+                    notify_server_crashes: row.get::<_, i32>(20)? != 0,
+                    notify_server_recovery: row.get::<_, i32>(21)? != 0,
+                    notify_scheduled_restarts: row.get::<_, i32>(22)? != 0,
+                    notify_backup_completion: row.get::<_, i32>(23)? != 0,
+                    notify_performance_alerts: row.get::<_, i32>(24)? != 0,
+                    notify_mod_watchdog: row.get::<_, i32>(25)? != 0,
+                    notify_anti_cheat: row.get::<_, i32>(26)? != 0,
+                    status_update_interval: if interval == 0 { 60 } else { interval },
+                }))
+            };
+
+            if let Ok(cfg) = conn.query_row(
                 "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
                         game_to_discord, discord_to_game,
                         server_list_enabled, server_list_channel_id, server_list_message_id,
@@ -384,17 +416,35 @@ pub async fn get_discord_bridge_config(
                         notifications_channel_id, notify_player_join_leave, notify_server_crashes,
                         notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
                         notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
-                 FROM ase_discord_bridge_config WHERE cluster_id = ?1",
+                 FROM discord_bridge_config WHERE cluster_id = ?1",
                 [cluster_id],
                 &parse_row,
-            )
-            .map(|c| Some(c))
-            .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })
-        }
-    };
+            ) {
+                Ok(Some(cfg))
+            } else {
+                conn.query_row(
+                    "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
+                            game_to_discord, discord_to_game,
+                            server_list_enabled, server_list_channel_id, server_list_message_id,
+                            player_list_enabled, player_list_channel_id, player_list_message_id,
+                            show_tribe_names, show_playtime, admin_channel_id,
+                            admin_role_ids, moderator_role_ids,
+                            notifications_channel_id, notify_player_join_leave, notify_server_crashes,
+                            notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
+                            notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
+                     FROM ase_discord_bridge_config WHERE cluster_id = ?1",
+                    [cluster_id],
+                    &parse_row,
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })
+            }
+        },
+    )
+    .await?;
 
     match result {
         Ok(Some(config)) => {
@@ -403,7 +453,7 @@ pub async fn get_discord_bridge_config(
             Ok(Some(config))
         }
         Ok(None) => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e),
     }
 }
 
@@ -523,17 +573,15 @@ pub async fn get_discord_player_links(
     state: State<'_, AppState>,
     cluster_id: Option<i64>,
 ) -> Result<Vec<DiscordPlayerLink>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let ah = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "get_discord_player_links", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    let sql = match cluster_id {
-        Some(cid) => format!("SELECT discord_user_id, steam_id, player_name, cluster_id, linked_at, verified FROM discord_player_links WHERE cluster_id = {} ORDER BY linked_at DESC", cid),
-        None => "SELECT discord_user_id, steam_id, player_name, cluster_id, linked_at, verified FROM discord_player_links ORDER BY linked_at DESC".to_string(),
-    };
-
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let links = stmt
-        .query_map([], |row| {
+        let map_row = |row: &rusqlite::Row| {
             Ok(DiscordPlayerLink {
                 discord_user_id: row.get(0)?,
                 steam_id: row.get(1)?,
@@ -542,12 +590,42 @@ pub async fn get_discord_player_links(
                 linked_at: row.get(4)?,
                 verified: row.get::<_, i32>(5)? != 0,
             })
-        })
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
-        .collect();
+        };
 
-    Ok(links)
+        let links: Vec<DiscordPlayerLink> = match cluster_id {
+            Some(cid) => {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT discord_user_id, steam_id, player_name, cluster_id, linked_at, verified \
+                         FROM discord_player_links WHERE cluster_id = ?1 ORDER BY linked_at DESC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let collected = stmt
+                    .query_map([cid], map_row)
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                collected
+            }
+            None => {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT discord_user_id, steam_id, player_name, cluster_id, linked_at, verified \
+                         FROM discord_player_links ORDER BY linked_at DESC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let collected = stmt
+                    .query_map([], map_row)
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                collected
+            }
+        };
+
+        Ok(links)
+    })
+    .await?
 }
 
 /// Unlink a Discord player account
@@ -556,16 +634,23 @@ pub async fn unlink_discord_player(
     state: State<'_, AppState>,
     discord_user_id: String,
 ) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let ah = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "unlink_discord_player", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    conn.execute(
-        "DELETE FROM discord_player_links WHERE discord_user_id = ?1",
-        rusqlite::params![discord_user_id],
-    )
-    .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM discord_player_links WHERE discord_user_id = ?1",
+            rusqlite::params![discord_user_id],
+        )
+        .map_err(|e| e.to_string())?;
 
-    Ok(())
+        Ok(())
+    })
+    .await?
 }
 
 /// Send a Discord webhook status update with live server data from the backend.
@@ -575,31 +660,40 @@ pub async fn send_discord_status_update(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    // 1. Read all servers from DB (including max_players)
-    let servers = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
+    // 1. Read all servers from DB off-thread (including max_players)
+    let ah_db = app_handle.clone();
+    let servers = crate::services::discord::bridge_core::run_db_blocking(
+        "ASA",
+        "status_update_servers",
+        move || -> Result<Vec<(i64, String, bool, String, i32)>, String> {
+            let st = ah_db
+                .try_state::<AppState>()
+                .ok_or_else(|| "Application state unavailable".to_string())?;
+            let db = st.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        let mut stmt = conn
-            .prepare("SELECT id, name, status, map_name, max_players FROM servers")
-            .map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare("SELECT id, name, status, map_name, max_players FROM servers")
+                .map_err(|e| e.to_string())?;
 
-        let mut servers = Vec::new();
-        let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+            let mut servers = Vec::new();
+            let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
 
-        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            let id: i64 = row.get(0).unwrap_or(0);
-            let name: String = row.get(1).unwrap_or_default();
-            let status_str: String = row.get(2).unwrap_or_else(|_| "stopped".to_string());
-            let map_name: String = row.get(3).unwrap_or_else(|_| "Unknown".to_string());
-            let max_players: i32 = row.get(4).unwrap_or(70);
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                let id: i64 = row.get(0).unwrap_or(0);
+                let name: String = row.get(1).unwrap_or_default();
+                let status_str: String = row.get(2).unwrap_or_else(|_| "stopped".to_string());
+                let map_name: String = row.get(3).unwrap_or_else(|_| "Unknown".to_string());
+                let max_players: i32 = row.get(4).unwrap_or(70);
 
-            let is_online = status_str == "running" || status_str == "online";
+                let is_online = status_str == "running" || status_str == "online";
 
-            servers.push((id, name, is_online, map_name, max_players));
-        }
-        servers
-    };
+                servers.push((id, name, is_online, map_name, max_players));
+            }
+            Ok(servers)
+        },
+    )
+    .await??;
 
     // 2. Get live player counts from PlayerIntelligenceService
     let player_counts = state.player_intelligence.get_player_counts().await;
@@ -639,24 +733,31 @@ pub async fn get_discord_rate_limit_config(
     state: State<'_, AppState>,
     cluster_id: i64,
 ) -> Result<Option<(i32, i32)>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let ah = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "get_discord_rate_limit_config", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    let result = conn.query_row(
-        "SELECT max_messages_per_window, window_seconds FROM discord_rate_limits WHERE cluster_id = ?1",
-        [cluster_id],
-        |row| {
-            let max_msgs: i32 = row.get(0)?;
-            let window: i32 = row.get(1)?;
-            Ok((max_msgs, window))
-        },
-    );
+        let result = conn.query_row(
+            "SELECT max_messages_per_window, window_seconds FROM discord_rate_limits WHERE cluster_id = ?1",
+            [cluster_id],
+            |row| {
+                let max_msgs: i32 = row.get(0)?;
+                let window: i32 = row.get(1)?;
+                Ok((max_msgs, window))
+            },
+        );
 
-    match result {
-        Ok(config) => Ok(Some(config)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+        match result {
+            Ok(config) => Ok(Some(config)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await?
 }
 
 /// Set Discord rate limit configuration for a cluster
@@ -674,11 +775,14 @@ pub async fn set_discord_rate_limit_config(
         return Err("window_seconds must be at least 1".to_string());
     }
 
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
+    let ah = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "set_discord_rate_limit_config", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        // Check if record exists
         let exists: i32 = conn
             .query_row(
                 "SELECT COUNT(*) FROM discord_rate_limits WHERE cluster_id = ?1",
@@ -699,13 +803,23 @@ pub async fn set_discord_rate_limit_config(
             )
         }
         .map_err(|e| e.to_string())?;
-    }
+        Ok::<(), String>(())
+    })
+    .await??;
 
-    // If the bridge is running for this cluster, reload rate limit config
+    // If the bridge is running for this cluster, reload rate limit config off-thread
     if let Some(cfg) = state.discord_bridge.get_config().await {
         if cfg.cluster_id == cluster_id {
             log::info!("[Discord] Reloading rate limit config for cluster {}", cluster_id);
-            if let Some((max_msgs, window_secs)) = state.discord_bridge.load_rate_limit_config(cluster_id) {
+            let bridge = state.discord_bridge.clone();
+            if let Ok(Some((max_msgs, window_secs))) =
+                crate::services::discord::bridge_core::run_db_blocking(
+                    "ASA",
+                    "reload_rate_limit_config",
+                    move || bridge.load_rate_limit_config(cluster_id),
+                )
+                .await
+            {
                 let mut limiter = state.discord_bridge.rate_limiter.lock().await;
                 limiter.update_config(max_msgs, window_secs);
             }
@@ -736,34 +850,41 @@ pub async fn get_discord_audit_logs(
     state: State<'_, AppState>,
     limit: Option<i64>,
 ) -> Result<Vec<DiscordAuditLogEntry>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
-
+    let ah = state.app_handle.clone();
     let max_rows = limit.unwrap_or(100).clamp(1, 500);
-    let mut stmt = conn.prepare(
-        "SELECT id, discord_user_id, discord_username, guild_id, server_id, action_type, details, result, error_message, created_at 
-         FROM discord_audit_logs 
-         ORDER BY id DESC LIMIT ?1"
-    ).map_err(|e| e.to_string())?;
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "get_discord_audit_logs", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    let entries = stmt.query_map([max_rows], |row| {
-        Ok(DiscordAuditLogEntry {
-            id: row.get(0)?,
-            discord_user_id: row.get(1)?,
-            discord_username: row.get(2)?,
-            guild_id: row.get(3)?,
-            server_id: row.get(4)?,
-            action_type: row.get(5)?,
-            details: row.get(6)?,
-            result: row.get(7)?,
-            error_message: row.get(8)?,
-            created_at: row.get(9)?,
-        })
-    }).map_err(|e| e.to_string())?
-    .filter_map(|r| r.ok())
-    .collect();
+        let mut stmt = conn.prepare(
+            "SELECT id, discord_user_id, discord_username, guild_id, server_id, action_type, details, result, error_message, created_at 
+             FROM discord_audit_logs 
+             ORDER BY id DESC LIMIT ?1"
+        ).map_err(|e| e.to_string())?;
 
-    Ok(entries)
+        let entries = stmt.query_map([max_rows], |row| {
+            Ok(DiscordAuditLogEntry {
+                id: row.get(0)?,
+                discord_user_id: row.get(1)?,
+                discord_username: row.get(2)?,
+                guild_id: row.get(3)?,
+                server_id: row.get(4)?,
+                action_type: row.get(5)?,
+                details: row.get(6)?,
+                result: row.get(7)?,
+                error_message: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        }).map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+        Ok(entries)
+    })
+    .await?
 }
 
 /// Clear all audit logs for Discord operations
@@ -771,10 +892,17 @@ pub async fn get_discord_audit_logs(
 pub async fn clear_discord_audit_logs(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let conn = db.get_connection().map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM discord_audit_logs", []).map_err(|e| e.to_string())?;
-    Ok(())
+    let ah = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking("ASA", "clear_discord_audit_logs", move || {
+        let st = ah
+            .try_state::<AppState>()
+            .ok_or_else(|| "Application state unavailable".to_string())?;
+        let db = st.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM discord_audit_logs", []).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await?
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -892,16 +1020,27 @@ pub async fn trigger_discord_setup(
         "discord_bridge_config"
     };
 
-    let bot_token = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
-        conn.query_row(
-            &format!("SELECT bot_token FROM {} WHERE cluster_id = ?1", table_name),
-            [cluster_id],
-            |row| row.get::<_, String>(0),
-        )
-        .map_err(|_| "No bot token configured for this cluster. Please set bot token first.".to_string())?
-    };
+    let ah_tok = app_handle.clone();
+    let bot_token = crate::services::discord::bridge_core::run_db_blocking(
+        if resolved_ase { "ASE" } else { "ASA" },
+        "trigger_setup_token_lookup",
+        move || -> Result<String, String> {
+            let st = ah_tok
+                .try_state::<AppState>()
+                .ok_or_else(|| "Application state unavailable".to_string())?;
+            let db = st.db.lock().map_err(|e| e.to_string())?;
+            let conn = db.get_connection().map_err(|e| e.to_string())?;
+            conn.query_row(
+                &format!("SELECT bot_token FROM {} WHERE cluster_id = ?1", table_name),
+                [cluster_id],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|_| {
+                "No bot token configured for this cluster. Please set bot token first.".to_string()
+            })
+        },
+    )
+    .await??;
 
     if bot_token.is_empty() {
         return Err("Bot token is empty. Please set bot token first.".to_string());
@@ -990,40 +1129,50 @@ pub async fn send_discord_hub_message(
         "discord_bridge_config"
     };
 
-    let (bot_token_opt, channel_id_opt, running_server_ids): (Option<String>, Option<String>, Vec<i64>) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
+    let ah_db = state.app_handle.clone();
+    let (bot_token_opt, channel_id_opt, running_server_ids): (Option<String>, Option<String>, Vec<i64>) =
+        crate::services::discord::bridge_core::run_db_blocking(
+            if resolved_ase { "ASE" } else { "ASA" },
+            "send_hub_message_lookup",
+            move || -> Result<(Option<String>, Option<String>, Vec<i64>), String> {
+                let st = ah_db
+                    .try_state::<AppState>()
+                    .ok_or_else(|| "Application state unavailable".to_string())?;
+                let db = st.db.lock().map_err(|e| e.to_string())?;
+                let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        let bridge_pair = conn
-            .query_row(
-                &format!("SELECT bot_token, channel_id FROM {} WHERE cluster_id = ?1", table_name),
-                [cluster_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .ok();
+                let bridge_pair = conn
+                    .query_row(
+                        &format!("SELECT bot_token, channel_id FROM {} WHERE cluster_id = ?1", table_name),
+                        [cluster_id],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .ok();
 
-        let sql = if resolved_ase {
-            "SELECT id FROM ase_servers
-             WHERE (cluster_id = ?1 OR CAST(cluster_id AS INTEGER) = ?1
-                    OR id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1))
-               AND status IN ('running', 'online')"
-        } else {
-            "SELECT id FROM servers
-             WHERE (cluster_id = ?1 OR id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1))
-               AND status IN ('running', 'online')"
-        };
-        let mut ids = Vec::new();
-        if let Ok(mut stmt) = conn.prepare(sql) {
-            if let Ok(rows) = stmt.query_map([cluster_id], |r| r.get::<_, i64>(0)) {
-                ids = rows.filter_map(|r| r.ok()).collect();
-            }
-        }
+                let sql = if resolved_ase {
+                    "SELECT id FROM ase_servers
+                     WHERE (cluster_id = ?1 OR CAST(cluster_id AS INTEGER) = ?1
+                            OR id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1))
+                       AND status IN ('running', 'online')"
+                } else {
+                    "SELECT id FROM servers
+                     WHERE (cluster_id = ?1 OR id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1))
+                       AND status IN ('running', 'online')"
+                };
+                let mut ids = Vec::new();
+                if let Ok(mut stmt) = conn.prepare(sql) {
+                    if let Ok(rows) = stmt.query_map([cluster_id], |r| r.get::<_, i64>(0)) {
+                        ids = rows.filter_map(|r| r.ok()).collect();
+                    }
+                }
 
-        match bridge_pair {
-            Some((tok, ch)) => (Some(tok), Some(ch), ids),
-            None => (None, None, ids),
-        }
-    };
+                match bridge_pair {
+                    Some((tok, ch)) => Ok((Some(tok), Some(ch), ids)),
+                    None => Ok((None, None, ids)),
+                }
+            },
+        )
+        .await??;
 
     let mut delivered_discord = false;
     let mut discord_err: Option<String> = None;
@@ -1058,22 +1207,42 @@ pub async fn send_discord_hub_message(
         }
     }
 
-    let mut delivered_servers = 0usize;
+    let delivered_counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let safe_msg = trimmed.replace('"', "'");
     let rcon_cmd = format!("ServerChat \"[Admin] {}\"", safe_msg);
+    let ah_rcon = state.app_handle.clone();
+    let rcon_base = rcon_state.0.clone();
 
-    for srv_id in running_server_ids {
-        let res = if resolved_ase {
-            crate::ase::commands::rcon::send_ase_rcon_internal(srv_id, &rcon_cmd, &state)
-                .await
-                .map(|_| ())
-        } else {
-            rcon_state.0.send_command(srv_id, &rcon_cmd).await.map(|_| ())
-        };
-        if res.is_ok() {
-            delivered_servers += 1;
-        }
-    }
+    let delivered_counter_fanout = std::sync::Arc::clone(&delivered_counter);
+
+    crate::services::discord::bridge_core::run_bounded_fanout(
+        running_server_ids,
+        crate::services::discord::bridge_core::MAX_RELAY_BROADCAST_CONCURRENCY,
+        move |srv_id| {
+            let cmd = rcon_cmd.clone();
+            let ah = ah_rcon.clone();
+            let rcon = rcon_base.clone();
+            let counter = delivered_counter_fanout.clone();
+            async move {
+                let res = if resolved_ase {
+                    if let Some(st) = ah.try_state::<AppState>() {
+                        crate::ase::commands::rcon::send_ase_rcon_internal(srv_id, &cmd, &st)
+                            .await
+                            .map(|_| ())
+                    } else {
+                        Err("AppState unavailable".to_string())
+                    }
+                } else {
+                    rcon.send_command(srv_id, &cmd).await.map(|_| ())
+                };
+                if res.is_ok() {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        },
+    )
+    .await;
+    let delivered_servers = delivered_counter.load(std::sync::atomic::Ordering::Relaxed);
 
     if !delivered_discord && delivered_servers == 0 {
         return Err(discord_err.unwrap_or_else(|| {

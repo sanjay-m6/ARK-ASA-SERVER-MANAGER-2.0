@@ -57,23 +57,36 @@ fn count_distinct_process_roots(
     roots
 }
 
-pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool,String> {
+/// Finds verified game-server root PIDs running out of `id`'s `ShooterGame/Binaries/Win64` folder.
+/// Never matches executables from other server folders.
+pub(crate) async fn find_matching_server_pids(
+    app: &AppHandle,
+    id: i64,
+    ase: bool,
+) -> Result<(bool, Vec<u32>), String> {
     let (root, engine) = target(&app.state::<AppState>(), id, ase)?;
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
-        use sysinfo::{System, ProcessRefreshKind, RefreshKind, UpdateKind};
+        use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
         let state = app.state::<AppState>();
         let tracked = !ase && state.process_manager.is_running(id);
-        let norm = |p:&Path| p.to_string_lossy().replace('\\',"/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase();
+        let norm = |p: &Path| {
+            p.to_string_lossy()
+                .replace('\\', "/")
+                .trim_start_matches("//?/")
+                .trim_end_matches('/')
+                .to_lowercase()
+        };
         let base = Path::new(&root).join("ShooterGame/Binaries/Win64");
         let base_norm = norm(&base);
         let names = if engine.eq_ignore_ascii_case("ASE") {
-            ["shootergameserver.exe","serverapiloader.exe"]
+            ["shootergameserver.exe", "serverapiloader.exe"]
         } else {
-            ["arkascendedserver.exe","asaapiloader.exe"]
+            ["arkascendedserver.exe", "asaapiloader.exe"]
         };
-        let sys = System::new_with_specifics(RefreshKind::new().with_processes(
-            ProcessRefreshKind::new().with_exe(UpdateKind::Always)));
+        let sys = System::new_with_specifics(
+            RefreshKind::new().with_processes(ProcessRefreshKind::new().with_exe(UpdateKind::Always)),
+        );
         let mut all_parents = std::collections::HashMap::new();
         let mut matched = std::collections::HashMap::new();
         let mut matched_names = std::collections::HashMap::new();
@@ -82,9 +95,15 @@ pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool,
             let parent_u32 = process.parent().map(|p| p.as_u32());
             all_parents.insert(pid_u32, parent_u32);
             let proc_name = process.name().to_string_lossy().into_owned();
-            if !names.iter().any(|name| name.eq_ignore_ascii_case(&proc_name)) {continue;}
-            let image=process.exe().ok_or_else(|| format!("Cannot verify the owner of a running {engine} server. Check permissions and retry."))?;
-            if image.parent().map(&norm)==Some(base_norm.clone()) {
+            if !names.iter().any(|name| name.eq_ignore_ascii_case(&proc_name)) {
+                continue;
+            }
+            let image = process.exe().ok_or_else(|| {
+                format!(
+                    "Cannot verify the owner of a running {engine} server. Check permissions and retry."
+                )
+            })?;
+            if image.parent().map(&norm) == Some(base_norm.clone()) {
                 matched.insert(pid_u32, parent_u32);
                 matched_names.insert(pid_u32, proc_name);
             }
@@ -100,10 +119,128 @@ pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool,
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(format!("Multiple server processes use the same folder for #{id}: {details}. Check process ownership and retry."));
+            return Err(format!(
+                "Multiple server processes use the same folder for #{id}: {details}. Check process ownership and retry."
+            ));
         }
-        Ok(tracked || !roots.is_empty())
-    }).await.map_err(|e| format!("Cannot verify process state: {e}"))?
+        Ok((tracked, roots))
+    })
+    .await
+    .map_err(|e| format!("Cannot verify process state: {e}"))?
+}
+
+pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool, String> {
+    let (tracked, roots) = find_matching_server_pids(app, id, ase).await?;
+    Ok(tracked || !roots.is_empty())
+}
+
+fn can_force_shutdown(id: i64, is_restoring: bool, is_updating: bool) -> Result<(), String> {
+    if is_restoring {
+        return Err(format!(
+            "Cannot force stop server #{id} while a backup restore is in progress."
+        ));
+    }
+    if is_updating {
+        return Err(format!(
+            "Cannot force stop server #{id} while an update or repair is in progress."
+        ));
+    }
+    Ok(())
+}
+
+/// Explicitly requested, user-confirmed force termination for unresponsive/hung servers.
+/// Never invoked silently by normal `stop_server`, updates, restarts, or scheduled tasks.
+pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool, String> {
+    use crate::services::guardian::GuardianState;
+    if id <= 0 {
+        return Err(format!("Invalid server ID: {id}"));
+    }
+    let key = if ase { -id } else { id };
+    let is_restoring = crate::commands::backup::is_restoring(id, ase);
+    let is_updating = crate::services::server_installer::ACTIVE_SERVER_UPDATES
+        .lock()
+        .map(|set| set.contains(&key) || set.contains(&id))
+        .unwrap_or(false);
+    can_force_shutdown(id, is_restoring, is_updating)?;
+
+    let (tracked, roots) = find_matching_server_pids(app, id, ase).await?;
+    if !tracked && roots.is_empty() {
+        let _ = reconcile(app, id, ase).await;
+        return Ok(false);
+    }
+
+    let state = app.state::<AppState>();
+    if let Some(guardian) = app.try_state::<GuardianState>() {
+        guardian.0.lock().await.mark_as_stopping(key).await;
+    }
+
+    // Disconnect RCON cleanly first (bounded) so no stale socket lingers.
+    if let Some(rcon) = app.try_state::<crate::commands::rcon::RconState>() {
+        let _ = tokio::time::timeout(Duration::from_secs(3), rcon.0.disconnect(key)).await;
+    }
+
+    if !ase {
+        state
+            .process_manager
+            .set_pending_stop_reason(id, crate::services::process_manager::StopReason::UserAction);
+        state
+            .process_manager
+            .stop_server_with_reason(id, crate::services::process_manager::StopReason::UserAction)
+            .map_err(|e| format!("Force stop failed for server #{id}: {e}"))?;
+    } else {
+        // Kill only verified root PIDs belonging to this ASE server's install folder.
+        let pids_to_kill = roots.clone();
+        let kill_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            for pid in pids_to_kill {
+                #[cfg(windows)]
+                {
+                    use crate::platform::CommandNoWindowExt;
+                    let mut cmd = std::process::Command::new("taskkill");
+                    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+                    cmd.no_window();
+                    let _ = cmd.output();
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-TERM", &pid.to_string()])
+                        .output();
+                    std::thread::sleep(Duration::from_millis(500));
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .output();
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Force stop worker failed: {e}"))?;
+        kill_res?;
+    }
+
+    // Wait up to 5s for the OS process tree to disappear.
+    let mut still_running = true;
+    for _ in 0..10 {
+        if !running(app, id, ase).await? {
+            still_running = false;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    let _ = reconcile(app, id, ase).await;
+    if still_running {
+        if let Some(guardian) = app.try_state::<GuardianState>() {
+            guardian.0.lock().await.clear_stopping(key).await;
+        }
+        if !ase {
+            state.process_manager.clear_pending_stop_reason(id);
+        }
+        return Err(format!(
+            "Force stop could not confirm process exit for server #{id}. Check Task Manager and retry."
+        ));
+    }
+    Ok(true)
 }
 
 pub(crate) async fn shutdown(app:&AppHandle,id:i64,ase:bool) -> Result<bool,String> {
@@ -111,21 +248,35 @@ pub(crate) async fn shutdown(app:&AppHandle,id:i64,ase:bool) -> Result<bool,Stri
     let state=app.state::<AppState>();
     if !running(app,id,ase).await? {return Ok(false);}
     let key=if ase {-id} else {id};
-    let (host,port,password):(String,u16,String)={
-        let db=state.db.lock().map_err(|e|e.to_string())?;
-        let conn=db.get_connection().map_err(|e|e.to_string())?;
-        let sql=if ase {
-            "SELECT COALESCE(ip_address,''),rcon_port,COALESCE(NULLIF(rcon_password,''),admin_password) FROM ase_servers WHERE id=?1"
-        } else {
-            "SELECT COALESCE(ip_address,''),rcon_port,admin_password FROM servers WHERE id=?1 AND COALESCE(rcon_enabled,1)<>0"
-        };
-        conn.query_row(sql,[id],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"RCON disabled or credentials missing. Enable RCON or shut down the server manually.".to_owned())?
-    };
+    let ah_db = app.clone();
+    let (host, port, password): (String, u16, String) =
+        crate::services::discord::bridge_core::run_db_blocking(
+            if ase { "ASE" } else { "ASA" },
+            "shutdown_rcon_lookup",
+            move || {
+                let st = ah_db
+                    .try_state::<AppState>()
+                    .ok_or_else(|| "Application state unavailable".to_string())?;
+                let db = st.db.lock().map_err(|e| e.to_string())?;
+                let conn = db.get_connection().map_err(|e| e.to_string())?;
+                let sql = if ase {
+                    "SELECT COALESCE(ip_address,''),rcon_port,COALESCE(NULLIF(rcon_password,''),admin_password) FROM ase_servers WHERE id=?1"
+                } else {
+                    "SELECT COALESCE(ip_address,''),rcon_port,admin_password FROM servers WHERE id=?1 AND COALESCE(rcon_enabled,1)<>0"
+                };
+                conn.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .map_err(|_| {
+                        "RCON disabled or credentials missing. Enable RCON or use Force Stop."
+                            .to_owned()
+                    })
+            },
+        )
+        .await??;
     let host=match host.trim() {""|"0.0.0.0"|"::"=>"127.0.0.1", s=>s};
     let password=password.split("?ServerPassword=").next().unwrap_or_default();
-    if port==0 || password.trim().is_empty() { return Err("Cannot confirm SaveWorld. Configure RCON or stop the server manually.".into()); }
+    if port==0 || password.trim().is_empty() { return Err("Cannot confirm SaveWorld. Configure RCON or use Force Stop.".into()); }
     let rcon=app.try_state::<crate::commands::rcon::RconState>().ok_or("RCON unavailable")?.0.clone();
-    let saved=tokio::time::timeout(Duration::from_secs(20),async {
+    let saved=tokio::time::timeout(Duration::from_secs(28),async {
         if !rcon.connect(key,host,port,password).await?.success {return Err("RCON connection rejected".to_owned());}
         let response=rcon.save_world(key).await?;
         if !response.success { return Err("SaveWorld rejected".into()); }
@@ -133,7 +284,7 @@ pub(crate) async fn shutdown(app:&AppHandle,id:i64,ase:bool) -> Result<bool,Stri
     }).await.map_err(|_|"SaveWorld timed out".to_owned()).and_then(|r|r);
     if let Err(e)=saved {
         if !running(app,id,ase).await? { return Ok(false); }
-        return Err(format!("SaveWorld failed. {e}"));
+        return Err(format!("SaveWorld failed. {e}. You can use Force Stop if the server is unresponsive."));
     }
     tokio::time::sleep(Duration::from_secs(5)).await;
     if !running(app,id,ase).await? {return Ok(false);}
@@ -346,5 +497,12 @@ mod tests {
         dup.insert(100, Some(10));
         dup.insert(300, Some(20));
         assert_eq!(count_distinct_process_roots(&dup, &dup), vec![100, 300]);
+    }
+
+    #[test]
+    fn force_shutdown_blocks_during_active_update_or_restore() {
+        assert!(can_force_shutdown(5, true, false).unwrap_err().contains("backup restore"));
+        assert!(can_force_shutdown(5, false, true).unwrap_err().contains("update or repair"));
+        assert!(can_force_shutdown(5, false, false).is_ok());
     }
 }

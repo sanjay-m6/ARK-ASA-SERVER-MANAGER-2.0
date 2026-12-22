@@ -20,10 +20,13 @@ impl SetupWizard {
     ) -> Result<CreateEmbed, String> {
         println!("🚀 [Discord Setup] Initiating setup wizard for guild {}", guild_id);
 
-        let channels = guild_id
-            .channels(&ctx.http)
-            .await
-            .map_err(|e| format!("Failed to fetch guild channels: {}", e))?;
+        let channels = tokio::time::timeout(
+            super::bridge_core::DISCORD_HTTP_TIMEOUT,
+            guild_id.channels(&ctx.http),
+        )
+        .await
+        .map_err(|_| "Timed out fetching guild channels".to_string())?
+        .map_err(|e| format!("Failed to fetch guild channels: {}", e))?;
 
         let everyone_role_id = RoleId::new(guild_id.get());
 
@@ -46,10 +49,13 @@ impl SetupWizard {
             }
             None => {
                 let builder = CreateChannel::new("📁 ARK SERVER MANAGER").kind(ChannelType::Category);
-                let created = guild_id
-                    .create_channel(&ctx.http, builder)
-                    .await
-                    .map_err(|e| format!("Failed to create category: {}", e))?;
+                let created = tokio::time::timeout(
+                    super::bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.create_channel(&ctx.http, builder),
+                )
+                .await
+                .map_err(|_| "Timed out creating category".to_string())?
+                .map_err(|e| format!("Failed to create category: {}", e))?;
                 println!("📁 [Discord Setup] Created category: {:?}", created.id);
                 created.id
             }
@@ -97,10 +103,13 @@ impl SetupWizard {
                     .topic(&topic)
                     .permissions(vec![overwrite]);
 
-                let ch = guild_id
-                    .create_channel(&http, builder)
-                    .await
-                    .map_err(|e| format!("Failed to create channel {}: {}", name, e))?;
+                let ch = tokio::time::timeout(
+                    super::bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.create_channel(&http, builder),
+                )
+                .await
+                .map_err(|_| format!("Timed out creating channel {}", name))?
+                .map_err(|e| format!("Failed to create channel {}: {}", name, e))?;
                 Ok((ch.id, true))
             }
         };
@@ -134,9 +143,10 @@ impl SetupWizard {
                             "INSERT INTO discord_bridge_config (
                                 cluster_id, enabled, bot_token, guild_id, channel_id, admin_channel_id,
                                 game_to_discord, discord_to_game, server_list_enabled, server_list_channel_id,
-                                player_list_enabled, player_list_channel_id, show_tribe_names, show_playtime,
+                                server_list_message_id, player_list_enabled, player_list_channel_id,
+                                player_list_message_id, show_tribe_names, show_playtime,
                                 notifications_channel_id, updated_at
-                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, CURRENT_TIMESTAMP)
+                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '', ?11, ?12, '', ?13, ?14, ?15, CURRENT_TIMESTAMP)
                             ON CONFLICT(cluster_id) DO UPDATE SET
                                 enabled=excluded.enabled,
                                 guild_id=excluded.guild_id,
@@ -144,8 +154,16 @@ impl SetupWizard {
                                 admin_channel_id=excluded.admin_channel_id,
                                 server_list_enabled=excluded.server_list_enabled,
                                 server_list_channel_id=excluded.server_list_channel_id,
+                                server_list_message_id=CASE
+                                    WHEN COALESCE(discord_bridge_config.server_list_channel_id, '') != excluded.server_list_channel_id THEN ''
+                                    ELSE COALESCE(discord_bridge_config.server_list_message_id, '')
+                                END,
                                 player_list_enabled=excluded.player_list_enabled,
                                 player_list_channel_id=excluded.player_list_channel_id,
+                                player_list_message_id=CASE
+                                    WHEN COALESCE(discord_bridge_config.player_list_channel_id, '') != excluded.player_list_channel_id THEN ''
+                                    ELSE COALESCE(discord_bridge_config.player_list_message_id, '')
+                                END,
                                 notifications_channel_id=excluded.notifications_channel_id,
                                 updated_at=CURRENT_TIMESTAMP",
                             rusqlite::params![
@@ -242,16 +260,22 @@ impl SetupWizard {
         let guild_id_u64 = guild_id_str.parse::<u64>().map_err(|_| "Invalid Discord Server/Guild ID".to_string())?;
         let guild_id = GuildId::new(guild_id_u64);
         let http = std::sync::Arc::new(serenity::all::Http::new(bot_token));
-        let bot_user = http
-            .get_current_user()
-            .await
-            .map_err(|e| format!("Failed to authenticate bot token with Discord API: {}", e))?;
+        let bot_user = tokio::time::timeout(
+            super::bridge_core::DISCORD_HTTP_TIMEOUT,
+            http.get_current_user(),
+        )
+        .await
+        .map_err(|_| "Timed out authenticating bot token with Discord API".to_string())?
+        .map_err(|e| format!("Failed to authenticate bot token with Discord API: {}", e))?;
         let bot_user_id = bot_user.id;
 
-        let channels = guild_id
-            .channels(http.as_ref())
-            .await
-            .map_err(|e| format!("Failed to fetch guild channels: {}", e))?;
+        let channels = tokio::time::timeout(
+            super::bridge_core::DISCORD_HTTP_TIMEOUT,
+            guild_id.channels(http.as_ref()),
+        )
+        .await
+        .map_err(|_| "Timed out fetching guild channels".to_string())?
+        .map_err(|e| format!("Failed to fetch guild channels: {}", e))?;
 
         let everyone_role_id = RoleId::new(guild_id.get());
 
@@ -271,10 +295,13 @@ impl SetupWizard {
             Some(id) => id,
             None => {
                 let builder = CreateChannel::new("📁 ARK SERVER MANAGER").kind(ChannelType::Category);
-                let created = guild_id
-                    .create_channel(http.as_ref(), builder)
-                    .await
-                    .map_err(|e| format!("Failed to create category: {}", e))?;
+                let created = tokio::time::timeout(
+                    super::bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.create_channel(http.as_ref(), builder),
+                )
+                .await
+                .map_err(|_| "Timed out creating category".to_string())?
+                .map_err(|e| format!("Failed to create category: {}", e))?;
                 created.id
             }
         };
@@ -320,10 +347,13 @@ impl SetupWizard {
                     .topic(&topic)
                     .permissions(permissions);
 
-                let created = guild_id
-                    .create_channel(http_clone.as_ref(), builder)
-                    .await
-                    .map_err(|e| format!("Failed to create channel {}: {}", name, e))?;
+                let created = tokio::time::timeout(
+                    super::bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.create_channel(http_clone.as_ref(), builder),
+                )
+                .await
+                .map_err(|_| format!("Timed out creating channel {}", name))?
+                .map_err(|e| format!("Failed to create channel {}: {}", name, e))?;
 
                 Ok((created.id, true))
             }
@@ -356,8 +386,16 @@ impl SetupWizard {
                                     channel_id = ?2,
                                     admin_channel_id = ?3,
                                     server_list_enabled = 1,
+                                    server_list_message_id = CASE
+                                        WHEN COALESCE(server_list_channel_id, '') != ?4 THEN ''
+                                        ELSE COALESCE(server_list_message_id, '')
+                                    END,
                                     server_list_channel_id = ?4,
                                     player_list_enabled = 1,
+                                    player_list_message_id = CASE
+                                        WHEN COALESCE(player_list_channel_id, '') != ?5 THEN ''
+                                        ELSE COALESCE(player_list_message_id, '')
+                                    END,
                                     player_list_channel_id = ?5,
                                     notifications_channel_id = ?6,
                                     enabled = 1,
@@ -369,8 +407,16 @@ impl SetupWizard {
                                     channel_id = ?2,
                                     admin_channel_id = ?3,
                                     server_list_enabled = 1,
+                                    server_list_message_id = CASE
+                                        WHEN COALESCE(server_list_channel_id, '') != ?4 THEN ''
+                                        ELSE COALESCE(server_list_message_id, '')
+                                    END,
                                     server_list_channel_id = ?4,
                                     player_list_enabled = 1,
+                                    player_list_message_id = CASE
+                                        WHEN COALESCE(player_list_channel_id, '') != ?5 THEN ''
+                                        ELSE COALESCE(player_list_message_id, '')
+                                    END,
                                     player_list_channel_id = ?5,
                                     notifications_channel_id = ?6,
                                     enabled = 1,

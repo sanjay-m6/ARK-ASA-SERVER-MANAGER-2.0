@@ -11,6 +11,7 @@ import {
     Download,
     Globe,
     HardDrive,
+    Heart,
     LayoutGrid,
     Loader2,
     MemoryStick,
@@ -30,6 +31,7 @@ import { useAseServerStore } from '../../ase/stores/aseServerStore';
 import { useInstallStore } from '../../stores/installStore';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { getEngineTheme } from '../../utils/gameTheme';
+import { SupportModal } from '../ui/DonationAlert';
 import {
     getServerStatusDisplayLabel,
     getStatusTextClass,
@@ -71,6 +73,7 @@ export default function BottomBar() {
     const [webPanel, setWebPanel] = useState<WebPanelStatusSummary | null>(null);
     const [appVersion, setAppVersion] = useState<string>('');
     const [isOptimizingRam, setIsOptimizingRam] = useState(false);
+    const [isSupportOpen, setIsSupportOpen] = useState(false);
 
     const statusSummary = useMemo(
         () => summarizeServerStatuses(servers, operationStates),
@@ -500,12 +503,24 @@ export default function BottomBar() {
                     </span>
                 )}
 
+                <button
+                    type="button"
+                    onClick={() => setIsSupportOpen(true)}
+                    className="flex items-center gap-1.5 px-2 h-6 rounded-[6px] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors duration-150 cursor-pointer"
+                    title={t('sponsorBanner.title', 'Support the Development')}
+                >
+                    <Heart className="w-3.5 h-3.5 text-rose-500" strokeWidth={1.5} />
+                    <span>{t('bottomBar.support', 'Support')}</span>
+                </button>
+
                 {appVersion && (
                     <span className="font-mono tabular-nums text-[var(--text-muted)] pl-1">
                         v{appVersion.replace('-0', '-beta')}
                     </span>
                 )}
             </div>
+
+            <SupportModal isOpen={isSupportOpen} onClose={() => setIsSupportOpen(false)} />
         </footer>
     );
 }

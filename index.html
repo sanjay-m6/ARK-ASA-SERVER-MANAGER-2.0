@@ -11,7 +11,8 @@
   <title>ARK Server Manager</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Khmer:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Khmer:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Khmer:wght@400;500;600&display=swap" rel="stylesheet" /></noscript>
   <script>
     (function() {
       try {
@@ -51,47 +52,11 @@
       background-color: #fafafa;
       color: #171717;
     }
-    .boot-shell {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      width: 100%;
-      height: 100%;
-      background-color: #141415;
-      color: #85858b;
-      gap: 12px;
-      font-size: 13px;
-    }
-    html[data-theme="arctic-light"] .boot-shell {
-      background-color: #fafafa;
-      color: #525252;
-    }
-    .boot-spinner {
-      width: 24px;
-      height: 24px;
-      border-radius: 9999px;
-      border: 2px solid rgba(237, 237, 237, 0.14);
-      border-top-color: #38bdf8;
-      animation: bootSpin 0.8s linear infinite;
-    }
-    html[data-theme="arctic-light"] .boot-spinner {
-      border-color: rgba(23, 23, 23, 0.12);
-      border-top-color: #0284c7;
-    }
-    @keyframes bootSpin {
-      to { transform: rotate(360deg); }
-    }
   </style>
 </head>
 
 <body>
-  <div id="root">
-    <div class="boot-shell">
-      <div class="boot-spinner"></div>
-      <span>Starting ARK Server Manager</span>
-    </div>
-  </div>
+  <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

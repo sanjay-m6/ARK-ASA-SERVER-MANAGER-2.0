@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tauri::Manager;
 use tokio::sync::Mutex;
 // use tokio::time::{sleep, Duration}; // Unused
 
@@ -283,6 +284,8 @@ impl CrossChatService {
 
         tokio::spawn(async move {
             println!("📡 RCON GetChat polling loop active for cluster {}", cluster_id);
+            let mut next_poll_at: HashMap<i64, std::time::Instant> = HashMap::new();
+            let mut failure_streaks: HashMap<i64, u32> = HashMap::new();
             while cluster_flag_rcon.load(Ordering::Relaxed) && service_rcon.running.load(Ordering::Relaxed) {
                 tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
 
@@ -291,33 +294,75 @@ impl CrossChatService {
                 }
 
                 for server in &servers_rcon {
-                    if let Ok(chat_resp) = service_rcon.rcon_service.send_command(server.rcon_target_id(), "GetChat").await {
-                        let chat_text = chat_resp.data.unwrap_or_default();
-                        if !chat_text.trim().is_empty() && !chat_text.contains("No chat messages") {
-                            for line in chat_text.lines() {
-                                if let Some((player_name, message)) = parse_ark_chat_line(line) {
-                                    let cache_key = format!("{}:{}:{}", server.server_id, player_name, message);
-                                    let mut cache = cache_rcon.lock().await;
+                    let target_id = server.rcon_target_id();
+                    if let Some(until) = next_poll_at.get(&target_id) {
+                        if std::time::Instant::now() < *until {
+                            continue;
+                        }
+                    }
 
-                                    // Clean old cache entries (older than 10s)
-                                    cache.retain(|_, time| time.elapsed().as_secs() < 10);
+                    // Never fight an in-progress shutdown for the server's RCON socket.
+                    if let Some(ah) = &service_rcon.app_handle {
+                        if let Some(guardian) = ah.try_state::<crate::services::guardian::GuardianState>() {
+                            let is_stopping = if let Ok(g) = guardian.0.try_lock() {
+                                g.stopping_servers
+                                    .try_lock()
+                                    .map(|s| s.contains(&target_id))
+                                    .unwrap_or(false)
+                            } else {
+                                false
+                            };
+                            if is_stopping {
+                                continue;
+                            }
+                        }
+                    }
 
-                                    if !cache.contains_key(&cache_key) {
-                                        cache.insert(cache_key, std::time::Instant::now());
-                                        drop(cache);
+                    match service_rcon.rcon_service.send_command(target_id, "GetChat").await {
+                        Ok(chat_resp) => {
+                            failure_streaks.remove(&target_id);
+                            next_poll_at.remove(&target_id);
+                            let chat_text = chat_resp.data.unwrap_or_default();
+                            if !chat_text.trim().is_empty() && !chat_text.contains("No chat messages") {
+                                for line in chat_text.lines() {
+                                    if let Some((player_name, message)) = parse_ark_chat_line(line) {
+                                        let cache_key = format!("{}:{}:{}", server.server_id, player_name, message);
+                                        let mut cache = cache_rcon.lock().await;
 
-                                        let _ = service_rcon
-                                            .relay_message(
-                                                &servers_rcon,
-                                                server.server_id,
-                                                &server.server_name,
-                                                &player_name,
-                                                &message,
-                                            )
-                                            .await;
+                                        // Clean old cache entries (older than 10s)
+                                        cache.retain(|_, time| time.elapsed().as_secs() < 10);
+
+                                        if !cache.contains_key(&cache_key) {
+                                            cache.insert(cache_key, std::time::Instant::now());
+                                            drop(cache);
+
+                                            let _ = service_rcon
+                                                .relay_message(
+                                                    &servers_rcon,
+                                                    server.server_id,
+                                                    &server.server_name,
+                                                    &player_name,
+                                                    &message,
+                                                )
+                                                .await;
+                                        }
                                     }
                                 }
                             }
+                        }
+                        Err(_) => {
+                            let streak = failure_streaks.entry(target_id).or_insert(0);
+                            *streak = streak.saturating_add(1);
+                            let backoff_secs = match *streak {
+                                1 => 5,
+                                2 => 10,
+                                3 => 20,
+                                _ => 30,
+                            };
+                            next_poll_at.insert(
+                                target_id,
+                                std::time::Instant::now() + std::time::Duration::from_secs(backoff_secs),
+                            );
                         }
                     }
                 }

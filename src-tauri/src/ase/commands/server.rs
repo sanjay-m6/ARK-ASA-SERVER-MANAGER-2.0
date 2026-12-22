@@ -352,6 +352,16 @@ pub async fn stop_ase_server(server_id: i64, state: State<'_, AppState>) -> Resu
     AseLauncher::stop_server(server_id, &state).await
 }
 
+/// Explicitly requested, user-confirmed force stop for hung/unresponsive ASE servers.
+#[tauri::command]
+pub async fn force_stop_ase_server(server_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    println!("🛑 Force stopping ASE server {} (user confirmed)", server_id);
+    let killed = crate::commands::server::maintenance::force_shutdown(&state.app_handle, server_id, true).await?;
+    crate::commands::server::maintenance::set_status(&state.app_handle, server_id, true, "stopped")?;
+    println!("  ✅ ASE Server {} force stopped (was_running: {})", server_id, killed);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn restart_ase_server(app: AppHandle, server_id: i64, wipe_dinos: Option<bool>, state: State<'_, AppState>) -> Result<(), String> {
     println!("🔄 Restarting ASE server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);

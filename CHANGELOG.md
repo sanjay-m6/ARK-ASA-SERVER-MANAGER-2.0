@@ -5,6 +5,41 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.1] — 2026-12-22
+
+### Bug Fixes & Hotfixes
+- **Discord Bot Freezes & Responsiveness (`bridge_core.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `commands/discord.rs`, `ase/commands/discord.rs`, `commands/discord_panel.rs`, `commands/system.rs`, `cross_chat.rs`, `components.rs`, `setup.rs`)**:
+  - Added bounded DB blocking concurrency (`MAX_DB_BLOCKING_CONCURRENCY = 8`, acquire/exec timeouts) and moved remaining synchronous `state.db.lock()` / `state.sys.lock()` calls onto blocking workers.
+  - Added `dispatch_sem` (`MAX_DISPATCH_CONCURRENCY = 32`) with 3s busy ephemeral replies, classified dashboard refresh/select as reads, and offloaded inline prefix `!broadcast` / `!say` / `!kick` via `command_executor.run_mutating`.
+  - Fixed `ase_discord_bridge::is_duplicate_gateway()` so distinct ASA and ASE bot tokens can run together; rejected invalid/`<= 0` modal server IDs; added bounded HTTP timeouts and cross-chat failure backoff + stopping-server skips.
+- **`CLUSTER COMMAND CENTER` Dashboard Refresh Fix (`discord_bridge.rs`, `ase_discord_bridge.rs`, `setup.rs`, `DiscordHub.tsx`, `DiscordBot.tsx`)**:
+  - Fixed NULL message ID parsing in `load_config_from_db()`, isolated `server_list` vs `player_list` refresh errors, stopped swallowing HTTP `429` as `Ok(())`, capped select options at 25 / 100 chars, preserved live DB message IDs on stale saves (reset on channel change), and emitted `discord-dashboard-message-updated` to sync UI state.
+- **Server Stop / RCON Auth Timeout & Socket Collision Fix (`ark_rcon.rs`, `rcon.rs`, `maintenance.rs`)**:
+  - Added per-server `connect_locks` (`Weak<Mutex<()>>`) and removed `try_lock()` fall-through in `connect()` to stop colliding TCP sockets; raised `AUTH_TIMEOUT` (5s → 8s), `RCON_CONNECT_TIMEOUT` (5s → 12s), and `SaveWorld` timeout (20s → 28s); added `WRITE_TIMEOUT` (5s) and `CLOSE_TIMEOUT` (2s); heartbeat and cross-chat now skip stopping servers.
+- **Startup Crash & 20s Splash Stall Fix (`tauri.conf.json`, `startup.rs`, `lib.rs`, `App.tsx`)**:
+  - Fixed WebView2 `HRESULT(0x8007139F)` caused by mismatched `additionalBrowserArgs` between `splash` and `main` via shared `resolve_primary_browser_args()` (including `--disable-gpu`); skipped lock cleanup while `splash` holds the primary profile; guarded `splash` behind `is_webview2_runtime_available()`; restored maximized state with `SW_MAXIMIZE`.
+  - Fixed React `StrictMode` + hidden-window `rAF` throttling in `App.tsx` so `report_main_ready` fires reliably with a 150ms fallback timer instead of waiting for the 20s watchdog.
+- **UI Overlap & Support Button Fixes (`RoutinesPanel.tsx`, `ASEScheduler.tsx`, `BottomBar.tsx`, `DonationAlert.tsx`)**:
+  - Portaled `RoutinesPanel`'s `Modal` (`z-[200]`) and `ASEScheduler`'s unsaved-changes bar (`z-[150]`, `bottom-12`) to `document.body` so they are no longer clipped beneath `TopBar`, `Sidebar`, `BottomBar`, or `TitleBar` by `AppLayout`'s `z-10` content wrapper.
+  - Replaced the `open-support-dialog` cross-component event with direct `useState` + exported `SupportModal` using `@tauri-apps/plugin-opener`'s `openUrl`.
+
+### New Features
+- **WPS-Style Native Startup Splash Screen (`startup.rs`, `splash.html`, `src/splash/*`, `capabilities/splash.json`, `src/assets/splash-logo.png`)**:
+  - Added a compact borderless `520×300` rounded dark-navy splash window using the official logo, dynamic package version, real thread-safe backend initialization stages, semantic `<progress>` bar, reduced-motion support, saved window geometry restore, inline `Retry` / `View Logs` / `Exit` error state, and non-blocking post-reveal background services.
+- **Safe Verified-PID Force Stop (`maintenance.rs`, `commands/server.rs`, `ase/commands/server.rs`, `ServerManager.tsx`, `ASEServerManager.tsx`)**:
+  - Added `force_stop_server` and `force_stop_ase_server` (refused during active updates or backup restores) and wired them to ASA `Force Stop` and ASE `Immediate Stop` confirmation dialogs, auto-opening the prompt if graceful stop fails on RCON/`SaveWorld`/`DoExit`/auth timeout errors.
+- **Bottom Bar Support Shortcut (`BottomBar.tsx`, `DonationAlert.tsx`)**:
+  - Added a **Support** button in the bottom status bar opening the **Support the Development** modal (`Ko-fi`, `PayPal`, `GitHub`) from any ASA or ASE page.
+
+### UI & UX Polish
+- **Scheduler `/unslop` Redesign (`Scheduler.tsx`, `ASEScheduler.tsx`, `RoutinesPanel.tsx`)**:
+  - Unified ASA `Scheduler`, ASE `ASEScheduler`, and shared `RoutinesPanel` onto canonical Graphite tokens with engine accents (Sky for ASA, Amber for ASE), shared `PageHeader`, Lucide `strokeWidth={1.5}` icons (zero emojis), tabular mono figures, sequential execution rails, nested radii, explicit `transition-colors`/`transition-transform` motion, and honest Watchdog status labels (`Monitoring` / `Standby`).
+
+### Tests
+- Added 14 unit/regression tests covering bounded DB semaphore, message ID preservation, independent dashboard target health, RCON timeouts and concurrent connect serialization, force-stop safety guard, ASE duplicate gateway check, modal ID validation, NULL message ID config parsing, 25-option cap, splash progress/error/geometry invariants, and `splash`/`main` browser-arg parity.
+
+---
+
 ## [5.2.0] — 2026-12-21
 
 ### Bug Fixes & Stability

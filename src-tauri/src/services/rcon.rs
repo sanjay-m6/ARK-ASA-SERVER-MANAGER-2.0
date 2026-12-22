@@ -9,7 +9,7 @@
 use crate::models::{RconPlayer, RconResponse};
 use crate::services::ark_rcon::{ArkRconClient, ShutdownCommandResult};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tauri::Manager;
 use tokio::sync::Mutex;
 use tokio::time::Duration;
@@ -18,8 +18,14 @@ use tokio::time::Duration;
 const MAX_RETRIES: u32 = 2;
 
 /// Bounded timeout budgets for RCON operations
-const RCON_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// TCP connect is capped at 4s inside ArkRconClient::connect and auth at 8s,
+/// so 10s+2s headroom avoids starving auth while remaining tightly bounded.
+const RCON_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const RCON_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const RCON_REUSE_LOCK_TIMEOUT: Duration = Duration::from_secs(4);
+const RCON_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const RCON_CONNECT_LOCK_TIMEOUT: Duration = Duration::from_secs(12);
+const HEARTBEAT_POLL_CONCURRENCY: usize = 4;
 
 /// Base delay between retries (multiplied by attempt number for linear backoff)
 const RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
@@ -34,6 +40,7 @@ struct RconSession {
 #[derive(Clone)]
 pub struct RconService {
     sessions: Arc<Mutex<HashMap<i64, RconSession>>>,
+    connect_locks: Arc<std::sync::Mutex<HashMap<i64, Weak<Mutex<()>>>>>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
 }
 
@@ -41,6 +48,7 @@ impl RconService {
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            connect_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             app_handle: Arc::new(Mutex::new(None)),
         }
     }
@@ -48,13 +56,30 @@ impl RconService {
     pub fn with_app_handle(app_handle: tauri::AppHandle) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            connect_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             app_handle: Arc::new(Mutex::new(Some(app_handle))),
         }
     }
 
+    /// Per-server mutex ensuring heartbeat, cross-chat, and shutdown never open
+    /// colliding TCP RCON sockets to the same Unreal Engine server simultaneously.
+    fn server_connect_lock(&self, server_id: i64) -> Arc<Mutex<()>> {
+        let mut map = self
+            .connect_locks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        map.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = map.get(&server_id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let created = Arc::new(Mutex::new(()));
+        map.insert(server_id, Arc::downgrade(&created));
+        created
+    }
+
     /// Connect to a server's RCON with timeout and retry logic.
-    /// Reuses healthy existing connections to avoid colliding connections that freeze Unreal Engine's socket subsystem.
-    /// Prioritizes local NIC IPs when -MultiHome is used, avoiding 127.0.0.1 timeouts.
+    /// Serializes connection establishment per server and reuses healthy existing connections
+    /// to avoid colliding connections that freeze Unreal Engine's socket subsystem.
     pub async fn connect(
         &self,
         server_id: i64,
@@ -62,6 +87,22 @@ impl RconService {
         port: u16,
         password: &str,
     ) -> Result<RconResponse, String> {
+        let connect_guard_arc = self.server_connect_lock(server_id);
+        let _connect_guard = match tokio::time::timeout(
+            RCON_CONNECT_LOCK_TIMEOUT,
+            connect_guard_arc.lock(),
+        )
+        .await
+        {
+            Ok(g) => g,
+            Err(_) => {
+                return Err(format!(
+                    "RCON connection attempt for server #{} is already in progress (timed out waiting)",
+                    server_id
+                ));
+            }
+        };
+
         let clean_address = address.trim();
 
         // 1. Session reuse: Check if an active session already exists with matching port & credentials
@@ -79,37 +120,55 @@ impl RconService {
 
         if let Some((conn, addr, existing_port, existing_pwd)) = existing_session {
             if existing_port == port && existing_pwd == password && (addr == clean_address || (addr == "127.0.0.1" && matches!(clean_address,""|"0.0.0.0"|"localhost"))) {
-                // Test liveness to see if the socket is genuinely responsive
-                if let Ok(mut client) = conn.try_lock() {
-                    log::info!(
-                        "[RCON] Found existing session for server {} at {}:{}. Verifying liveness...",
-                        server_id,
-                        addr,
-                        port
-                    );
-                    match client.send_command("GetChat").await {
-                        Ok(_) => {
-                            log::info!(
-                                "[RCON] Existing session for server {} is healthy. Reusing connection.",
-                                server_id
-                            );
-                            return Ok(RconResponse {
-                                success: true,
-                                message: format!("Connected to RCON at {}:{}", addr, port),
-                                data: None,
-                            });
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[RCON] Existing session for server {} was unresponsive ({}). Cleaning up before reconnecting.",
-                                server_id,
-                                e
-                            );
-                            let _ = client.close().await;
-                            drop(client);
-                            let mut sessions = self.sessions.lock().await;
-                            sessions.remove(&server_id);
-                        }
+                // Wait briefly for any in-flight command to finish instead of opening a
+                // second colliding TCP socket to Unreal Engine's single-threaded RCON listener.
+                let mut client = match tokio::time::timeout(RCON_REUSE_LOCK_TIMEOUT, conn.lock()).await {
+                    Ok(c) => c,
+                    Err(_) => {
+                        return Err(format!(
+                            "RCON connection for server #{} is currently busy with another command",
+                            server_id
+                        ));
+                    }
+                };
+                log::info!(
+                    "[RCON] Found existing session for server {} at {}:{}. Verifying liveness...",
+                    server_id,
+                    addr,
+                    port
+                );
+                match tokio::time::timeout(Duration::from_secs(4), client.send_command("GetChat")).await {
+                    Ok(Ok(_)) => {
+                        log::info!(
+                            "[RCON] Existing session for server {} is healthy. Reusing connection.",
+                            server_id
+                        );
+                        return Ok(RconResponse {
+                            success: true,
+                            message: format!("Connected to RCON at {}:{}", addr, port),
+                            data: None,
+                        });
+                    }
+                    Ok(Err(e)) => {
+                        log::warn!(
+                            "[RCON] Existing session for server {} was unresponsive ({}). Cleaning up before reconnecting.",
+                            server_id,
+                            e
+                        );
+                        let _ = tokio::time::timeout(RCON_CLOSE_TIMEOUT, client.close()).await;
+                        drop(client);
+                        let mut sessions = self.sessions.lock().await;
+                        sessions.remove(&server_id);
+                    }
+                    Err(_) => {
+                        log::warn!(
+                            "[RCON] Existing session liveness probe timed out for server {}. Cleaning up before reconnecting.",
+                            server_id
+                        );
+                        let _ = tokio::time::timeout(RCON_CLOSE_TIMEOUT, client.close()).await;
+                        drop(client);
+                        let mut sessions = self.sessions.lock().await;
+                        sessions.remove(&server_id);
                     }
                 }
             } else {
@@ -119,8 +178,8 @@ impl RconService {
                     sessions.remove(&server_id)
                 };
                 if let Some(s) = removed {
-                    if let Ok(mut c) = s.connection.try_lock() {
-                        let _ = tokio::time::timeout(Duration::from_secs(2), c.close()).await;
+                    if let Ok(mut c) = tokio::time::timeout(RCON_CLOSE_TIMEOUT, s.connection.lock()).await {
+                        let _ = tokio::time::timeout(RCON_CLOSE_TIMEOUT, c.close()).await;
                     }
                 }
             }
@@ -253,8 +312,9 @@ impl RconService {
         };
 
         if let Some(session) = session_opt {
-            let mut client = session.connection.lock().await;
-            let _ = client.close().await;
+            if let Ok(mut client) = tokio::time::timeout(RCON_CLOSE_TIMEOUT, session.connection.lock()).await {
+                let _ = tokio::time::timeout(RCON_CLOSE_TIMEOUT, client.close()).await;
+            }
             log::info!("[RCON] Disconnected from server {}", server_id);
             Ok(RconResponse {
                 success: true,
@@ -765,11 +825,19 @@ impl RconService {
             server_id
         );
 
-        let mut client = session.connection.lock().await;
+        let mut client = match tokio::time::timeout(Duration::from_secs(5), session.connection.lock()).await {
+            Ok(c) => c,
+            Err(_) => {
+                return Err(format!(
+                    "RCON connection for server #{} is busy (timed out waiting to send shutdown command)",
+                    server_id
+                ));
+            }
+        };
         let result = client
             .send_shutdown_command(command, Duration::from_secs(6))
             .await;
-        let _ = client.close().await;
+        let _ = tokio::time::timeout(RCON_CLOSE_TIMEOUT, client.close()).await;
 
         match &result {
             Ok(ShutdownCommandResult::Acknowledged(_)) => {
@@ -824,104 +892,147 @@ impl RconService {
             loop {
                 interval.tick().await;
 
-                // Step 1: Query DB for all running/online servers with RCON enabled
-                let servers_to_poll: Vec<(i64, String, u16, String)> = {
-                    let state_opt = app_handle.try_state::<crate::AppState>();
-                    if let Some(state) = state_opt {
-                        if let Ok(db) = state.db.lock() {
-                            if let Ok(conn) = db.get_connection() {
-                                let mut stmt = match conn.prepare(
-                                    "SELECT id, COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1') AS ip_address, rcon_port, admin_password \
-                                     FROM servers \
-                                     WHERE status IN ('running', 'online') \
-                                       AND rcon_enabled = 1 \
-                                       AND admin_password IS NOT NULL \
-                                       AND admin_password != '' \
-                                     UNION ALL \
-                                     SELECT -id AS id, COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1') AS ip_address, rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password) AS rcon_pwd \
-                                     FROM ase_servers \
-                                     WHERE status IN ('running', 'online') \
-                                       AND COALESCE(NULLIF(rcon_password, ''), admin_password) IS NOT NULL \
-                                       AND COALESCE(NULLIF(rcon_password, ''), admin_password) != ''"
-                                ) {
-                                    Ok(s) => s,
-                                    Err(e) => {
-                                        log::warn!("[RCON Heartbeat] Failed to prepare query: {}", e);
-                                        continue;
-                                    }
-                                };
-                                let rows = stmt.query_map([], |row| {
-                                    Ok((
-                                        row.get::<_, i64>(0)?,
-                                        row.get::<_, String>(1)?,
-                                        row.get::<_, u16>(2)?,
-                                        row.get::<_, String>(3)?,
-                                    ))
-                                });
-                                match rows {
-                                    Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
-                                    Err(_) => Vec::new(),
+                // Step 1: Query DB for all running/online servers with RCON enabled off the Tokio worker thread
+                let ah_db = app_handle.clone();
+                let servers_to_poll: Vec<(i64, String, u16, String)> =
+                    crate::services::discord::bridge_core::run_db_blocking(
+                        "RCON",
+                        "heartbeat_query",
+                        move || {
+                            let Some(state) = ah_db.try_state::<crate::AppState>() else {
+                                return Vec::new();
+                            };
+                            let Ok(db) = state.db.lock() else {
+                                return Vec::new();
+                            };
+                            let Ok(conn) = db.get_connection() else {
+                                return Vec::new();
+                            };
+                            let mut stmt = match conn.prepare(
+                                "SELECT id, COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1') AS ip_address, rcon_port, admin_password \
+                                 FROM servers \
+                                 WHERE status IN ('running', 'online') \
+                                   AND rcon_enabled = 1 \
+                                   AND admin_password IS NOT NULL \
+                                   AND admin_password != '' \
+                                 UNION ALL \
+                                 SELECT -id AS id, COALESCE(NULLIF(NULLIF(ip_address, ''), '0.0.0.0'), '127.0.0.1') AS ip_address, rcon_port, COALESCE(NULLIF(rcon_password, ''), admin_password) AS rcon_pwd \
+                                 FROM ase_servers \
+                                 WHERE status IN ('running', 'online') \
+                                   AND COALESCE(NULLIF(rcon_password, ''), admin_password) IS NOT NULL \
+                                   AND COALESCE(NULLIF(rcon_password, ''), admin_password) != ''",
+                            ) {
+                                Ok(s) => s,
+                                Err(e) => {
+                                    log::warn!("[RCON Heartbeat] Failed to prepare query: {}", e);
+                                    return Vec::new();
                                 }
-                            } else {
-                                Vec::new()
+                            };
+                            let rows = stmt.query_map([], |row| {
+                                Ok((
+                                    row.get::<_, i64>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, u16>(2)?,
+                                    row.get::<_, String>(3)?,
+                                ))
+                            });
+                            match rows {
+                                Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+                                Err(_) => Vec::new(),
                             }
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        Vec::new()
-                    }
-                };
+                        },
+                    )
+                    .await
+                    .unwrap_or_default();
 
                 // Note: no early `continue` when servers_to_poll is empty — Step 3 must
                 // still run so sessions are cleaned up after the last server stops.
 
-                // Step 2: For each running server, auto-connect if needed, then poll ListPlayers
-                for (server_id, address, rcon_port, password) in &servers_to_poll {
-                    // Sanitize password (same as rcon_connect command)
-                    let clean_password = password
-                        .split("?ServerPassword=")
-                        .next()
-                        .unwrap_or(password)
-                        .to_string();
+                // Step 2: Poll running servers with bounded concurrency so one hung server cannot
+                // block polling or stale-session cleanup for all other servers.
+                let poll_items = servers_to_poll.clone();
+                let svc_poll = service.clone();
+                let ah_poll = app_handle.clone();
+                crate::services::discord::bridge_core::run_bounded_fanout(
+                    poll_items,
+                    HEARTBEAT_POLL_CONCURRENCY,
+                    move |(server_id, address, rcon_port, password)| {
+                        let svc = svc_poll.clone();
+                        let ah = ah_poll.clone();
+                        async move {
+                            // Never fight an in-progress shutdown for the server's RCON socket.
+                            if let Some(guardian) = ah.try_state::<crate::services::guardian::GuardianState>() {
+                                let is_stopping = if let Ok(g) = guardian.0.try_lock() {
+                                    g.stopping_servers
+                                        .try_lock()
+                                        .map(|s| s.contains(&server_id))
+                                        .unwrap_or(false)
+                                } else {
+                                    false
+                                };
+                                if is_stopping {
+                                    log::debug!(
+                                        "[RCON Heartbeat] Skipping server {} (shutdown in progress)",
+                                        server_id
+                                    );
+                                    return;
+                                }
+                            }
 
-                    // Auto-connect if no active session exists
-                    if !service.is_connected(*server_id).await {
-                        let clean_addr = if address.trim().is_empty() || address == "0.0.0.0" || address.eq_ignore_ascii_case("localhost") {
-                            "127.0.0.1"
-                        } else {
-                            address.as_str()
-                        };
-                        log::info!(
-                            "[RCON Heartbeat] Auto-connecting to server {} at {}:{} for player tracking",
-                            server_id, clean_addr, rcon_port
-                        );
-                        if let Err(e) = service.connect(*server_id, clean_addr, *rcon_port, &clean_password).await {
-                            log::debug!(
-                                "[RCON Heartbeat] Could not auto-connect to server {}: {} (will retry next cycle)",
-                                server_id, e
-                            );
-                            continue;
-                        }
-                    }
+                            // Sanitize password (same as rcon_connect command)
+                            let clean_password = password
+                                .split("?ServerPassword=")
+                                .next()
+                                .unwrap_or(&password)
+                                .to_string();
 
-                    // Now poll ListPlayers
-                    match service.send_command(*server_id, "ListPlayers").await {
-                        Ok(response) => {
-                            if let Some(data) = response.data {
-                                let players = parse_player_list(&data);
-                                let player_intel = app_handle.state::<Arc<crate::services::player_intelligence::PlayerIntelligenceService>>();
-                                player_intel.inner().sync_players(*server_id, players).await;
+                            // Auto-connect if no active session exists
+                            if !svc.is_connected(server_id).await {
+                                let clean_addr = if address.trim().is_empty()
+                                    || address == "0.0.0.0"
+                                    || address.eq_ignore_ascii_case("localhost")
+                                {
+                                    "127.0.0.1"
+                                } else {
+                                    address.as_str()
+                                };
+                                log::info!(
+                                    "[RCON Heartbeat] Auto-connecting to server {} at {}:{} for player tracking",
+                                    server_id, clean_addr, rcon_port
+                                );
+                                if let Err(e) = svc
+                                    .connect(server_id, clean_addr, rcon_port, &clean_password)
+                                    .await
+                                {
+                                    log::debug!(
+                                        "[RCON Heartbeat] Could not auto-connect to server {}: {} (will retry next cycle)",
+                                        server_id, e
+                                    );
+                                    return;
+                                }
+                            }
+
+                            // Now poll ListPlayers
+                            match svc.send_command(server_id, "ListPlayers").await {
+                                Ok(response) => {
+                                    if let Some(data) = response.data {
+                                        let players = parse_player_list(&data);
+                                        if let Some(player_intel) = ah.try_state::<Arc<crate::services::player_intelligence::PlayerIntelligenceService>>() {
+                                            player_intel.inner().sync_players(server_id, players).await;
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    log::debug!(
+                                        "[RCON Heartbeat] ListPlayers failed for server {}: {}",
+                                        server_id, e
+                                    );
+                                }
                             }
                         }
-                        Err(e) => {
-                            log::debug!(
-                                "[RCON Heartbeat] ListPlayers failed for server {}: {}",
-                                server_id, e
-                            );
-                        }
-                    }
-                }
+                    },
+                )
+                .await;
 
                 // Step 3: Clean up sessions for servers that are no longer running
                 let running_ids: std::collections::HashSet<i64> = servers_to_poll.iter().map(|(id, _, _, _)| *id).collect();
@@ -935,8 +1046,9 @@ impl RconService {
 
                 for stale_id in stale_ids {
                     // Clear player sessions for stopped servers
-                    let player_intel = app_handle.state::<Arc<crate::services::player_intelligence::PlayerIntelligenceService>>();
-                    player_intel.inner().clear_server_sessions(stale_id).await;
+                    if let Some(player_intel) = app_handle.try_state::<Arc<crate::services::player_intelligence::PlayerIntelligenceService>>() {
+                        player_intel.inner().clear_server_sessions(stale_id).await;
+                    }
 
                     // Remove RCON session cleanly
                     let _ = service.disconnect(stale_id).await;
@@ -1003,4 +1115,81 @@ fn rcon_negative_acknowledgements_are_sanitized() {
         assert!(!check_reply(text).unwrap_err().contains("fixture-secret"));
     }
     assert!(check_reply("World Saved").is_ok());
+}
+
+#[tokio::test]
+async fn concurrent_connect_does_not_open_duplicate_tcp_socket() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accept_count = Arc::new(AtomicUsize::new(0));
+    let accept_count_srv = accept_count.clone();
+
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            accept_count_srv.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                loop {
+                    let Ok(n) = sock.read(&mut buf).await else { break };
+                    if n < 12 {
+                        break;
+                    }
+                    let id = i32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+                    let ptype = i32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]);
+                    if ptype == 3 {
+                        // Simulate slightly slow UE5 auth response
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        // Send auth response (type 2) matching request ID
+                        let mut reply = Vec::with_capacity(14);
+                        reply.extend_from_slice(&10i32.to_le_bytes());
+                        reply.extend_from_slice(&id.to_le_bytes());
+                        reply.extend_from_slice(&2i32.to_le_bytes());
+                        reply.extend_from_slice(&[0u8, 0u8]);
+                        if sock.write_all(&reply).await.is_err() {
+                            break;
+                        }
+                    } else {
+                        // Normal command response (type 0)
+                        let body = b"OK";
+                        let size = 10 + body.len() as i32;
+                        let mut reply = Vec::with_capacity((size + 4) as usize);
+                        reply.extend_from_slice(&size.to_le_bytes());
+                        reply.extend_from_slice(&id.to_le_bytes());
+                        reply.extend_from_slice(&0i32.to_le_bytes());
+                        reply.extend_from_slice(body);
+                        reply.extend_from_slice(&[0u8, 0u8]);
+                        if sock.write_all(&reply).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let svc = RconService::new();
+    let svc1 = svc.clone();
+    let svc2 = svc.clone();
+    let port = addr.port();
+    let (r1, r2) = tokio::join!(
+        svc1.connect(77, "127.0.0.1", port, "secret"),
+        svc2.connect(77, "127.0.0.1", port, "secret")
+    );
+    assert!(r1.is_ok(), "first connect failed: {:?}", r1);
+    assert!(r2.is_ok(), "second connect failed: {:?}", r2);
+    assert_eq!(
+        accept_count.load(Ordering::SeqCst),
+        1,
+        "concurrent connects opened colliding TCP RCON sockets"
+    );
+
+    let _ = svc.disconnect(77).await;
+    server_task.abort();
 }

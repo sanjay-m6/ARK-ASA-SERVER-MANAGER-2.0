@@ -31,6 +31,11 @@ if (import.meta.env?.PROD) {
 }
 
 function renderBootFallback(reason: string) {
+    // Ensure the native splash never hides a fatal frontend mount error.
+    import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('report_main_ready'))
+        .catch(() => {});
+
     const rootEl = document.getElementById('root');
     if (!rootEl) return;
 

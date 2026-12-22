@@ -220,6 +220,10 @@ export async function stopServer(serverId: number): Promise<void> {
     return await invoke('stop_server', { serverId });
 }
 
+export async function forceStopServer(serverId: number): Promise<void> {
+    return await invoke('force_stop_server', { serverId });
+}
+
 export async function restartServer(serverId: number, wipeDinos?: boolean): Promise<void> {
     return await invoke('restart_server', { serverId, wipeDinos });
 }

@@ -6,7 +6,7 @@ import { useAseServerStore } from '../stores/aseServerStore';
 import { useInstallStore, normalizePath } from '../../stores/installStore';
 import { suggestNextAsePorts } from '../utils/aseLaunchArgs';
 import { cn, formatInstallStage, isUpdateInProgressError, joinFolderPath, splitInstallPath } from '../../utils/helpers';
-import { startAseServer, stopAseServer, restartAseServer, deleteAseServer, updateAseServer, updateAseServerInstall, cloneAseServer, transferAseSettings, extractAseSaveData, joinAseServer, getAseServerVersion } from '../utils/aseCommands';
+import { startAseServer, stopAseServer, forceStopAseServer, restartAseServer, deleteAseServer, updateAseServer, updateAseServerInstall, cloneAseServer, transferAseSettings, extractAseSaveData, joinAseServer, getAseServerVersion } from '../utils/aseCommands';
 import { getAseMapDisplayName, ASE_BRANCHES } from '../data/aseMaps';
 import ASEResetDialog from '../components/server/ASEResetDialog';
 import ASEImportServerDialog from '../components/server/ASEImportServerDialog';
@@ -66,6 +66,8 @@ export default function ASEServerManager() {
   const [serverToDelete, setServerToDelete] = useState<{id: number, name: string} | null>(null);
   const [cloneModalServer, setCloneModalServer] = useState<AseServer | null>(null);
   const [timedShutdownServer, setTimedShutdownServer] = useState<AseServer | null>(null);
+  const [forceStopServerId, setForceStopServerId] = useState<number | null>(null);
+  const [forceStopReason, setForceStopReason] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedServers, setSelectedServers] = useState<number[]>([]);
@@ -308,9 +310,33 @@ export default function ASEServerManager() {
       updateServerStatus(id, 'stopped');
       toast.success(t('ase.serverManager.stopped', 'ASE server stopped'));
     } catch (e) {
-      failServerOperation(id, String(e));
+      const errorMsg = String(e);
+      failServerOperation(id, errorMsg);
+      toast.error(errorMsg);
+      if (/saveworld|rcon|doexit|authentication|timeout/i.test(errorMsg)) {
+        setForceStopReason(errorMsg);
+        setForceStopServerId(id);
+      }
+      refreshServers().catch(() => {});
+    }
+  };
+
+  const confirmForceStop = async () => {
+    if (forceStopServerId === null) return;
+    const targetId = forceStopServerId;
+    try {
+      await forceStopAseServer(targetId);
+      endServerOperation(targetId);
+      updateServerStatus(targetId, 'stopped');
+      toast.success(t('ase.serverManager.stopped', 'ASE server stopped'));
+      refreshServers();
+    } catch (e) {
+      failServerOperation(targetId, String(e));
       toast.error(`${e}`);
       refreshServers().catch(() => {});
+    } finally {
+      setForceStopServerId(null);
+      setForceStopReason(null);
     }
   };
 
@@ -944,7 +970,10 @@ export default function ASEServerManager() {
                             </div>
                           </button>
                           <button
-                            onClick={() => handleStop(srv.id)}
+                            onClick={() => {
+                              setForceStopReason(null);
+                              setForceStopServerId(srv.id);
+                            }}
                             className="w-full text-left px-3 py-2.5 hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-semibold group/item cursor-pointer border-t border-[var(--border)] pt-2"
                           >
                             <div className="w-7 h-7 rounded-lg bg-rose-500/15 flex items-center justify-center text-rose-500 group-hover/item:scale-110 transition-transform">
@@ -1518,6 +1547,23 @@ export default function ASEServerManager() {
           onImmediateStop={() => handleStop(timedShutdownServer.id)}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={forceStopServerId !== null}
+        onClose={() => {
+          setForceStopServerId(null);
+          setForceStopReason(null);
+        }}
+        onConfirm={confirmForceStop}
+        title={t('serverManager.confirmForceStopTitle', 'Force Stop Server')}
+        message={
+          forceStopReason
+            ? `${forceStopReason}\n\n${t('serverManager.confirmForceStop')}`
+            : t('serverManager.confirmForceStop')
+        }
+        confirmText={t('serverManager.buttons.forceStop', 'Force Stop')}
+        variant="danger"
+      />
     </motion.div>
   );
 }

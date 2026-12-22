@@ -30,7 +30,7 @@ import { useServerOrganizationStore } from '../stores/serverOrganizationStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 
-import { startServer, stopServer, restartServer, deleteServer, checkServerHasSaves, ServerSaveInfo, updateServer, updateServerSettings, getServerLogs, cloneServer, transferSettings, extractSaveData, showServerConsole, hardcoreRetryMods, startServerNoMods, toggleServerAutomation, checkPortConflicts, ConflictCheckResult, setServerStartupConfig, moveServer, clearModCache, openInExplorer, getAllServersUpdateSettings, syncServerFromIni } from '../utils/tauri';
+import { startServer, stopServer, forceStopServer, restartServer, deleteServer, checkServerHasSaves, ServerSaveInfo, updateServer, updateServerSettings, getServerLogs, cloneServer, transferSettings, extractSaveData, showServerConsole, hardcoreRetryMods, startServerNoMods, toggleServerAutomation, checkPortConflicts, ConflictCheckResult, setServerStartupConfig, moveServer, clearModCache, openInExplorer, getAllServersUpdateSettings, syncServerFromIni } from '../utils/tauri';
 import { updateServerCustomization as apiUpdateServerCustomization } from '../utils/serverOrganization';
 import toast from 'react-hot-toast';
 import { useTauriEvent } from '../hooks/useTauriEvent';
@@ -97,6 +97,7 @@ export default function ServerManager() {
     const [deleteConfirmServer, setDeleteConfirmServer] = useState<Server | null>(null);
     const [deleteSaveInfo, setDeleteSaveInfo] = useState<ServerSaveInfo | null>(null);
     const [forceStopServerId, setForceStopServerId] = useState<number | null>(null);
+    const [forceStopReason, setForceStopReason] = useState<string | null>(null);
     const [deepRepairServerId, setDeepRepairServerId] = useState<number | null>(null);
     const [timedShutdownServer, setTimedShutdownServer] = useState<Server | null>(null);
     const [showImportDialog, setShowImportDialog] = useState(false);
@@ -377,19 +378,28 @@ export default function ServerManager() {
 
     const handleForceStop = (serverId: number, e: React.MouseEvent) => {
         e.stopPropagation();
+        setForceStopReason(null);
         setForceStopServerId(serverId);
     };
 
     const confirmForceStop = async () => {
         if (forceStopServerId === null) return;
+        const targetId = forceStopServerId;
         try {
-            await stopServer(forceStopServerId);
+            await forceStopServer(targetId);
+            endServerOperation(targetId);
+            updateServerStatus(targetId, 'stopped');
+            setServerLogs(prev => ({ ...prev, [targetId]: [] }));
+            setExpandedConsoles(prev => ({ ...prev, [targetId]: false }));
             toast.success(t('serverManager.serverStopped'));
             refreshServers();
         } catch (error) {
+            failServerOperation(targetId, String(error));
             toast.error(t('serverManager.stopFailed', { error }));
+            refreshServers().catch(() => { });
         } finally {
             setForceStopServerId(null);
+            setForceStopReason(null);
         }
     };
 
@@ -675,7 +685,7 @@ export default function ServerManager() {
             if (lines.some(value => value.toLowerCase().includes('advertising for join'))) {
                 console.log(`[Frontend] Detected startup log for server ${server_id}, forcing ONLINE status.`);
                 updateServerStatus(server_id, 'online');
-                refreshServers().catch(() => {});
+                refreshServers().catch(() => { });
             }
 
             if (scrollRafRef.current[server_id]) {
@@ -856,7 +866,7 @@ export default function ServerManager() {
                 [serverId]: [...(prev[serverId] || []), `Startup failed: ${errorMsg}`]
             }));
             toast.error(errorMsg, { duration: 10000 });
-            refreshServers().catch(() => {});
+            refreshServers().catch(() => { });
         }
     };
 
@@ -891,7 +901,7 @@ export default function ServerManager() {
             failServerOperation(serverId, errorMsg);
             updateServerStatus(serverId, 'stopped');
             toast.error(t('serverManager.startFailed', { error: errorMsg }));
-            refreshServers().catch(() => {});
+            refreshServers().catch(() => { });
         }
     };
 
@@ -916,7 +926,11 @@ export default function ServerManager() {
             const errorMsg = String(error);
             failServerOperation(serverId, errorMsg);
             toast.error(t('serverManager.stopFailed', { error: errorMsg }), { id: toastId, duration: 8000 });
-            refreshServers().catch(() => {});
+            if (/saveworld|rcon|doexit|authentication|timeout/i.test(errorMsg)) {
+                setForceStopReason(errorMsg);
+                setForceStopServerId(serverId);
+            }
+            refreshServers().catch(() => { });
         }
     };
 
@@ -940,7 +954,7 @@ export default function ServerManager() {
             const errorMsg = String(error);
             failServerOperation(serverId, errorMsg);
             toast.error(t('serverManager.restartFailed', { error: errorMsg }), { duration: 8000 });
-            refreshServers().catch(() => {});
+            refreshServers().catch(() => { });
         }
     };
 
@@ -1018,7 +1032,7 @@ export default function ServerManager() {
             updateServerStatus(serverId, 'stopped');
             setShowUpdateConsole(prev => ({ ...prev, [serverId]: true }));
             toast.error(t('serverManager.updateFailed', { error }), { id: `update-status-${serverId}` });
-            refreshServers().catch(() => {});
+            refreshServers().catch(() => { });
         }
     };
 
@@ -2941,10 +2955,17 @@ export default function ServerManager() {
             {/* Force Stop Confirmation Dialog */}
             <ConfirmDialog
                 isOpen={forceStopServerId !== null}
-                onClose={() => setForceStopServerId(null)}
+                onClose={() => {
+                    setForceStopServerId(null);
+                    setForceStopReason(null);
+                }}
                 onConfirm={confirmForceStop}
                 title={t('serverManager.confirmForceStopTitle', 'Force Stop Server')}
-                message={t('serverManager.confirmForceStop')}
+                message={
+                    forceStopReason
+                        ? `${forceStopReason}\n\n${t('serverManager.confirmForceStop')}`
+                        : t('serverManager.confirmForceStop')
+                }
                 confirmText={t('serverManager.buttons.forceStop', 'Force Stop')}
                 variant="danger"
             />

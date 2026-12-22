@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ARK Server Manager",
-  "version": "5.2.0",
+  "version": "5.2.1",
   "identifier": "com.ark.asaservermanager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,6 +13,25 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "splash",
+        "create": false,
+        "url": "splash.html",
+        "title": "ARK Server Manager",
+        "width": 520,
+        "height": 300,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "skipTaskbar": true,
+        "shadow": true,
+        "alwaysOnTop": false,
+        "visible": false,
+        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api"
+      },
+      {
         "label": "main",
         "create": false,
         "title": "ASA Server Manager 2.0",
@@ -22,6 +41,7 @@
         "minHeight": 700,
         "center": true,
         "decorations": false,
+        "visible": false,
         "backgroundColor": "#141415",
         "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api"
       }

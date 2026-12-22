@@ -95,114 +95,128 @@ pub async fn get_cluster_servers_health(
         install_path: String,
     }
 
-    let mut is_ase_resolved = is_ase.unwrap_or(false);
-    let mut raw_rows: Vec<RawServerRow> = Vec::new();
-    let mut mod_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
-    let mut mod_id_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
-    let mut last_backup_map: std::collections::HashMap<i64, Option<String>> = std::collections::HashMap::new();
+    // Fetch DB metadata off the Tokio worker thread before refreshing process metrics
+    let ah_db = state.app_handle.clone();
+    let (is_ase_resolved, raw_rows, mut mod_map, mut mod_id_map, mut last_backup_map) =
+        crate::services::discord::bridge_core::run_db_blocking(
+            if is_ase == Some(true) { "ASE" } else { "ASA" },
+            "cluster_servers_health_db",
+            move || -> Result<_, String> {
+                use tauri::Manager;
+                let st = ah_db
+                    .try_state::<AppState>()
+                    .ok_or_else(|| "Application state unavailable".to_string())?;
+                let mut is_ase_resolved = is_ase.unwrap_or(false);
+                let mut raw_rows: Vec<RawServerRow> = Vec::new();
+                let mut mod_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+                let mut mod_id_map: std::collections::HashMap<i64, Vec<String>> = std::collections::HashMap::new();
+                let mut last_backup_map: std::collections::HashMap<i64, Option<String>> = std::collections::HashMap::new();
 
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection().map_err(|e| e.to_string())?;
+                let db = st.db.lock().map_err(|e| e.to_string())?;
+                let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-        if is_ase != Some(true) {
-            if let Ok(mut stmt) = conn.prepare(
-                "SELECT s.id, s.name, s.status, s.max_players, s.last_started, s.process_id,
-                        s.map_name, s.game_port, s.query_port, s.rcon_port, COALESCE(s.rcon_enabled, 1),
-                        s.ip_address, s.install_path
-                 FROM servers s
-                 WHERE s.cluster_id = ?1
-                    OR s.id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1)
-                 ORDER BY s.id ASC",
-            ) {
-                if let Ok(mut rows) = stmt.query([cluster_id]) {
-                    while let Ok(Some(row)) = rows.next() {
-                        raw_rows.push(RawServerRow {
-                            id: row.get(0).unwrap_or(0),
-                            name: row.get(1).unwrap_or_default(),
-                            status: row.get(2).unwrap_or_default(),
-                            max_players: row.get(3).unwrap_or(0),
-                            last_started: row.get(4).unwrap_or_default(),
-                            pid: row.get(5).unwrap_or_default(),
-                            map_name: row.get(6).unwrap_or_default(),
-                            game_port: row.get(7).unwrap_or(7777),
-                            query_port: row.get(8).unwrap_or(27015),
-                            rcon_port: row.get(9).unwrap_or(27020),
-                            rcon_enabled: row.get::<_, i32>(10).unwrap_or(1) != 0,
-                            ip_address: row.get(11).unwrap_or_default(),
-                            install_path: row.get(12).unwrap_or_default(),
-                        });
+                if is_ase != Some(true) {
+                    if let Ok(mut stmt) = conn.prepare(
+                        "SELECT s.id, s.name, s.status, s.max_players, s.last_started, s.process_id,
+                                s.map_name, s.game_port, s.query_port, s.rcon_port, COALESCE(s.rcon_enabled, 1),
+                                s.ip_address, s.install_path
+                         FROM servers s
+                         WHERE s.cluster_id = ?1
+                            OR s.id IN (SELECT server_id FROM cluster_servers WHERE cluster_id = ?1)
+                         ORDER BY s.id ASC",
+                    ) {
+                        if let Ok(mut rows) = stmt.query([cluster_id]) {
+                            while let Ok(Some(row)) = rows.next() {
+                                raw_rows.push(RawServerRow {
+                                    id: row.get(0).unwrap_or(0),
+                                    name: row.get(1).unwrap_or_default(),
+                                    status: row.get(2).unwrap_or_default(),
+                                    max_players: row.get(3).unwrap_or(0),
+                                    last_started: row.get(4).unwrap_or_default(),
+                                    pid: row.get(5).unwrap_or_default(),
+                                    map_name: row.get(6).unwrap_or_default(),
+                                    game_port: row.get(7).unwrap_or(7777),
+                                    query_port: row.get(8).unwrap_or(27015),
+                                    rcon_port: row.get(9).unwrap_or(27020),
+                                    rcon_enabled: row.get::<_, i32>(10).unwrap_or(1) != 0,
+                                    ip_address: row.get(11).unwrap_or_default(),
+                                    install_path: row.get(12).unwrap_or_default(),
+                                });
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        if is_ase == Some(true) || (is_ase.is_none() && raw_rows.is_empty()) {
-            if let Ok(mut stmt) = conn.prepare(
-                "SELECT s.id, s.name, s.status, s.max_players, NULL AS last_started, s.process_id,
-                        s.map_name, s.port, s.query_port, s.rcon_port, s.install_path
-                 FROM ase_servers s
-                 WHERE s.cluster_id = ?1
-                    OR CAST(s.cluster_id AS INTEGER) = ?1
-                    OR s.id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1)
-                 ORDER BY s.id ASC",
-            ) {
-                if let Ok(mut rows) = stmt.query([cluster_id]) {
-                    while let Ok(Some(row)) = rows.next() {
-                        raw_rows.push(RawServerRow {
-                            id: row.get(0).unwrap_or(0),
-                            name: row.get(1).unwrap_or_default(),
-                            status: row.get(2).unwrap_or_default(),
-                            max_players: row.get(3).unwrap_or(0),
-                            last_started: row.get(4).unwrap_or_default(),
-                            pid: row.get(5).unwrap_or_default(),
-                            map_name: row.get(6).unwrap_or_default(),
-                            game_port: row.get(7).unwrap_or(7777),
-                            query_port: row.get(8).unwrap_or(27015),
-                            rcon_port: row.get(9).unwrap_or(27020),
-                            rcon_enabled: true,
-                            ip_address: None,
-                            install_path: row.get(10).unwrap_or_default(),
-                        });
+                if is_ase == Some(true) || (is_ase.is_none() && raw_rows.is_empty()) {
+                    if let Ok(mut stmt) = conn.prepare(
+                        "SELECT s.id, s.name, s.status, s.max_players, NULL AS last_started, s.process_id,
+                                s.map_name, s.port, s.query_port, s.rcon_port, s.install_path
+                         FROM ase_servers s
+                         WHERE s.cluster_id = ?1
+                            OR CAST(s.cluster_id AS INTEGER) = ?1
+                            OR s.id IN (SELECT server_id FROM ase_cluster_servers WHERE cluster_id = ?1)
+                         ORDER BY s.id ASC",
+                    ) {
+                        if let Ok(mut rows) = stmt.query([cluster_id]) {
+                            while let Ok(Some(row)) = rows.next() {
+                                raw_rows.push(RawServerRow {
+                                    id: row.get(0).unwrap_or(0),
+                                    name: row.get(1).unwrap_or_default(),
+                                    status: row.get(2).unwrap_or_default(),
+                                    max_players: row.get(3).unwrap_or(0),
+                                    last_started: row.get(4).unwrap_or_default(),
+                                    pid: row.get(5).unwrap_or_default(),
+                                    map_name: row.get(6).unwrap_or_default(),
+                                    game_port: row.get(7).unwrap_or(7777),
+                                    query_port: row.get(8).unwrap_or(27015),
+                                    rcon_port: row.get(9).unwrap_or(27020),
+                                    rcon_enabled: true,
+                                    ip_address: None,
+                                    install_path: row.get(10).unwrap_or_default(),
+                                });
+                            }
+                        }
+                    }
+                    if is_ase == Some(true) || !raw_rows.is_empty() {
+                        is_ase_resolved = true;
                     }
                 }
-            }
-            if is_ase == Some(true) || !raw_rows.is_empty() {
-                is_ase_resolved = true;
-            }
-        }
 
-        let mod_table = if is_ase_resolved { "ase_mods" } else { "mods" };
-        let mod_id_col = if is_ase_resolved { "workshop_id" } else { "mod_id" };
-        let backup_table = if is_ase_resolved { "ase_backups" } else { "backups" };
-        for r in &raw_rows {
-            let mut mods: Vec<String> = Vec::new();
-            let mut mod_ids: Vec<String> = Vec::new();
-            if let Ok(mut stmt) = conn.prepare(&format!(
-                "SELECT name, {} FROM {} WHERE server_id = ?1 AND enabled = 1 ORDER BY load_order ASC",
-                mod_id_col, mod_table
-            )) {
-                if let Ok(mut rows) = stmt.query([r.id]) {
-                    while let Ok(Some(row)) = rows.next() {
-                        mods.push(row.get::<_, String>(0).unwrap_or_default());
-                        mod_ids.push(row.get::<_, String>(1).unwrap_or_default());
+                let mod_table = if is_ase_resolved { "ase_mods" } else { "mods" };
+                let mod_id_col = if is_ase_resolved { "workshop_id" } else { "mod_id" };
+                let backup_table = if is_ase_resolved { "ase_backups" } else { "backups" };
+                for r in &raw_rows {
+                    let mut mods: Vec<String> = Vec::new();
+                    let mut mod_ids: Vec<String> = Vec::new();
+                    if let Ok(mut stmt) = conn.prepare(&format!(
+                        "SELECT name, {} FROM {} WHERE server_id = ?1 AND enabled = 1 ORDER BY load_order ASC",
+                        mod_id_col, mod_table
+                    )) {
+                        if let Ok(mut rows) = stmt.query([r.id]) {
+                            while let Ok(Some(row)) = rows.next() {
+                                mods.push(row.get::<_, String>(0).unwrap_or_default());
+                                mod_ids.push(row.get::<_, String>(1).unwrap_or_default());
+                            }
+                        }
                     }
-                }
-            }
-            mod_map.insert(r.id, mods);
-            mod_id_map.insert(r.id, mod_ids);
+                    mod_map.insert(r.id, mods);
+                    mod_id_map.insert(r.id, mod_ids);
 
-            let last_bk: Option<String> = conn
-                .query_row(
-                    &format!("SELECT MAX(created_at) FROM {} WHERE server_id = ?1", backup_table),
-                    [r.id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .ok()
-                .flatten();
-            last_backup_map.insert(r.id, last_bk);
-        }
-    }
+                    let last_bk: Option<String> = conn
+                        .query_row(
+                            &format!("SELECT MAX(created_at) FROM {} WHERE server_id = ?1", backup_table),
+                            [r.id],
+                            |row| row.get::<_, Option<String>>(0),
+                        )
+                        .ok()
+                        .flatten();
+                    last_backup_map.insert(r.id, last_bk);
+                }
+
+                Ok((is_ase_resolved, raw_rows, mod_map, mod_id_map, last_backup_map))
+            },
+        )
+        .await??;
 
     // Refresh process metrics once for all active PIDs off the async worker pool
     let pids: Vec<sysinfo::Pid> = raw_rows
@@ -436,7 +450,19 @@ pub async fn get_active_players(
     is_ase: Option<bool>,
 ) -> Result<Vec<PlayerInfoForPanel>, String> {
     let active_sessions = state.player_intelligence.get_all_active_sessions().await;
-    resolve_player_infos(&state, active_sessions, cluster_id, server_id, is_ase)
+    let ah_db = state.app_handle.clone();
+    crate::services::discord::bridge_core::run_db_blocking(
+        if is_ase == Some(true) { "ASE" } else { "ASA" },
+        "resolve_player_infos",
+        move || {
+            use tauri::Manager;
+            let st = ah_db
+                .try_state::<AppState>()
+                .ok_or_else(|| "Application state unavailable".to_string())?;
+            resolve_player_infos(&st, active_sessions, cluster_id, server_id, is_ase)
+        },
+    )
+    .await?
 }
 
 /// Get Discord bridge status (supports both ASA and ASE bridges).

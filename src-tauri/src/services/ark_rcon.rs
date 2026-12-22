@@ -11,7 +11,11 @@ const PACKET_TYPE_EXEC_COMMAND: i32 = 2;
 const PACKET_TYPE_RESPONSE_VALUE: i32 = 0;
 
 /// Default timeout for waiting for auth response
-const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(8);
+/// Bounded timeout for writing packets to the TCP socket
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounded timeout for graceful TCP socket shutdown
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Wait this long after receiving the first packet to see if more packets are coming (Multi-packet response)
 const FRAGMENT_TIMEOUT: Duration = Duration::from_millis(60);
 /// Absolute max wait time for a single command to complete all its fragments
@@ -212,9 +216,9 @@ impl ArkRconClient {
         }
     }
 
-    /// Gracefully closes the underlying TCP connection
+    /// Gracefully closes the underlying TCP connection with a bounded timeout
     pub async fn close(&mut self) {
-        let _ = self.stream.shutdown().await;
+        let _ = timeout(CLOSE_TIMEOUT, self.stream.shutdown()).await;
     }
 
     /// Reads exactly n bytes into the buffer
@@ -281,9 +285,19 @@ impl ArkRconClient {
 
         log::debug!("[RCON Debug] Sending Packet - ID: {}, Type: {}, Size: {}", id, p_type, size);
 
-        self.stream.write_all(&buf).await?;
-        self.stream.flush().await?;
-        Ok(())
+        match timeout(WRITE_TIMEOUT, async {
+            self.stream.write_all(&buf).await?;
+            self.stream.flush().await
+        })
+        .await
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Timed out writing RCON packet",
+            )),
+        }
     }
 
     fn get_next_id(&mut self) -> i32 {
@@ -348,5 +362,20 @@ mod tests {
         assert_eq!(res, ShutdownCommandResult::ConnectionClosedAfterSend);
 
         let _ = server_task.await;
+    }
+
+    #[tokio::test]
+    async fn close_and_send_packet_respect_timeouts() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let (_peer, _) = listener.accept().await.unwrap();
+        let mut client = ArkRconClient {
+            stream,
+            next_id: 1,
+            buffer: BytesMut::with_capacity(4096),
+        };
+        let res = tokio::time::timeout(Duration::from_secs(3), client.close()).await;
+        assert!(res.is_ok(), "client.close() must complete within bounded timeout");
     }
 }

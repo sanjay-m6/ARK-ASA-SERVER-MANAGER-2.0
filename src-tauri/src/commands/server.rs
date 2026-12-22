@@ -2078,6 +2078,18 @@ pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(
     Ok(())
 }
 
+/// Explicitly requested, user-confirmed force stop for hung/unresponsive ASA servers.
+#[tauri::command]
+pub async fn force_stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(), String> {
+    println!("🛑 Force stopping server {} (user confirmed)", server_id);
+    let killed = maintenance::force_shutdown(&state.app_handle, server_id, false).await?;
+    state.process_manager.force_cleanup_server_entry(server_id);
+    state.log_watcher.stop_watching(server_id);
+    maintenance::set_status(&state.app_handle, server_id, false, "stopped")?;
+    println!("  ✅ Server {} force stopped (was_running: {})", server_id, killed);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_dinos: Option<bool>) -> Result<(), String> {
     println!("🔄 Restarting server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);

@@ -212,6 +212,26 @@ export default function DiscordBot() {
         loadInitialData();
     }, [refreshServers, t]);
 
+    useTauriEvent<{ cluster_id: number; is_ase: boolean; msg_type: string; message_id: string }>(
+        'discord-dashboard-message-updated',
+        useCallback(
+            (payload) => {
+                if (!payload || payload.is_ase) return;
+                setBridgeConfig((prev) => {
+                    if (prev.cluster_id !== payload.cluster_id) return prev;
+                    if (payload.msg_type === 'server_list') {
+                        return { ...prev, server_list_message_id: payload.message_id };
+                    }
+                    if (payload.msg_type === 'player_list') {
+                        return { ...prev, player_list_message_id: payload.message_id };
+                    }
+                    return prev;
+                });
+            },
+            []
+        )
+    );
+
     // Listen for backend real-time Discord notifications safely
     useTauriEvent<{ type?: string; message?: string; server?: string }>(
         'discord-notification',

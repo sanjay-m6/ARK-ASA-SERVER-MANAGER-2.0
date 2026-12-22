@@ -75,6 +75,10 @@ export async function stopAseServer(serverId: number): Promise<void> {
     return invoke('stop_ase_server', { serverId });
 }
 
+export async function forceStopAseServer(serverId: number): Promise<void> {
+    return invoke('force_stop_ase_server', { serverId });
+}
+
 export async function restartAseServer(serverId: number, wipeDinos?: boolean): Promise<void> {
     return invoke('restart_ase_server', { serverId, wipeDinos });
 }

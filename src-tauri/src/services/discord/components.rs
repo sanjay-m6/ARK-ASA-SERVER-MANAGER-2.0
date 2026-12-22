@@ -579,10 +579,14 @@ impl ComponentHandler {
                                     })
                                     .await
                                     .unwrap_or_default();
+                                    let mut errs = Vec::new();
                                     for sid in server_ids {
                                         if let Err(e) = crate::ase::commands::server::restart_ase_server(ah.clone(), sid, None, state.clone()).await {
-                                            exec_result = Err(e);
+                                            errs.push(format!("#{}: {}", sid, e));
                                         }
+                                    }
+                                    if !errs.is_empty() {
+                                        exec_result = Err(errs.join(" | "));
                                     }
                                 }
                                 "update_all" => {
@@ -603,10 +607,14 @@ impl ComponentHandler {
                                     })
                                     .await
                                     .unwrap_or_default();
+                                    let mut errs = Vec::new();
                                     for sid in server_ids {
                                         if let Err(e) = crate::ase::commands::server::update_ase_server_install(ah.clone(), sid, state.clone()).await {
-                                            exec_result = Err(e);
+                                            errs.push(format!("#{}: {}", sid, e));
                                         }
+                                    }
+                                    if !errs.is_empty() {
+                                        exec_result = Err(errs.join(" | "));
                                     }
                                 }
                                 _ => {}
@@ -646,10 +654,14 @@ impl ComponentHandler {
                                     })
                                     .await
                                     .unwrap_or_default();
+                                    let mut errs = Vec::new();
                                     for sid in server_ids {
                                         if let Err(e) = crate::commands::server::update_server(ah.clone(), state.clone(), sid).await {
-                                            exec_result = Err(e);
+                                            errs.push(format!("#{}: {}", sid, e));
                                         }
+                                    }
+                                    if !errs.is_empty() {
+                                        exec_result = Err(errs.join(" | "));
                                     }
                                 }
                                 _ => {}
@@ -730,8 +742,26 @@ impl ComponentHandler {
                     }
                 }
 
-                // Log audit
-                let status_str = if exec_result.is_ok() { "SUCCESS" } else { "FAILED" };
+                // Log audit and update pending action status if failed
+                let is_ok = exec_result.is_ok();
+                let status_str = if is_ok { "SUCCESS" } else { "FAILED" };
+                if !is_ok {
+                    let ah_fail = ah.clone();
+                    let action_id_fail = action_id.to_string();
+                    let _ = super::bridge_core::run_db_blocking("ASA", "component_mark_action_failed", move || {
+                        if let Some(st) = ah_fail.try_state::<AppState>() {
+                            if let Ok(db) = st.db.lock() {
+                                if let Ok(conn) = db.get_connection() {
+                                    let _ = conn.execute(
+                                        "UPDATE discord_pending_actions SET status = 'failed' WHERE id = ?1",
+                                        [action_id_fail],
+                                    );
+                                }
+                            }
+                        }
+                    })
+                    .await;
+                }
                 AuditLogger::log(
                     &ah,
                     &g_str_clone(&g_id_str),
@@ -752,16 +782,20 @@ impl ComponentHandler {
                 if let Err(e) = int_clone.edit_response(&http, EditInteractionResponse::new().content(msg)).await {
                     log::warn!("⚠️ [Discord] Failed to edit confirmation outcome response: {}", e);
                 }
-
-                // Trigger live dashboard refresh (coalesced)
-                if let Some(state) = ah.try_state::<AppState>() {
-                    let _ = state.discord_bridge.trigger_dashboard_refresh().await;
-                }
             })
             .await
             } else {
                 Err("Application state is unavailable.".to_string())
             };
+            // Refresh live dashboard AFTER releasing the per-server lock and finishing the response.
+            if exec_res.is_ok() {
+                let ah_refresh = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(state) = ah_refresh.try_state::<AppState>() {
+                        let _ = state.discord_bridge.trigger_dashboard_refresh().await;
+                    }
+                });
+            }
             if let Err(busy_err) = exec_res {
                 let _ = interaction.edit_response(
                     &ctx.http,
@@ -904,39 +938,45 @@ impl ComponentHandler {
         );
 
         if custom_id == "modal_rcon_exec" {
-            let mut srv_id: i64 = 1;
+            let mut srv_id_raw: Option<String> = None;
             let mut cmd_str = String::new();
             let mut reason_note: Option<String> = None;
 
             for row in &interaction.data.components {
                 for comp in &row.components {
-                    match comp {
-                        serenity::all::ActionRowComponent::InputText(input) => {
-                            match input.custom_id.as_str() {
-                                "rcon_server_id" => {
-                                    if let Some(val) = &input.value {
-                                        srv_id = val.trim().parse::<i64>().unwrap_or(1);
-                                    }
-                                }
-                                "rcon_command_text" => {
-                                    if let Some(val) = &input.value {
-                                        cmd_str = val.trim().to_string();
-                                    }
-                                }
-                                "rcon_reason_note" => {
-                                    if let Some(val) = &input.value {
-                                        if !val.trim().is_empty() {
-                                            reason_note = Some(val.trim().to_string());
-                                        }
-                                    }
-                                }
-                                _ => {}
+                    if let serenity::all::ActionRowComponent::InputText(input) = comp {
+                        match input.custom_id.as_str() {
+                            "rcon_server_id" => {
+                                srv_id_raw = input.value.as_ref().map(|v| v.trim().to_string());
                             }
+                            "rcon_command_text" => {
+                                if let Some(val) = &input.value {
+                                    cmd_str = val.trim().to_string();
+                                }
+                            }
+                            "rcon_reason_note" => {
+                                if let Some(val) = &input.value {
+                                    if !val.trim().is_empty() {
+                                        reason_note = Some(val.trim().to_string());
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
             }
+
+            let srv_id = match parse_positive_server_id(srv_id_raw.as_deref()) {
+                Ok(id) => id,
+                Err(msg) => {
+                    let resp = CreateInteractionResponseMessage::new()
+                        .content(format!("❌ {}", msg))
+                        .ephemeral(true);
+                    let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
+                    return;
+                }
+            };
 
             if cmd_str.is_empty() {
                 let resp = CreateInteractionResponseMessage::new()
@@ -957,57 +997,75 @@ impl ComponentHandler {
 
             let _ = interaction.defer_ephemeral(&ctx.http).await;
 
-            let rcon_state = app_handle.try_state::<crate::commands::rcon::RconState>();
-            if let Some(rcon) = rcon_state {
-                let rcon_service = &rcon.inner().0;
-                match rcon_service.send_command(srv_id, &cmd_str).await {
-                    Ok(output) => {
-                        let raw_out = output.data.as_deref().unwrap_or(&output.message).trim();
-                        let sanitized = if raw_out.is_empty() {
-                            "Command executed successfully (no output returned)."
-                        } else {
-                            raw_out
+            let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                let ah = app_handle.clone();
+                let cmd_run = cmd_str.clone();
+                state
+                    .discord_bridge
+                    .command_executor()
+                    .run_mutating("ASA", "modal_rcon_exec", Some(srv_id), move |_corr| async move {
+                        let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() else {
+                            return Err("RCON Service is currently unavailable.".to_string());
                         };
-
-                        AuditLogger::log(
-                            app_handle,
-                            &guild_id.map(|g| g.to_string()).unwrap_or_default(),
-                            &user_id.to_string(),
-                            Some(srv_id),
-                            "RCON",
-                            Some(&cmd_str),
-                            "SUCCESS",
-                            reason_note.as_deref(),
-                            Some(&serde_json::json!({ "command": cmd_str })),
-                        );
-
-                        let embed = CreateEmbed::new()
-                            .title(format!("⌨️ RCON Console — Server #{}", srv_id))
-                            .description(format!("**Executed:** `{}`\n```\n{}\n```", cmd_str, sanitized))
-                            .color(0x3B82F6)
-                            .footer(CreateEmbedFooter::new("ARK Server Manager • Remote RCON"))
-                            .timestamp(serenity::model::Timestamp::now());
-
-                        let _ = interaction.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed)).await;
-                    }
-                    Err(e) => {
-                        let _ = interaction.edit_response(
-                            &ctx.http,
-                            EditInteractionResponse::new().content(format!("❌ **RCON Error:** {}", e)),
-                        ).await;
-                    }
-                }
+                        rcon.inner().0.send_command(srv_id, &cmd_run).await
+                    })
+                    .await
+                    .and_then(|r| r)
             } else {
-                let _ = interaction.edit_response(
-                    &ctx.http,
-                    EditInteractionResponse::new().content("❌ RCON Service is currently unavailable."),
-                ).await;
+                Err("Application state is unavailable.".to_string())
+            };
+
+            match exec_res {
+                Ok(output) => {
+                    let raw_out = output.data.as_deref().unwrap_or(&output.message).trim();
+                    let sanitized = if raw_out.is_empty() {
+                        "Command executed successfully (no output returned)."
+                    } else {
+                        raw_out
+                    };
+
+                    AuditLogger::log(
+                        app_handle,
+                        &guild_id.map(|g| g.to_string()).unwrap_or_default(),
+                        &user_id.to_string(),
+                        Some(srv_id),
+                        "RCON",
+                        Some(&cmd_str),
+                        "SUCCESS",
+                        reason_note.as_deref(),
+                        Some(&serde_json::json!({ "command": cmd_str })),
+                    );
+
+                    let embed = CreateEmbed::new()
+                        .title(format!("⌨️ RCON Console — Server #{}", srv_id))
+                        .description(format!("**Executed:** `{}`\n```\n{}\n```", cmd_str, sanitized))
+                        .color(0x3B82F6)
+                        .footer(CreateEmbedFooter::new("ARK Server Manager • Remote RCON"))
+                        .timestamp(serenity::model::Timestamp::now());
+
+                    let _ = interaction.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed)).await;
+                }
+                Err(e) => {
+                    let _ = interaction.edit_response(
+                        &ctx.http,
+                        EditInteractionResponse::new().content(format!("❌ **RCON Error:** {}", e)),
+                    ).await;
+                }
             }
             return;
         }
 
         if custom_id.starts_with("modal_bcast_") {
-            let srv_id = custom_id.trim_start_matches("modal_bcast_").parse::<i64>().unwrap_or(1);
+            let srv_id = match parse_positive_server_id(Some(custom_id.trim_start_matches("modal_bcast_"))) {
+                Ok(id) => id,
+                Err(msg) => {
+                    let resp = CreateInteractionResponseMessage::new()
+                        .content(format!("❌ {}", msg))
+                        .ephemeral(true);
+                    let _ = interaction.create_response(&ctx.http, CreateInteractionResponse::Message(resp)).await;
+                    return;
+                }
+            };
             let mut message_text = String::new();
 
             for row in &interaction.data.components {
@@ -1032,47 +1090,82 @@ impl ComponentHandler {
 
             let _ = interaction.defer_ephemeral(&ctx.http).await;
 
-            let rcon_state = app_handle.try_state::<crate::commands::rcon::RconState>();
-            if let Some(rcon) = rcon_state {
-                let rcon_service = &rcon.inner().0;
+            let exec_res = if let Some(state) = app_handle.try_state::<AppState>() {
+                let ah = app_handle.clone();
                 let bcast_cmd = format!("Broadcast {}", message_text);
-                match rcon_service.send_command(srv_id, &bcast_cmd).await {
-                    Ok(_) => {
-                        AuditLogger::log(
-                            app_handle,
-                            &guild_id.map(|g| g.to_string()).unwrap_or_default(),
-                            &user_id.to_string(),
-                            Some(srv_id),
-                            "BROADCAST",
-                            Some(&message_text),
-                            "SUCCESS",
-                            None,
-                            None,
-                        );
-
-                        let _ = interaction.edit_response(
-                            &ctx.http,
-                            EditInteractionResponse::new().content(format!("📢 **In-Game Broadcast Sent to Server #{}:**\n> {}", srv_id, message_text)),
-                        ).await;
-                    }
-                    Err(e) => {
-                        let _ = interaction.edit_response(
-                            &ctx.http,
-                            EditInteractionResponse::new().content(format!("❌ Failed to send broadcast: {}", e)),
-                        ).await;
-                    }
-                }
+                state
+                    .discord_bridge
+                    .command_executor()
+                    .run_mutating("ASA", "modal_bcast", Some(srv_id), move |_corr| async move {
+                        let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() else {
+                            return Err("RCON Service is currently unavailable.".to_string());
+                        };
+                        rcon.inner().0.send_command(srv_id, &bcast_cmd).await
+                    })
+                    .await
+                    .and_then(|r| r)
             } else {
-                let _ = interaction.edit_response(
-                    &ctx.http,
-                    EditInteractionResponse::new().content("❌ RCON Service is currently unavailable."),
-                ).await;
+                Err("Application state is unavailable.".to_string())
+            };
+
+            match exec_res {
+                Ok(_) => {
+                    AuditLogger::log(
+                        app_handle,
+                        &guild_id.map(|g| g.to_string()).unwrap_or_default(),
+                        &user_id.to_string(),
+                        Some(srv_id),
+                        "BROADCAST",
+                        Some(&message_text),
+                        "SUCCESS",
+                        None,
+                        None,
+                    );
+
+                    let _ = interaction.edit_response(
+                        &ctx.http,
+                        EditInteractionResponse::new().content(format!("📢 **In-Game Broadcast Sent to Server #{}:**\n> {}", srv_id, message_text)),
+                    ).await;
+                }
+                Err(e) => {
+                    let _ = interaction.edit_response(
+                        &ctx.http,
+                        EditInteractionResponse::new().content(format!("❌ Failed to send broadcast: {}", e)),
+                    ).await;
+                }
             }
             return;
         }
     }
 }
 
+pub(crate) fn parse_positive_server_id(raw: Option<&str>) -> Result<i64, String> {
+    let text = raw.map(str::trim).unwrap_or("");
+    if text.is_empty() {
+        return Err("Server ID is required.".to_string());
+    }
+    match text.parse::<i64>() {
+        Ok(id) if id > 0 => Ok(id),
+        _ => Err(format!("Invalid Server ID: '{}'. Enter a positive number.", text)),
+    }
+}
+
 fn g_str_clone(s: &str) -> String {
     s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modal_invalid_server_id_rejected() {
+        assert!(parse_positive_server_id(None).is_err());
+        assert!(parse_positive_server_id(Some("")).is_err());
+        assert!(parse_positive_server_id(Some("   ")).is_err());
+        assert!(parse_positive_server_id(Some("abc")).is_err());
+        assert!(parse_positive_server_id(Some("0")).is_err());
+        assert!(parse_positive_server_id(Some("-3")).is_err());
+        assert_eq!(parse_positive_server_id(Some(" 15 ")).unwrap(), 15);
+    }
 }

@@ -6,6 +6,7 @@ pub mod utils;
 pub mod services;
 pub mod ase;
 pub mod platform;
+pub mod startup;
 
 use commands::rcon::RconState;
 use db::Database;
@@ -74,6 +75,9 @@ fn show_main_window_and_focus(app: &tauri::AppHandle) {
                 SetForegroundWindow(hwnd.0 as _);
             }
         }
+    } else if let Some(splash) = app.get_webview_window(startup::SPLASH_WINDOW_LABEL) {
+        let _ = splash.show();
+        let _ = splash.set_focus();
     }
 }
 
@@ -127,6 +131,10 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
         .menu(&menu)
         .on_menu_event(|app: &tauri::AppHandle, event| match event.id.as_ref() {
             "quit" => {
+                if let Some(app_win) = app.get_webview_window("main") {
+                    let _ = app_win;
+                    startup::capture_and_save_main_window_state(app);
+                }
                 request_force_exit();
                 crate::utils::single_instance::cleanup_active_runtime(
                     &crate::utils::single_instance::default_runtime_dir(),
@@ -236,9 +244,8 @@ fn ensure_writable_dir(dir: &std::path::Path) -> bool {
 }
 
 fn build_main_window_attempt(
-    app: &mut tauri::App,
+    app: &tauri::AppHandle,
     base_cfg: &tauri::utils::config::WindowConfig,
-    start_minimized: bool,
     data_dir_override: Option<std::path::PathBuf>,
     browser_args_override: Option<&str>,
 ) -> tauri::Result<tauri::WebviewWindow> {
@@ -246,12 +253,12 @@ fn build_main_window_attempt(
         let _ = existing.destroy();
     }
 
-    // Keep the native HWND hidden until WebView2 finishes initializing so failed
-    // attempts never flash open and immediately close on Windows.
+    // Keep the native HWND hidden until splash completes and React confirms first paint.
     let mut cfg = base_cfg.clone();
     cfg.visible = false;
+    startup::restore_window_geometry(app, &mut cfg);
 
-    let mut builder = tauri::webview::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+    let mut builder = tauri::webview::WebviewWindowBuilder::from_config(app, &cfg)?;
     if let Some(dir) = data_dir_override {
         builder = builder.data_directory(dir);
     }
@@ -260,10 +267,6 @@ fn build_main_window_attempt(
     }
 
     let window = builder.build()?;
-    if !start_minimized {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
     Ok(window)
 }
 
@@ -385,10 +388,10 @@ Click Yes to open Microsoft's official WebView2 Runtime download page, or run th
 }
 
 fn create_main_window_resilient(
-    app: &mut tauri::App,
-    start_minimized: bool,
+    app: &tauri::AppHandle,
     disable_gpu: bool,
     is_admin: bool,
+    show_native_dialog_on_error: bool,
 ) -> tauri::Result<()> {
     #[cfg(windows)]
     ensure_webview2_runtime_available()?;
@@ -399,7 +402,6 @@ fn create_main_window_resilient(
         .windows
         .iter()
         .find(|w| w.label == "main")
-        .or_else(|| app.config().app.windows.first())
         .cloned()
         .ok_or_else(|| tauri::Error::AssetNotFound("main window config missing".into()))?;
 
@@ -408,26 +410,19 @@ fn create_main_window_resilient(
         .app_local_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("com.ark.asaservermanager"));
     let _ = ensure_writable_dir(&local_data_root);
-    clean_stale_webview_locks(&local_data_root);
+    // Avoid touching WebView2 lock files if the splash window is already running in this folder.
+    if app.get_webview_window(startup::SPLASH_WINDOW_LABEL).is_none() {
+        clean_stale_webview_locks(&local_data_root);
+    }
 
-    let default_args = base_cfg
-        .additional_browser_args
-        .as_deref()
-        .unwrap_or("--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api");
-
-    let primary_args = if disable_gpu {
-        Some(format!("{} --disable-gpu", default_args))
-    } else {
-        None
-    };
+    let primary_args = startup::resolve_primary_browser_args(app, disable_gpu);
 
     // Attempt 1: Standard primary WebView2 data directory (preserves user localStorage).
     let first_err = match build_main_window_attempt(
         app,
         &base_cfg,
-        start_minimized,
         None,
-        primary_args.as_deref(),
+        Some(&primary_args),
     ) {
         Ok(_) => {
             log::info!("Main window initialized with primary WebView profile.");
@@ -458,7 +453,6 @@ fn create_main_window_resilient(
         if build_main_window_attempt(
             app,
             &base_cfg,
-            start_minimized,
             Some(isolated_dir.clone()),
             Some(gpu_safe_args),
         )
@@ -474,7 +468,6 @@ fn create_main_window_resilient(
         if build_main_window_attempt(
             app,
             &base_cfg,
-            start_minimized,
             Some(isolated_dir.clone()),
             Some(no_sandbox_args),
         )
@@ -492,7 +485,6 @@ fn create_main_window_resilient(
         if build_main_window_attempt(
             app,
             &base_cfg,
-            start_minimized,
             Some(temp_dir.clone()),
             Some(no_sandbox_args),
         )
@@ -510,9 +502,11 @@ fn create_main_window_resilient(
         first_err
     );
     log::error!("{}", detail);
-    STARTUP_DIALOG_SHOWN.store(true, Ordering::SeqCst);
-    #[cfg(windows)]
-    show_startup_error_dialog("ASA Server Manager - Startup Error", &detail);
+    if show_native_dialog_on_error {
+        STARTUP_DIALOG_SHOWN.store(true, Ordering::SeqCst);
+        #[cfg(windows)]
+        show_startup_error_dialog("ASA Server Manager - Startup Error", &detail);
+    }
     Err(first_err)
 }
 
@@ -547,6 +541,24 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if window.label() == startup::SPLASH_WINDOW_LABEL {
+                        let app_handle = window.app_handle().clone();
+                        if let Some(st) = app_handle.try_state::<startup::StartupState>() {
+                            if st.is_in_error() || FORCE_EXIT.load(Ordering::SeqCst) {
+                                request_force_exit();
+                                crate::utils::single_instance::cleanup_active_runtime(
+                                    &crate::utils::single_instance::default_runtime_dir(),
+                                );
+                                app_handle.exit(0);
+                                return;
+                            }
+                        }
+                        api.prevent_close();
+                        return;
+                    }
+                    if window.label() == "main" {
+                        startup::capture_and_save_main_window_state(window.app_handle());
+                    }
                     if FORCE_EXIT.load(Ordering::SeqCst) {
                         return;
                     }
@@ -595,52 +607,11 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 }
             }
 
-            // Initialize database cleanly with retry loop for brief restart/antivirus locks
-            let app_dir = app.path().app_data_dir().map_err(|e| format!("failed to get app data dir: {}", e))?;
-            std::fs::create_dir_all(&app_dir).map_err(|e| format!("failed to create app data dir: {}", e))?;
-            let db_path = app_dir.join("asa_manager.db");
-
-            let mut db_result = Database::new(db_path.clone());
-            for attempt in 1..=5 {
-                if db_result.is_ok() {
-                    break;
-                }
-                if let Err(ref e) = db_result {
-                    eprintln!("⚠️ Database init attempt {} failed ({}), retrying...", attempt, e);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                db_result = Database::new(db_path.clone());
-            }
-
-            let db = match db_result {
-                Ok(db) => db,
-                Err(e) => {
-                    println!("❌ Database connection failed: {}", e);
-                    println!("⚠️ Attempting to repair by backing up and resetting...");
-
-                    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
-                    let backup_path = app_dir.join(format!("asa_manager_corrupted_{}.db", timestamp));
-
-                    if let Err(rename_err) = std::fs::rename(&db_path, &backup_path) {
-                        eprintln!("Failed to rename corrupted DB: {} (trying copy + remove)", rename_err);
-                        let _ = std::fs::copy(&db_path, &backup_path);
-                        let _ = std::fs::remove_file(&db_path);
-                    } else {
-                        println!("✅ Corrupted DB backed up to: {:?}", backup_path);
-                    }
-                    // Also remove stale WAL/SHM sidecars if present before fresh open
-                    let _ = std::fs::remove_file(app_dir.join("asa_manager.db-wal"));
-                    let _ = std::fs::remove_file(app_dir.join("asa_manager.db-shm"));
-
-                    Database::new(db_path).map_err(|e| format!("failed to initialize database after reset: {}", e))?
-                }
-            };
-
             // Build the Native System Tray icon (non-fatal if shell tray is temporarily unavailable)
             let tray_ready = setup_system_tray(app);
 
             // Only start minimized to tray when explicitly invoked with `--minimized` / `-m`
-            // (e.g., Windows boot autostart). Manual / Administrator launches always open visible.
+            // (e.g., Windows boot autostart). Manual / Administrator launches always show the splash then main window.
             let args: Vec<String> = std::env::args().collect();
             let disable_gpu = args.iter().any(|arg| arg == "--disable-gpu");
             let requested_minimized = args.iter().any(|arg| arg == "--minimized" || arg == "-m");
@@ -653,30 +624,21 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 println!("🚀 Launching minimized to tray as requested.");
             }
 
-            // Build the main WebView window programmatically with elevated/lock recovery fallback
-            create_main_window_resilient(app, start_minimized, disable_gpu, is_admin)?;
-            crate::utils::single_instance::set_window_ready(true);
+            let app_version = app.package_info().version.to_string();
+            app.manage(startup::StartupState::new(
+                app_version,
+                safe_mode,
+                disable_gpu,
+                start_minimized,
+                is_admin,
+            ));
 
-            // Wire secondary-instance IPC wake-up to unminimize, show, and focus main window
+            // Wire secondary-instance IPC wake-up to focus main window (or splash while initializing).
             let focus_handle = app.handle().clone();
             crate::utils::single_instance::set_focus_handler(move || {
                 let h = focus_handle.clone();
                 let _ = focus_handle.run_on_main_thread(move || {
-                    if let Some(window) = h.get_webview_window("main") {
-                        let _ = window.unminimize();
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                        #[cfg(windows)]
-                        if let Ok(hwnd) = window.hwnd() {
-                            unsafe {
-                                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                                    SetForegroundWindow, ShowWindow, SW_RESTORE,
-                                };
-                                ShowWindow(hwnd.0 as _, SW_RESTORE);
-                                SetForegroundWindow(hwnd.0 as _);
-                            }
-                        }
-                    }
+                    show_main_window_and_focus(&h);
                 });
             });
 
@@ -697,102 +659,801 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 });
             });
 
-            // Use lightweight CPU/memory initialization instead of synchronous System::new_all()
-            let mut sys = System::new();
-            sys.refresh_cpu_all();
-            sys.refresh_memory();
+            // Show the compact floating WPS-style splash window immediately before DB/state work.
+            if !start_minimized {
+                let local_data_root = app
+                    .path()
+                    .app_local_data_dir()
+                    .unwrap_or_else(|_| std::env::temp_dir().join("com.ark.asaservermanager"));
+                let _ = ensure_writable_dir(&local_data_root);
+                clean_stale_webview_locks(&local_data_root);
 
-            let app_handle = app.handle().clone();
-            {
-                let aumid_handle = app_handle.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&aumid_handle);
-                });
+                #[cfg(windows)]
+                let can_show_splash = is_webview2_runtime_available();
+                #[cfg(not(windows))]
+                let can_show_splash = true;
+
+                if can_show_splash {
+                    if let Err(e) = startup::create_splash_window(app.handle(), disable_gpu) {
+                        log::warn!("⚠️ Failed to create splash window ({}); falling back to direct startup.", e);
+                    }
+                }
             }
 
-            // Initialize all services
-            let file_watcher = FileWatcherService::new(app_handle.clone());
-            let log_watcher = LogWatcherService::new(app_handle.clone());
-            let player_intelligence = Arc::new(PlayerIntelligenceService::new());
-            let plugin_manager = Arc::new(PluginManagerService::new(app_handle.clone()));
-            let discord_bridge = Arc::new(DiscordBridgeService::new(
-                app_handle.clone(),
-                player_intelligence.clone(),
-            ));
-            let ase_discord_bridge = Arc::new(AseDiscordBridgeService::new(
-                app_handle.clone(),
-                player_intelligence.clone(),
-            ));
-            let rcon_service = RconService::with_app_handle(app_handle.clone());
-            let scheduler = Arc::new(SchedulerService::new(app_handle.clone()));
-            let anti_cheat = Arc::new(AntiCheatService::new(app_handle.clone()));
-            let cross_chat = Arc::new(CrossChatService::with_app_handle(app_handle.clone(), rcon_service.clone()));
-            let advanced_config = Arc::new(AdvancedConfigService::new(app_handle.clone()));
-            let mod_watchdog = Arc::new(ModWatchdogService::new(app_handle.clone()));
+            start_critical_initialization(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Startup splash commands
+            startup::get_startup_state,
+            startup::report_main_ready,
+            startup::finish_splash_transition,
+            startup::retry_startup,
+            startup::open_startup_logs,
+            startup::exit_startup,
+            // System commands
+            // System commands
+            commands::notifications::get_notification_preferences,
+            commands::notifications::save_notification_preferences,
+            commands::notifications::get_notifications,
+            commands::notifications::mark_notification_read,
+            commands::notifications::mark_all_notifications_read,
+            commands::notifications::clear_notifications,
+            commands::notifications::emit_global_notification,
+            commands::notifications::send_test_notification,
+            commands::notifications::preview_daily_summary,
+            commands::notifications::trigger_daily_summary_now,
+            commands::notifications::get_reminders,
+            commands::notifications::create_reminder,
+            commands::notifications::update_reminder,
+            commands::notifications::toggle_reminder,
+            commands::notifications::delete_reminder,
+            commands::system::get_system_info,
+            commands::system::get_install_system_specs,
+            commands::system::check_app_update,
+            commands::system::install_app_update,
+            commands::system::select_folder,
+            commands::system::select_file, // <-- New Command
+            commands::system::save_file_dialog,
+            commands::system::select_plugin_zip,
+             commands::system::get_setting,
+             commands::system::set_setting,
+             commands::system::run_diagnostics,
+             commands::system::install_steamcmd,
+             commands::system::set_startup_shortcut,
+             commands::system::set_startup_task_scheduler,
+             commands::system::get_auto_start_config,
+             commands::system::set_auto_start_config,
+             commands::system::set_server_startup_config,
+            commands::system::get_player_counts,
+             commands::system::get_app_logs_dir,
+            commands::system::rollback_to_version,
+            commands::system::uninstall_application,
+            commands::system::validate_steamcmd_path,
+            commands::system::get_steamcmd_dir,
+            // Server commands
+            commands::server::get_all_servers,
+            commands::server::update_server_status_in_db,
+            commands::server::get_server_by_id,
+            commands::server::sync_server_from_ini,
+            commands::server::get_server_version,
+            commands::server::get_latest_server_version,
+            commands::server::install_server,
+            commands::server::start_server,
+            commands::server::start_server_no_mods,
+            commands::server::start_servers_staggered,
+            commands::server::stop_server,
+            commands::server::force_stop_server,
+            commands::server::restart_server,
+            commands::server::delete_server,
+            commands::server::check_server_has_saves,
+            commands::server::update_server,
+            commands::server::update_server_settings,
+            commands::server::clone_server,
+            commands::server::transfer_settings,
+            commands::server::extract_save_data,
+            commands::server::check_server_reachability,
+            commands::server::get_server_logs,
+            commands::server::import_server,
+            commands::server::preview_import_settings,
+            commands::server::show_server_console,
+            commands::server::toggle_automation,
+            commands::server::debug_database_check, // <-- New Command
+            commands::server::repair_steamcmd,
+            commands::server::clear_steamcmd_cache,
+            commands::server::cancel_installation,
+            commands::server::get_steamcmd_health,
+            commands::server::check_port_conflicts,
+            commands::server::get_server_visibility_status,
+            commands::server::move_server, // <-- New Command
+            commands::server::clear_mod_cache,
+            commands::server::diagnose_mod_loading,
+            commands::server::diagnose_server_crash,
+            commands::server::repair_and_recover_server,
+            commands::server::set_auto_update,
+            commands::server::set_update_on_start,
+            commands::server::get_server_update_settings,
+            commands::server::get_all_servers_update_settings,
+            commands::server::get_official_maps,
+            commands::server::sync_official_maps,
+            commands::import::import_non_dedicated_save, // <-- New Command
+            // Mod commands
+            commands::mods::search_mods,
+            commands::mods::get_mod_description,
+            commands::mods::install_mod,
+            commands::mods::uninstall_mod,
+            commands::mods::get_installed_mods,
+            commands::mods::update_mod_order,
+            commands::mods::toggle_mod,
+            commands::mods::toggle_all_mods,
+            commands::mods::verify_mod_integrity,
+            commands::mods::validate_mod_ids,
+            commands::mods::generate_mod_config,
+            commands::mods::apply_mods_to_server,
+            commands::mods::get_mod_install_instructions,
+            commands::mods::hardcore_retry_mods,
+            commands::mods::copy_mods_to_server,
+            commands::mods::verify_curseforge_key,
+            commands::mods::get_mod_categories,
+            commands::mods::get_mod_screenshots,
+            // Modpack & Conflict Scanner commands
+            commands::mods::check_mod_conflicts,
+            commands::mods::export_modpack,
+            commands::mods::import_modpack,
+            commands::mods::sync_banlist,
+            commands::mods::check_server_mod_updates,
+            commands::mods::push_mod_updates,
+            // Config commands
+            commands::config::read_config,
+            commands::config::save_config,
+            commands::config::load_server_config,
+            commands::config::backup_config,
+            commands::config::restore_config,
+            commands::config::list_config_backups,
+            // Config generator commands
+            commands::config::get_map_profiles,
+            commands::config::get_map_profile,
+            commands::config::preview_game_user_settings,
+            commands::config::preview_game_ini,
+            commands::config::generate_startup_command,
+            commands::config::apply_map_profile_to_config,
+            commands::config::write_server_configs,
+            commands::config::backup_all_configs,
+            commands::config::get_default_config,
+            // Cluster commands
+            commands::cluster::create_cluster,
+            commands::cluster::scan_existing_clusters,
+            commands::cluster::update_cluster,
+            commands::cluster::get_clusters,
+            commands::cluster::delete_cluster,
+            commands::cluster::add_server_to_cluster,
+            commands::cluster::remove_server_from_cluster,
+            commands::cluster::validate_cluster_path,
+            commands::cluster::get_cluster_status,
+            commands::cluster::start_cluster,
+            commands::cluster::stop_cluster,
+            commands::cluster::restart_cluster,
+            commands::cluster::toggle_cluster_cross_chat,
+            commands::cluster::get_cluster_cross_chat_status,
+            commands::cluster::get_cluster_cross_chat_config,
+            commands::cluster::save_cluster_cross_chat_config,
+            commands::cluster::apply_lacc_mod_to_cluster,
+            commands::cluster::install_crosschat_ascended_plugin,
+            commands::cluster::test_mysql_connection,
+            commands::cluster::validate_cluster_configuration,
+            // Cluster Topology & Operations commands
+            commands::cluster_ops::diagnose_cluster_health,
+            commands::cluster_ops::apply_cluster_health_fix,
+            commands::cluster_ops::preview_cluster_sync,
+            commands::cluster_ops::apply_cluster_sync,
+            commands::cluster_ops::create_cluster_backup,
+            commands::cluster_ops::list_cluster_backups,
+            commands::cluster_ops::preview_cluster_backup_restore,
+            commands::cluster_ops::restore_cluster_backup,
+            commands::cluster_ops::start_cluster_rolling_restart,
+            commands::cluster_ops::control_cluster_rolling_restart,
+            commands::cluster_ops::get_cluster_rolling_restart_status,
+            commands::cluster_ops::save_custom_map_thumbnail,
+            commands::cluster_ops::remove_custom_map_thumbnail,
+            commands::cluster_ops::get_custom_map_thumbnails,
+            commands::cluster_ops::save_cluster_ui_layout,
+            commands::cluster_ops::get_cluster_ui_layout,
+            commands::rcon::rcon_connect,
+            commands::rcon::rcon_disconnect,
+            commands::rcon::rcon_send_command,
+            commands::rcon::rcon_get_players,
+            commands::rcon::rcon_broadcast,
+            commands::rcon::rcon_kick_player,
+            commands::rcon::rcon_ban_player,
+            commands::rcon::rcon_unban_player,
+            commands::rcon::rcon_save_world,
+            commands::rcon::rcon_destroy_wild_dinos,
+            commands::rcon::rcon_set_time,
+            commands::rcon::rcon_message_player,
+            commands::rcon::rcon_is_connected,
+            commands::rcon::start_log_stream,
+            commands::rcon::stop_log_stream,
+            commands::rcon::rcon_execute_cluster_command,
+            commands::rcon::rcon_validate_save,
+            commands::rcon::rcon_resolve_player_ids,
+            // Discord panel commands
+            commands::discord_panel::get_cluster_servers_health,
+            commands::discord_panel::get_active_players,
+            commands::discord_panel::get_discord_bridge_status,
+            // Guardian commands
+            services::guardian::get_server_health,
+            services::guardian::get_all_server_health,
+            services::guardian::set_auto_restart,
+            services::guardian::get_crash_log,
+            services::guardian::register_server_pid,
+            // Player Intelligence commands
+            commands::player::get_player_stats,
+            commands::player::get_all_players,
+            commands::player::get_player_sessions,
+            commands::player::update_player_notes,
+            commands::player::set_player_whitelist,
+            commands::player::set_player_ban,
+            commands::player::record_player_session,
+            commands::player::search_players,
+             // Plugin commands
+             commands::plugin::check_plugin_status,
+             commands::plugin::check_asa_api_installed,
+             commands::plugin::install_asa_api,
+             commands::plugin::get_plugin_directory,
+             commands::plugin::import_plugin_archive,
+             commands::plugin::scan_plugins,
+             commands::plugin::uninstall_plugin,
+             commands::plugin::toggle_plugin,
+             commands::plugin::set_all_plugins_enabled,
+             commands::plugin::open_plugin_folder,
+             commands::plugin::create_default_plugin,
+             commands::plugin::toggle_api_loader,
+                 // Chat Translator Commands
+              commands::chat_translator::get_translator_config,
+              commands::chat_translator::save_translator_config,
+              commands::chat_translator::get_translator_player_prefs,
+              commands::chat_translator::save_translator_player_pref,
+              commands::chat_translator::delete_translator_player_pref,
+              commands::chat_translator::get_translator_stats,
+              commands::chat_translator::reset_translator_stats,
+              commands::chat_translator::install_translator_plugin,
+              commands::chat_translator::uninstall_translator_plugin,
+            // File Manager commands
+            commands::file_manager::read_directory,
+            commands::file_manager::read_file_content,
+            commands::file_manager::write_file_content,
+            commands::file_manager::get_parent_directory,
+            commands::file_manager::get_disks,
+            commands::file_manager::create_directory,
+            commands::file_manager::rename_item,
+            commands::file_manager::delete_item,
+            commands::file_manager::open_in_explorer,
+            // Firewall commands
+            commands::firewall::get_all_servers_firewall_status,
+            commands::firewall::get_firewall_status,
+            commands::firewall::create_firewall_rules,
+            commands::firewall::remove_firewall_rules,
+            commands::firewall::create_all_firewall_rules,
+            commands::firewall::get_all_ase_servers_firewall_status,
+            commands::firewall::get_ase_firewall_status,
+            commands::firewall::create_ase_firewall_rules,
+            commands::firewall::remove_ase_firewall_rules,
+            commands::firewall::create_all_ase_firewall_rules,
+            commands::firewall::configure_ase_firewall,
+            commands::firewall::configure_firewall,
+            // Manual port commands
+            commands::firewall::check_manual_port_status,
+            commands::firewall::create_manual_firewall_rule,
+            commands::firewall::remove_manual_firewall_rule,
+            commands::firewall::create_manual_firewall_rules,
+            // System commands
+            commands::system::optimize_memory,
+            commands::system::set_process_priority,
+            commands::system::toggle_eco_mode,
+            commands::system::request_admin_privileges, // <-- New Command
+            commands::system::get_platform_info,
+            
+            // Hardware commands
+            commands::hardware::get_cpu_topology,
+            commands::hardware::get_hardware_allocation,
+            commands::hardware::save_hardware_allocation,
+            // Anti-Cheat commands
+            commands::anti_cheat::get_anti_cheat_config,
+            commands::anti_cheat::save_anti_cheat_config,
+            commands::anti_cheat::get_anti_cheat_logs,
 
-            // 1. Manage AppState BEFORE starting any background tasks
-            app.manage(AppState {
-                db: Mutex::new(db),
-                process_manager: ProcessManager::new(app_handle.clone()),
-                sys: Mutex::new(sys),
-                app_handle: app_handle.clone(),
-                file_watcher,
-                log_watcher,
-                discord_bridge: discord_bridge.clone(),
-                ase_discord_bridge: ase_discord_bridge.clone(),
-                player_intelligence: player_intelligence.clone(),
-                plugin_manager: plugin_manager.clone(),
-                anti_cheat: anti_cheat.clone(),
-                scheduler: scheduler.clone(),
-                cross_chat: cross_chat.clone(),
-                advanced_config,
-                mod_watchdog: mod_watchdog.clone(),
+            // Cross Chat Commands
+             commands::cross_chat::enable_cross_chat,
+             commands::cross_chat::disable_cross_chat,
+             commands::cross_chat::is_cross_chat_enabled,
+
+             // Advanced Config
+             commands::advanced_config::get_event_profiles,
+             commands::advanced_config::save_event_profile,
+             commands::advanced_config::activate_event_profile,
+             commands::advanced_config::get_transfer_policy,
+             commands::advanced_config::save_transfer_policy,
+
+             utils::admin_check::check_is_admin,
+
+             // Discord Bridge Commands
+             commands::discord::save_discord_bridge_config,
+             commands::discord::get_discord_bridge_config,
+             commands::discord::start_discord_bridge,
+             commands::discord::stop_discord_bridge,
+             commands::discord::test_discord_bridge_connection,
+             commands::discord::generate_bot_invite_url,
+             commands::discord::get_discord_player_links,
+             commands::discord::unlink_discord_player,
+             commands::discord::send_discord_status_update,
+             commands::discord::get_discord_rate_limit_config,
+             commands::discord::set_discord_rate_limit_config,
+             commands::discord::get_discord_audit_logs,
+             commands::discord::clear_discord_audit_logs,
+             commands::discord::get_discord_diagnostics,
+             commands::discord::trigger_discord_setup,
+             commands::discord::refresh_discord_dashboard,
+             commands::discord::measure_discord_gateway_ping,
+             commands::discord::send_discord_hub_message,
+
+             // AI Agent Commands
+             commands::ai::ai_chat,
+             commands::ai::ai_chat_stream,
+             commands::ai::lmstudio_list_models,
+
+             // Tribe Log Commands
+              commands::tribe_log::get_tribe_logs,
+
+              // Community Commands
+              commands::community::get_support_tickets,
+              commands::community::update_ticket_status,
+              commands::community::get_discord_users,
+              commands::community::add_player_points,
+
+              // Local Backup Commands
+              commands::backup::create_backup,
+              commands::backup::get_backups,
+              commands::backup::restore_backup,
+            commands::backup::safety::preview_restore,
+            commands::backup::safety::apply_restore,
+              commands::backup::delete_backup,
+              commands::backup::verify_backup,
+              commands::backup::get_backup_contents,
+              commands::backup::cleanup_old_backups,
+              commands::backup::get_backup_policy,
+              commands::backup::save_backup_policy,
+              commands::backup::update_backup_label,
+              commands::backup::update_backup_notes,
+              commands::backup::toggle_backup_protection,
+              // Cloud Backup Sync Commands
+              commands::cloud_backup::get_cloud_backup_config,
+              commands::cloud_backup::save_cloud_backup_config,
+              commands::cloud_backup::test_cloud_backup_connection,
+              commands::cloud_backup::upload_backup_to_cloud,
+              commands::cloud_backup::list_cloud_backups,
+              commands::cloud_backup::download_cloud_backup,
+              // Binary Save Inspector & Granular Restore Commands
+              commands::save_inspector::inspect_server_saves,
+              commands::save_inspector::list_backup_save_entries,
+              commands::save_inspector::restore_backup_save_entry,
+              // LAN Web Remote Panel Commands
+              commands::web_panel::get_web_panel_status,
+              commands::web_panel::save_web_panel_config,
+              commands::web_panel::regenerate_web_panel_token,
+
+              // Mod Watchdog Commands
+             commands::watchdog::get_watchdog_config,
+             commands::watchdog::set_watchdog_config,
+
+             // ASA Scheduler Commands
+             commands::scheduler::get_scheduled_tasks,
+             commands::scheduler::create_scheduled_task,
+             commands::scheduler::toggle_scheduled_task,
+             commands::scheduler::delete_scheduled_task,
+             commands::scheduler::update_task_last_run,
+             commands::scheduler::get_scheduler_settings,
+             commands::scheduler::save_scheduler_settings,
+             commands::routines::get_routines,
+             commands::routines::save_routine,
+             commands::routines::delete_routine,
+             commands::routines::set_routine_enabled,
+             commands::routines::run_routine_now,
+             commands::routines::cancel_routine,
+             commands::routines::get_running_routines,
+
+             // ═══ ASE Module Commands ═══
+             // ASE Server commands
+             ase::commands::server::get_ase_servers,
+             ase::commands::server::get_ase_server_by_id,
+             ase::commands::server::create_ase_server,
+             ase::commands::server::delete_ase_server,
+             ase::commands::server::update_ase_server,
+             ase::commands::server::install_ase_server,
+             ase::commands::server::update_ase_server_install,
+             ase::commands::server::start_ase_server,
+             ase::commands::server::stop_ase_server,
+             ase::commands::server::force_stop_ase_server,
+             ase::commands::server::get_ase_server_status,
+             ase::commands::server::get_ase_launch_arguments,
+             ase::commands::server::reset_ase_server,
+             ase::commands::server::restart_ase_server,
+             ase::commands::server::import_ase_server,
+             ase::commands::server::clone_ase_server,
+             ase::commands::server::transfer_ase_settings,
+              ase::commands::server::extract_ase_save_data,
+              ase::commands::server::validate_ase_install_path,
+              ase::commands::server::run_ase_preflight_check,
+              ase::commands::server::diagnose_ase_server_visibility,
+              ase::commands::server::join_ase_server,
+              ase::commands::server::get_ase_server_version,
+              ase::commands::server::get_latest_ase_server_version,
+              ase::commands::import::import_ase_save,
+              // ASE Mod commands
+              ase::commands::mods::search_ase_workshop,
+              ase::commands::mods::get_ase_workshop_details,
+              ase::commands::mods::download_ase_workshop_mod,
+              ase::commands::mods::remove_ase_workshop_mod,
+              ase::commands::mods::get_installed_ase_mods,
+              ase::commands::mods::update_ase_mod_order,
+              ase::commands::mods::toggle_ase_mod,
+              ase::commands::mods::force_download_ase_mod,
+              ase::commands::mods::force_reinstall_ase_mod,
+              ase::commands::mods::validate_ase_mod,
+              ase::commands::mods::repair_ase_mod,
+              ase::commands::mods::clear_ase_workshop_cache,
+              ase::commands::mods::get_ase_workshop_details_batch,
+              ase::commands::mods::batch_download_ase_mods,
+              // ASE Config commands
+               ase::commands::config::read_ase_config,
+               ase::commands::config::write_ase_config,
+               ase::commands::config::validate_ase_config,
+               ase::commands::config::sync_ase_server_from_ini,
+              ase::commands::config::get_ase_config_diagnostics,
+              crate::services::mod_validator::diagnose_spawn_issues,
+             ase::commands::config_advanced::read_ase_ini,
+             ase::commands::config_advanced::write_ase_ini,
+             ase::commands::config_advanced::read_ase_ini_raw,
+             ase::commands::config_advanced::write_ase_ini_raw,
+             ase::commands::config_advanced::create_ase_config_backup,
+             ase::commands::config_advanced::list_ase_config_backups,
+             ase::commands::config_advanced::restore_ase_config_backup,
+             // ASE Backup commands
+             ase::commands::backup::create_ase_backup,
+            ase::commands::backup::create_ase_backup_with_options,
+             ase::commands::backup::list_ase_backups,
+             ase::commands::backup::restore_ase_backup,
+             ase::commands::backup::delete_ase_backup,
+             // ASE Cluster commands
+             ase::commands::cluster::create_ase_cluster,
+             ase::commands::cluster::get_ase_clusters,
+             ase::commands::cluster::update_ase_cluster,
+             ase::commands::cluster::delete_ase_cluster,
+             ase::commands::cluster::add_ase_server_to_cluster,
+             ase::commands::cluster::remove_ase_server_from_cluster,
+             ase::commands::cluster::get_ase_cluster_status,
+             ase::commands::cluster::start_ase_cluster,
+             ase::commands::cluster::stop_ase_cluster,
+             ase::commands::cluster::restart_ase_cluster,
+             ase::commands::cluster::toggle_ase_cluster_cross_chat,
+             ase::commands::cluster::get_ase_cluster_cross_chat_status,
+             ase::commands::cluster::validate_ase_cluster_configuration,
+             // ASE RCON commands
+             ase::commands::rcon::connect_ase_rcon,
+             ase::commands::rcon::send_ase_rcon,
+             ase::commands::rcon::ase_rcon_command,
+             ase::commands::rcon::ase_rcon_broadcast,
+              // ASE Scheduler commands
+              ase::commands::scheduler::get_ase_scheduled_tasks,
+              ase::commands::scheduler::create_ase_scheduled_task,
+              ase::commands::scheduler::toggle_ase_scheduled_task,
+              ase::commands::scheduler::delete_ase_scheduled_task,
+              ase::commands::scheduler::get_ase_scheduler_settings,
+              ase::commands::scheduler::save_ase_scheduler_settings,
+
+              // ASE Discord commands
+              ase::commands::discord::save_ase_discord_config,
+              ase::commands::discord::get_ase_discord_config,
+              ase::commands::discord::test_ase_discord_webhook,
+             ase::commands::discord::save_ase_discord_bridge_config,
+             ase::commands::discord::get_ase_discord_bridge_config,
+             ase::commands::discord::start_ase_discord_bridge,
+             ase::commands::discord::stop_ase_discord_bridge,
+             ase::commands::discord::test_ase_discord_bridge_connection,
+             ase::commands::discord::send_ase_discord_status_update,
+             ase::commands::discord::get_ase_discord_rate_limit_config,
+             ase::commands::discord::set_ase_discord_rate_limit_config,
+              ase::commands::discord::generate_ase_bot_invite_url,
+              // ASE Profile Sync commands
+              ase::commands::profile_sync::list_ase_profiles,
+              ase::commands::profile_sync::copy_ase_profiles,
+              ase::commands::profile_sync::sync_ase_lists,
+              // ASE Players commands
+              ase::commands::players::get_ase_players,
+              ase::commands::players::save_ase_players,
+              // ASE Tools commands
+              ase::commands::tools::check_ase_api_installed,
+              ase::commands::tools::get_installed_ase_plugins,
+              ase::commands::tools::get_ase_tribe_logs,
+              ase::commands::tools::get_local_ip,
+              ase::commands::tools::generate_diagnostics_report,
+              // Boost Profile commands (ASA & ASE)
+              commands::boost::get_boost_profiles,
+              commands::boost::save_boost_profile,
+              commands::boost::delete_boost_profile,
+              commands::boost::get_active_boost_profile,
+              commands::boost::activate_boost_profile,
+              commands::boost::deactivate_boost_profile,
+              commands::boost::get_ase_boost_profiles,
+              commands::boost::save_ase_boost_profile,
+              commands::boost::delete_ase_boost_profile,
+              commands::boost::get_active_ase_boost_profile,
+              commands::boost::activate_ase_boost_profile,
+              commands::boost::deactivate_ase_boost_profile,
+        ])
+        .build(tauri::generate_context!())?
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                crate::utils::single_instance::set_window_ready(false);
+                crate::utils::single_instance::cleanup_active_runtime(
+                    &crate::utils::single_instance::default_runtime_dir(),
+                );
+            }
+        });
+    Ok(())
+}
+
+/// Runs critical startup stages asynchronously so the native splash stays responsive.
+/// Creates the hidden `main` window only after `AppState` is managed so IPC commands never race.
+pub(crate) fn start_critical_initialization(app_handle: tauri::AppHandle) {
+    let Some(startup) = app_handle.try_state::<startup::StartupState>() else {
+        return;
+    };
+    if !startup.try_begin_init() {
+        return;
+    }
+    let startup_state = startup.inner().clone();
+    let disable_gpu = startup_state.disable_gpu;
+    let is_admin = startup_state.is_admin;
+    let start_minimized = startup_state.start_minimized;
+
+    tauri::async_runtime::spawn(async move {
+        let result: Result<(), (String, String)> = async {
+            if app_handle.try_state::<AppState>().is_none() {
+                // Stage 1: Local storage
+                startup_state.emit_progress(&app_handle, "storage", "Preparing local storage...", 1);
+                let app_for_dir = app_handle.clone();
+                let app_dir = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+                    let dir = app_for_dir
+                        .path()
+                        .app_data_dir()
+                        .map_err(|e| format!("Failed to resolve app data directory: {}", e))?;
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("Failed to create app data directory: {}", e))?;
+                    Ok(dir)
+                })
+                .await
+                .map_err(|e| ("storage".to_string(), format!("Storage worker failed: {}", e)))?
+                .map_err(|e| ("storage".to_string(), e))?;
+
+                // Stage 2: Database initialization (with retry & corrupted-DB backup/reset)
+                startup_state.emit_progress(&app_handle, "database", "Initializing database...", 2);
+                let db_dir = app_dir.clone();
+                let db = tokio::task::spawn_blocking(move || -> Result<Database, String> {
+                    let db_path = db_dir.join("asa_manager.db");
+                    let mut db_result = Database::new(db_path.clone());
+                    for attempt in 1..=5 {
+                        if db_result.is_ok() {
+                            break;
+                        }
+                        if let Err(ref e) = db_result {
+                            eprintln!("⚠️ Database init attempt {} failed ({}), retrying...", attempt, e);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        db_result = Database::new(db_path.clone());
+                    }
+
+                    match db_result {
+                        Ok(db) => Ok(db),
+                        Err(e) => {
+                            println!("❌ Database connection failed: {}", e);
+                            println!("⚠️ Attempting to repair by backing up and resetting...");
+
+                            let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+                            let backup_path = db_dir.join(format!("asa_manager_corrupted_{}.db", timestamp));
+
+                            if let Err(rename_err) = std::fs::rename(&db_path, &backup_path) {
+                                eprintln!("Failed to rename corrupted DB: {} (trying copy + remove)", rename_err);
+                                let _ = std::fs::copy(&db_path, &backup_path);
+                                let _ = std::fs::remove_file(&db_path);
+                            } else {
+                                println!("✅ Corrupted DB backed up to: {:?}", backup_path);
+                            }
+                            let _ = std::fs::remove_file(db_dir.join("asa_manager.db-wal"));
+                            let _ = std::fs::remove_file(db_dir.join("asa_manager.db-shm"));
+
+                            Database::new(db_path)
+                                .map_err(|err| format!("Failed to initialize database after reset: {}", err))
+                        }
+                    }
+                })
+                .await
+                .map_err(|e| ("database".to_string(), format!("Database worker failed: {}", e)))?
+                .map_err(|e| ("database".to_string(), e))?;
+
+                // Stage 3: Essential application state & profile metadata
+                startup_state.emit_progress(
+                    &app_handle,
+                    "state",
+                    "Loading server profiles and configuration...",
+                    3,
+                );
+                let ah_state = app_handle.clone();
+                let sys = tokio::task::spawn_blocking(move || {
+                    let mut sys = System::new();
+                    sys.refresh_cpu_all();
+                    sys.refresh_memory();
+                    sys
+                })
+                .await
+                .map_err(|e| ("state".to_string(), format!("System metrics init failed: {}", e)))?;
+
+                services::official_maps::refresh_dynamic_cache_from_db(&db);
+
+                let file_watcher = FileWatcherService::new(ah_state.clone());
+                let log_watcher = LogWatcherService::new(ah_state.clone());
+                let player_intelligence = Arc::new(PlayerIntelligenceService::new());
+                let plugin_manager = Arc::new(PluginManagerService::new(ah_state.clone()));
+                let discord_bridge = Arc::new(DiscordBridgeService::new(
+                    ah_state.clone(),
+                    player_intelligence.clone(),
+                ));
+                let ase_discord_bridge = Arc::new(AseDiscordBridgeService::new(
+                    ah_state.clone(),
+                    player_intelligence.clone(),
+                ));
+                let rcon_service = RconService::with_app_handle(ah_state.clone());
+                let scheduler = Arc::new(SchedulerService::new(ah_state.clone()));
+                let anti_cheat = Arc::new(AntiCheatService::new(ah_state.clone()));
+                let cross_chat = Arc::new(CrossChatService::with_app_handle(
+                    ah_state.clone(),
+                    rcon_service.clone(),
+                ));
+                let advanced_config = Arc::new(AdvancedConfigService::new(ah_state.clone()));
+                let mod_watchdog = Arc::new(ModWatchdogService::new(ah_state.clone()));
+
+                app_handle.manage(AppState {
+                    db: Mutex::new(db),
+                    process_manager: ProcessManager::new(ah_state.clone()),
+                    sys: Mutex::new(sys),
+                    app_handle: ah_state.clone(),
+                    file_watcher,
+                    log_watcher,
+                    discord_bridge,
+                    ase_discord_bridge,
+                    player_intelligence: player_intelligence.clone(),
+                    plugin_manager,
+                    anti_cheat,
+                    scheduler,
+                    cross_chat,
+                    advanced_config,
+                    mod_watchdog,
+                });
+
+                app_handle.manage(RconState(rcon_service));
+                let guardian_service =
+                    Arc::new(tokio::sync::Mutex::new(services::guardian::GuardianService::new()));
+                app_handle.manage(services::guardian::GuardianState(guardian_service));
+                app_handle.manage(player_intelligence);
+            }
+
+            // Stage 4: Prepare hidden main WebView window on the UI thread
+            startup_state.emit_progress(&app_handle, "window", "Opening dashboard...", 4);
+            let has_splash = app_handle
+                .get_webview_window(startup::SPLASH_WINDOW_LABEL)
+                .is_some();
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+            let h_win = app_handle.clone();
+            app_handle
+                .run_on_main_thread(move || {
+                    let res = create_main_window_resilient(&h_win, disable_gpu, is_admin, !has_splash)
+                        .map_err(|e| e.to_string());
+                    let _ = tx.send(res);
+                })
+                .map_err(|e| ("window".to_string(), format!("Failed to schedule main window: {}", e)))?;
+
+            match rx.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return Err(("window".to_string(), e)),
+                Err(_) => return Err(("window".to_string(), "Main window creation channel dropped.".to_string())),
+            }
+
+            // Stage 5: Wait for main React tree first paint (or reveal immediately when minimized to tray)
+            if start_minimized || !has_splash {
+                startup_state.emit_main_ready(&app_handle);
+                startup::complete_transition_to_main(&app_handle);
+            } else {
+                startup_state.emit_progress(&app_handle, "window", "Preparing dashboard interface...", 5);
+                startup::arm_main_ready_watchdog(&app_handle);
+            }
+
+            Ok(())
+        }
+        .await;
+
+        startup_state.end_init();
+
+        if let Err((stage, err)) = result {
+            startup_state.emit_error(&app_handle, &stage, err);
+        }
+    });
+}
+
+/// Starts non-blocking optional background services once the dashboard is ready/revealed.
+pub(crate) fn spawn_background_services(app_handle_root: tauri::AppHandle, safe_mode: bool) {
+    let aumid_handle = app_handle_root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::services::notifications::NotificationService::ensure_windows_aumid_registered(&aumid_handle);
+    });
+
+    if !safe_mode {
+        if let Some(state) = app_handle_root.try_state::<AppState>() {
+            state.scheduler.start();
+            let ac = state.anti_cheat.clone();
+            let ah_ac = app_handle_root.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                ac.load_configs_from_db();
+                ac.start();
+                let _ = ah_ac;
             });
 
-            // 2. Initialize RCON and Guardian state
-            app.manage(RconState(rcon_service.clone()));
-            let guardian_service = Arc::new(tokio::sync::Mutex::new(services::guardian::GuardianService::new()));
-            app.manage(services::guardian::GuardianState(guardian_service.clone()));
-            app.manage(player_intelligence.clone());
-
-            // 3. Start background tasks ONLY AFTER state is managed
-            if !safe_mode {
-                scheduler.start();
-                anti_cheat.load_configs_from_db();
-                anti_cheat.start();
-                if let Some(cfg) = discord_bridge.load_config_from_db() {
+            let db_bridge = state.discord_bridge.clone();
+            let ase_bridge = state.ase_discord_bridge.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(cfg) = db_bridge.load_config_from_db() {
                     if cfg.enabled && !cfg.bot_token.trim().is_empty() {
-                        discord_bridge.clone().start();
+                        db_bridge.start();
                     }
                 }
-                if let Some(cfg) = ase_discord_bridge.load_config_from_db() {
+                if let Some(cfg) = ase_bridge.load_config_from_db() {
                     if cfg.enabled && !cfg.bot_token.trim().is_empty() {
-                        ase_discord_bridge.clone().start();
+                        ase_bridge.start();
                     }
                 }
-                rcon_service.spawn_heartbeat(app_handle.clone());
-                mod_watchdog.start_worker();
-                let cross_chat_restore = cross_chat.clone();
-                let web_panel_app = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = crate::services::web_panel::start_from_db(&web_panel_app).await {
-                        log::warn!("🌐 [WebPanel] Startup check skipped: {}", e);
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-                    cross_chat_restore.restore_enabled_clusters().await;
-                });
+            });
 
-                // Start Guardian Watchdog!
-                let app_handle_for_guardian = app_handle.clone();
-                let guardian_clone = guardian_service.clone();
-                tauri::async_runtime::spawn(async move {
-                    let guard = guardian_clone.lock().await;
-                    guard.start_watchdog(app_handle_for_guardian);
-                });
+            if let Some(rcon_state) = app_handle_root.try_state::<RconState>() {
+                rcon_state.0.spawn_heartbeat(app_handle_root.clone());
             }
+            state.mod_watchdog.start_worker();
 
-            // 4. Spawn Auto-Start and Watcher Logic (after state is managed and services are started)
-            let app_handle_clone = app.handle().clone();
+            let cross_chat_restore = state.cross_chat.clone();
+            let web_panel_app = app_handle_root.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::services::web_panel::start_from_db(&web_panel_app).await {
+                    log::warn!("🌐 [WebPanel] Startup check skipped: {}", e);
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                cross_chat_restore.restore_enabled_clusters().await;
+            });
+        }
+
+        if let Some(guardian_state) = app_handle_root.try_state::<services::guardian::GuardianState>() {
+            let app_handle_for_guardian = app_handle_root.clone();
+            let guardian_clone = guardian_state.0.clone();
+            tauri::async_runtime::spawn(async move {
+                let guard = guardian_clone.lock().await;
+                guard.start_watchdog(app_handle_for_guardian);
+            });
+        }
+    }
+
+    // Spawn process recovery, sequential auto-start, and file watchers asynchronously.
+    let app_handle_clone = app_handle_root.clone();
+    spawn_process_recovery_task(app_handle_clone, safe_mode);
+}
+
+fn spawn_process_recovery_task(app_handle_clone: tauri::AppHandle, safe_mode: bool) {
+    let app_handle_root = app_handle_clone.clone();
             tauri::async_runtime::spawn(async move {
                 // Brief settle wait before recovering live server PIDs without stalling UI startup
                 tokio::time::sleep(std::time::Duration::from_millis(350)).await;
@@ -1257,7 +1918,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             });
 
             // Check and install SteamCMD (supports custom path override)
-            let app_handle = app.handle().clone();
+            let app_handle = app_handle_root.clone();
             tauri::async_runtime::spawn(async move {
                 // Resolve custom SteamCMD path from DB if configured
                 let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {
@@ -1279,530 +1940,15 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 }
             });
 
-            // Warm official map cache from SQLite & run background Steam DLC official map sync
-            if let Some(state) = app.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    services::official_maps::refresh_dynamic_cache_from_db(&db);
-                }
-            }
-            let app_handle_maps = app.handle().clone();
+            // Run background Steam DLC official map sync (cache was already warmed during critical init)
+            let app_handle_maps = app_handle_root.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = services::official_maps::sync_official_maps_internal(&app_handle_maps, false).await {
                     eprintln!("⚠️ [OfficialMaps] Background sync skipped/failed: {}", e);
                 }
             });
-
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            // System commands
-            // System commands
-            commands::notifications::get_notification_preferences,
-            commands::notifications::save_notification_preferences,
-            commands::notifications::get_notifications,
-            commands::notifications::mark_notification_read,
-            commands::notifications::mark_all_notifications_read,
-            commands::notifications::clear_notifications,
-            commands::notifications::emit_global_notification,
-            commands::notifications::send_test_notification,
-            commands::notifications::preview_daily_summary,
-            commands::notifications::trigger_daily_summary_now,
-            commands::notifications::get_reminders,
-            commands::notifications::create_reminder,
-            commands::notifications::update_reminder,
-            commands::notifications::toggle_reminder,
-            commands::notifications::delete_reminder,
-            commands::system::get_system_info,
-            commands::system::get_install_system_specs,
-            commands::system::check_app_update,
-            commands::system::install_app_update,
-            commands::system::select_folder,
-            commands::system::select_file, // <-- New Command
-            commands::system::save_file_dialog,
-            commands::system::select_plugin_zip,
-             commands::system::get_setting,
-             commands::system::set_setting,
-             commands::system::run_diagnostics,
-             commands::system::install_steamcmd,
-             commands::system::set_startup_shortcut,
-             commands::system::set_startup_task_scheduler,
-             commands::system::get_auto_start_config,
-             commands::system::set_auto_start_config,
-             commands::system::set_server_startup_config,
-            commands::system::get_player_counts,
-             commands::system::get_app_logs_dir,
-            commands::system::rollback_to_version,
-            commands::system::uninstall_application,
-            commands::system::validate_steamcmd_path,
-            commands::system::get_steamcmd_dir,
-            // Server commands
-            commands::server::get_all_servers,
-            commands::server::update_server_status_in_db,
-            commands::server::get_server_by_id,
-            commands::server::sync_server_from_ini,
-            commands::server::get_server_version,
-            commands::server::get_latest_server_version,
-            commands::server::install_server,
-            commands::server::start_server,
-            commands::server::start_server_no_mods,
-            commands::server::start_servers_staggered,
-            commands::server::stop_server,
-            commands::server::restart_server,
-            commands::server::delete_server,
-            commands::server::check_server_has_saves,
-            commands::server::update_server,
-            commands::server::update_server_settings,
-            commands::server::clone_server,
-            commands::server::transfer_settings,
-            commands::server::extract_save_data,
-            commands::server::check_server_reachability,
-            commands::server::get_server_logs,
-            commands::server::import_server,
-            commands::server::preview_import_settings,
-            commands::server::show_server_console,
-            commands::server::toggle_automation,
-            commands::server::debug_database_check, // <-- New Command
-            commands::server::repair_steamcmd,
-            commands::server::clear_steamcmd_cache,
-            commands::server::cancel_installation,
-            commands::server::get_steamcmd_health,
-            commands::server::check_port_conflicts,
-            commands::server::get_server_visibility_status,
-            commands::server::move_server, // <-- New Command
-            commands::server::clear_mod_cache,
-            commands::server::diagnose_mod_loading,
-            commands::server::diagnose_server_crash,
-            commands::server::repair_and_recover_server,
-            commands::server::set_auto_update,
-            commands::server::set_update_on_start,
-            commands::server::get_server_update_settings,
-            commands::server::get_all_servers_update_settings,
-            commands::server::get_official_maps,
-            commands::server::sync_official_maps,
-            commands::import::import_non_dedicated_save, // <-- New Command
-            // Mod commands
-            commands::mods::search_mods,
-            commands::mods::get_mod_description,
-            commands::mods::install_mod,
-            commands::mods::uninstall_mod,
-            commands::mods::get_installed_mods,
-            commands::mods::update_mod_order,
-            commands::mods::toggle_mod,
-            commands::mods::toggle_all_mods,
-            commands::mods::verify_mod_integrity,
-            commands::mods::validate_mod_ids,
-            commands::mods::generate_mod_config,
-            commands::mods::apply_mods_to_server,
-            commands::mods::get_mod_install_instructions,
-            commands::mods::hardcore_retry_mods,
-            commands::mods::copy_mods_to_server,
-            commands::mods::verify_curseforge_key,
-            commands::mods::get_mod_categories,
-            commands::mods::get_mod_screenshots,
-            // Modpack & Conflict Scanner commands
-            commands::mods::check_mod_conflicts,
-            commands::mods::export_modpack,
-            commands::mods::import_modpack,
-            commands::mods::sync_banlist,
-            commands::mods::check_server_mod_updates,
-            commands::mods::push_mod_updates,
-            // Config commands
-            commands::config::read_config,
-            commands::config::save_config,
-            commands::config::load_server_config,
-            commands::config::backup_config,
-            commands::config::restore_config,
-            commands::config::list_config_backups,
-            // Config generator commands
-            commands::config::get_map_profiles,
-            commands::config::get_map_profile,
-            commands::config::preview_game_user_settings,
-            commands::config::preview_game_ini,
-            commands::config::generate_startup_command,
-            commands::config::apply_map_profile_to_config,
-            commands::config::write_server_configs,
-            commands::config::backup_all_configs,
-            commands::config::get_default_config,
-            // Cluster commands
-            commands::cluster::create_cluster,
-            commands::cluster::scan_existing_clusters,
-            commands::cluster::update_cluster,
-            commands::cluster::get_clusters,
-            commands::cluster::delete_cluster,
-            commands::cluster::add_server_to_cluster,
-            commands::cluster::remove_server_from_cluster,
-            commands::cluster::validate_cluster_path,
-            commands::cluster::get_cluster_status,
-            commands::cluster::start_cluster,
-            commands::cluster::stop_cluster,
-            commands::cluster::restart_cluster,
-            commands::cluster::toggle_cluster_cross_chat,
-            commands::cluster::get_cluster_cross_chat_status,
-            commands::cluster::get_cluster_cross_chat_config,
-            commands::cluster::save_cluster_cross_chat_config,
-            commands::cluster::apply_lacc_mod_to_cluster,
-            commands::cluster::install_crosschat_ascended_plugin,
-            commands::cluster::test_mysql_connection,
-            commands::cluster::validate_cluster_configuration,
-            // Cluster Topology & Operations commands
-            commands::cluster_ops::diagnose_cluster_health,
-            commands::cluster_ops::apply_cluster_health_fix,
-            commands::cluster_ops::preview_cluster_sync,
-            commands::cluster_ops::apply_cluster_sync,
-            commands::cluster_ops::create_cluster_backup,
-            commands::cluster_ops::list_cluster_backups,
-            commands::cluster_ops::preview_cluster_backup_restore,
-            commands::cluster_ops::restore_cluster_backup,
-            commands::cluster_ops::start_cluster_rolling_restart,
-            commands::cluster_ops::control_cluster_rolling_restart,
-            commands::cluster_ops::get_cluster_rolling_restart_status,
-            commands::cluster_ops::save_custom_map_thumbnail,
-            commands::cluster_ops::remove_custom_map_thumbnail,
-            commands::cluster_ops::get_custom_map_thumbnails,
-            commands::cluster_ops::save_cluster_ui_layout,
-            commands::cluster_ops::get_cluster_ui_layout,
-            commands::rcon::rcon_connect,
-            commands::rcon::rcon_disconnect,
-            commands::rcon::rcon_send_command,
-            commands::rcon::rcon_get_players,
-            commands::rcon::rcon_broadcast,
-            commands::rcon::rcon_kick_player,
-            commands::rcon::rcon_ban_player,
-            commands::rcon::rcon_unban_player,
-            commands::rcon::rcon_save_world,
-            commands::rcon::rcon_destroy_wild_dinos,
-            commands::rcon::rcon_set_time,
-            commands::rcon::rcon_message_player,
-            commands::rcon::rcon_is_connected,
-            commands::rcon::start_log_stream,
-            commands::rcon::stop_log_stream,
-            commands::rcon::rcon_execute_cluster_command,
-            commands::rcon::rcon_validate_save,
-            commands::rcon::rcon_resolve_player_ids,
-            // Discord panel commands
-            commands::discord_panel::get_cluster_servers_health,
-            commands::discord_panel::get_active_players,
-            commands::discord_panel::get_discord_bridge_status,
-            // Guardian commands
-            services::guardian::get_server_health,
-            services::guardian::get_all_server_health,
-            services::guardian::set_auto_restart,
-            services::guardian::get_crash_log,
-            services::guardian::register_server_pid,
-            // Player Intelligence commands
-            commands::player::get_player_stats,
-            commands::player::get_all_players,
-            commands::player::get_player_sessions,
-            commands::player::update_player_notes,
-            commands::player::set_player_whitelist,
-            commands::player::set_player_ban,
-            commands::player::record_player_session,
-            commands::player::search_players,
-             // Plugin commands
-             commands::plugin::check_plugin_status,
-             commands::plugin::check_asa_api_installed,
-             commands::plugin::install_asa_api,
-             commands::plugin::get_plugin_directory,
-             commands::plugin::import_plugin_archive,
-             commands::plugin::scan_plugins,
-             commands::plugin::uninstall_plugin,
-             commands::plugin::toggle_plugin,
-             commands::plugin::set_all_plugins_enabled,
-             commands::plugin::open_plugin_folder,
-             commands::plugin::create_default_plugin,
-             commands::plugin::toggle_api_loader,
-                 // Chat Translator Commands
-              commands::chat_translator::get_translator_config,
-              commands::chat_translator::save_translator_config,
-              commands::chat_translator::get_translator_player_prefs,
-              commands::chat_translator::save_translator_player_pref,
-              commands::chat_translator::delete_translator_player_pref,
-              commands::chat_translator::get_translator_stats,
-              commands::chat_translator::reset_translator_stats,
-              commands::chat_translator::install_translator_plugin,
-              commands::chat_translator::uninstall_translator_plugin,
-            // File Manager commands
-            commands::file_manager::read_directory,
-            commands::file_manager::read_file_content,
-            commands::file_manager::write_file_content,
-            commands::file_manager::get_parent_directory,
-            commands::file_manager::get_disks,
-            commands::file_manager::create_directory,
-            commands::file_manager::rename_item,
-            commands::file_manager::delete_item,
-            commands::file_manager::open_in_explorer,
-            // Firewall commands
-            commands::firewall::get_all_servers_firewall_status,
-            commands::firewall::get_firewall_status,
-            commands::firewall::create_firewall_rules,
-            commands::firewall::remove_firewall_rules,
-            commands::firewall::create_all_firewall_rules,
-            commands::firewall::get_all_ase_servers_firewall_status,
-            commands::firewall::get_ase_firewall_status,
-            commands::firewall::create_ase_firewall_rules,
-            commands::firewall::remove_ase_firewall_rules,
-            commands::firewall::create_all_ase_firewall_rules,
-            commands::firewall::configure_ase_firewall,
-            commands::firewall::configure_firewall,
-            // Manual port commands
-            commands::firewall::check_manual_port_status,
-            commands::firewall::create_manual_firewall_rule,
-            commands::firewall::remove_manual_firewall_rule,
-            commands::firewall::create_manual_firewall_rules,
-            // System commands
-            commands::system::optimize_memory,
-            commands::system::set_process_priority,
-            commands::system::toggle_eco_mode,
-            commands::system::request_admin_privileges, // <-- New Command
-            commands::system::get_platform_info,
-            
-            // Hardware commands
-            commands::hardware::get_cpu_topology,
-            commands::hardware::get_hardware_allocation,
-            commands::hardware::save_hardware_allocation,
-            // Anti-Cheat commands
-            commands::anti_cheat::get_anti_cheat_config,
-            commands::anti_cheat::save_anti_cheat_config,
-            commands::anti_cheat::get_anti_cheat_logs,
-
-            // Cross Chat Commands
-             commands::cross_chat::enable_cross_chat,
-             commands::cross_chat::disable_cross_chat,
-             commands::cross_chat::is_cross_chat_enabled,
-
-             // Advanced Config
-             commands::advanced_config::get_event_profiles,
-             commands::advanced_config::save_event_profile,
-             commands::advanced_config::activate_event_profile,
-             commands::advanced_config::get_transfer_policy,
-             commands::advanced_config::save_transfer_policy,
-
-             utils::admin_check::check_is_admin,
-
-             // Discord Bridge Commands
-             commands::discord::save_discord_bridge_config,
-             commands::discord::get_discord_bridge_config,
-             commands::discord::start_discord_bridge,
-             commands::discord::stop_discord_bridge,
-             commands::discord::test_discord_bridge_connection,
-             commands::discord::generate_bot_invite_url,
-             commands::discord::get_discord_player_links,
-             commands::discord::unlink_discord_player,
-             commands::discord::send_discord_status_update,
-             commands::discord::get_discord_rate_limit_config,
-             commands::discord::set_discord_rate_limit_config,
-             commands::discord::get_discord_audit_logs,
-             commands::discord::clear_discord_audit_logs,
-             commands::discord::get_discord_diagnostics,
-             commands::discord::trigger_discord_setup,
-             commands::discord::refresh_discord_dashboard,
-             commands::discord::measure_discord_gateway_ping,
-             commands::discord::send_discord_hub_message,
-
-             // AI Agent Commands
-             commands::ai::ai_chat,
-             commands::ai::ai_chat_stream,
-             commands::ai::lmstudio_list_models,
-
-             // Tribe Log Commands
-              commands::tribe_log::get_tribe_logs,
-
-              // Community Commands
-              commands::community::get_support_tickets,
-              commands::community::update_ticket_status,
-              commands::community::get_discord_users,
-              commands::community::add_player_points,
-
-              // Local Backup Commands
-              commands::backup::create_backup,
-              commands::backup::get_backups,
-              commands::backup::restore_backup,
-            commands::backup::safety::preview_restore,
-            commands::backup::safety::apply_restore,
-              commands::backup::delete_backup,
-              commands::backup::verify_backup,
-              commands::backup::get_backup_contents,
-              commands::backup::cleanup_old_backups,
-              commands::backup::get_backup_policy,
-              commands::backup::save_backup_policy,
-              commands::backup::update_backup_label,
-              commands::backup::update_backup_notes,
-              commands::backup::toggle_backup_protection,
-              // Cloud Backup Sync Commands
-              commands::cloud_backup::get_cloud_backup_config,
-              commands::cloud_backup::save_cloud_backup_config,
-              commands::cloud_backup::test_cloud_backup_connection,
-              commands::cloud_backup::upload_backup_to_cloud,
-              commands::cloud_backup::list_cloud_backups,
-              commands::cloud_backup::download_cloud_backup,
-              // Binary Save Inspector & Granular Restore Commands
-              commands::save_inspector::inspect_server_saves,
-              commands::save_inspector::list_backup_save_entries,
-              commands::save_inspector::restore_backup_save_entry,
-              // LAN Web Remote Panel Commands
-              commands::web_panel::get_web_panel_status,
-              commands::web_panel::save_web_panel_config,
-              commands::web_panel::regenerate_web_panel_token,
-
-              // Mod Watchdog Commands
-             commands::watchdog::get_watchdog_config,
-             commands::watchdog::set_watchdog_config,
-
-             // ASA Scheduler Commands
-             commands::scheduler::get_scheduled_tasks,
-             commands::scheduler::create_scheduled_task,
-             commands::scheduler::toggle_scheduled_task,
-             commands::scheduler::delete_scheduled_task,
-             commands::scheduler::update_task_last_run,
-             commands::scheduler::get_scheduler_settings,
-             commands::scheduler::save_scheduler_settings,
-             commands::routines::get_routines,
-             commands::routines::save_routine,
-             commands::routines::delete_routine,
-             commands::routines::set_routine_enabled,
-             commands::routines::run_routine_now,
-             commands::routines::cancel_routine,
-             commands::routines::get_running_routines,
-
-             // ═══ ASE Module Commands ═══
-             // ASE Server commands
-             ase::commands::server::get_ase_servers,
-             ase::commands::server::get_ase_server_by_id,
-             ase::commands::server::create_ase_server,
-             ase::commands::server::delete_ase_server,
-             ase::commands::server::update_ase_server,
-             ase::commands::server::install_ase_server,
-             ase::commands::server::update_ase_server_install,
-             ase::commands::server::start_ase_server,
-             ase::commands::server::stop_ase_server,
-             ase::commands::server::get_ase_server_status,
-             ase::commands::server::get_ase_launch_arguments,
-             ase::commands::server::reset_ase_server,
-             ase::commands::server::restart_ase_server,
-             ase::commands::server::import_ase_server,
-             ase::commands::server::clone_ase_server,
-             ase::commands::server::transfer_ase_settings,
-              ase::commands::server::extract_ase_save_data,
-              ase::commands::server::validate_ase_install_path,
-              ase::commands::server::run_ase_preflight_check,
-              ase::commands::server::diagnose_ase_server_visibility,
-              ase::commands::server::join_ase_server,
-              ase::commands::server::get_ase_server_version,
-              ase::commands::server::get_latest_ase_server_version,
-              ase::commands::import::import_ase_save,
-              // ASE Mod commands
-              ase::commands::mods::search_ase_workshop,
-              ase::commands::mods::get_ase_workshop_details,
-              ase::commands::mods::download_ase_workshop_mod,
-              ase::commands::mods::remove_ase_workshop_mod,
-              ase::commands::mods::get_installed_ase_mods,
-              ase::commands::mods::update_ase_mod_order,
-              ase::commands::mods::toggle_ase_mod,
-              ase::commands::mods::force_download_ase_mod,
-              ase::commands::mods::force_reinstall_ase_mod,
-              ase::commands::mods::validate_ase_mod,
-              ase::commands::mods::repair_ase_mod,
-              ase::commands::mods::clear_ase_workshop_cache,
-              ase::commands::mods::get_ase_workshop_details_batch,
-              ase::commands::mods::batch_download_ase_mods,
-              // ASE Config commands
-               ase::commands::config::read_ase_config,
-               ase::commands::config::write_ase_config,
-               ase::commands::config::validate_ase_config,
-               ase::commands::config::sync_ase_server_from_ini,
-              ase::commands::config::get_ase_config_diagnostics,
-              crate::services::mod_validator::diagnose_spawn_issues,
-             ase::commands::config_advanced::read_ase_ini,
-             ase::commands::config_advanced::write_ase_ini,
-             ase::commands::config_advanced::read_ase_ini_raw,
-             ase::commands::config_advanced::write_ase_ini_raw,
-             ase::commands::config_advanced::create_ase_config_backup,
-             ase::commands::config_advanced::list_ase_config_backups,
-             ase::commands::config_advanced::restore_ase_config_backup,
-             // ASE Backup commands
-             ase::commands::backup::create_ase_backup,
-            ase::commands::backup::create_ase_backup_with_options,
-             ase::commands::backup::list_ase_backups,
-             ase::commands::backup::restore_ase_backup,
-             ase::commands::backup::delete_ase_backup,
-             // ASE Cluster commands
-             ase::commands::cluster::create_ase_cluster,
-             ase::commands::cluster::get_ase_clusters,
-             ase::commands::cluster::update_ase_cluster,
-             ase::commands::cluster::delete_ase_cluster,
-             ase::commands::cluster::add_ase_server_to_cluster,
-             ase::commands::cluster::remove_ase_server_from_cluster,
-             ase::commands::cluster::get_ase_cluster_status,
-             ase::commands::cluster::start_ase_cluster,
-             ase::commands::cluster::stop_ase_cluster,
-             ase::commands::cluster::restart_ase_cluster,
-             ase::commands::cluster::toggle_ase_cluster_cross_chat,
-             ase::commands::cluster::get_ase_cluster_cross_chat_status,
-             ase::commands::cluster::validate_ase_cluster_configuration,
-             // ASE RCON commands
-             ase::commands::rcon::connect_ase_rcon,
-             ase::commands::rcon::send_ase_rcon,
-             ase::commands::rcon::ase_rcon_command,
-             ase::commands::rcon::ase_rcon_broadcast,
-              // ASE Scheduler commands
-              ase::commands::scheduler::get_ase_scheduled_tasks,
-              ase::commands::scheduler::create_ase_scheduled_task,
-              ase::commands::scheduler::toggle_ase_scheduled_task,
-              ase::commands::scheduler::delete_ase_scheduled_task,
-              ase::commands::scheduler::get_ase_scheduler_settings,
-              ase::commands::scheduler::save_ase_scheduler_settings,
-
-              // ASE Discord commands
-              ase::commands::discord::save_ase_discord_config,
-              ase::commands::discord::get_ase_discord_config,
-              ase::commands::discord::test_ase_discord_webhook,
-             ase::commands::discord::save_ase_discord_bridge_config,
-             ase::commands::discord::get_ase_discord_bridge_config,
-             ase::commands::discord::start_ase_discord_bridge,
-             ase::commands::discord::stop_ase_discord_bridge,
-             ase::commands::discord::test_ase_discord_bridge_connection,
-             ase::commands::discord::send_ase_discord_status_update,
-             ase::commands::discord::get_ase_discord_rate_limit_config,
-             ase::commands::discord::set_ase_discord_rate_limit_config,
-              ase::commands::discord::generate_ase_bot_invite_url,
-              // ASE Profile Sync commands
-              ase::commands::profile_sync::list_ase_profiles,
-              ase::commands::profile_sync::copy_ase_profiles,
-              ase::commands::profile_sync::sync_ase_lists,
-              // ASE Players commands
-              ase::commands::players::get_ase_players,
-              ase::commands::players::save_ase_players,
-              // ASE Tools commands
-              ase::commands::tools::check_ase_api_installed,
-              ase::commands::tools::get_installed_ase_plugins,
-              ase::commands::tools::get_ase_tribe_logs,
-              ase::commands::tools::get_local_ip,
-              ase::commands::tools::generate_diagnostics_report,
-              // Boost Profile commands (ASA & ASE)
-              commands::boost::get_boost_profiles,
-              commands::boost::save_boost_profile,
-              commands::boost::delete_boost_profile,
-              commands::boost::get_active_boost_profile,
-              commands::boost::activate_boost_profile,
-              commands::boost::deactivate_boost_profile,
-              commands::boost::get_ase_boost_profiles,
-              commands::boost::save_ase_boost_profile,
-              commands::boost::delete_ase_boost_profile,
-              commands::boost::get_active_ase_boost_profile,
-              commands::boost::activate_ase_boost_profile,
-              commands::boost::deactivate_ase_boost_profile,
-        ])
-        .build(tauri::generate_context!())?
-        .run(|_app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                crate::utils::single_instance::set_window_ready(false);
-                crate::utils::single_instance::cleanup_active_runtime(
-                    &crate::utils::single_instance::default_runtime_dir(),
-                );
-            }
-        });
-    Ok(())
 }
+
 
 #[cfg(all(test, windows))]
 mod startup_unit_tests {

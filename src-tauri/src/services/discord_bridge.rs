@@ -145,6 +145,14 @@ pub struct DiscordBridgeStatus {
     pub active_worker_count: u64,
     #[serde(default)]
     pub reconnect_count: u64,
+    #[serde(default)]
+    pub server_list_last_result: Option<String>,
+    #[serde(default)]
+    pub server_list_last_updated: Option<String>,
+    #[serde(default)]
+    pub player_list_last_result: Option<String>,
+    #[serde(default)]
+    pub player_list_last_updated: Option<String>,
 }
 
 impl BridgeConfigView for DiscordBridgeConfig {
@@ -285,6 +293,46 @@ struct ClusterServerInfo {
     last_started: Option<String>,
 }
 
+fn build_server_select_options(
+    servers: &[ClusterServerInfo],
+    player_counts: &HashMap<i64, i32>,
+) -> Vec<serde_json::Value> {
+    servers
+        .iter()
+        .take(25)
+        .map(|s| {
+            let player_count = player_counts.get(&s.id).unwrap_or(&0);
+            let (status_icon, status_text) = match s.status.as_str() {
+                "online" | "running" => ("🟢", "Online"),
+                "starting" => ("🟡", "Starting"),
+                "stopped" => ("🔴", "Offline"),
+                "crashed" => ("💥", "Crashed"),
+                "updating" | "updates" => ("🔄", "Updating"),
+                "restarting" => ("🔁", "Restarting"),
+                "repairing" => ("🔧", "Repairing"),
+                "startup_timeout" => ("⏰", "Timed Out"),
+                _ => ("🔴", "Offline"),
+            };
+            let label: String = format!("Server #{}: {}", s.id, s.name)
+                .chars()
+                .take(100)
+                .collect();
+            let desc_opt: String = format!(
+                "{} {} | Players: {}/{}",
+                status_icon, status_text, player_count, s.max_players
+            )
+            .chars()
+            .take(100)
+            .collect();
+            json!({
+                "label": label,
+                "value": s.id.to_string(),
+                "description": desc_opt
+            })
+        })
+        .collect()
+}
+
 /// Gateway Handler with AppHandle access
 struct GatewayHandler {
     app_handle: AppHandle,
@@ -351,13 +399,15 @@ impl GatewayHandler {
             Some(m) => m.roles.iter().map(|r| r.to_string()).collect(),
             None => {
                 if let Ok(guild_id) = guild_id_str.parse::<u64>() {
-                    match ctx
-                        .http
-                        .get_member(serenity::model::id::GuildId::new(guild_id), msg.author.id)
-                        .await
+                    match tokio::time::timeout(
+                        bridge_core::DISCORD_HTTP_TIMEOUT,
+                        ctx.http
+                            .get_member(serenity::model::id::GuildId::new(guild_id), msg.author.id),
+                    )
+                    .await
                     {
-                        Ok(m) => m.roles.iter().map(|r| r.to_string()).collect(),
-                        Err(_) => return false,
+                        Ok(Ok(m)) => m.roles.iter().map(|r| r.to_string()).collect(),
+                        Ok(Err(_)) | Err(_) => return false,
                     }
                 } else {
                     return false;
@@ -522,14 +572,26 @@ impl SerenityEventHandler for GatewayHandler {
         if let Some(gid_str) = guild_id_str {
             if let Ok(gid) = gid_str.parse::<u64>() {
                 let guild_id = serenity::model::id::GuildId::new(gid);
-                match guild_id.set_commands(&ctx.http, commands.clone()).await {
-                    Ok(_) => log::info!("✅ Slash commands registered for guild {}", gid),
-                    Err(e) => log::error!("❌ Failed to register slash commands for guild: {}", e),
+                match tokio::time::timeout(
+                    bridge_core::DISCORD_HTTP_TIMEOUT,
+                    guild_id.set_commands(&ctx.http, commands.clone()),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => log::info!("✅ Slash commands registered for guild {}", gid),
+                    Ok(Err(e)) => log::error!("❌ Failed to register slash commands for guild: {}", e),
+                    Err(_) => log::error!("❌ Timed out registering slash commands for guild {}", gid),
                 }
             } else {
-                match Command::set_global_commands(&ctx.http, commands).await {
-                    Ok(_) => log::info!("✅ Global slash commands registered successfully"),
-                    Err(e) => log::error!("❌ Failed to register global slash commands: {}", e),
+                match tokio::time::timeout(
+                    bridge_core::DISCORD_HTTP_TIMEOUT,
+                    Command::set_global_commands(&ctx.http, commands),
+                )
+                .await
+                {
+                    Ok(Ok(_)) => log::info!("✅ Global slash commands registered successfully"),
+                    Ok(Err(e)) => log::error!("❌ Failed to register global slash commands: {}", e),
+                    Err(_) => log::error!("❌ Timed out registering global slash commands"),
                 }
             }
         }
@@ -559,14 +621,34 @@ impl SerenityEventHandler for GatewayHandler {
         let is_read = matches!(
             &interaction,
             Interaction::Command(c) if matches!(c.data.name.as_str(), "status" | "players" | "player")
+        ) || matches!(
+            &interaction,
+            Interaction::Component(c) if matches!(c.data.custom_id.as_str(), "cluster_refresh" | "select_server_dashboard")
         );
 
         let Some(permit) = (if is_read {
             executor.try_acquire_read()
         } else {
-            executor.try_acquire_write()
+            executor.try_acquire_dispatch()
         }) else {
             log::warn!("[DiscordDiag] bridge=ASA event=interaction_rejected_busy id={}", interaction_id);
+            let http = ctx.http.clone();
+            tauri::async_runtime::spawn(async move {
+                let busy_msg = serenity::all::CreateInteractionResponse::Message(
+                    serenity::all::CreateInteractionResponseMessage::new()
+                        .content("⏳ Bot is currently busy handling other requests. Please try again in a moment.")
+                        .ephemeral(true),
+                );
+                let _ = tokio::time::timeout(Duration::from_secs(3), async move {
+                    match interaction {
+                        Interaction::Command(c) => { let _ = c.create_response(&http, busy_msg).await; }
+                        Interaction::Component(c) => { let _ = c.create_response(&http, busy_msg).await; }
+                        Interaction::Modal(m) => { let _ = m.create_response(&http, busy_msg).await; }
+                        _ => {}
+                    }
+                })
+                .await;
+            });
             return;
         };
 
@@ -938,18 +1020,25 @@ impl SerenityEventHandler for GatewayHandler {
                             format!("📢 Broadcasting to server {}: {}", server_id, message),
                         )
                         .await;
-
-                    let rcon_state = self.app_handle.state::<crate::commands::rcon::RconState>();
-                    let rcon_service = &rcon_state.inner().0;
-
-                    match rcon_service.broadcast(server_id, &message).await {
-                        Ok(_) => {
-                            let _ = msg.reply(&ctx.http, "✅ Message sent.").await;
+                    let app = self.app_handle.clone();
+                    let http = ctx.http.clone();
+                    let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let res = executor
+                            .run_mutating("ASA", "!broadcast", Some(server_id), move |_corr| async move {
+                                let Some(rcon_state) = app.try_state::<crate::commands::rcon::RconState>() else {
+                                    return Err("RCON service unavailable".to_string());
+                                };
+                                rcon_state.inner().0.broadcast(server_id, &message).await.map(|_| ())
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
+                            Ok(()) => { let _ = channel_id.say(&http, "✅ Message sent.").await; }
+                            Err(e) => { let _ = channel_id.say(&http, format!("❌ Failed: {}", e)).await; }
                         }
-                        Err(e) => {
-                            let _ = msg.reply(&ctx.http, format!("❌ Failed: {}", e)).await;
-                        }
-                    }
+                    });
                 } else {
                     let _ = msg.reply(&ctx.http, "❌ Invalid Server ID").await;
                 }
@@ -966,7 +1055,7 @@ impl SerenityEventHandler for GatewayHandler {
                     return;
                 }
                 if let Ok(server_id) = args[0].parse::<i64>() {
-                    let steam_id = args[1];
+                    let steam_id = args[1].to_string();
                     let _ = msg
                         .reply(
                             &ctx.http,
@@ -976,21 +1065,30 @@ impl SerenityEventHandler for GatewayHandler {
                             ),
                         )
                         .await;
-
-                    let rcon_state = self.app_handle.state::<crate::commands::rcon::RconState>();
-                    let rcon_service = &rcon_state.inner().0;
-
-                    match rcon_service
-                        .kick_player(server_id, steam_id, Some("Kicked by Admin via Discord"))
-                        .await
-                    {
-                        Ok(_) => {
-                            let _ = msg.reply(&ctx.http, "✅ Player kicked.").await;
+                    let app = self.app_handle.clone();
+                    let http = ctx.http.clone();
+                    let channel_id = msg.channel_id;
+                    let executor = self.command_executor.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let res = executor
+                            .run_mutating("ASA", "!kick", Some(server_id), move |_corr| async move {
+                                let Some(rcon_state) = app.try_state::<crate::commands::rcon::RconState>() else {
+                                    return Err("RCON service unavailable".to_string());
+                                };
+                                rcon_state
+                                    .inner()
+                                    .0
+                                    .kick_player(server_id, &steam_id, Some("Kicked by Admin via Discord"))
+                                    .await
+                                    .map(|_| ())
+                            })
+                            .await
+                            .and_then(|r| r);
+                        match res {
+                            Ok(()) => { let _ = channel_id.say(&http, "✅ Player kicked.").await; }
+                            Err(e) => { let _ = channel_id.say(&http, format!("❌ Failed: {}", e)).await; }
                         }
-                        Err(e) => {
-                            let _ = msg.reply(&ctx.http, format!("❌ Failed: {}", e)).await;
-                        }
-                    };
+                    });
                 } else {
                     let _ = msg.reply(&ctx.http, "❌ Invalid Server ID").await;
                 }
@@ -1184,59 +1282,59 @@ impl DiscordBridgeService {
         }
     }
 
+    fn parse_config_row(row: &rusqlite::Row) -> rusqlite::Result<DiscordBridgeConfig> {
+        let admin_roles_json: Option<String> = row.get(16)?;
+        let mod_roles_json: Option<String> = row.get(17)?;
+
+        let admin_role_ids = admin_roles_json
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let moderator_role_ids = mod_roles_json
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let interval: u64 = row.get::<_, Option<i64>>(27)?.unwrap_or(60) as u64;
+
+        Ok(DiscordBridgeConfig {
+            cluster_id: row.get(0)?,
+            enabled: row.get::<_, i32>(1)? != 0,
+            bot_token: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            guild_id: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            channel_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            game_to_discord: row.get::<_, i32>(5)? != 0,
+            discord_to_game: row.get::<_, i32>(6)? != 0,
+            server_list_enabled: row.get::<_, i32>(7)? != 0,
+            server_list_channel_id: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+            server_list_message_id: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            player_list_enabled: row.get::<_, i32>(10)? != 0,
+            player_list_channel_id: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+            player_list_message_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+            show_tribe_names: row.get::<_, i32>(13)? != 0,
+            show_playtime: row.get::<_, i32>(14)? != 0,
+            admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
+            admin_role_ids,
+            moderator_role_ids,
+            notifications_channel_id: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
+            notify_player_join_leave: row.get::<_, i32>(19)? != 0,
+            notify_server_crashes: row.get::<_, i32>(20)? != 0,
+            notify_server_recovery: row.get::<_, i32>(21)? != 0,
+            notify_scheduled_restarts: row.get::<_, i32>(22)? != 0,
+            notify_backup_completion: row.get::<_, i32>(23)? != 0,
+            notify_performance_alerts: row.get::<_, i32>(24)? != 0,
+            notify_mod_watchdog: row.get::<_, i32>(25)? != 0,
+            notify_anti_cheat: row.get::<_, i32>(26)? != 0,
+            status_update_interval: if interval == 0 { 60 } else { interval },
+        })
+    }
+
     /// Load the first enabled bridge config from the database.
     /// Used at startup to auto-load config without waiting for a frontend call.
-        pub fn load_config_from_db(&self) -> Option<DiscordBridgeConfig> {
+    pub fn load_config_from_db(&self) -> Option<DiscordBridgeConfig> {
         use tauri::Manager;
         let state = self.app_handle.try_state::<crate::AppState>()?;
         let db = state.db.lock().ok()?;
         let conn = db.get_connection().ok()?;
-
-        let parse_row = |row: &rusqlite::Row| -> rusqlite::Result<DiscordBridgeConfig> {
-            let admin_roles_json: Option<String> = row.get(16)?;
-            let mod_roles_json: Option<String> = row.get(17)?;
-            
-            let admin_role_ids = admin_roles_json
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
-                
-            let moderator_role_ids = mod_roles_json
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
-
-            let interval: u64 = row.get::<_, Option<i64>>(27)?.unwrap_or(60) as u64;
-
-            Ok(DiscordBridgeConfig {
-                cluster_id: row.get(0)?,
-                enabled: row.get::<_, i32>(1)? != 0,
-                bot_token: row.get(2)?,
-                guild_id: row.get(3)?,
-                channel_id: row.get(4)?,
-                game_to_discord: row.get::<_, i32>(5)? != 0,
-                discord_to_game: row.get::<_, i32>(6)? != 0,
-                server_list_enabled: row.get::<_, i32>(7)? != 0,
-                server_list_channel_id: row.get(8)?,
-                server_list_message_id: row.get(9)?,
-                player_list_enabled: row.get::<_, i32>(10)? != 0,
-                player_list_channel_id: row.get(11)?,
-                player_list_message_id: row.get(12)?,
-                show_tribe_names: row.get::<_, i32>(13)? != 0,
-                show_playtime: row.get::<_, i32>(14)? != 0,
-                admin_channel_id: row.get::<_, Option<String>>(15)?.unwrap_or_default(),
-                admin_role_ids,
-                moderator_role_ids,
-                notifications_channel_id: row.get::<_, Option<String>>(18)?.unwrap_or_default(),
-                notify_player_join_leave: row.get::<_, i32>(19)? != 0,
-                notify_server_crashes: row.get::<_, i32>(20)? != 0,
-                notify_server_recovery: row.get::<_, i32>(21)? != 0,
-                notify_scheduled_restarts: row.get::<_, i32>(22)? != 0,
-                notify_backup_completion: row.get::<_, i32>(23)? != 0,
-                notify_performance_alerts: row.get::<_, i32>(24)? != 0,
-                notify_mod_watchdog: row.get::<_, i32>(25)? != 0,
-                notify_anti_cheat: row.get::<_, i32>(26)? != 0,
-                status_update_interval: if interval == 0 { 60 } else { interval },
-            })
-        };
 
         // ASA discord_bridge loads exclusively from discord_bridge_config (ASE uses ase_discord_bridge_config)
         conn.query_row(
@@ -1251,7 +1349,7 @@ impl DiscordBridgeService {
                     notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
              FROM discord_bridge_config WHERE enabled = 1 LIMIT 1",
             [],
-            &parse_row,
+            Self::parse_config_row,
         ).ok()
     }
 
@@ -1727,11 +1825,25 @@ impl DiscordBridgeService {
                 if !latest.enabled {
                     return Ok(());
                 }
+                let mut errs = Vec::new();
                 if latest.server_list_enabled && !latest.server_list_channel_id.is_empty() {
-                    self.update_server_list(&latest).await?;
+                    if let Err(e) = self.update_server_list(&latest).await {
+                        log::error!("❌ [ASA Discord] server_list refresh failed: {}", e);
+                        errs.push(format!("server_list: {}", e));
+                    }
+                } else {
+                    self.health.record_dashboard_target("server_list", "skipped");
                 }
                 if latest.player_list_enabled && !latest.player_list_channel_id.is_empty() {
-                    self.update_player_list(&latest).await?;
+                    if let Err(e) = self.update_player_list(&latest).await {
+                        log::error!("❌ [ASA Discord] player_list refresh failed: {}", e);
+                        errs.push(format!("player_list: {}", e));
+                    }
+                } else {
+                    self.health.record_dashboard_target("player_list", "skipped");
+                }
+                if !errs.is_empty() {
+                    return Err(errs.join(" | "));
                 }
                 Ok(())
             })
@@ -1843,8 +1955,8 @@ impl DiscordBridgeService {
             log::info!("   - Server #{}: {} | status: {} | max_players: {}", s.id, s.name, s.status, s.max_players);
         }
 
+        let select_options = build_server_select_options(&servers, &player_counts);
         let mut desc = format!("⏱️ **Live Status Dashboard** • Updated: <t:{}:R>\n\n", chrono::Utc::now().timestamp());
-        let mut select_options = Vec::new();
 
         for s in &servers {
             let player_count = player_counts.get(&s.id).unwrap_or(&0);
@@ -1881,12 +1993,6 @@ impl DiscordBridgeService {
                 "{} **{}** `(#{})`\n└ Status: `{}` | Players: `[ {} / {} ]` | Uptime: {}\n\n",
                 status_icon, s.name, s.id, s.status.to_uppercase(), player_count, s.max_players, uptime_str
             ));
-
-            select_options.push(json!({
-                "label": format!("Server #{}: {}", s.id, s.name.chars().take(45).collect::<String>()),
-                "value": s.id.to_string(),
-                "description": format!("{} {} | Players: {}/{}", status_icon, status_text, player_count, s.max_players)
-            }));
         }
 
         if servers.is_empty() {
@@ -2046,9 +2152,16 @@ impl DiscordBridgeService {
 
         let is_server_list = msg_type == "server_list";
         if message_id.is_empty() {
-            let new_id = self
+            let new_id = match self
                 .send_discord_message(channel_id, &bot_token, payload)
-                .await?;
+                .await
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    self.health.record_dashboard_target(msg_type, "error");
+                    return Err(e);
+                }
+            };
             let svc_db = self.clone();
             let id_save = new_id.clone();
             let _ = run_db_blocking("ASA", "save_message_id_to_db", move || {
@@ -2056,17 +2169,47 @@ impl DiscordBridgeService {
             })
             .await;
             self.update_in_memory_message_id(msg_type, &new_id).await;
+            self.health.record_dashboard_target(msg_type, "created");
+            let _ = self.app_handle.emit(
+                "discord-dashboard-message-updated",
+                json!({
+                    "cluster_id": cluster_id,
+                    "is_ase": false,
+                    "msg_type": msg_type,
+                    "message_id": new_id,
+                }),
+            );
+            log::info!(
+                "📊 [ASA Discord] Created {} message {} in channel {} (cluster {})",
+                msg_type,
+                new_id,
+                channel_id,
+                cluster_id
+            );
         } else if let Err(err) = self
             .edit_discord_message(channel_id, message_id, &bot_token, payload)
             .await
         {
-            log::warn!("⚠️ Failed to edit Discord message ({}): {}", msg_type, err.display_sanitized());
+            log::warn!(
+                "⚠️ Failed to edit Discord message ({}, channel={}, message={}): {}",
+                msg_type,
+                channel_id,
+                message_id,
+                err.display_sanitized()
+            );
             self.health.record_error(err.category());
             // Only create a replacement message when Discord confirms the old message no longer exists (404).
             if err.is_not_found() {
-                let new_id = self
+                let new_id = match self
                     .send_discord_message(channel_id, &bot_token, payload)
-                    .await?;
+                    .await
+                {
+                    Ok(id) => id,
+                    Err(e) => {
+                        self.health.record_dashboard_target(msg_type, "error");
+                        return Err(e);
+                    }
+                };
                 let svc_db = self.clone();
                 let id_save = new_id.clone();
                 let _ = run_db_blocking("ASA", "save_message_id_to_db", move || {
@@ -2074,9 +2217,58 @@ impl DiscordBridgeService {
                 })
                 .await;
                 self.update_in_memory_message_id(msg_type, &new_id).await;
-            } else if !err.is_rate_limited() {
+                self.health.record_dashboard_target(msg_type, "created");
+                let _ = self.app_handle.emit(
+                    "discord-dashboard-message-updated",
+                    json!({
+                        "cluster_id": cluster_id,
+                        "is_ase": false,
+                        "msg_type": msg_type,
+                        "message_id": new_id,
+                    }),
+                );
+                log::info!(
+                    "📊 [ASA Discord] Replaced missing {} message {} -> {} in channel {} (cluster {})",
+                    msg_type,
+                    message_id,
+                    new_id,
+                    channel_id,
+                    cluster_id
+                );
+            } else if err.is_rate_limited() {
+                self.health.record_dashboard_target(msg_type, "rate_limited");
+                if let Some(delay) = err.retry_after().filter(|d| *d <= Duration::from_secs(5)) {
+                    tokio::time::sleep(delay).await;
+                    if let Err(retry_err) = self
+                        .edit_discord_message(channel_id, message_id, &bot_token, payload)
+                        .await
+                    {
+                        self.health.record_dashboard_target(msg_type, "rate_limited");
+                        return Err(retry_err.display_sanitized());
+                    }
+                    self.health.record_dashboard_target(msg_type, "edited");
+                    log::info!(
+                        "📊 [ASA Discord] Edited {} message {} in channel {} after rate-limit retry",
+                        msg_type,
+                        message_id,
+                        channel_id
+                    );
+                    return Ok(());
+                }
+                return Err(err.display_sanitized());
+            } else {
+                self.health.record_dashboard_target(msg_type, "error");
                 return Err(err.display_sanitized());
             }
+        } else {
+            self.health.record_dashboard_target(msg_type, "edited");
+            log::info!(
+                "📊 [ASA Discord] Edited {} message {} in channel {} (cluster {})",
+                msg_type,
+                message_id,
+                channel_id,
+                cluster_id
+            );
         }
         Ok(())
     }
@@ -2105,7 +2297,15 @@ impl DiscordBridgeService {
                 } else {
                     "UPDATE discord_bridge_config SET player_list_message_id = ?1 WHERE cluster_id = ?2"
                 };
-                let _ = conn.execute(sql, params![new_id, cluster_id]);
+                if let Err(e) = conn.execute(sql, params![new_id, cluster_id]) {
+                    log::error!(
+                        "❌ [ASA Discord] Failed to persist {} message ID {} for cluster {}: {}",
+                        if is_server_list { "server_list" } else { "player_list" },
+                        new_id,
+                        cluster_id,
+                        e
+                    );
+                }
             };
         };
     }
@@ -2372,6 +2572,10 @@ impl DiscordBridgeService {
             pending_command_count: snap.pending_command_count,
             active_worker_count: snap.active_worker_count,
             reconnect_count: snap.reconnect_count,
+            server_list_last_result: snap.server_list_last_result,
+            server_list_last_updated: snap.server_list_last_updated,
+            player_list_last_result: snap.player_list_last_result,
+            player_list_last_updated: snap.player_list_last_updated,
         }
     }
 
@@ -2403,5 +2607,86 @@ mod tests {
     fn test_message_format() {
         let formatted = DiscordBridgeService::format_for_game("TestUser", "Hello world");
         assert_eq!(formatted, "[Discord] TestUser: Hello world");
+    }
+
+    #[test]
+    fn load_config_from_db_accepts_null_message_ids() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE discord_bridge_config (
+                cluster_id INTEGER PRIMARY KEY,
+                enabled INTEGER DEFAULT 1,
+                bot_token TEXT,
+                guild_id TEXT,
+                channel_id TEXT,
+                game_to_discord INTEGER DEFAULT 1,
+                discord_to_game INTEGER DEFAULT 1,
+                server_list_enabled INTEGER DEFAULT 1,
+                server_list_channel_id TEXT,
+                server_list_message_id TEXT,
+                player_list_enabled INTEGER DEFAULT 1,
+                player_list_channel_id TEXT,
+                player_list_message_id TEXT,
+                show_tribe_names INTEGER DEFAULT 1,
+                show_playtime INTEGER DEFAULT 1,
+                admin_channel_id TEXT,
+                admin_role_ids TEXT,
+                moderator_role_ids TEXT,
+                notifications_channel_id TEXT,
+                notify_player_join_leave INTEGER DEFAULT 1,
+                notify_server_crashes INTEGER DEFAULT 1,
+                notify_server_recovery INTEGER DEFAULT 1,
+                notify_scheduled_restarts INTEGER DEFAULT 1,
+                notify_backup_completion INTEGER DEFAULT 1,
+                notify_performance_alerts INTEGER DEFAULT 1,
+                notify_mod_watchdog INTEGER DEFAULT 1,
+                notify_anti_cheat INTEGER DEFAULT 1,
+                status_update_interval INTEGER DEFAULT 60
+            );
+            INSERT INTO discord_bridge_config (cluster_id, enabled, bot_token, guild_id, channel_id, server_list_channel_id, server_list_message_id, player_list_channel_id, player_list_message_id)
+            VALUES (1, 1, 'tok', NULL, NULL, '123', NULL, '456', NULL);",
+        )
+        .unwrap();
+        let cfg = conn
+            .query_row(
+                "SELECT cluster_id, enabled, bot_token, guild_id, channel_id,
+                        game_to_discord, discord_to_game,
+                        server_list_enabled, server_list_channel_id, server_list_message_id,
+                        player_list_enabled, player_list_channel_id, player_list_message_id,
+                        show_tribe_names, show_playtime, admin_channel_id,
+                        admin_role_ids, moderator_role_ids,
+                        notifications_channel_id, notify_player_join_leave, notify_server_crashes,
+                        notify_server_recovery, notify_scheduled_restarts, notify_backup_completion,
+                        notify_performance_alerts, notify_mod_watchdog, notify_anti_cheat, status_update_interval
+                 FROM discord_bridge_config WHERE enabled = 1 LIMIT 1",
+                [],
+                DiscordBridgeService::parse_config_row,
+            )
+            .expect("NULL columns from /setup must parse cleanly");
+        assert_eq!(cfg.server_list_channel_id, "123");
+        assert_eq!(cfg.server_list_message_id, "");
+        assert_eq!(cfg.player_list_message_id, "");
+        assert_eq!(cfg.guild_id, "");
+    }
+
+    #[test]
+    fn update_server_list_caps_select_options_at_25() {
+        let servers: Vec<ClusterServerInfo> = (1..=30)
+            .map(|id| ClusterServerInfo {
+                id,
+                name: format!("S{}-{}", id, "X".repeat(120)),
+                status: "running".to_string(),
+                max_players: 70,
+                last_started: None,
+            })
+            .collect();
+        let mut counts = HashMap::new();
+        counts.insert(1, 5i32);
+        let opts = build_server_select_options(&servers, &counts);
+        assert_eq!(opts.len(), 25, "Discord select menus allow at most 25 options");
+        for opt in &opts {
+            assert!(opt["label"].as_str().unwrap().chars().count() <= 100);
+            assert!(opt["description"].as_str().unwrap().chars().count() <= 100);
+        }
     }
 }

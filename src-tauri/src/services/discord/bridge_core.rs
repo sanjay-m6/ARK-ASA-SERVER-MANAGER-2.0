@@ -25,14 +25,18 @@ pub const DISCORD_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DISCORD_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DASHBOARD_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 pub const GATEWAY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+pub const DB_BLOCKING_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DB_BLOCKING_EXEC_TIMEOUT: Duration = Duration::from_secs(15);
 
 // Bounded limits
+pub const MAX_DB_BLOCKING_CONCURRENCY: usize = 8;
 pub const MAX_OUTGOING_ECHO_PER_CLUSTER: usize = 100;
 pub const MAX_INCOMING_MSG_DEDUP_PER_CLUSTER: usize = 512;
 pub const DEDUP_TTL: Duration = Duration::from_secs(120);
 pub const MAX_RECENT_COMMAND_LOGS: usize = 50;
 pub const MAX_READ_CONCURRENCY: usize = 16;
 pub const MAX_WRITE_CONCURRENCY: usize = 8;
+pub const MAX_DISPATCH_CONCURRENCY: usize = 32;
 pub const MAX_RELAY_BROADCAST_CONCURRENCY: usize = 4;
 pub const MAX_SEEN_INTERACTIONS: usize = 512;
 pub const SEEN_INTERACTION_TTL: Duration = Duration::from_secs(60);
@@ -127,6 +131,14 @@ pub struct BridgeHealthSnapshot {
     pub active_worker_count: u64,
     pub reconnect_count: u64,
     pub generation: u64,
+    #[serde(default)]
+    pub server_list_last_result: Option<String>,
+    #[serde(default)]
+    pub server_list_last_updated: Option<String>,
+    #[serde(default)]
+    pub player_list_last_result: Option<String>,
+    #[serde(default)]
+    pub player_list_last_updated: Option<String>,
 }
 
 /// Non-secret metadata cached inside `BridgeCore` whenever configuration changes.
@@ -238,8 +250,16 @@ pub async fn lock_with_diag<'a, T>(
     }
 }
 
-/// Executes a blocking closure on Tokio's blocking pool with duration diagnostics.
-pub async fn run_db_blocking<T, F>(
+fn db_blocking_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(MAX_DB_BLOCKING_CONCURRENCY)))
+}
+
+/// Runs a blocking closure under an explicit semaphore and timeout budgets.
+pub async fn run_db_blocking_bounded<T, F>(
+    sem: &Arc<Semaphore>,
+    acquire_timeout: Duration,
+    exec_timeout: Duration,
     bridge_type: &'static str,
     op_name: &'static str,
     f: F,
@@ -249,7 +269,21 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     let queued_at = Instant::now();
-    tokio::task::spawn_blocking(move || {
+    let permit = tokio::time::timeout(acquire_timeout, sem.clone().acquire_owned())
+        .await
+        .map_err(|_| {
+            log::warn!(
+                "[DiscordDiag] bridge={} op={} event=db_pool_busy wait_ms={}",
+                bridge_type,
+                op_name,
+                queued_at.elapsed().as_millis()
+            );
+            format!("Blocking DB worker pool busy for {}", op_name)
+        })?
+        .map_err(|_| format!("Blocking DB worker pool closed for {}", op_name))?;
+
+    let handle = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let queue_wait_ms = queued_at.elapsed().as_millis() as u64;
         let exec_start = Instant::now();
         let out = f();
@@ -264,9 +298,74 @@ where
             );
         }
         out
-    })
+    });
+
+    match tokio::time::timeout(exec_timeout, handle).await {
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(e)) => Err(format!("Blocking DB worker failed for {}: {}", op_name, e)),
+        Err(_) => {
+            log::warn!(
+                "[DiscordDiag] bridge={} op={} event=db_exec_timeout timeout_ms={}",
+                bridge_type,
+                op_name,
+                exec_timeout.as_millis()
+            );
+            Err(format!(
+                "Blocking DB worker timed out for {} after {:?}",
+                op_name, exec_timeout
+            ))
+        }
+    }
+}
+
+/// Executes a blocking closure on Tokio's blocking pool with bounded concurrency, timeouts, and duration diagnostics.
+pub async fn run_db_blocking<T, F>(
+    bridge_type: &'static str,
+    op_name: &'static str,
+    f: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    run_db_blocking_bounded(
+        db_blocking_semaphore(),
+        DB_BLOCKING_ACQUIRE_TIMEOUT,
+        DB_BLOCKING_EXEC_TIMEOUT,
+        bridge_type,
+        op_name,
+        f,
+    )
     .await
-    .map_err(|e| format!("Blocking DB worker failed for {}: {}", op_name, e))
+}
+
+/// Preserves a live DB dashboard message ID when a stale frontend snapshot tries to save
+/// an older/empty message ID for the same unchanged channel (unless explicitly reset).
+pub fn resolve_preserved_message_id(
+    incoming_channel: &str,
+    existing_channel: &str,
+    incoming_message_id: &str,
+    existing_message_id: &str,
+    explicit_reset: bool,
+) -> String {
+    if explicit_reset {
+        return String::new();
+    }
+    let inc_ch = incoming_channel.trim();
+    let ext_ch = existing_channel.trim();
+    if inc_ch != ext_ch {
+        return String::new();
+    }
+    let ext_msg = existing_message_id.trim();
+    let inc_msg = incoming_message_id.trim();
+    if !ext_msg.is_empty() && inc_msg != ext_msg {
+        return ext_msg.to_string();
+    }
+    if inc_msg.is_empty() {
+        ext_msg.to_string()
+    } else {
+        inc_msg.to_string()
+    }
 }
 
 /// Extracts relay credentials/flags once in a short lexical scope and drops the config mutex.
@@ -574,6 +673,17 @@ impl DiscordHttpError {
         matches!(self, Self::AuthInvalid(_))
     }
 
+    pub fn is_bad_request(&self) -> bool {
+        matches!(self, Self::Other { status: 400, .. })
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::RateLimited { retry_after, .. } => Some(*retry_after),
+            _ => None,
+        }
+    }
+
     pub fn display_sanitized(&self) -> String {
         match self {
             Self::AuthInvalid(msg) => format!("Discord HTTP 401 (invalid token): {}", msg),
@@ -858,6 +968,10 @@ struct HealthMetadata {
     last_successful_dashboard_refresh: Option<String>,
     last_gateway_event: Option<String>,
     last_error_category: Option<String>,
+    server_list_last_result: Option<String>,
+    server_list_last_updated: Option<String>,
+    player_list_last_result: Option<String>,
+    player_list_last_updated: Option<String>,
 }
 
 impl BridgeHealthState {
@@ -930,6 +1044,23 @@ impl BridgeHealthState {
     pub fn record_dashboard_refresh(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         guard.last_successful_dashboard_refresh = Some(chrono::Utc::now().to_rfc3339());
+    }
+
+    pub fn record_dashboard_target(&self, msg_type: &str, result: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let now = (result == "ok" || result == "edited" || result == "created")
+            .then(|| chrono::Utc::now().to_rfc3339());
+        if msg_type == "server_list" {
+            guard.server_list_last_result = Some(result.to_string());
+            if let Some(ts) = now {
+                guard.server_list_last_updated = Some(ts);
+            }
+        } else if msg_type == "player_list" {
+            guard.player_list_last_result = Some(result.to_string());
+            if let Some(ts) = now {
+                guard.player_list_last_updated = Some(ts);
+            }
+        }
     }
 
     pub fn record_gateway_event(&self) {
@@ -1021,6 +1152,10 @@ impl BridgeHealthState {
             active_worker_count: self.active_worker_count.load(Ordering::Relaxed),
             reconnect_count: self.reconnect_count.load(Ordering::Relaxed),
             generation: self.generation.load(Ordering::SeqCst),
+            server_list_last_result: guard.server_list_last_result.clone(),
+            server_list_last_updated: guard.server_list_last_updated.clone(),
+            player_list_last_result: guard.player_list_last_result.clone(),
+            player_list_last_updated: guard.player_list_last_updated.clone(),
         }
     }
 }
@@ -1494,6 +1629,7 @@ impl SystemMetricsCache {
 /// for mutating operations, interaction ID deduplication, and correlation IDs.
 #[derive(Clone)]
 pub struct CommandExecutor {
+    dispatch_sem: Arc<Semaphore>,
     read_sem: Arc<Semaphore>,
     write_sem: Arc<Semaphore>,
     server_locks: Arc<std::sync::Mutex<HashMap<i64, Weak<Mutex<()>>>>>,
@@ -1516,6 +1652,7 @@ impl Drop for ActiveWorkerGuard {
 impl CommandExecutor {
     pub fn new(health: Option<BridgeHealthState>) -> Self {
         Self {
+            dispatch_sem: Arc::new(Semaphore::new(MAX_DISPATCH_CONCURRENCY)),
             read_sem: Arc::new(Semaphore::new(MAX_READ_CONCURRENCY)),
             write_sem: Arc::new(Semaphore::new(MAX_WRITE_CONCURRENCY)),
             server_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -1563,6 +1700,12 @@ impl CommandExecutor {
         let created = Arc::new(Mutex::new(()));
         map.insert(server_id, Arc::downgrade(&created));
         created
+    }
+
+    /// Separate outer dispatch permit so `interaction_create` never double-acquires `write_sem`
+    /// and starves `run_mutating()` calls made inside command/component handlers.
+    pub fn try_acquire_dispatch(&self) -> Option<OwnedSemaphorePermit> {
+        self.dispatch_sem.clone().try_acquire_owned().ok()
     }
 
     pub fn try_acquire_read(&self) -> Option<OwnedSemaphorePermit> {
@@ -2369,5 +2512,115 @@ mod tests {
 
         let d = compute_backoff_delay(10, 5, 60);
         assert!(d >= Duration::from_secs(60) && d <= Duration::from_secs(75));
+    }
+
+    #[tokio::test]
+    async fn db_blocking_semaphore_bounds_concurrency_and_times_out() {
+        let sem = Arc::new(Semaphore::new(2));
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let s = sem.clone();
+            let a = active.clone();
+            let p = peak.clone();
+            handles.push(tokio::spawn(async move {
+                run_db_blocking_bounded(
+                    &s,
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    "TEST",
+                    "bounded_op",
+                    move || {
+                        let cur = a.fetch_add(1, Ordering::SeqCst) + 1;
+                        p.fetch_max(cur, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(60));
+                        a.fetch_sub(1, Ordering::SeqCst);
+                        cur
+                    },
+                )
+                .await
+            }));
+        }
+        for h in handles {
+            assert!(h.await.unwrap().is_ok());
+        }
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+
+        // Timed out execution returns Err promptly
+        let timeout_res = run_db_blocking_bounded(
+            &sem,
+            Duration::from_millis(200),
+            Duration::from_millis(40),
+            "TEST",
+            "slow_op",
+            || {
+                std::thread::sleep(Duration::from_millis(250));
+            },
+        )
+        .await;
+        assert!(timeout_res.unwrap_err().contains("timed out"));
+
+        // Saturated semaphore rejects waiting callers
+        let held1 = sem.clone().acquire_owned().await.unwrap();
+        let held2 = sem.clone().acquire_owned().await.unwrap();
+        let busy_res = run_db_blocking_bounded(
+            &sem,
+            Duration::from_millis(40),
+            Duration::from_secs(1),
+            "TEST",
+            "busy_op",
+            || 1usize,
+        )
+        .await;
+        assert!(busy_res.unwrap_err().contains("busy"));
+        drop((held1, held2));
+    }
+
+    #[test]
+    fn resolve_preserved_message_id_cases() {
+        // Stale empty ID on unchanged channel preserves live DB ID
+        assert_eq!(
+            resolve_preserved_message_id("123", "123", "", "999", false),
+            "999"
+        );
+        // Stale older ID on unchanged channel preserves live DB ID
+        assert_eq!(
+            resolve_preserved_message_id("123", "123", "111", "999", false),
+            "999"
+        );
+        // Channel change clears ID
+        assert_eq!(
+            resolve_preserved_message_id("456", "123", "999", "999", false),
+            ""
+        );
+        // Explicit reset clears ID
+        assert_eq!(
+            resolve_preserved_message_id("123", "123", "999", "999", true),
+            ""
+        );
+        // Empty existing DB accepts new ID
+        assert_eq!(
+            resolve_preserved_message_id("123", "123", "555", "", false),
+            "555"
+        );
+    }
+
+    #[test]
+    fn health_state_tracks_dashboard_targets_independently() {
+        let running = Arc::new(AtomicBool::new(true));
+        let gw = Arc::new(AtomicBool::new(true));
+        let cmds = Arc::new(AtomicU64::new(0));
+        let gen = Arc::new(AtomicU64::new(1));
+        let health = BridgeHealthState::new("ASA", running, gw, cmds, gen);
+
+        health.record_dashboard_target("server_list", "rate_limited");
+        health.record_dashboard_target("player_list", "edited");
+        let snap = health.snapshot();
+        assert_eq!(snap.server_list_last_result.as_deref(), Some("rate_limited"));
+        assert!(snap.server_list_last_updated.is_none());
+        assert_eq!(snap.player_list_last_result.as_deref(), Some("edited"));
+        assert!(snap.player_list_last_updated.is_some());
     }
 }

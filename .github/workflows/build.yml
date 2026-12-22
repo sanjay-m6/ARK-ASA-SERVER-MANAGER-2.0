@@ -111,20 +111,31 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.0
-            - **🐛 Critical Discord Bot Deadlock & Freeze Fix (D1–D10 — `bridge_core.rs`, `discord_bridge.rs`, `ase_discord_bridge.rs`, `discord/*`, `rcon.rs`)**:
-              - Eliminated all four confirmed non-reentrant Tokio `Mutex` self-deadlocks in ASA and ASE outgoing/incoming chat relay (`send_to_discord`, `should_relay_from_discord`).
-              - Released configuration and shard-manager locks before HTTP, RCON, SQLite, and `shutdown_all()` calls; added explicit generation-guarded gateway lifecycle, cancellation tokens, fatal 401/intent stop rules, and bounded `Retry-After` backoff.
-              - Offloaded Discord-path SQLite calls to blocking workers, added cached system metrics (15s TTL), coalesced overlapping dashboard refreshes, bounded per-server command execution, fixed echo substring drops and ASE negative RCON IDs, added HTTP (5s/15s) and RCON (5s/10s) timeouts, and added non-blocking bridge health diagnostics with recoverable frontend error banners.
-              - Added 15 automated D1–D10 regression tests (`cargo test --lib`: 133 passed; `vitest`: 90 passed).
-            - **🗺️ Cluster Topology Rework & Repair Pass (`ClusterManager/*`, `commands/cluster_ops.rs`, `backup/safety.rs`, `server_installer/*`)**:
-              - Added interactive cluster topology canvas, inspector, health/activity panels, `ClusterSyncWizard`, `ClusterBackupDialog`, `RollingRestartDialog`, and `SelectiveRestoreModal`.
-              - Applied repair pass (B1–B6, U1–U6, S1–S7, I1–I3, X1–X2), 8 MB Windows stack, hardened backup safety & SteamCMD serialization, scheduler `SaveWorld` gating, CrossChat polish, and virtualized log streaming (`VirtualLogRows.tsx`).
-            - **🎨 UI Polish (`CrashDoctorModal.tsx`, `LogsConsole.tsx`, `en.json`)**:
-              - Redesigned Crash Doctor & Map Recovery with canonical Graphite tokens, truthful severity rail, tabular figures, clean Lucide icons, and accessible dialog behavior.
-              - Polished Logs Console layout, accurate continuation-line timestamps, stricter CFCore tagging, and keyboard focus styling.
+            ### ✨ What's New & Fixed in v5.2.1 (Hotfix)
+
+            #### 🐛 Bug Fixes
+            - **Discord Bot Freezes & Responsiveness**: Added bounded DB blocking concurrency (`MAX_DB_BLOCKING_CONCURRENCY = 8`, acquire/exec timeouts), moved remaining sync `state.db.lock()` / `state.sys.lock()` calls off async threads, added `dispatch_sem` with 3s busy ephemeral replies, offloaded prefix `!broadcast`/`!say`/`!kick` commands, fixed ASE `is_duplicate_gateway()` so distinct ASA/ASE bot tokens run together, rejected invalid modal server IDs, and added cross-chat failure backoff + stopping-server skips.
+            - **`CLUSTER COMMAND CENTER` Dashboard Refresh**: Fixed SQL `NULL` message ID parsing in `load_config_from_db()`, isolated `server_list` vs `player_list` failures, stopped swallowing HTTP `429` as `Ok(())`, capped Discord select options at 25 / 100 chars, preserved live DB message IDs across stale saves (reset on channel change), and synced live updates via `discord-dashboard-message-updated`.
+            - **Server Stop / RCON Auth Timeouts**: Added per-server RCON `connect_locks` (removed `try_lock()` colliding sockets), raised `AUTH_TIMEOUT` (5s → 8s), `RCON_CONNECT_TIMEOUT` (5s → 12s), and `SaveWorld` timeout (20s → 28s), added `WRITE_TIMEOUT` (5s) and `CLOSE_TIMEOUT` (2s), and skipped stopping servers in heartbeat and cross-chat.
+            - **Startup Crash & 20s Splash Stall**: Fixed WebView2 `HRESULT(0x8007139F)` caused by mismatched `additionalBrowserArgs` between `splash` and `main` via shared `resolve_primary_browser_args()`, skipped lock cleanup while `splash` holds the primary profile, restored maximized windows with `SW_MAXIMIZE`, and fixed React `StrictMode` + hidden-window `rAF` throttling in `App.tsx` with a 150ms fallback timer.
+            - **UI Overlap & Support Button**: Portaled `RoutinesPanel`'s modal (`z-[200]`) and `ASEScheduler`'s unsaved bar (`z-[150]`, `bottom-12`) to `document.body` so they clear `TopBar`/`Sidebar`/`BottomBar`/`TitleBar`; wired the bottom bar **Support** button directly to `SupportModal` with `@tauri-apps/plugin-opener`'s `openUrl`.
+
+            #### 🚀 New Features
+            - **WPS-Style Native Startup Splash Screen**: Compact borderless `520×300` dark-navy splash window with the official logo, dynamic version, real thread-safe backend init progress, semantic `<progress>` bar, reduced-motion support, saved window geometry restore, inline `Retry` / `View Logs` / `Exit` error state, and non-blocking post-reveal background services.
+            - **Safe Verified-PID Force Stop**: Added `force_stop_server` and `force_stop_ase_server` (blocked during active updates or backup restores) wired to ASA `Force Stop` and ASE `Immediate Stop` dialogs, auto-prompting if graceful stop fails with RCON/`SaveWorld`/`DoExit`/auth timeout errors.
+            - **Bottom Bar Support Option**: Added a **Support** button in the bottom status bar opening the **Support the Development** modal (`Ko-fi`, `PayPal`, `GitHub`) from any ASA or ASE page.
+
+            #### 🎨 UI Polish
+            - **Scheduler `/unslop` Redesign**: Unified ASA `Scheduler`, ASE `ASEScheduler`, and shared `RoutinesPanel` onto Graphite tokens with engine accents (Sky for ASA, Amber for ASE), shared `PageHeader`, Lucide `strokeWidth={1.5}` icons (zero emojis), tabular mono figures, sequential execution rails, and honest Watchdog labels (`Monitoring` / `Standby`).
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.2.0 — Discord Deadlock Fix, Cluster Topology Rework & UI Polish</summary>
+
+            - **🐛 Critical Discord Bot Deadlock & Freeze Fix (D1–D10)**: Eliminated all four non-reentrant Tokio `Mutex` self-deadlocks in ASA/ASE chat relay, released config/shard locks around HTTP/RCON/DB/shutdown, added `bridge_core.rs` lifecycle/backoff/cancellation, cached system metrics (15s TTL), coalesced dashboard refreshes, bounded `CommandExecutor`, fixed echo filtering and ASE negative RCON IDs, and added `BridgeHealthSnapshot` diagnostics.
+            - **🗺️ Cluster Topology Rework & Repair Pass**: Interactive topology canvas, inspector, health/activity panels, `ClusterSyncWizard`, `ClusterBackupDialog`, `RollingRestartDialog`, `SelectiveRestoreModal`, 8 MB Windows stack, backup safety & SteamCMD serialization, and virtualized log streaming.
+            - **🎨 UI Polish**: Redesigned Crash Doctor & Map Recovery and polished Logs Console.
+            </details>
             <details>
             <summary>v5.1.1 — Stability, Deadlock, Shutdown, Status Sync & UI Hotfix</summary>
 
