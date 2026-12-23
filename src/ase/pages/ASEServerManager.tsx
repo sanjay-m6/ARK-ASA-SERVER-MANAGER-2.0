@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Server, Plus, Play, Square, RotateCw, Trash2, Search, Settings, Terminal, Globe, Shield, RefreshCw, Download, Save, ChevronDown, ChevronUp, FolderOpen, FolderInput, Edit2, ExternalLink, Users, PenLine, Cpu, Network, GripVertical, GitBranch, Loader2, Copy, AlertTriangle, FileText, Timer } from 'lucide-react';
+import { Server, Plus, Play, Square, RotateCw, Trash2, Search, Settings, Terminal, Globe, Shield, RefreshCw, Download, Save, ChevronDown, ChevronUp, FolderOpen, FolderInput, Edit2, ExternalLink, Users, PenLine, Cpu, Network, GripVertical, GitBranch, Loader2, Copy, AlertTriangle, FileText } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
 import { useAseServerStore } from '../stores/aseServerStore';
 import { useInstallStore, normalizePath } from '../../stores/installStore';
 import { suggestNextAsePorts } from '../utils/aseLaunchArgs';
 import { cn, formatInstallStage, isUpdateInProgressError, joinFolderPath, splitInstallPath } from '../../utils/helpers';
-import { startAseServer, stopAseServer, forceStopAseServer, restartAseServer, deleteAseServer, updateAseServer, updateAseServerInstall, cloneAseServer, transferAseSettings, extractAseSaveData, joinAseServer, getAseServerVersion } from '../utils/aseCommands';
+import { startAseServer, restartAseServer, deleteAseServer, updateAseServer, updateAseServerInstall, cloneAseServer, transferAseSettings, extractAseSaveData, joinAseServer, getAseServerVersion } from '../utils/aseCommands';
 import { getAseMapDisplayName, ASE_BRANCHES } from '../data/aseMaps';
 import ASEResetDialog from '../components/server/ASEResetDialog';
 import ASEImportServerDialog from '../components/server/ASEImportServerDialog';
 import ASEImportSaveDialog from '../components/server/ASEImportSaveDialog';
 import ASECloneOptionsModal from '../components/server/ASECloneOptionsModal';
+import { ServerStopMenu } from '../../components/server/ServerStopMenu';
+import { stopManagedServer } from '../../stores/timedShutdownStore';
 import { TimedShutdownModal } from '../../components/server/TimedShutdownModal';
 import { ServerTimedShutdownBanner } from '../../components/server/ServerTimedShutdownBanner';
 import { AseServer } from '../types/ase.types';
@@ -33,6 +35,7 @@ export default function ASEServerManager() {
     refreshServers,
     removeServer,
     isServerOutdated,
+    operationStates,
     beginServerOperation,
     endServerOperation,
     failServerOperation,
@@ -67,7 +70,6 @@ export default function ASEServerManager() {
   const [cloneModalServer, setCloneModalServer] = useState<AseServer | null>(null);
   const [timedShutdownServer, setTimedShutdownServer] = useState<AseServer | null>(null);
   const [forceStopServerId, setForceStopServerId] = useState<number | null>(null);
-  const [forceStopReason, setForceStopReason] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedServers, setSelectedServers] = useState<number[]>([]);
@@ -88,6 +90,22 @@ export default function ASEServerManager() {
 
   // Active SteamCMD update states
   const [activeUpdates, setActiveUpdates] = useState<Record<number, { stage: string; progress: number; message: string; isComplete: boolean; isError: boolean }>>({});
+
+  // Elapsed clock for active backup badges (runs only while an ASE server is backing up)
+  const hasBackingUp = Object.values(operationStates).some((op) => op?.state === 'backing_up');
+  const [backupNowMs, setBackupNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!hasBackingUp) return;
+    const timer = window.setInterval(() => setBackupNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasBackingUp]);
+
+  const formatBackupElapsed = (serverId: number) => {
+    const startedAt = operationStates[serverId]?.startedAt;
+    if (!startedAt) return '';
+    const secs = Math.max(0, Math.floor((backupNowMs - startedAt) / 1000));
+    return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  };
   const [updateConsoleLogs, setUpdateConsoleLogs] = useState<Record<number, Array<{ timestamp: string; line: string; lineType: string }>>>({});
   const [showUpdateConsole, setShowUpdateConsole] = useState<Record<number, boolean>>({});
 
@@ -299,45 +317,12 @@ export default function ASEServerManager() {
     }
   };
 
-  const handleStop = async (id: number) => {
-    if (!beginServerOperation(id, 'stopping')) {
-      toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), { id: `ase-op-${id}` });
-      return;
-    }
-    try {
-      await stopAseServer(id);
-      endServerOperation(id);
-      updateServerStatus(id, 'stopped');
-      toast.success(t('ase.serverManager.stopped', 'ASE server stopped'));
-    } catch (e) {
-      const errorMsg = String(e);
-      failServerOperation(id, errorMsg);
-      toast.error(errorMsg);
-      if (/saveworld|rcon|doexit|authentication|timeout/i.test(errorMsg)) {
-        setForceStopReason(errorMsg);
-        setForceStopServerId(id);
-      }
-      refreshServers().catch(() => {});
-    }
-  };
+  const handleStop = (id: number, mode: 'graceful' | 'backupAndStop' = 'graceful') => stopManagedServer(id, 'ASE', mode);
 
   const confirmForceStop = async () => {
     if (forceStopServerId === null) return;
-    const targetId = forceStopServerId;
-    try {
-      await forceStopAseServer(targetId);
-      endServerOperation(targetId);
-      updateServerStatus(targetId, 'stopped');
-      toast.success(t('ase.serverManager.stopped', 'ASE server stopped'));
-      refreshServers();
-    } catch (e) {
-      failServerOperation(targetId, String(e));
-      toast.error(`${e}`);
-      refreshServers().catch(() => {});
-    } finally {
-      setForceStopServerId(null);
-      setForceStopReason(null);
-    }
+    await stopManagedServer(forceStopServerId, 'ASE', 'confirmedForce');
+    setForceStopServerId(null);
   };
 
   const handleRestartAseServer = async (id: number, wipeDinos?: boolean) => {
@@ -583,23 +568,31 @@ export default function ASEServerManager() {
   };
 
   const handleBulkStop = async () => {
-    const serversToStop = servers.filter(s => selectedServers.includes(s.id) && (s.status === 'running' || s.status === 'online' || s.status === 'starting'));
+    const serversToStop = servers.filter(
+      s =>
+        selectedServers.includes(s.id) &&
+        !['stopped', 'crashed', 'updating', 'repairing'].includes(s.status) &&
+        operationStates[s.id]?.state !== 'stopping' &&
+        operationStates[s.id]?.state !== 'backing_up'
+    );
     if (serversToStop.length === 0) {
       toast.error(t('serverManager.noStoppableServersSelected', 'No running servers selected.'));
       return;
     }
-    toast.success(t('ase.serverManager.stoppingCount', { defaultValue: 'Stopping {{count}} servers...', count: serversToStop.length }));
-    for (const server of serversToStop) {
-      handleStop(server.id);
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    toast(t('ase.serverManager.stoppingCount', { defaultValue: 'Stopping {{count}} servers...', count: serversToStop.length }));
+    await Promise.all(serversToStop.map(server => handleStop(server.id)));
     setSelectedServers([]);
   };
 
   const handleStopAll = async () => {
-    const runnings = servers.filter(s => s.status !== 'stopped');
+    const runnings = servers.filter(
+      s =>
+        !['stopped', 'crashed', 'updating', 'repairing'].includes(s.status) &&
+        operationStates[s.id]?.state !== 'stopping' &&
+        operationStates[s.id]?.state !== 'backing_up'
+    );
     if (runnings.length === 0) return toast.error(t('ase.serverManager.noActiveToStop', 'No active servers to stop'));
-    toast.success(t('ase.serverManager.stoppingCount', { defaultValue: 'Stopping {{count}} servers...', count: runnings.length }));
+    toast(t('ase.serverManager.stoppingCount', { defaultValue: 'Stopping {{count}} servers...', count: runnings.length }));
     await Promise.all(runnings.map(s => handleStop(s.id)));
   };
 
@@ -773,7 +766,17 @@ export default function ASEServerManager() {
           <Droppable droppableId="ase-server-list">
             {(provided) => (
               <div className="grid gap-6" {...provided.droppableProps} ref={provided.innerRef}>
-                {filtered.map((srv, index) => (
+                {filtered.map((srv, index) => {
+                  const opState = operationStates[srv.id]?.state;
+                  const displayStatus =
+                    opState === 'stopping'
+                      ? 'stopping'
+                      : opState === 'backing_up'
+                        ? 'backing_up'
+                        : srv.status;
+                  const backupElapsed = opState === 'backing_up' ? formatBackupElapsed(srv.id) : '';
+                  const backingUpLabel = `${t('serverManager.serverStatus.backing_up', 'Backing up...')}${backupElapsed ? ` (${backupElapsed})` : ''}`;
+                  return (
                   <Draggable key={srv.id.toString()} draggableId={srv.id.toString()} index={index} isDragDisabled={searchQuery.trim() !== ''}>
                     {(provided, snapshot) => (
                       <div
@@ -820,14 +823,14 @@ export default function ASEServerManager() {
                   <div className="relative mt-1">
                     <div className={cn(
                         'w-4 h-4 rounded-full',
-                        srv.status === 'running' && 'bg-amber-500 animate-pulse',
-                        srv.status === 'online' && 'bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.5)]',
-                        srv.status === 'stopped' && 'bg-slate-500',
-                        srv.status === 'crashed' && 'bg-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.5)]',
-                        srv.status === 'starting' && 'bg-amber-500 animate-pulse',
-                        srv.status === 'updating' && 'bg-sky-500 animate-pulse'
+                        displayStatus === 'running' && 'bg-amber-500 animate-pulse',
+                        displayStatus === 'online' && 'bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.5)]',
+                        displayStatus === 'stopped' && 'bg-slate-500',
+                        displayStatus === 'crashed' && 'bg-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.5)]',
+                        ['starting', 'stopping'].includes(displayStatus) && 'bg-amber-500 animate-pulse',
+                        (displayStatus === 'updating' || displayStatus === 'backing_up') && 'bg-sky-500 animate-pulse'
                     )} />
-                    {srv.status === 'online' && (
+                    {displayStatus === 'online' && (
                         <div className="absolute inset-0 bg-emerald-500 rounded-full animate-ping opacity-20"></div>
                     )}
                   </div>
@@ -856,17 +859,21 @@ export default function ASEServerManager() {
                       )}
                       <span className={cn(
                           'px-2.5 py-0.5 rounded-full text-xs font-bold border flex items-center gap-1.5 shadow-inner',
-                          srv.status === 'online' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
-                          srv.status === 'running' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
-                          srv.status === 'stopped' && 'bg-slate-500/15 text-slate-700 dark:text-slate-400 border-slate-500/30',
-                          srv.status === 'crashed' && 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30',
-                          srv.status === 'starting' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
-                          srv.status === 'updating' && 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30'
+                          displayStatus === 'online' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+                          displayStatus === 'running' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+                          displayStatus === 'stopped' && 'bg-slate-500/15 text-slate-700 dark:text-slate-400 border-slate-500/30',
+                          displayStatus === 'crashed' && 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30',
+                          ['starting', 'stopping'].includes(displayStatus) && 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+                          (displayStatus === 'updating' || displayStatus === 'backing_up') && 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30'
                       )}>
-                          {(srv.status === 'running' || srv.status === 'starting' || srv.status === 'updating') && (
+                          {(displayStatus === 'running' || displayStatus === 'starting' || displayStatus === 'updating' || displayStatus === 'backing_up') && (
                               <RefreshCw className="w-3 h-3 animate-spin" />
                           )}
-                          {srv.status.toUpperCase()}
+                          {displayStatus === 'stopping'
+                            ? t('serverManager.labels.stopping', 'Stopping...')
+                            : displayStatus === 'backing_up'
+                              ? backingUpLabel
+                              : displayStatus.toUpperCase()}
                       </span>
                     </div>
 
@@ -931,7 +938,17 @@ export default function ASEServerManager() {
                     onClick={(e) => e.stopPropagation()}
                     className="relative flex items-center gap-2.5 px-3 py-1.5 bg-[var(--surface-active)] backdrop-blur-xl border border-[var(--border)] rounded-full shadow-lg hover:border-amber-500/40 transition-all duration-300 xl:mr-4 shrink-0 no-collapse w-fit mx-auto xl:mx-0 self-center xl:self-auto"
                 >
-                  {srv.status === 'updating' ? (
+                  {operationStates[srv.id]?.state === 'stopping' ? (
+                    <span className="inline-flex items-center gap-1.5 text-sm text-amber-500" role="status">
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      {operationStates[srv.id]?.message || t('serverManager.labels.stopping', 'Stopping...')}
+                    </span>
+                  ) : operationStates[srv.id]?.state === 'backing_up' ? (
+                    <span className="inline-flex items-center gap-1.5 text-sm text-sky-500 font-medium whitespace-nowrap" role="status">
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      {backingUpLabel}
+                    </span>
+                  ) : srv.status === 'updating' ? (
                     <div className="relative flex items-center justify-center w-10 h-10 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 shadow-[0_0_12px_rgba(56,189,248,0.25)]" title={t('ase.serverManager.updatingFiles', 'Updating Files...')}>
                       <RefreshCw className="w-4 h-4 animate-spin" />
                     </div>
@@ -945,47 +962,13 @@ export default function ASEServerManager() {
                     </button>
                   ) : (
                     <>
-                      <div className="relative group/stop">
-                        <button
-                          onClick={() => setTimedShutdownServer(srv)}
-                          className="relative flex items-center justify-center w-10 h-10 rounded-full bg-rose-500/15 hover:bg-rose-500/30 text-rose-700 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 border border-rose-500/35 shadow-sm transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer group/btn"
-                          title={t('dashboard.stopOptions', 'Stop / Shutdown Options')}
-                        >
-                          <Square className="w-3.5 h-3.5 fill-current" />
-                        </button>
-
-                        {/* Stop Options Dropdown */}
-                        <div className="absolute top-full left-1/2 -translate-x-1/2 xl:left-auto xl:right-0 xl:translate-x-0 mt-3 w-56 bg-[var(--surface)] backdrop-blur-2xl border border-[var(--border)] rounded-2xl shadow-2xl opacity-0 invisible group-hover/stop:opacity-100 group-hover/stop:visible transition-all duration-200 z-50 overflow-hidden origin-top xl:origin-top-right scale-95 group-hover/stop:scale-100 p-1.5 space-y-1">
-                          <div className="px-3 py-1.5 text-[10px] font-bold tracking-wider uppercase text-rose-600 dark:text-rose-400">{t('serverManager.actions.shutdownOptions', 'Shutdown Options')}</div>
-                          <button
-                            onClick={() => setTimedShutdownServer(srv)}
-                            className="w-full text-left px-3 py-2.5 hover:bg-amber-500/15 text-[var(--text-secondary)] hover:text-amber-700 dark:hover:text-amber-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-semibold group/item cursor-pointer"
-                          >
-                            <div className="w-7 h-7 rounded-lg bg-amber-500/15 flex items-center justify-center text-amber-500 group-hover/item:scale-110 transition-transform">
-                              <Timer className="w-3.5 h-3.5" />
-                            </div>
-                            <div className="flex flex-col">
-                              <span className="font-bold">{t('serverManager.actions.timedShutdown', 'Timed Shutdown')}</span>
-                              <span className="text-[10px] text-[var(--text-muted)] font-normal">{t('serverManager.actions.timedShutdownDesc', 'Countdown with broadcasts')}</span>
-                            </div>
-                          </button>
-                          <button
-                            onClick={() => {
-                              setForceStopReason(null);
-                              setForceStopServerId(srv.id);
-                            }}
-                            className="w-full text-left px-3 py-2.5 hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-300 rounded-xl transition-all flex items-center gap-2.5 text-xs font-semibold group/item cursor-pointer border-t border-[var(--border)] pt-2"
-                          >
-                            <div className="w-7 h-7 rounded-lg bg-rose-500/15 flex items-center justify-center text-rose-500 group-hover/item:scale-110 transition-transform">
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                            </div>
-                            <div className="flex flex-col">
-                              <span className="font-bold">{t('serverManager.actions.immediateStop', 'Immediate Stop')}</span>
-                              <span className="text-[10px] text-[var(--text-muted)] font-normal">{t('serverManager.actions.haltProcessImmediately', 'Halt process immediately')}</span>
-                            </div>
-                          </button>
-                        </div>
-                      </div>
+                      <ServerStopMenu
+                        compact
+                        onStop={() => handleStop(srv.id)}
+                        onBackupAndStop={() => handleStop(srv.id, 'backupAndStop')}
+                        onTimed={() => setTimedShutdownServer(srv)}
+                        onRequestForce={() => setForceStopServerId(srv.id)}
+                      />
 
                       <div className="relative group/dropdown">
                         <button 
@@ -1480,14 +1463,15 @@ export default function ASEServerManager() {
                        </div>
                      </div>
                    </div>
-                   <ServerTimedShutdownBanner serverId={srv.id} className="mt-3" />
+                   <ServerTimedShutdownBanner serverId={srv.id} serverType="ASE" className="mt-3" />
                    <ServerStatusBar serverId={srv.id} serverType="ASE" />
                 </div>
                     )}
                       </div>
                     )}
                   </Draggable>
-                ))}
+                  );
+                })}
                 {provided.placeholder}
               </div>
             )}
@@ -1550,17 +1534,11 @@ export default function ASEServerManager() {
 
       <ConfirmDialog
         isOpen={forceStopServerId !== null}
-        onClose={() => {
-          setForceStopServerId(null);
-          setForceStopReason(null);
-        }}
+        isLoading={forceStopServerId !== null && operationStates[forceStopServerId]?.state === 'stopping'}
+        onClose={() => setForceStopServerId(null)}
         onConfirm={confirmForceStop}
         title={t('serverManager.confirmForceStopTitle', 'Force Stop Server')}
-        message={
-          forceStopReason
-            ? `${forceStopReason}\n\n${t('serverManager.confirmForceStop')}`
-            : t('serverManager.confirmForceStop')
-        }
+        message={`${servers.find(s => s.id === forceStopServerId)?.name ?? ''} (#${forceStopServerId})\n\n${t('serverManager.confirmForceStop')}`}
         confirmText={t('serverManager.buttons.forceStop', 'Force Stop')}
         variant="danger"
       />

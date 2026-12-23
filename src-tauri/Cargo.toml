@@ -1,6 +1,6 @@
 [package]
 name = "asa-server-manager"
-version = "5.2.1"
+version = "5.2.2"
 description = "ASA Server Manager 2.0 - Professional ARK: Survival Ascended Server Management"
 authors = ["Sanjay"]
 edition = "2021"
@@ -61,7 +61,8 @@ local-ip-address = "0.6.13"
 indexmap = "2.14.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+tauri-winrt-notification = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -6,6 +6,7 @@ export type AggregateServerStatus =
     | 'updating'
     | 'restarting'
     | 'stopping'
+    | 'backing_up'
     | 'repairing'
     | 'crashed'
     | 'startup_timeout'
@@ -27,6 +28,7 @@ export interface ServerStatusSummary {
     updatingCount: number;
     restartingCount: number;
     stoppingCount: number;
+    backingUpCount: number;
     repairingCount: number;
     errorCount: number;
     activeCount: number;
@@ -46,6 +48,9 @@ export function resolveEffectiveServerStatus(
 
     if (op === 'stopping') {
         return 'stopping';
+    }
+    if (op === 'backing_up') {
+        return 'backing_up';
     }
     if (op === 'restarting') {
         return 'restarting';
@@ -76,6 +81,7 @@ export function normalizeBadgeServerStatus(status?: string | null): AggregateSer
     if (key === 'updating') return 'updating';
     if (key === 'restarting') return 'restarting';
     if (key === 'stopping') return 'stopping';
+    if (key === 'backing_up') return 'backing_up';
     if (key === 'repairing') return 'repairing';
     if (key === 'crashed') return 'crashed';
     if (key === 'startup_timeout') return 'startup_timeout';
@@ -96,6 +102,7 @@ export function summarizeServerStatuses(
     let updatingCount = 0;
     let restartingCount = 0;
     let stoppingCount = 0;
+    let backingUpCount = 0;
     let repairingCount = 0;
     let crashedCount = 0;
     let startupTimeoutCount = 0;
@@ -115,6 +122,8 @@ export function summarizeServerStatuses(
             restartingCount += 1;
         } else if (effective === 'stopping') {
             stoppingCount += 1;
+        } else if (effective === 'backing_up') {
+            backingUpCount += 1;
         } else if (effective === 'repairing') {
             repairingCount += 1;
         } else if (effective === 'crashed') {
@@ -131,6 +140,7 @@ export function summarizeServerStatuses(
         updatingCount +
         restartingCount +
         stoppingCount +
+        backingUpCount +
         repairingCount;
 
     let aggregateStatus: AggregateServerStatus = 'offline';
@@ -138,6 +148,8 @@ export function summarizeServerStatuses(
         aggregateStatus = 'online';
     } else if (stoppingCount > 0) {
         aggregateStatus = 'stopping';
+    } else if (backingUpCount > 0) {
+        aggregateStatus = 'backing_up';
     } else if (restartingCount > 0) {
         aggregateStatus = 'restarting';
     } else if (updatingCount > 0) {
@@ -159,6 +171,7 @@ export function summarizeServerStatuses(
         updatingCount,
         restartingCount,
         stoppingCount,
+        backingUpCount,
         repairingCount,
         errorCount,
         activeCount,
@@ -173,6 +186,7 @@ export function getStatusDotClass(status?: string | null): string {
             return 'bg-emerald-500';
         case 'starting':
         case 'updating':
+        case 'backing_up':
             return 'bg-sky-500';
         case 'running':
         case 'restarting':
@@ -195,6 +209,7 @@ export function getStatusTextClass(status?: string | null): string {
             return 'text-emerald-600 dark:text-[#4cc38a]';
         case 'starting':
         case 'updating':
+        case 'backing_up':
             return 'text-sky-600 dark:text-sky-400';
         case 'running':
         case 'restarting':
@@ -227,6 +242,8 @@ export function getServerStatusDisplayLabel(
             return t('serverManager.serverStatus.restarting', 'Restarting');
         case 'stopping':
             return t('common.stopping', 'Stopping');
+        case 'backing_up':
+            return t('common.backingUp', 'Backing up');
         case 'repairing':
             return t('common.repairing', 'Repairing');
         case 'crashed':

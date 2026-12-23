@@ -140,6 +140,8 @@ export default function Backups() {
     const handleCreateBackup = async () => {
         if (!selectedServerId) return;
 
+        const opStore = useServerStore.getState();
+        const acquired = opStore.beginServerOperation(selectedServerId, 'backing_up', t('backups.creating', 'Creating backup...'));
         setIsCreating(true);
         try {
             await invoke('create_backup', {
@@ -160,6 +162,9 @@ export default function Backups() {
             console.error('Failed to create backup:', error);
             toast.error(t('backups.createFailed'));
         } finally {
+            if (acquired) {
+                opStore.endServerOperation(selectedServerId);
+            }
             setIsCreating(false);
         }
     };

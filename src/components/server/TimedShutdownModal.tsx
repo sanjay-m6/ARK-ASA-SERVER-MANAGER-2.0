@@ -40,7 +40,6 @@ export const TimedShutdownModal: React.FC<TimedShutdownModalProps> = ({
     const [messageTemplate, setMessageTemplate] = useState<string>(
         t('timedShutdown.defaultMessage', 'Server shutting down in {time}! Please save your items and log out.')
     );
-    const [saveWorld, setSaveWorld] = useState<boolean>(true);
 
     if (!isOpen) return null;
 
@@ -52,7 +51,7 @@ export const TimedShutdownModal: React.FC<TimedShutdownModalProps> = ({
 
         if (totalSeconds <= 0) return;
 
-        startShutdown(serverId, serverName, serverType, totalSeconds, messageTemplate, saveWorld);
+        startShutdown(serverId, serverName, serverType, totalSeconds, messageTemplate);
         onClose();
     };
 
@@ -164,20 +163,9 @@ export const TimedShutdownModal: React.FC<TimedShutdownModalProps> = ({
                     />
                 </div>
 
-                {/* Options */}
-                <div className="pt-1">
-                    <label className="flex items-center gap-2.5 cursor-pointer select-none group">
-                        <input
-                            type="checkbox"
-                            checked={saveWorld}
-                            onChange={(e) => setSaveWorld(e.target.checked)}
-                            className="w-4 h-4 rounded accent-amber-500 cursor-pointer"
-                        />
-                        <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
-                            <Save className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.5} />
-                            <span>{t('timedShutdown.saveWorldBefore', 'Save World before stopping')} (<span className="font-mono text-emerald-400">SaveWorld</span>)</span>
-                        </div>
-                    </label>
+                <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                    <Save className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.5} />
+                    <span>{t('timedShutdown.saveWorldBefore', 'Save World before stopping')} (<span className="font-mono text-emerald-400">SaveWorld</span>)</span>
                 </div>
 
                 {/* Info Note */}
@@ -198,10 +186,10 @@ export const TimedShutdownModal: React.FC<TimedShutdownModalProps> = ({
                                 onImmediateStop();
                             }}
                             className="px-3.5 py-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/25 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
-                            title={t('timedShutdown.stopNowTitle', 'Force stop the server immediately without waiting for countdown')}
+                            title={t('timedShutdown.saveWorldBefore', 'Save World before stopping')}
                         >
                             <Square className="w-3.5 h-3.5 fill-current" />
-                            <span>{t('timedShutdown.stopNow', 'Stop Immediately')}</span>
+                            <span>{t('timedShutdown.saveAndStop', 'Save and Stop')}</span>
                         </button>
                     ) : (
                         <div></div>

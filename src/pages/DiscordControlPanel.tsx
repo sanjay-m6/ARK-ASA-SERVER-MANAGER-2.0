@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useTauriEvent } from '../hooks/useTauriEvent';
 import { getClusters, getAseClusters } from '../utils/tauri';
+import { stopManagedServer } from '../stores/timedShutdownStore';
 import { useGameStore } from '../stores/gameStore';
 import { cn } from '../utils/helpers';
 import { getEngineTheme } from '../utils/gameTheme';
@@ -233,15 +234,7 @@ const DiscordControlPanel = ({ clusterId: propClusterId }: DiscordControlPanelPr
   };
 
   const handleStopServer = async (serverId: number) => {
-    try {
-      if (isAse) {
-        await invoke('stop_ase_server', { serverId });
-      } else {
-        await invoke('stop_server', { serverId });
-      }
-    } catch (err) {
-      toast.error(t('discordControlPanel.stopFailed', { defaultValue: 'Failed to stop server: {{error}}', error: String(err) }));
-    }
+    await stopManagedServer(serverId, isAse ? 'ASE' : 'ASA');
   };
 
   const handleRestartServer = async (serverId: number) => {

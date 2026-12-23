@@ -12,7 +12,10 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 mod job;
-pub(crate) use job::{cancel_install_job, check_new_profile, profile_root, register_profile, run_install_job};
+pub(crate) use job::{
+    cancel_install_job_and_wait, cancel_request, check_new_profile, profile_root, register_profile,
+    run_install_job,
+};
 
 /// Progress event payload for frontend
 #[derive(Clone, serde::Serialize)]
@@ -259,7 +262,10 @@ impl ServerInstaller {
         branch: Option<String>,
         mode: InstallMode,
     ) -> Result<bool, String> {
-        let mut cancel = job::Cancellation::register()?;
+        let mut cancel = job::cancel_receiver()?;
+        if let Some(req) = *cancel.borrow() {
+            return Err(format_cancel_without_locks(req, mode));
+        }
         self.emit_progress("preparing", None, "Preparing installation paths...");
         self.emit_console(
             &format!(
@@ -345,7 +351,10 @@ impl ServerInstaller {
         let roots = [&steamcmd_dir as &Path, &install_path as &Path];
         let _guard = tokio::select! {
             guards = crate::services::steamcmd::lock_resources(&roots) => guards,
-            _ = cancel.signal.changed() => return Err("Installation cancelled. Partial downloads retained.".into()),
+            req = job::wait_for_cancel(&mut cancel) => {
+                // Do not delete folders or metadata while another queued job still holds the lock.
+                return Err(format_cancel_without_locks(req, mode));
+            }
         };
         let mut steamcmd_exe = if cfg!(target_os = "windows") {
             steamcmd_dir.join("steamcmd.exe")
@@ -437,8 +446,12 @@ impl ServerInstaller {
         check_disk_space(install_drive_space, steamcmd_drive_space)?;
         let validate = mode.validate(install_path.join("ShooterGame").exists()
             || install_path.join(format!("steamapps/appmanifest_{app_id}.acf")).exists());
-        self.ensure_steamcmd_bootstrapped(&steamcmd_exe, &steamcmd_dir, &install_path, app_id, &mut cancel.signal)
-            .await?;
+        self.ensure_steamcmd_bootstrapped(&steamcmd_exe, &steamcmd_dir, &install_path, app_id, &mut cancel)
+            .await
+            .map_err(|err| match *cancel.borrow() {
+                Some(req) => cleanup_after_cancel(req, mode, &steamcmd_dir, &install_path).unwrap_or_else(|e| e),
+                None => err,
+            })?;
 
         // Strip Windows verbatim prefix (`\\?\`), normalize to forward slashes, and trim trailing slashes
         // so SteamCMD handles +force_install_dir reliably on all paths.
@@ -592,23 +605,26 @@ impl ServerInstaller {
         let mut protected = ProtectedPlugins::capture(&install_path)?;
         let mut manifest = ManifestGuard::prepare(&install_path, app_id, mode)?;
         let outcome = self.run_attempts(&steamcmd_exe, &steamcmd_dir, &install_path, app_id,
-            &steamcmd_args, &mut cancel.signal).await;
+            &steamcmd_args, &mut cancel).await;
         let plugin_result = protected.restore(outcome.is_ok());
         let manifest_result = manifest.finish(outcome.is_ok());
         plugin_result?;
         manifest_result?;
+        if let Some(req) = *cancel.borrow() {
+            return Err(cleanup_after_cancel(req, mode, &steamcmd_dir, &install_path).unwrap_or_else(|e| e));
+        }
         outcome.map(|_| true)
     }
 
     async fn run_attempts(&self, exe: &Path, dir: &Path, target: &Path, app_id: &str,
-        args: &[String], cancel: &mut tokio::sync::watch::Receiver<bool>) -> Result<(), String> {
+        args: &[String], cancel: &mut tokio::sync::watch::Receiver<Option<job::CancelRequest>>) -> Result<(), String> {
         let mut retry_bootstrap = false;
         let mut failures = Vec::new();
         for attempt in 1..=3 {
             if attempt > 1 {
                 self.emit_progress("retrying", None, &format!("Resuming partial download (attempt {attempt}/3)..."));
                 tokio::select! {
-                    _ = cancel.changed() => return Err("Installation cancelled. Partial downloads retained.".into()),
+                    _ = job::wait_for_cancel(cancel) => return Err("Installation cancelled.".into()),
                     _ = tokio::time::sleep(Duration::from_secs(3)) => {}
                 }
                 if retry_bootstrap {
@@ -619,8 +635,8 @@ impl ServerInstaller {
             self.emit_progress("connecting", None, &format!("Starting SteamCMD (attempt {attempt}/3)..."));
             let result = self.spawn_and_monitor_steamcmd(exe, dir, target, app_id, args,
                 Duration::from_secs(360), true, &mut flags, cancel).await;
-            if result.cancelled || *cancel.borrow() {
-                return Err("Installation cancelled. Partial downloads retained.".into());
+            if result.cancelled || cancel.borrow().is_some() {
+                return Err("Installation cancelled.".into());
             }
             retry_bootstrap = !flags.saw_any_output;
             let reason = if let Some(err) = result.spawn_error.or(result.wait_error) {
@@ -652,7 +668,7 @@ impl ServerInstaller {
         steamcmd_dir: &Path,
         install_path: &Path,
         app_id: &str,
-        cancel: &mut tokio::sync::watch::Receiver<bool>,
+        cancel: &mut tokio::sync::watch::Receiver<Option<job::CancelRequest>>,
     ) -> Result<(), String> {
         if crate::services::steamcmd::SteamCmdService::is_dir_bootstrapped(steamcmd_dir) {
             return Ok(());
@@ -705,9 +721,9 @@ impl ServerInstaller {
         stall_timeout: Duration,
         emit_stage_progress: bool,
         flags: &mut SteamCmdLineFlags,
-        cancel: &mut tokio::sync::watch::Receiver<bool>,
+        cancel: &mut tokio::sync::watch::Receiver<Option<job::CancelRequest>>,
     ) -> SteamCmdRunOutcome {
-        if *cancel.borrow() {
+        if cancel.borrow().is_some() {
             return SteamCmdRunOutcome { cancelled: true, ..Default::default() };
         }
         let mut cmd = build_steamcmd_command(steamcmd_exe);
@@ -806,7 +822,7 @@ impl ServerInstaller {
                         wait_result = Some(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "SteamCMD output did not close")));
                         break;
                     }
-                    _ = cancel.changed(), if !exited => {
+                    _ = job::wait_for_cancel(cancel), if !exited => {
                         cancelled = true;
                         break;
                     }
@@ -1268,6 +1284,71 @@ pub(crate) fn strip_beta_lines_from_acf(content: &str) -> Option<String> {
 mod protection;
 use protection::{check_disk_space, verify_server_files, ManifestGuard, ProtectedPlugins};
 
+fn format_cancel_without_locks(req: job::CancelRequest, mode: InstallMode) -> String {
+    let mut notes = vec!["cancelled before SteamCMD started"];
+    if req.delete_files && mode == InstallMode::Fresh {
+        notes.push("no server files were downloaded");
+    } else if req.delete_files {
+        notes.push("existing server folder kept");
+    }
+    if req.clear_cache {
+        notes.push("cache unchanged");
+    }
+    format!("Installation cancelled ({}).", notes.join(", "))
+}
+
+fn has_protected_user_content(install_path: &Path) -> bool {
+    job::PROTECTED_USER_PATHS
+        .iter()
+        .any(|sub| install_path.join(sub).try_exists().unwrap_or(true))
+}
+
+fn cleanup_after_cancel(
+    req: job::CancelRequest,
+    mode: InstallMode,
+    steamcmd_dir: &Path,
+    install_path: &Path,
+) -> Result<String, String> {
+    let mut notes = Vec::new();
+    let mut errors = Vec::new();
+
+    if req.clear_cache {
+        match crate::services::steamcmd::clear_metadata(steamcmd_dir) {
+            Ok(()) => notes.push("SteamCMD metadata cache cleared"),
+            Err(e) => errors.push(format!("Failed to clear SteamCMD cache: {e}")),
+        }
+    }
+
+    if req.delete_files {
+        if mode != InstallMode::Fresh {
+            errors.push("Refused to delete server folder during update/repair".to_string());
+        } else if has_protected_user_content(install_path) {
+            errors.push(
+                "Refused to delete server folder because existing saves, mods, or plugins were found"
+                    .to_string(),
+            );
+        } else if install_path.exists() {
+            match std::fs::remove_dir_all(install_path) {
+                Ok(()) => notes.push("partial server folder deleted"),
+                Err(e) => errors.push(format!("Failed to delete server folder: {e}")),
+            }
+        } else {
+            notes.push("no server folder created yet");
+        }
+    } else {
+        notes.push("partial downloads retained");
+    }
+
+    if !errors.is_empty() {
+        return Err(format!(
+            "Installation cancelled ({}). Cleanup warnings: {}",
+            notes.join(", "),
+            errors.join("; ")
+        ));
+    }
+    Ok(format!("Installation cancelled ({}).", notes.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1348,6 +1429,63 @@ mod tests {
         assert!(!stripped.contains("BetaName"));
         assert!(stripped.contains("\"language\" \"english\""));
         assert!(strip_beta_lines_from_acf("\"AppState\"\n{\n}").is_none());
+    }
+
+    #[test]
+    fn cleanup_after_cancel_protects_existing_saves_and_unrelated_steam_files() {
+        let root = std::env::temp_dir().join(format!("asm-cancel-{}", rand::random::<u64>()));
+        let steamcmd = root.join("steamcmd");
+        let fresh = root.join("fresh");
+        let saved = root.join("with_saves");
+        std::fs::create_dir_all(steamcmd.join("appcache")).unwrap();
+        std::fs::create_dir_all(steamcmd.join("steamapps")).unwrap();
+        std::fs::write(steamcmd.join("appcache/appinfo.vdf"), "meta").unwrap();
+        std::fs::write(steamcmd.join("steamapps/appmanifest_999.acf"), "other-app").unwrap();
+        std::fs::create_dir_all(fresh.join("steamapps")).unwrap();
+        std::fs::write(fresh.join("steamapps/temp.bin"), "partial").unwrap();
+        std::fs::create_dir_all(saved.join("ShooterGame/Saved")).unwrap();
+
+        // Fresh install + clear_cache + delete_files succeeds safely.
+        let msg = cleanup_after_cancel(
+            job::CancelRequest { delete_files: true, clear_cache: true },
+            InstallMode::Fresh,
+            &steamcmd,
+            &fresh,
+        )
+        .unwrap();
+        assert!(msg.contains("metadata cache cleared"));
+        assert!(msg.contains("partial server folder deleted"));
+        assert!(!fresh.exists());
+        assert!(!steamcmd.join("appcache/appinfo.vdf").exists());
+        assert_eq!(
+            std::fs::read_to_string(steamcmd.join("steamapps/appmanifest_999.acf")).unwrap(),
+            "other-app"
+        );
+
+        // Protected user content refuses deletion even on Fresh.
+        let err = cleanup_after_cancel(
+            job::CancelRequest { delete_files: true, clear_cache: false },
+            InstallMode::Fresh,
+            &steamcmd,
+            &saved,
+        )
+        .unwrap_err();
+        assert!(err.contains("existing saves"));
+        assert!(saved.exists());
+
+        // Update mode refuses deletion even without Saved/.
+        std::fs::create_dir_all(&fresh).unwrap();
+        let err = cleanup_after_cancel(
+            job::CancelRequest { delete_files: true, clear_cache: false },
+            InstallMode::Update,
+            &steamcmd,
+            &fresh,
+        )
+        .unwrap_err();
+        assert!(err.contains("update/repair"));
+        assert!(fresh.exists());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -288,7 +288,7 @@ export const useInstallStore = create<InstallStore>((set) => ({
                     toast.success(msg, { id: toastId, duration: 5000 });
                     useServerStore.getState().fetchAllServerVersions(true);
                     useServerStore.getState().refreshServers();
-                } else if (progressData.isError && !existing.isError) {
+                } else if (progressData.isError && !existing.isError && progressData.stage !== 'cancelled') {
                     toast.error(
                         i18n.t('installStore.installFailed', {
                             defaultValue: 'Server "{{name}}" installation failed: {{error}}',

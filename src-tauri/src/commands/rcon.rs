@@ -46,7 +46,10 @@ pub async fn rcon_send_command(
     server_id: i64,
     command: String,
 ) -> Result<RconResponse, String> {
-    if command.trim().eq_ignore_ascii_case("DoExit") {
+    let trimmed_cmd = command.trim();
+    let is_exit_cmd = trimmed_cmd.eq_ignore_ascii_case("DoExit")
+        || trimmed_cmd.eq_ignore_ascii_case("Quit");
+    if is_exit_cmd {
         use tauri::Manager;
         if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
             let guard = guardian.0.lock().await;
@@ -56,7 +59,6 @@ pub async fn rcon_send_command(
             state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::UserAction);
         }
     }
-    let trimmed_cmd = command.trim();
     if trimmed_cmd.eq_ignore_ascii_case("wilddinodestroy")
         || trimmed_cmd.eq_ignore_ascii_case("destroywilddinos")
         || trimmed_cmd.eq_ignore_ascii_case("wipe_dinos")
@@ -68,7 +70,17 @@ pub async fn rcon_send_command(
     }
 
     let service = &state.inner().0;
-    service.send_command(server_id, &command).await
+    let res = service.send_command(server_id, &command).await;
+    if is_exit_cmd && res.is_err() {
+        use tauri::Manager;
+        if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
+            guardian.0.lock().await.clear_stopping(server_id).await;
+        }
+        if let Some(state) = app.try_state::<crate::AppState>() {
+            state.process_manager.clear_pending_stop_reason(server_id);
+        }
+    }
+    res
 }
 
 /// Get list of online players

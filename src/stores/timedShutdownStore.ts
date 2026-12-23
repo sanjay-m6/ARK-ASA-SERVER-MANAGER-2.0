@@ -1,8 +1,14 @@
 import { create } from 'zustand';
 import { toast } from 'react-hot-toast';
 import i18n from '../i18n';
-import { rconBroadcast, rconCommand, stopServer } from '../utils/tauri';
-import { aseRconBroadcast, aseRconCommand, stopAseServer } from '../ase/utils/aseCommands';
+import { rconBroadcast, stopServer, forceStopServer, createBackup } from '../utils/tauri';
+import { aseRconBroadcast, stopAseServer, forceStopAseServer, createAseBackup } from '../ase/utils/aseCommands';
+import type { ServerType } from '../types';
+import { useServerStore } from './serverStore';
+import { useAseServerStore } from '../ase/stores/aseServerStore';
+
+// ASA and ASE profiles have independent IDs. Only the in-memory timer key is signed.
+export const shutdownKey = (id: number, type: ServerType) => type === 'ASE' ? -id : id;
 
 export interface ActiveShutdown {
     serverId: number;
@@ -11,8 +17,7 @@ export interface ActiveShutdown {
     totalSeconds: number;
     remainingSeconds: number;
     messageTemplate: string;
-    saveWorld: boolean;
-    intervalId?: number;
+    intervalId: number;
 }
 
 interface TimedShutdownStore {
@@ -22,10 +27,9 @@ interface TimedShutdownStore {
         serverName: string,
         serverType: 'ASA' | 'ASE',
         durationSeconds: number,
-        messageTemplate: string,
-        saveWorld: boolean
+        messageTemplate: string
     ) => void;
-    cancelShutdown: (serverId: number) => void;
+    cancelShutdown: (serverId: number, serverType: ServerType, silent?: boolean) => void;
     formatTime: (seconds: number) => string;
 }
 
@@ -44,9 +48,10 @@ export const useTimedShutdownStore = create<TimedShutdownStore>((set, get) => ({
         return `${seconds} second${seconds > 1 ? 's' : ''}`;
     },
 
-    startShutdown: (serverId, serverName, serverType, durationSeconds, messageTemplate, saveWorld) => {
+    startShutdown: (serverId, serverName, serverType, durationSeconds, messageTemplate) => {
+        const key = shutdownKey(serverId, serverType);
         // Cancel existing countdown if running
-        get().cancelShutdown(serverId);
+        get().cancelShutdown(serverId, serverType);
 
         const sendBroadcast = async (msg: string) => {
             try {
@@ -57,31 +62,6 @@ export const useTimedShutdownStore = create<TimedShutdownStore>((set, get) => ({
                 }
             } catch (err) {
                 console.warn(`[TimedShutdown] Failed to send broadcast to server ${serverId}:`, err);
-            }
-        };
-
-        const sendSaveWorld = async () => {
-            try {
-                if (serverType === 'ASE') {
-                    await aseRconCommand(serverId, 'SaveWorld');
-                } else {
-                    await rconCommand(serverId, 'SaveWorld');
-                }
-            } catch (err) {
-                console.warn(`[TimedShutdown] Failed to send SaveWorld to server ${serverId}:`, err);
-            }
-        };
-
-        const executeStop = async () => {
-            try {
-                if (serverType === 'ASE') {
-                    await stopAseServer(serverId);
-                } else {
-                    await stopServer(serverId);
-                }
-                toast.success(i18n.t('timedShutdown.toast.stopped', { defaultValue: 'Server "{{name}}" has shut down safely.', name: serverName }));
-            } catch (err) {
-                toast.error(i18n.t('timedShutdown.toast.stopFailed', { defaultValue: 'Failed to stop server "{{name}}": {{error}}', name: serverName, error: String(err) }));
             }
         };
 
@@ -104,28 +84,8 @@ export const useTimedShutdownStore = create<TimedShutdownStore>((set, get) => ({
             currentRemaining -= 1;
 
             if (currentRemaining <= 0) {
-                // Clear interval
-                const state = get().activeShutdowns[serverId];
-                if (state?.intervalId) {
-                    clearInterval(state.intervalId);
-                }
-
-                // Final Broadcast & Shutdown sequence
-                await sendBroadcast('⚠️ Server is shutting down NOW! Saving world data...');
-
-                if (saveWorld) {
-                    await sendSaveWorld();
-                    // Small delay for world save write
-                    await new Promise((res) => setTimeout(res, 2000));
-                }
-
-                await executeStop();
-
-                set((state) => {
-                    const next = { ...state.activeShutdowns };
-                    delete next[serverId];
-                    return { activeShutdowns: next };
-                });
+                get().cancelShutdown(serverId, serverType, true);
+                await stopManagedServer(serverId, serverType, 'countdown');
                 return;
             }
 
@@ -139,12 +99,12 @@ export const useTimedShutdownStore = create<TimedShutdownStore>((set, get) => ({
 
             // Update remaining time in state
             set((state) => {
-                const existing = state.activeShutdowns[serverId];
+                const existing = state.activeShutdowns[key];
                 if (!existing) return state;
                 return {
                     activeShutdowns: {
                         ...state.activeShutdowns,
-                        [serverId]: {
+                        [key]: {
                             ...existing,
                             remainingSeconds: currentRemaining
                         }
@@ -156,41 +116,111 @@ export const useTimedShutdownStore = create<TimedShutdownStore>((set, get) => ({
         set((state) => ({
             activeShutdowns: {
                 ...state.activeShutdowns,
-                [serverId]: {
+                [key]: {
                     serverId,
                     serverName,
                     serverType,
                     totalSeconds: durationSeconds,
                     remainingSeconds: durationSeconds,
                     messageTemplate,
-                    saveWorld,
                     intervalId
                 }
             }
         }));
     },
 
-    cancelShutdown: (serverId) => {
-        const existing = get().activeShutdowns[serverId];
-        if (existing) {
-            if (existing.intervalId) {
-                clearInterval(existing.intervalId);
-            }
-            // Send cancellation broadcast
-            const cancelMsg = 'ℹ️ ' + i18n.t('timedShutdown.broadcastCancelled', 'Scheduled server shutdown has been CANCELLED by server administrator.');
-            if (existing.serverType === 'ASE') {
-                aseRconBroadcast(serverId, cancelMsg).catch(() => {});
-            } else {
-                rconBroadcast(serverId, cancelMsg).catch(() => {});
-            }
+    cancelShutdown: (serverId, serverType, silent = false) => {
+        const key = shutdownKey(serverId, serverType);
+        const existing = get().activeShutdowns[key];
+        if (!existing) return;
+        window.clearInterval(existing.intervalId);
+        set((state) => {
+            const next = { ...state.activeShutdowns };
+            delete next[key];
+            return { activeShutdowns: next };
+        });
+        if (silent) return;
 
-            toast.success(i18n.t('timedShutdown.toast.cancelled', { defaultValue: 'Shutdown cancelled for "{{name}}"', name: existing.serverName }));
-
-            set((state) => {
-                const next = { ...state.activeShutdowns };
-                delete next[serverId];
-                return { activeShutdowns: next };
-            });
-        }
+        const cancelMsg = 'ℹ️ ' + i18n.t('timedShutdown.broadcastCancelled', 'Scheduled server shutdown has been CANCELLED by server administrator.');
+        const broadcast = serverType === 'ASE' ? aseRconBroadcast : rconBroadcast;
+        broadcast(serverId, cancelMsg).catch(() => {});
+        toast.success(i18n.t('timedShutdown.toast.cancelled', { defaultValue: 'Shutdown cancelled for "{{name}}"', name: existing.serverName }));
     }
 }));
+
+// The backend owns SaveWorld and DoExit. Never send a second save from a timer,
+// retry an uncertain write, or turn a failed graceful stop into a force stop.
+export async function stopManagedServer(
+    serverId: number,
+    serverType: ServerType,
+    mode: 'graceful' | 'countdown' | 'confirmedForce' | 'backupAndStop' = 'graceful',
+): Promise<boolean> {
+    const ase = serverType === 'ASE';
+    const store = ase ? useAseServerStore.getState() : useServerStore.getState();
+    const name = store.servers.find(server => server.id === serverId)?.name ?? `#${serverId}`;
+    const id = `stop-${serverType}-${serverId}`;
+    const force = mode === 'confirmedForce';
+    const withBackup = mode === 'backupAndStop';
+    const initialMsg = force
+        ? i18n.t('serverManager.labels.stopping', 'Stopping...')
+        : withBackup
+            ? i18n.t('serverManager.backupAndStopping', 'Saving & shutting down before backup...')
+            : i18n.t('serverManager.serverStopping', 'Stopping server gracefully...');
+
+    if (!store.beginServerOperation(serverId, 'stopping', initialMsg)) {
+        toast(i18n.t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), { id: `busy-${id}` });
+        return false;
+    }
+
+    useTimedShutdownStore.getState().cancelShutdown(serverId, serverType, true);
+    toast.loading(`${name} — ${initialMsg}`, { id });
+    try {
+        if (mode === 'countdown') {
+            const broadcast = ase ? aseRconBroadcast : rconBroadcast;
+            await broadcast(serverId, '⚠️ Server is shutting down NOW! Saving world data...').catch(() => {});
+        }
+        const stop = force
+            ? (ase ? forceStopAseServer : forceStopServer)
+            : (ase ? stopAseServer : stopServer);
+        await stop(serverId);
+
+        if (withBackup) {
+            const backingUpMsg = i18n.t('serverManager.creatingShutdownBackup', 'Server stopped — creating backup...');
+            store.setServerOperationState(serverId, 'backing_up', backingUpMsg);
+            toast.loading(`${name} — ${backingUpMsg}`, { id });
+            try {
+                if (ase) {
+                    await createAseBackup(serverId);
+                } else {
+                    await createBackup(serverId, 'manual');
+                }
+            } catch (backupError) {
+                const warnMsg = i18n.t('serverManager.stoppedBackupFailed', {
+                    defaultValue: 'Server stopped cleanly, but backup failed: {{error}}',
+                    error: String(backupError),
+                });
+                // Clear 'backing_up' state first so status can transition to 'stopped' while keeping the UI warning visible.
+                store.failServerOperation(serverId, warnMsg);
+                store.updateServerStatus(serverId, 'stopped');
+                toast.error(`${name} — ${warnMsg}`, { id, duration: 10000 });
+                return true;
+            }
+            store.endServerOperation(serverId);
+            store.updateServerStatus(serverId, 'stopped');
+            toast.success(`${name} — ${i18n.t('serverManager.serverStoppedAndBackedUp', 'Server stopped & backup created')}`, { id });
+            return true;
+        }
+
+        store.endServerOperation(serverId);
+        store.updateServerStatus(serverId, 'stopped');
+        toast.success(`${name} — ${i18n.t('serverManager.serverStopped', 'Server stopped')}`, { id });
+        return true;
+    } catch (error) {
+        store.failServerOperation(serverId, String(error));
+        toast.error(i18n.t('timedShutdown.toast.stopFailed', {
+            defaultValue: 'Failed to stop server "{{name}}": {{error}}', name, error: String(error),
+        }), { id, duration: 10000 });
+        void store.refreshServers();
+        return false;
+    }
+}

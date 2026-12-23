@@ -54,6 +54,8 @@ export default function ASEBackups() {
       toast.error(t('ase.backups.selectCategory', 'Select at least one backup category'));
       return;
     }
+    const opStore = useAseServerStore.getState();
+    const acquired = opStore.beginServerOperation(selectedServer, 'backing_up', t('ase.backups.creating', 'Creating backup...'));
     setIsCreating(true);
     try {
       await invoke('create_ase_backup_with_options', {
@@ -68,6 +70,9 @@ export default function ASEBackups() {
     } catch (e) {
       toast.error(String(e));
     } finally {
+      if (acquired) {
+        opStore.endServerOperation(selectedServer);
+      }
       setIsCreating(false);
     }
   };

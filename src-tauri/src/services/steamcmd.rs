@@ -59,7 +59,7 @@ fn normalize_cmp_path(path: &Path) -> String {
 
 // Manual cleanup only touches cached Steam metadata, never resume data or
 // manifests shared by other applications inside steamapps.
-fn clear_metadata(dir: &Path) -> Result<()> {
+pub(crate) fn clear_metadata(dir: &Path) -> Result<()> {
     let path = dir.join("appcache").join("appinfo.vdf");
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),

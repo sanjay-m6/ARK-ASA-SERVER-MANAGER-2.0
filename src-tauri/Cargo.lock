@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "asa-server-manager"
-version = "5.2.1"
+version = "5.2.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -152,6 +152,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
  "thiserror 2.0.18",
  "tokio",
  "urlencoding",

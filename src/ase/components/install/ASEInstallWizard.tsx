@@ -5,7 +5,8 @@ import {
   X, ChevronRight, ChevronLeft, MapPin, Wifi, Shield, Rocket, 
   AlertTriangle, HardDrive, GitBranch, Server, Check, FolderOpen, 
   Search, Loader2, Terminal, Clock, Copy, ChevronUp, ChevronDown, 
-  ArrowDownToLine, CheckCircle, AlertCircle, Zap, Settings, Minus, Wand2 
+  ArrowDownToLine, CheckCircle, AlertCircle, Zap, Settings, Minus, Wand2,
+  XCircle, PauseCircle, Trash2
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -22,7 +23,7 @@ import { installAseServer } from '../../utils/aseCommands';
 import { getModdedMapByMapArg, buildLaunchArgs } from '../../../data/moddedMapRegistry';
 import { suggestNextAsePorts } from '../../utils/aseLaunchArgs';
 import { useAseServerStore } from '../../stores/aseServerStore';
-import { selectFolder } from '../../../utils/tauri';
+import { selectFolder, cancelInstallation } from '../../../utils/tauri';
 import { useInstallStore, resolveInstallTask } from '../../../stores/installStore';
 import { joinPlatformPath, getPlatformInfo, getDefaultServerDir } from '../../../platform/platform';
 import type { AseMapName } from '../../types/ase.types';
@@ -49,7 +50,10 @@ export default function ASEInstallWizard({ onClose }: Props) {
   const refreshServers = useAseServerStore(s => s.refreshServers);
 
   // Connect to global concurrent installation store
-  const { activeInstalls, currentlyViewingPath, startInstall, setViewingPath, draftSetup, setDraftSetup } = useInstallStore();
+  const { activeInstalls, currentlyViewingPath, startInstall, setViewingPath, removeInstall, draftSetup, setDraftSetup } = useInstallStore();
+  const [showCancelMenu, setShowCancelMenu] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const cancelMenuRef = useRef<HTMLDivElement>(null);
   const activeTask = resolveInstallTask(activeInstalls, currentlyViewingPath);
   const isInstalling = !!activeTask && !activeTask.isComplete && !activeTask.isError;
   const progress = activeTask ? {
@@ -222,7 +226,53 @@ export default function ASEInstallWizard({ onClose }: Props) {
       
       await refreshServers();
     } catch (e) {
+      if (useInstallStore.getState().retiredJobIds[jobId] || /installation cancelled/i.test(String(e))) {
+        return;
+      }
       console.error('ASE Server installation failed:', e);
+    }
+  };
+
+  useEffect(() => {
+    if (!showCancelMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (cancelMenuRef.current && !cancelMenuRef.current.contains(e.target as Node)) {
+        setShowCancelMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCancelMenu(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showCancelMenu]);
+
+  const handleCancelInstall = async (deleteFiles: boolean) => {
+    const jobId = activeTask?.jobId;
+    if (!jobId) {
+      toast.error(t('dialogs.installServer.cancelNoJob', 'No active installation job found to cancel.'), { id: 'cancel-ase-install' });
+      return;
+    }
+    try {
+      setIsCancelling(true);
+      setShowCancelMenu(false);
+      toast.loading(t('dialogs.installServer.cancelling', 'Cancelling installation...'), { id: 'cancel-ase-install' });
+      await cancelInstallation(jobId, deleteFiles, false);
+      removeInstall(jobId);
+      toast.success(t('dialogs.installServer.cancelSuccess', 'Installation cancelled successfully.'), { id: 'cancel-ase-install' });
+      setIsCancelling(false);
+      if (deleteFiles) {
+        setStep('name');
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      toast.error(t('dialogs.installServer.cancelFailed', { defaultValue: 'Failed to cancel: {{error}}', error: String(err) }), { id: 'cancel-ase-install' });
+      setIsCancelling(false);
     }
   };
 
@@ -1013,20 +1063,72 @@ export default function ASEInstallWizard({ onClose }: Props) {
                   )}
                 </span>
 
-                <button
-                  onClick={handleClose}
-                  disabled={!progress.isComplete && !progress.isError}
-                  className={cn(
-                    "px-6 py-2 rounded-xl text-sm font-semibold transition-all shadow-lg",
-                    progress.isComplete 
-                      ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-500/20 hover:scale-105 active:scale-95"
-                      : progress.isError
-                      ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/5 hover:scale-105 active:scale-95"
-                      : "bg-slate-900 text-slate-600 border border-white/5 cursor-not-allowed"
+                <div className="flex items-center gap-2">
+                  {isInstalling && (
+                    <div className="relative z-50" ref={cancelMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setShowCancelMenu((v) => !v)}
+                        disabled={isCancelling}
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>{isCancelling ? t('dialogs.installServer.cancelling', 'Cancelling...') : t('dialogs.installServer.cancelInstall', 'Cancel installation')}</span>
+                        <ChevronUp className={cn('w-3.5 h-3.5 transition-transform', showCancelMenu && 'rotate-180')} />
+                      </button>
+                      {showCancelMenu && (
+                        <div className="absolute right-0 bottom-12 w-72 bg-slate-900 border border-red-500/30 rounded-xl p-2 shadow-2xl z-50">
+                          <button
+                            type="button"
+                            disabled={isCancelling}
+                            onClick={() => handleCancelInstall(false)}
+                            className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <PauseCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-xs font-medium text-white">
+                                {t('dialogs.installServer.cancelKeepFiles', 'Stop & keep partial download')}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {t('dialogs.installServer.cancelKeepFilesDesc', 'Stops SteamCMD. Keeps downloaded files to resume later.')}
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCancelling}
+                            onClick={() => handleCancelInstall(true)}
+                            className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-red-500/15 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-xs font-medium text-white">
+                                {t('dialogs.installServer.cancelDeleteFiles', 'Stop & delete server folder')}
+                              </div>
+                              <div className="text-[11px] text-slate-400 mt-0.5">
+                                {t('dialogs.installServer.cancelDeleteFilesDesc', 'Stops process and removes target directory.')}
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
-                >
-                  {progress.isComplete ? t('ase.installWizard.finish', 'Finish') : t('common.close', 'Close')}
-                </button>
+                  <button
+                    onClick={handleClose}
+                    disabled={!progress.isComplete && !progress.isError}
+                    className={cn(
+                      "px-6 py-2 rounded-xl text-sm font-semibold transition-all shadow-lg",
+                      progress.isComplete 
+                        ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-500/20 hover:scale-105 active:scale-95"
+                        : progress.isError
+                        ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/5 hover:scale-105 active:scale-95"
+                        : "bg-slate-900 text-slate-600 border border-white/5 cursor-not-allowed"
+                    )}
+                  >
+                    {progress.isComplete ? t('ase.installWizard.finish', 'Finish') : t('common.close', 'Close')}
+                  </button>
+                </div>
               </div>
             ) : null
           ) : (

@@ -6,6 +6,7 @@ export type ServerOperationKind =
     | 'idle'
     | 'starting'
     | 'stopping'
+    | 'backing_up'
     | 'restarting'
     | 'updating'
     | 'reconciling'
@@ -14,12 +15,14 @@ export type ServerOperationKind =
 export interface ServerOperationEntry {
     state: ServerOperationKind;
     error?: string | null;
+    message?: string | null;
     startedAt?: number;
 }
 
 const BUSY_OPERATION_STATES = new Set<ServerOperationKind>([
     'starting',
     'stopping',
+    'backing_up',
     'restarting',
     'updating',
     'reconciling',
@@ -63,7 +66,9 @@ interface ServerStore {
     removeServer: (serverId: number) => void;
     updateServerStatus: (serverId: number, status: ServerStatus) => void;
     setActiveServer: (server: Server | null) => void;
-    beginServerOperation: (serverId: number, kind: Exclude<ServerOperationKind, 'idle' | 'failed'>) => boolean;
+    beginServerOperation: (serverId: number, kind: Exclude<ServerOperationKind, 'idle' | 'failed'>, message?: string | null) => boolean;
+    setServerOperationState: (serverId: number, kind: Exclude<ServerOperationKind, 'idle' | 'failed'>, message?: string | null) => void;
+    setServerOperationMessage: (serverId: number, message: string | null) => void;
     endServerOperation: (serverId: number) => void;
     failServerOperation: (serverId: number, error: string) => void;
     isServerBusy: (serverId: number) => boolean;
@@ -98,7 +103,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
         };
     }),
 
-    beginServerOperation: (serverId, kind) => {
+    beginServerOperation: (serverId, kind, message = null) => {
         const current = get().operationStates[serverId];
         if (current && BUSY_OPERATION_STATES.has(current.state)) {
             return false;
@@ -106,10 +111,32 @@ export const useServerStore = create<ServerStore>((set, get) => ({
         set((state) => ({
             operationStates: {
                 ...state.operationStates,
-                [serverId]: { state: kind, error: null, startedAt: Date.now() },
+                [serverId]: { state: kind, error: null, message, startedAt: Date.now() },
             },
         }));
         return true;
+    },
+
+    setServerOperationState: (serverId, kind, message = null) => {
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: kind, error: null, message, startedAt: Date.now() },
+            },
+        }));
+    },
+
+    setServerOperationMessage: (serverId, message) => {
+        set((state) => {
+            const current = state.operationStates[serverId];
+            if (!current) return state;
+            return {
+                operationStates: {
+                    ...state.operationStates,
+                    [serverId]: { ...current, message },
+                },
+            };
+        });
     },
 
     endServerOperation: (serverId) => {
@@ -118,7 +145,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
                 return state;
             }
             const nextOps = { ...state.operationStates };
-            nextOps[serverId] = { state: 'idle', error: null };
+            nextOps[serverId] = { state: 'idle', error: null, message: null };
             return { operationStates: nextOps };
         });
     },
@@ -127,7 +154,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
         set((state) => ({
             operationStates: {
                 ...state.operationStates,
-                [serverId]: { state: 'failed', error, startedAt: state.operationStates[serverId]?.startedAt },
+                [serverId]: { state: 'failed', error, message: null, startedAt: state.operationStates[serverId]?.startedAt },
             },
         }));
     },
@@ -138,12 +165,14 @@ export const useServerStore = create<ServerStore>((set, get) => ({
     },
 
     updateServerStatus: (serverId, status) => {
+        // Only a completed stop command can mark the server stopped. A delayed
+        // startup event must not write 'online' back into the database.
+        const activeOp = get().operationStates[serverId]?.state;
+        if (activeOp === 'stopping' || activeOp === 'backing_up' ||
+            (activeOp === 'restarting' && (status === 'online' || status === 'running'))) {
+            return;
+        }
         set((state) => {
-            const activeOp = state.operationStates[serverId]?.state;
-            // Ignore stale 'online' / 'running' flickers while this server is explicitly stopping or restarting
-            if ((activeOp === 'stopping' || activeOp === 'restarting') && (status === 'online' || status === 'running')) {
-                return state;
-            }
             const prevServer = state.servers.find((s) => s.id === serverId);
             if (prevServer && prevServer.status === status && state.activeServer?.id !== serverId) {
                 return state;
@@ -161,7 +190,11 @@ export const useServerStore = create<ServerStore>((set, get) => ({
         // Persist 'online' status to DB so refreshServers reads the correct state
         if (status === 'online') {
             import('../utils/tauri').then(({ updateServerStatusInDb }) => {
-                updateServerStatusInDb(serverId, 'online').catch(console.error);
+                const current = get();
+                const op = current.operationStates[serverId]?.state;
+                if (op !== 'stopping' && op !== 'backing_up' && op !== 'restarting' && current.servers.some(s => s.id === serverId && s.status === 'online')) {
+                    updateServerStatusInDb(serverId, 'online').catch(console.error);
+                }
             });
         }
     },
@@ -252,6 +285,7 @@ export const useServerStore = create<ServerStore>((set, get) => ({
     },
 
     refreshServers: async () => {
+        const operationsAtRequest = get().operationStates;
         const seq = ++refreshSeq;
         try {
             const { getAllServers } = await import('../utils/tauri');
@@ -273,7 +307,9 @@ export const useServerStore = create<ServerStore>((set, get) => ({
                 const merged = freshServers.map(s => {
                     const currentStatus = currentStatusMap.get(s.id);
                     const activeOp = state.operationStates[s.id]?.state;
-                    if (activeOp === 'stopping' && (s.status === 'online' || s.status === 'running' || s.status === 'starting')) {
+                    // A poll issued before completion may resolve after a verified exit.
+                    // Preserve just this server's status, still updating the other rows.
+                    if (activeOp === 'stopping' || activeOp === 'backing_up' || operationsAtRequest[s.id] !== state.operationStates[s.id]) {
                         return { ...s, status: currentStatus ?? s.status };
                     }
                     if (activeOp === 'restarting' && (s.status === 'online' || s.status === 'running' || s.status === 'stopped')) {

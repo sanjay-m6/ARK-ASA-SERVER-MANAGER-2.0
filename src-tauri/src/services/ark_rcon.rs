@@ -118,12 +118,17 @@ impl ArkRconClient {
 
     /// Sends a command to the server and returns the aggregated response
     pub async fn send_command(&mut self, command: &str) -> Result<String, String> {
-        // Discard any residual bytes from previous timeouts to preserve strict packet framing
-        if !self.buffer.is_empty() {
-            log::debug!("[RCON] Purging {} leftover bytes from buffer before command send", self.buffer.len());
-            self.buffer.clear();
-        }
+        self.send_command_with_timeout(command, COMMAND_TIMEOUT).await
+    }
 
+    /// Shutdown saves can take much longer than a chat or player-list request.
+    pub(crate) async fn send_command_with_timeout(
+        &mut self,
+        command: &str,
+        response_timeout: Duration,
+    ) -> Result<String, String> {
+        // Preserve partial frames across fragment timeouts. A late packet
+        // from a previous command can be skipped safely once its ID is read.
         let id = self.get_next_id();
         self.send_packet(id, PACKET_TYPE_EXEC_COMMAND, command).await
             .map_err(|e| format!("Socket Closed during command send: {}", e))?;
@@ -132,24 +137,25 @@ impl ArkRconClient {
         // ASA often splits large outputs (like ListPlayers) but does NOT send an empty sentinel packet.
         let mut response_body = String::new();
         let mut first_packet = true;
-        let command_start = std::time::Instant::now();
+        let deadline = tokio::time::Instant::now() + response_timeout;
 
         loop {
-            if command_start.elapsed() > COMMAND_TIMEOUT {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
                 log::warn!("[RCON] Command timeout reached while reading fragments.");
                 break;
             }
 
             // If we already have buffered packet data, process immediately without waiting on socket
             let timeout_duration = if first_packet {
-                COMMAND_TIMEOUT
+                remaining
             } else if self.buffer.len() >= 4 {
                 Duration::from_millis(10)
             } else {
                 FRAGMENT_TIMEOUT
             };
 
-            match timeout(timeout_duration, self.read_packet()).await {
+            match timeout(remaining.min(timeout_duration), self.read_packet()).await {
                 Ok(Ok(packet)) => {
                     if packet.id < 0 {return Err("RCON command rejected".into());}
                     if packet.id == id || packet.id == 0 {
@@ -186,18 +192,24 @@ impl ArkRconClient {
         command: &str,
         read_timeout: Duration,
     ) -> Result<ShutdownCommandResult, String> {
-        if !self.buffer.is_empty() {
-            self.buffer.clear();
-        }
-
         let id = self.get_next_id();
         self.send_packet(id, PACKET_TYPE_EXEC_COMMAND, command)
             .await
             .map_err(|e| format!("Failed to send shutdown command: {}", e))?;
 
-        match timeout(read_timeout, self.read_packet()).await {
-            Ok(Ok(packet)) if packet.id == id || packet.id == 0 => Ok(ShutdownCommandResult::Acknowledged(packet.body)),
-            Ok(Ok(_)) => Err("Shutdown command rejected or reply out of sequence".into()),
+        // A delayed SaveWorld fragment must not clear the intentional-stop mark
+        // after DoExit was written. Read up to one deadline, without resending.
+        let reply = timeout(read_timeout, async {
+            loop {
+                let packet = self.read_packet().await?;
+                if packet.id <= 0 || packet.id == id {
+                    return Ok::<_, io::Error>(packet);
+                }
+            }
+        }).await;
+        match reply {
+            Ok(Ok(packet)) if packet.id < 0 => Err("Shutdown command rejected".into()),
+            Ok(Ok(packet)) => Ok(ShutdownCommandResult::Acknowledged(packet.body)),
             Ok(Err(e)) => {
                 let kind = e.kind();
                 if matches!(
@@ -238,14 +250,15 @@ impl ArkRconClient {
     async fn read_packet(&mut self) -> io::Result<RconPacket> {
         // Read 4-byte size
         self.read_exact_bytes(4).await?;
-        let size = self.buffer.get_i32_le() as usize;
+        let size = (&self.buffer[..4]).get_i32_le() as usize;
 
         if size < 10 || size > 65536 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Invalid Packet Size: {}", size)));
         }
 
-        // Read the rest of the packet
-        self.read_exact_bytes(size).await?;
+        // A timed-out read must leave both length and body in the buffer.
+        self.read_exact_bytes(size + 4).await?;
+        self.buffer.advance(4);
 
         let id = self.buffer.get_i32_le();
         let p_type = self.buffer.get_i32_le();

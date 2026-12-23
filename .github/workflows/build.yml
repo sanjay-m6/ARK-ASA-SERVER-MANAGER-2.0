@@ -111,24 +111,26 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.1 (Hotfix)
+            ### ✨ What's New & Fixed in v5.2.2
 
             #### 🐛 Bug Fixes
-            - **Discord Bot Freezes & Responsiveness**: Added bounded DB blocking concurrency (`MAX_DB_BLOCKING_CONCURRENCY = 8`, acquire/exec timeouts), moved remaining sync `state.db.lock()` / `state.sys.lock()` calls off async threads, added `dispatch_sem` with 3s busy ephemeral replies, offloaded prefix `!broadcast`/`!say`/`!kick` commands, fixed ASE `is_duplicate_gateway()` so distinct ASA/ASE bot tokens run together, rejected invalid modal server IDs, and added cross-chat failure backoff + stopping-server skips.
-            - **`CLUSTER COMMAND CENTER` Dashboard Refresh**: Fixed SQL `NULL` message ID parsing in `load_config_from_db()`, isolated `server_list` vs `player_list` failures, stopped swallowing HTTP `429` as `Ok(())`, capped Discord select options at 25 / 100 chars, preserved live DB message IDs across stale saves (reset on channel change), and synced live updates via `discord-dashboard-message-updated`.
-            - **Server Stop / RCON Auth Timeouts**: Added per-server RCON `connect_locks` (removed `try_lock()` colliding sockets), raised `AUTH_TIMEOUT` (5s → 8s), `RCON_CONNECT_TIMEOUT` (5s → 12s), and `SaveWorld` timeout (20s → 28s), added `WRITE_TIMEOUT` (5s) and `CLOSE_TIMEOUT` (2s), and skipped stopping servers in heartbeat and cross-chat.
-            - **Startup Crash & 20s Splash Stall**: Fixed WebView2 `HRESULT(0x8007139F)` caused by mismatched `additionalBrowserArgs` between `splash` and `main` via shared `resolve_primary_browser_args()`, skipped lock cleanup while `splash` holds the primary profile, restored maximized windows with `SW_MAXIMIZE`, and fixed React `StrictMode` + hidden-window `rAF` throttling in `App.tsx` with a 150ms fallback timer.
-            - **UI Overlap & Support Button**: Portaled `RoutinesPanel`'s modal (`z-[200]`) and `ASEScheduler`'s unsaved bar (`z-[150]`, `bottom-12`) to `document.body` so they clear `TopBar`/`Sidebar`/`BottomBar`/`TitleBar`; wired the bottom bar **Support** button directly to `SupportModal` with `@tauri-apps/plugin-opener`'s `openUrl`.
+            - **Server Stop Regression (`v5.2.0`/`v5.2.1`)**: Unified graceful shutdown (`SaveWorld` → `DoExit`/`Quit` → verified-PID exit) across Server Manager, Cluster Stop, Rolling Restart, Auto-Stop, Routines, Plugin Manager, Discord Control Panel, and Timed Shutdown; fixed unreadable sibling process scans (`exe() == None`) with Admin hints for unreadable target PIDs; added IPv4 + IPv6 endpoint matching and engine-scoped update locks (fixing ASA `#1` vs ASE `#1` collisions); added 10s RCON disconnect timeout, transient teardown probe tolerance, and stopping support for `'unknown'`/`'restarting'` states.
+            - **Mid-Process Install Cancellation (`invalid args 'jobId'`)**: Passed `jobId` cleanly from the Install dialog and Floating Install Center (including keyboard actions), registered cancellation across preflight with `cancel_install_job_and_wait()`, protected existing saves/mods/plugins during cleanup, suppressed duplicate failure toasts on `'cancelled'`, and added **Cancel installation** to `ASEInstallWizard`.
+            - **Windows Notification Tray Logo & Identity**: Registered the explicit Windows AUMID (`DisplayName`, `IconBackgroundColor`, `IconUri` with extracted `app-icon.png`) and dispatched native toasts via `tauri-winrt-notification` (`IconCrop::Square`, `Sound::Default`) so notifications display **ARK Server Manager** and the app icon instead of **Windows PowerShell**.
+            - **Duplicate "Server Online" Notification**: Removed the duplicate log-watcher dispatch so only the 3s monitor loop emits `"Server Online"` once per launch, and fixed ASE `ase_servers` status/name lookup using `id.abs()`.
 
             #### 🚀 New Features
-            - **WPS-Style Native Startup Splash Screen**: Compact borderless `520×300` dark-navy splash window with the official logo, dynamic version, real thread-safe backend init progress, semantic `<progress>` bar, reduced-motion support, saved window geometry restore, inline `Retry` / `View Logs` / `Exit` error state, and non-blocking post-reveal background services.
-            - **Safe Verified-PID Force Stop**: Added `force_stop_server` and `force_stop_ase_server` (blocked during active updates or backup restores) wired to ASA `Force Stop` and ASE `Immediate Stop` dialogs, auto-prompting if graceful stop fails with RCON/`SaveWorld`/`DoExit`/auth timeout errors.
-            - **Bottom Bar Support Option**: Added a **Support** button in the bottom status bar opening the **Support the Development** modal (`Ko-fi`, `PayPal`, `GitHub`) from any ASA or ASE page.
-
-            #### 🎨 UI Polish
-            - **Scheduler `/unslop` Redesign**: Unified ASA `Scheduler`, ASE `ASEScheduler`, and shared `RoutinesPanel` onto Graphite tokens with engine accents (Sky for ASA, Amber for ASE), shared `PageHeader`, Lucide `strokeWidth={1.5}` icons (zero emojis), tabular mono figures, sequential execution rails, and honest Watchdog labels (`Monitoring` / `Standby`).
+            - **Backup & Shutdown + Live In-UI Banners**: Added **Backup & Shutdown** to the Stop menu (ASA & ASE) with inline warnings—stops cleanly before creating the backup (skips backup if stop fails; shows dismissible warning if backup fails)—plus live amber **Stopping** and sky **Backing up** banners with ticking `0m Xs` timers.
+            - **First-Class `backing_up` Status Indicator**: Added atomic `'stopping' → 'backing_up'` operation transitions with status-overwrite protection, sky hairline `• Backing up... (0m Xs)` pills matching `• Starting... (0m 0s)` across Server Manager, Dashboard, Cluster Manager, and Backups, and automatic sync to TopBar, Sidebar, BottomBar, and TitleBar.
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.2.1 — Hotfix Discord/RCON/Startup, WPS Splash, Scheduler /unslop & Bottom Bar Support</summary>
+
+            - **🐛 Bug Fixes**: Bounded Discord DB blocking concurrency and `dispatch_sem`, fixed `CLUSTER COMMAND CENTER` dashboard refresh (`NULL` message IDs, HTTP `429`, 25-option cap), per-server RCON `connect_locks` & raised timeouts, WebView2 `additionalBrowserArgs` startup crash & 20s splash stall, and portaled Scheduler overlays.
+            - **🚀 Features**: WPS-style `520×300` native startup splash screen, safe verified-PID Force Stop, and bottom bar **Support** modal shortcut.
+            - **🎨 UI Polish**: Unified ASA/ASE `Scheduler` and `RoutinesPanel` onto Graphite tokens (`/unslop`).
+            </details>
             <details>
             <summary>v5.2.0 — Discord Deadlock Fix, Cluster Topology Rework & UI Polish</summary>
 
@@ -143,13 +145,6 @@ jobs:
             - **🎮 Per-Server Controls & RCON `DoExit` (ASM-002, ASM-003)**: Independent per-server operation states, bounded `send_shutdown_command`, and PID-verified `'stopped'` transitions (ASA & ASE).
             - **🌐 Visibility & Config Safety (ASM-004, ASM-005)**: Separated process/RCON/A2S/listing diagnostics and added atomic INI writes with revision/sidecar guards.
             - **🎨 UI & Localization (ASM-006)**: Fixed header layout, chrome status sync (`serverStatus.ts`), static Config Editor sidebars, and 14-locale translations.
-            </details>
-            <details>
-            <summary>v5.1.0 — Global Notification Center & Reminders, Discord Bridge Fixes & Graphite UI Polish</summary>
-
-            - **🔔 Global Notification Center & Scheduled Reminders**: Added native OS desktop notifications (`tauri-plugin-notification`), TopBar bell drawer, category filters, quiet hours, recurring/one-time reminders, and daily summaries.
-            - **🎨 Discord Hub & Organization UI**: Unified Discord Hub, Control Panel, ASE Discord Bridge Settings, and ASA/ASE Server Organization views to the Graphite Design System with portal-based card dropdowns (`ActionDropdown.tsx`).
-            - **🐛 Fixes**: Fixed elevated single-instance handoffs, unconfigured Discord Bridge `Stop Bot` deadlock and ASE schema migrations, and aligned `plugin-notification` `2.3.3`.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

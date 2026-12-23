@@ -7,6 +7,91 @@ use tauri_plugin_notification::NotificationExt;
 
 const MAX_NOTIFICATION_HISTORY: i64 = 200;
 
+#[cfg(windows)]
+const WINDOWS_TOAST_ICON_PNG: &[u8] = include_bytes!("../../icons/128x128.png");
+
+#[cfg(any(windows, test))]
+fn write_toast_icon_if_changed(icon_path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool> {
+    if let Ok(existing) = std::fs::read(icon_path) {
+        if existing == bytes {
+            return Ok(false);
+        }
+    }
+    if let Some(parent) = icon_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(icon_path, bytes)?;
+    Ok(true)
+}
+
+#[cfg(any(windows, test))]
+fn reg_value_matches(output: &str, value_name: &str, expected: &str) -> bool {
+    output.lines().any(|line| {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(value_name) else {
+            return false;
+        };
+        if !rest.starts_with(char::is_whitespace) {
+            return false;
+        }
+        let Some(pos) = rest.find("REG_SZ") else {
+            return false;
+        };
+        rest[pos + "REG_SZ".len()..].trim() == expected
+    })
+}
+
+#[cfg(windows)]
+fn ensure_windows_reg_value(reg_path: &str, value_name: &str, value: &str) {
+    use crate::platform::CommandNoWindowExt;
+    let mut query = std::process::Command::new("reg");
+    query.no_window().args(["query", reg_path, "/v", value_name]);
+    if let Ok(out) = query.output() {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if reg_value_matches(&stdout, value_name, value) {
+                return;
+            }
+        }
+    }
+
+    let mut add = std::process::Command::new("reg");
+    add.no_window().args([
+        "add",
+        reg_path,
+        "/v",
+        value_name,
+        "/t",
+        "REG_SZ",
+        "/d",
+        value,
+        "/f",
+    ]);
+    if let Err(e) = add.output() {
+        log::warn!(
+            "🔔 [Notifications] Could not set HKCU AUMID value '{}'='{}': {}",
+            value_name,
+            value,
+            e
+        );
+    }
+}
+
+#[cfg(windows)]
+fn ensure_windows_toast_icon_path(app_handle: &AppHandle) -> Option<std::path::PathBuf> {
+    let base_dir = app_handle.path().app_data_dir().ok()?;
+    let icon_path = base_dir.join("notifications").join("app-icon.png");
+    if let Err(e) = write_toast_icon_if_changed(&icon_path, WINDOWS_TOAST_ICON_PNG) {
+        log::warn!(
+            "🔔 [Notifications] Could not write toast icon to '{}': {}",
+            icon_path.display(),
+            e
+        );
+        return None;
+    }
+    Some(icon_path)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationPreferences {
@@ -167,13 +252,43 @@ pub struct NotificationDispatch<'a> {
 pub struct NotificationService;
 
 impl NotificationService {
-    /// Ensure HKCU AppUserModelId is registered on Windows so direct/portable downloads
-    /// without an NSIS installer shortcut still display WinRT toast notifications reliably.
+    /// Bind the current Windows process to the app's explicit AUMID early during startup
+    /// so taskbar, tray, and toast notifications share the same identity.
+    pub fn set_windows_process_aumid(identifier: &str) {
+        #[cfg(windows)]
+        {
+            use std::ffi::OsStr;
+            use std::os::windows::ffi::OsStrExt;
+            let wide: Vec<u16> = OsStr::new(identifier)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            // SAFETY: `wide` is null-terminated UTF-16 and lives for the duration of the call.
+            let hr = unsafe {
+                windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr())
+            };
+            if hr < 0 {
+                log::warn!(
+                    "🔔 [Notifications] SetCurrentProcessExplicitAppUserModelID('{}') failed: 0x{:08x}",
+                    identifier,
+                    hr as u32
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = identifier;
+        }
+    }
+
+    /// Ensure HKCU AppUserModelId is registered on Windows with DisplayName, IconUri, and
+    /// IconBackgroundColor so dev, portable, and installed runs all display the app logo
+    /// and name in Windows Action Center / Notification Tray.
     pub fn ensure_windows_aumid_registered(app_handle: &AppHandle) {
         #[cfg(windows)]
         {
-            use crate::platform::CommandNoWindowExt;
             let identifier = app_handle.config().identifier.clone();
+            Self::set_windows_process_aumid(&identifier);
             let display_name = app_handle
                 .config()
                 .product_name
@@ -181,26 +296,11 @@ impl NotificationService {
                 .unwrap_or_else(|| "ARK Server Manager".to_string());
             let reg_path = format!(r"HKCU\Software\Classes\AppUserModelId\{}", identifier);
 
-            let mut query = std::process::Command::new("reg");
-            query.no_window().args(["query", &reg_path, "/v", "DisplayName"]);
-            if matches!(query.output(), Ok(out) if out.status.success()) {
-                return;
-            }
-
-            let mut add = std::process::Command::new("reg");
-            add.no_window().args([
-                "add",
-                &reg_path,
-                "/v",
-                "DisplayName",
-                "/t",
-                "REG_SZ",
-                "/d",
-                &display_name,
-                "/f",
-            ]);
-            if let Err(e) = add.output() {
-                log::warn!("🔔 [Notifications] Could not register HKCU AUMID '{}': {}", identifier, e);
+            ensure_windows_reg_value(&reg_path, "DisplayName", &display_name);
+            ensure_windows_reg_value(&reg_path, "IconBackgroundColor", "0");
+            if let Some(icon_path) = ensure_windows_toast_icon_path(app_handle) {
+                let icon_str = icon_path.to_string_lossy().into_owned();
+                ensure_windows_reg_value(&reg_path, "IconUri", &icon_str);
             }
         }
         #[cfg(not(windows))]
@@ -534,6 +634,34 @@ impl NotificationService {
         body: &str,
         sound_enabled: bool,
     ) {
+        #[cfg(windows)]
+        {
+            use tauri_winrt_notification::{IconCrop, Sound, Toast};
+            let identifier = app_handle.config().identifier.clone();
+            let product_name = app_handle
+                .config()
+                .product_name
+                .clone()
+                .unwrap_or_else(|| "ARK Server Manager".to_string());
+            let mut toast = Toast::new(&identifier)
+                .title(title)
+                .text1(body)
+                .sound(sound_enabled.then_some(Sound::Default));
+            if let Some(icon_path) = ensure_windows_toast_icon_path(app_handle) {
+                toast = toast.icon(&icon_path, IconCrop::Square, &product_name);
+            }
+            match toast.show() {
+                Ok(()) => return,
+                Err(e) => {
+                    log::warn!(
+                        "🔔 [Notifications] WinRT toast with AUMID '{}' failed ({}); falling back to plugin.",
+                        identifier,
+                        e
+                    );
+                }
+            }
+        }
+
         let mut builder = app_handle
             .notification()
             .builder()
@@ -1001,5 +1129,35 @@ mod tests {
         assert!(is_reminder_due(&interval, wed_0901));
         interval.last_triggered_at = Some(Local.with_ymd_and_hms(2026, 12, 16, 8, 30, 0).unwrap().to_rfc3339());
         assert!(!is_reminder_due(&interval, wed_0901));
+    }
+
+    #[test]
+    fn toast_icon_extraction_writes_valid_png_and_skips_identical_rewrite() {
+        let dir = std::env::temp_dir().join(format!("asm-toast-icon-{}", rand::random::<u64>()));
+        let icon_path = dir.join("notifications").join("app-icon.png");
+        let sample = include_bytes!("../../icons/128x128.png");
+        assert!(sample.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        assert!(write_toast_icon_if_changed(&icon_path, sample).unwrap());
+        assert_eq!(std::fs::read(&icon_path).unwrap(), sample);
+        assert!(!write_toast_icon_if_changed(&icon_path, sample).unwrap());
+
+        std::fs::write(&icon_path, b"stale").unwrap();
+        assert!(write_toast_icon_if_changed(&icon_path, sample).unwrap());
+        assert_eq!(std::fs::read(&icon_path).unwrap(), sample);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reg_value_matches_parses_exact_reg_query_output() {
+        let output = "\r\nHKEY_CURRENT_USER\\Software\\Classes\\AppUserModelId\\com.ark.asaservermanager\r\n    IconUri    REG_SZ    C:\\Users\\test\\AppData\\Roaming\\com.ark.asaservermanager\\notifications\\app-icon.png\r\n";
+        assert!(reg_value_matches(
+            output,
+            "IconUri",
+            r"C:\Users\test\AppData\Roaming\com.ark.asaservermanager\notifications\app-icon.png"
+        ));
+        assert!(!reg_value_matches(output, "IconUri", r"C:\other\app-icon.png"));
+        assert!(!reg_value_matches(output, "DisplayName", "ARK Server Manager"));
     }
 }

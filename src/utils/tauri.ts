@@ -1526,12 +1526,12 @@ export async function exportServerInstanceProfile(server: Server): Promise<strin
 }
 
 export async function cancelInstallation(
-    installPath?: string,
+    jobId: string,
     deleteFiles: boolean = false,
     clearCache: boolean = false
 ): Promise<void> {
     return await invoke('cancel_installation', {
-        installPath: installPath || null,
+        jobId,
         deleteFiles,
         clearCache,
     });

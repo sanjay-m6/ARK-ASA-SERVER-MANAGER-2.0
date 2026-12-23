@@ -7,6 +7,7 @@ export type StatusKind =
     | 'updating'
     | 'restarting'
     | 'stopping'
+    | 'backing_up'
     | 'stopped'
     | 'offline'
     | 'repairing'
@@ -42,6 +43,11 @@ const STATUS_STYLE_MAP: Record<string, { dot: string; text: string; bg: string }
         bg: 'bg-sky-500/10 border-sky-500/25',
     },
     updating: {
+        dot: 'bg-sky-500',
+        text: 'text-sky-600 dark:text-sky-400',
+        bg: 'bg-sky-500/10 border-sky-500/25',
+    },
+    backing_up: {
         dot: 'bg-sky-500',
         text: 'text-sky-600 dark:text-sky-400',
         bg: 'bg-sky-500/10 border-sky-500/25',

@@ -7,6 +7,8 @@ vi.mock('react-hot-toast', () => {
     return { toast, default: toast };
 });
 
+import { invoke } from '@tauri-apps/api/core';
+import { cancelInstallation } from '../../utils/tauri';
 import { useInstallStore, getLatestInstallForPath } from '../installStore';
 
 describe('installStore jobId isolation, indeterminate progress, and history bounds', () => {
@@ -147,5 +149,30 @@ describe('installStore jobId isolation, indeterminate progress, and history boun
             });
         }
         expect(Object.keys(useInstallStore.getState().activeInstalls).length).toBeLessThanOrEqual(20);
+    });
+
+    it('invokes cancel_installation with jobId (not installPath) and suppresses failure toast on cancelled stage', async () => {
+        await cancelInstallation('job-abc-12345678', true, false);
+        expect(invoke).toHaveBeenCalledWith('cancel_installation', {
+            jobId: 'job-abc-12345678',
+            deleteFiles: true,
+            clearCache: false,
+        });
+
+        const { toast } = await import('react-hot-toast');
+        vi.mocked(toast.error).mockClear();
+        const store = useInstallStore.getState();
+        const job = store.startInstall('E:\\Servers\\cancelme', 'cancelme', 'ScorchedEarth_WP', 'ASA');
+        store.updateProgress('E:\\Servers\\cancelme', {
+            jobId: job,
+            sequence: 1,
+            installPath: 'E:\\Servers\\cancelme',
+            stage: 'cancelled',
+            progress: null,
+            message: 'Installation cancelled.',
+            isComplete: false,
+            isError: true,
+        });
+        expect(toast.error).not.toHaveBeenCalled();
     });
 });

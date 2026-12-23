@@ -5,6 +5,7 @@ export type AseServerOperationKind =
     | 'idle'
     | 'starting'
     | 'stopping'
+    | 'backing_up'
     | 'restarting'
     | 'updating'
     | 'reconciling'
@@ -13,12 +14,14 @@ export type AseServerOperationKind =
 export interface AseServerOperationEntry {
     state: AseServerOperationKind;
     error?: string | null;
+    message?: string | null;
     startedAt?: number;
 }
 
 const ASE_BUSY_STATES = new Set<AseServerOperationKind>([
     'starting',
     'stopping',
+    'backing_up',
     'restarting',
     'updating',
     'reconciling',
@@ -39,7 +42,9 @@ interface AseServerStore {
     removeServer: (serverId: number) => void;
     updateServerStatus: (serverId: number, status: AseServerStatus) => void;
     setActiveServer: (server: AseServer | null) => void;
-    beginServerOperation: (serverId: number, kind: Exclude<AseServerOperationKind, 'idle' | 'failed'>) => boolean;
+    beginServerOperation: (serverId: number, kind: Exclude<AseServerOperationKind, 'idle' | 'failed'>, message?: string | null) => boolean;
+    setServerOperationState: (serverId: number, kind: Exclude<AseServerOperationKind, 'idle' | 'failed'>, message?: string | null) => void;
+    setServerOperationMessage: (serverId: number, message: string | null) => void;
     endServerOperation: (serverId: number) => void;
     failServerOperation: (serverId: number, error: string) => void;
     isServerBusy: (serverId: number) => boolean;
@@ -73,7 +78,7 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
         };
     }),
 
-    beginServerOperation: (serverId, kind) => {
+    beginServerOperation: (serverId, kind, message = null) => {
         const current = get().operationStates[serverId];
         if (current && ASE_BUSY_STATES.has(current.state)) {
             return false;
@@ -81,10 +86,32 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
         set((state) => ({
             operationStates: {
                 ...state.operationStates,
-                [serverId]: { state: kind, error: null, startedAt: Date.now() },
+                [serverId]: { state: kind, error: null, message, startedAt: Date.now() },
             },
         }));
         return true;
+    },
+
+    setServerOperationState: (serverId, kind, message = null) => {
+        set((state) => ({
+            operationStates: {
+                ...state.operationStates,
+                [serverId]: { state: kind, error: null, message, startedAt: Date.now() },
+            },
+        }));
+    },
+
+    setServerOperationMessage: (serverId, message) => {
+        set((state) => {
+            const current = state.operationStates[serverId];
+            if (!current) return state;
+            return {
+                operationStates: {
+                    ...state.operationStates,
+                    [serverId]: { ...current, message },
+                },
+            };
+        });
     },
 
     endServerOperation: (serverId) => {
@@ -95,7 +122,7 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
             return {
                 operationStates: {
                     ...state.operationStates,
-                    [serverId]: { state: 'idle', error: null },
+                    [serverId]: { state: 'idle', error: null, message: null },
                 },
             };
         });
@@ -105,7 +132,7 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
         set((state) => ({
             operationStates: {
                 ...state.operationStates,
-                [serverId]: { state: 'failed', error, startedAt: state.operationStates[serverId]?.startedAt },
+                [serverId]: { state: 'failed', error, message: null, startedAt: state.operationStates[serverId]?.startedAt },
             },
         }));
     },
@@ -116,11 +143,13 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
     },
 
     updateServerStatus: (serverId, status) => {
+        // Wait for the stop command to confirm exit before accepting status events.
+        const activeOp = get().operationStates[serverId]?.state;
+        if (activeOp === 'stopping' || activeOp === 'backing_up' ||
+            (activeOp === 'restarting' && (status === 'online' || status === 'running'))) {
+            return;
+        }
         set((state) => {
-            const activeOp = state.operationStates[serverId]?.state;
-            if ((activeOp === 'stopping' || activeOp === 'restarting') && (status === 'online' || status === 'running')) {
-                return state;
-            }
             return {
                 servers: state.servers.map((server) =>
                     server.id === serverId ? { ...server, status } : server
@@ -192,6 +221,7 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
     },
 
     refreshServers: async () => {
+        const operationsAtRequest = get().operationStates;
         const seq = ++aseRefreshSeq;
         try {
             const { getAseServers } = await import('../utils/aseCommands');
@@ -209,7 +239,9 @@ export const useAseServerStore = create<AseServerStore>((set, get) => ({
                 const merged = freshServers.map(s => {
                     const currentStatus = currentStatusMap.get(s.id);
                     const activeOp = state.operationStates[s.id]?.state;
-                    if (activeOp === 'stopping' && (s.status === 'online' || s.status === 'running' || s.status === 'starting')) {
+                    // A poll issued before completion may resolve after a verified exit.
+                    // Preserve just this server's status, still updating the other rows.
+                    if (activeOp === 'stopping' || activeOp === 'backing_up' || operationsAtRequest[s.id] !== state.operationStates[s.id]) {
                         return { ...s, status: currentStatus ?? s.status };
                     }
                     if (activeOp === 'restarting' && (s.status === 'online' || s.status === 'running' || s.status === 'stopped')) {

@@ -2093,83 +2093,54 @@ pub async fn start_cluster_rolling_restart(
                 }
             }
 
-            // 2. SaveWorld
-            update_job_status(&app_clone, &key_clone, |s| {
-                s.current_step = "saving".into();
-                s.message = format!("Saving world for '{}'...", srv.name);
-            });
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(6),
-                rcon_svc.save_world(rcon_id),
-            )
-            .await;
-
-            // 3. Optional quick config/save backup
-            if req.backup_before_restart {
-                update_job_status(&app_clone, &key_clone, |s| {
-                    s.current_step = "backing_up".into();
-                    s.message = format!("Backing up '{}'...", srv.name);
-                });
-                let install_p = PathBuf::from(&srv.install_path);
-                let backup_dir = crate::services::backup_service::BackupService::get_backup_dir(
-                    &crate::platform::Platform::default_backup_dir(),
-                    srv.id,
-                );
-                let opts = crate::models::BackupOptions {
-                    include_configs: true,
-                    include_mods: false,
-                    include_saves: true,
-                    include_cluster: false,
-                    compression_level: 1,
-                };
-                let sid = srv.id;
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::services::backup_service::BackupService::create_backup(
-                        &install_p,
-                        &backup_dir,
-                        sid,
-                        crate::models::BackupType::PreRestart,
-                        &opts,
-                    )
-                })
-                .await;
+            if wait_if_paused_or_cancelled(&key_clone).await {
+                return;
             }
-
-            // 4. Graceful stop & confirm exit
+            // The manager owns SaveWorld and DoExit. Never interrupt a pending
+            // save, or archive a world while ARK is still writing it.
             update_job_status(&app_clone, &key_clone, |s| {
                 s.current_step = "stopping".into();
-                s.message = format!("Stopping '{}' gracefully...", srv.name);
+                s.message = format!("Saving and stopping '{}'...", srv.name);
             });
-            let stop_err: Option<String> = {
-                if let Some(app_state) = app_clone.try_state::<AppState>() {
-                    if cluster.is_ase {
-                        crate::ase::services::launcher::AseLauncher::stop_server(srv.id, &app_state)
-                            .await
-                            .err()
-                    } else {
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(8),
-                            rcon_svc.send_shutdown_command(srv.id, "DoExit"),
-                        )
-                        .await;
-                        app_state
-                            .process_manager
-                            .stop_server_with_reason(
-                                srv.id,
-                                crate::services::process_manager::StopReason::UserAction,
-                            )
-                            .err()
-                            .map(|e| e.to_string())
-                    }
+            let stop_result: Result<(), String> = async {
+                let app_state = app_clone.try_state::<AppState>()
+                    .ok_or("Application state unavailable.")?;
+                if cluster.is_ase {
+                    crate::ase::services::launcher::AseLauncher::stop_server(srv.id, &app_state).await?;
                 } else {
-                    Some("Application state unavailable.".into())
+                    crate::commands::server::stop_server(app_state.clone(), srv.id).await?;
                 }
-            };
 
-            if let Some(err) = stop_err {
+                if req.backup_before_restart {
+                    update_job_status(&app_clone, &key_clone, |s| {
+                        s.current_step = "backing_up".into();
+                        s.message = format!("Backing up '{}'...", srv.name);
+                    });
+                    let options = crate::models::BackupOptions {
+                        include_configs: true,
+                        include_mods: false,
+                        include_saves: true,
+                        include_cluster: false,
+                        compression_level: 1,
+                    };
+                    let result = if cluster.is_ase {
+                        crate::ase::commands::backup::create_archive(
+                            srv.id, &app_state, crate::models::BackupType::PreRestart, options,
+                        ).await
+                    } else {
+                        crate::commands::backup::create_backup(
+                            app_state, srv.id, "pre-restart".to_owned(), Some(options),
+                        ).await
+                    };
+                    result.map_err(|e| format!("Pre-restart backup failed: {e}"))?;
+                }
+                Ok(())
+            }.await;
+
+            if let Err(err) = stop_result {
                 update_job_status(&app_clone, &key_clone, |s| {
-                    s.failed_servers.push((srv.id, format!("Stop failed: {}", err)));
-                    s.message = format!("Stop failed for '{}': {}", srv.name, err);
+                    s.message = format!("Restart blocked for '{}': {}", srv.name, err);
+                    s.failed_servers.push((srv.id, err));
                 });
                 if req.on_failure != "continue" {
                     update_job_status(&app_clone, &key_clone, |s| {
@@ -2181,95 +2152,21 @@ pub async fn start_cluster_rolling_restart(
                 continue;
             }
 
-            // 5. Start server
+            if wait_if_paused_or_cancelled(&key_clone).await {
+                return;
+            }
             update_job_status(&app_clone, &key_clone, |s| {
                 s.current_step = "starting".into();
                 s.message = format!("Starting '{}'...", srv.name);
             });
 
-            let start_err: Option<String> = if let Some(app_state) = app_clone.try_state::<AppState>() {
-                if cluster.is_ase {
-                    crate::ase::services::launcher::AseLauncher::spawn_server(
-                        app_clone.clone(),
-                        srv.id,
-                        &app_state,
-                        None,
-                    )
-                    .await
-                    .err()
-                } else {
-                    let launch_info = {
-                        let db_res = app_state.db.lock();
-                        match db_res {
-                            Ok(db) => db.get_connection().ok().and_then(|conn| {
-                                let row = conn.query_row(
-                                    "SELECT install_path, map_name, session_name, game_port, query_port, rcon_port,
-                                            COALESCE(rcon_enabled,1), max_players, server_password, admin_password,
-                                            ip_address, custom_args, COALESCE(battleye,1)
-                                     FROM servers WHERE id = ?1",
-                                    [srv.id],
-                                    |r| {
-                                        Ok((
-                                            r.get::<_, String>(0)?,
-                                            r.get::<_, String>(1)?,
-                                            r.get::<_, String>(2)?,
-                                            r.get::<_, u16>(3)?,
-                                            r.get::<_, u16>(4)?,
-                                            r.get::<_, u16>(5)?,
-                                            r.get::<_, i32>(6)? != 0,
-                                            r.get::<_, i32>(7)?,
-                                            r.get::<_, Option<String>>(8)?,
-                                            r.get::<_, String>(9)?,
-                                            r.get::<_, Option<String>>(10)?,
-                                            r.get::<_, Option<String>>(11)?,
-                                            r.get::<_, i32>(12)? != 0,
-                                        ))
-                                    },
-                                ).ok()?;
-                                let mods: Vec<String> = conn
-                                    .prepare("SELECT mod_id FROM mods WHERE server_id = ?1 AND enabled = 1 ORDER BY load_order ASC")
-                                    .ok()
-                                    .and_then(|mut st| {
-                                        st.query_map([srv.id], |r| r.get::<_, String>(0))
-                                            .ok()
-                                            .map(|rows| rows.filter_map(|x| x.ok()).collect())
-                                    })
-                                    .unwrap_or_default();
-                                Some((row, mods))
-                            }),
-                            Err(_) => None,
-                        }
-                    };
-                    match launch_info {
-                        Some(((ip, map, sess, gp, qp, rp, re, mp, spw, apw, ipaddr, cargs, be), mods)) => {
-                            let install_buf = PathBuf::from(&ip);
-                            let res = app_state.process_manager.start_server(
-                                srv.id,
-                                "ASA",
-                                &install_buf,
-                                &map,
-                                &sess,
-                                gp,
-                                qp,
-                                rp,
-                                re,
-                                mp,
-                                spw.as_deref(),
-                                &apw,
-                                ipaddr.as_deref(),
-                                Some(&cluster.cluster_id_string),
-                                Some(&cluster.cluster_path),
-                                if mods.is_empty() { None } else { Some(mods.as_slice()) },
-                                cargs.as_deref(),
-                                be,
-                            );
-                            res.err().map(|e| e.to_string())
-                        }
-                        None => Some("Failed to load server launch info.".into()),
-                    }
-                }
+            let start_err = if cluster.is_ase {
+                let state = app_clone.state::<AppState>();
+                crate::ase::services::launcher::AseLauncher::spawn_server(
+                    app_clone.clone(), srv.id, &state, None,
+                ).await.err()
             } else {
-                Some("Application state unavailable.".into())
+                crate::commands::server::start_server(app_clone.clone(), srv.id, false).await.err()
             };
 
             if let Some(err) = start_err {
@@ -2287,7 +2184,7 @@ pub async fn start_cluster_rolling_restart(
                 continue;
             }
 
-            // 6. Wait for confirmed 'online' readiness (not just 'running' process)
+            // Wait for confirmed 'online' readiness (not just 'running' process)
             update_job_status(&app_clone, &key_clone, |s| {
                 s.current_step = "waiting_ready".into();
                 s.message = format!("Waiting for '{}' to report online...", srv.name);

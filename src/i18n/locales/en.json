@@ -8232,7 +8232,8 @@
     "serverLabel": "Server",
     "start": "Start Shutdown Countdown",
     "stopNow": "Stop Immediately",
-    "stopNowTitle": "Force stop the server immediately without waiting for countdown",
+    "saveAndStop": "Save and Stop",
+    "stopNowTitle": "Save the world and stop without a countdown",
     "title": "Timed Graceful Shutdown",
     "toast": {
       "cancelled": "Shutdown cancelled for \"{{name}}\"",

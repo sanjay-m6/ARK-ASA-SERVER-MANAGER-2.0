@@ -224,7 +224,7 @@ export default function FloatingInstallCenter() {
                                         onKeyDown={(e) => {
                                             if (e.key === 'Enter' || e.key === ' ') {
                                                 e.preventDefault();
-                                                openTaskConsole(task.installPath);
+                                                openTaskConsole(task.jobId);
                                             }
                                         }}
                                         className={cn(

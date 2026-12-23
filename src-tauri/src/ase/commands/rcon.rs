@@ -2,7 +2,7 @@ use crate::AppState;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Source RCON packet types
 const SERVERDATA_AUTH: i32 = 3;
@@ -203,7 +203,10 @@ pub async fn connect_ase_rcon(server_id: i64, state: State<'_, AppState>) -> Res
     };
 
     // Test connection with a simple command without blocking Tokio worker threads
-    let result = rcon_exec_async(hosts, rcon_port, password, "GetChat".to_string()).await?;
+    let service = state.app_handle.state::<crate::commands::rcon::RconState>();
+    let result = service.0.run_external_command(
+        -server_id, rcon_exec_async(hosts, rcon_port, password, "GetChat".to_string()),
+    ).await?;
     Ok(format!("Connected to RCON on port {}. Response: {}", rcon_port, result))
 }
 
@@ -269,21 +272,21 @@ pub async fn send_ase_rcon_internal(server_id: i64, command: &str, state: &AppSt
         }
     }
 
-    if command_owned.trim().eq_ignore_ascii_case("DoExit") {
-        use tauri::Manager;
-        if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-            let guard = guardian.0.lock().await;
-            guard.mark_as_stopping(-server_id).await;
-        }
-    }
-
     let (hosts, rcon_port, password) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
         resolve_ase_rcon_target(&conn, server_id)?
     };
 
-    rcon_exec_async(hosts, rcon_port, password, command_owned).await
+    let service = state.app_handle.state::<crate::commands::rcon::RconState>();
+    service.0.run_external_command(-server_id, async {
+        if command_owned.trim().eq_ignore_ascii_case("DoExit") {
+            if let Some(guardian) = state.app_handle.try_state::<crate::services::guardian::GuardianState>() {
+                guardian.0.lock().await.mark_as_stopping(-server_id).await;
+            }
+        }
+        rcon_exec_async(hosts, rcon_port, password, command_owned).await
+    }).await
 }
 
 #[tauri::command]

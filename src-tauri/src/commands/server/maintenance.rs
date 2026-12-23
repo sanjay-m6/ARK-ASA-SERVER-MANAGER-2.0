@@ -1,4 +1,6 @@
 //! Shared ASA/ASE preflight. Signed keys are used only for process/maintenance state.
+mod endpoint;
+
 use super::{AppState, ServerUpdateGuard};
 use std::path::Path;
 use std::time::Duration;
@@ -12,20 +14,32 @@ pub(crate) fn reserve(id: i64, ase: bool) -> Result<ServerUpdateGuard, String> {
         .ok_or_else(|| format!("Server #{id} already has a maintenance or startup operation in progress."))
 }
 
-pub(crate) fn target(state: &AppState, id: i64, ase: bool) -> Result<(String, String), String> {
+fn target_with_pid(
+    state: &AppState,
+    id: i64,
+    ase: bool,
+) -> Result<(String, String, Option<u32>), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
     let sql = if ase {
-        "SELECT install_path, 'ASE' FROM ase_servers WHERE id=?1"
+        "SELECT install_path, 'ASE', process_id FROM ase_servers WHERE id=?1"
     } else {
-        "SELECT install_path, COALESCE(server_type,'ASA') FROM servers WHERE id=?1"
+        "SELECT install_path, COALESCE(server_type,'ASA'), process_id FROM servers WHERE id=?1"
     };
-    let (path, engine): (String,String) = conn.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let (path, engine, pid): (String, String, Option<u32>) = conn
+        .query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|e| format!("Cannot resolve server #{id}: {e}"))?;
     if !Path::new(&path).is_absolute() || !Path::new(&path).is_dir() {
-        return Err(format!("Server #{id} install folder is unavailable. Check the path and retry."));
+        return Err(format!(
+            "Server #{id} install folder is unavailable. Check the path and retry."
+        ));
     }
-    Ok((path,engine))
+    Ok((path, engine, pid))
+}
+
+pub(crate) fn target(state: &AppState, id: i64, ase: bool) -> Result<(String, String), String> {
+    let (path, engine, _) = target_with_pid(state, id, ase)?;
+    Ok((path, engine))
 }
 
 fn count_distinct_process_roots(
@@ -57,14 +71,67 @@ fn count_distinct_process_roots(
     roots
 }
 
+struct ServerProcesses {
+    tracked: bool,
+    roots: Vec<u32>,
+    members: Vec<u32>,
+    unverified_pids: Vec<u32>,
+}
+
+impl ServerProcesses {
+    fn running(&self) -> bool {
+        self.tracked || !self.roots.is_empty()
+    }
+}
+
+fn evaluate_process_scan(
+    id: i64,
+    engine: &str,
+    tracked: bool,
+    stored_pid: Option<u32>,
+    matched: std::collections::HashMap<u32, Option<u32>>,
+    matched_names: &std::collections::HashMap<u32, String>,
+    all_parents: &std::collections::HashMap<u32, Option<u32>>,
+    unverified_pids: Vec<u32>,
+) -> Result<ServerProcesses, String> {
+    if let Some(pid) = stored_pid {
+        if unverified_pids.contains(&pid) {
+            return Err(format!(
+                "Cannot inspect {engine} server #{id} (PID {pid}). It may be exiting or running elevated — wait a moment or run ARK Server Manager as Administrator."
+            ));
+        }
+    }
+    // Treat a single API-loader/bootstrapper + child game process tree as one server instance.
+    let roots = count_distinct_process_roots(&matched, all_parents);
+    if roots.len() > 1 {
+        let details = roots
+            .iter()
+            .map(|pid| {
+                let name = matched_names.get(pid).map(String::as_str).unwrap_or("server");
+                format!("{name} (PID {pid})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "Multiple server processes use the same folder for #{id}: {details}. Check process ownership and retry."
+        ));
+    }
+    Ok(ServerProcesses {
+        tracked,
+        roots,
+        members: matched.into_keys().collect(),
+        unverified_pids,
+    })
+}
+
 /// Finds verified game-server root PIDs running out of `id`'s `ShooterGame/Binaries/Win64` folder.
 /// Never matches executables from other server folders.
-pub(crate) async fn find_matching_server_pids(
+async fn find_matching_server_pids(
     app: &AppHandle,
     id: i64,
     ase: bool,
-) -> Result<(bool, Vec<u32>), String> {
-    let (root, engine) = target(&app.state::<AppState>(), id, ase)?;
+) -> Result<ServerProcesses, String> {
+    let (root, engine, stored_pid) = target_with_pid(&app.state::<AppState>(), id, ase)?;
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
         use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
@@ -90,6 +157,7 @@ pub(crate) async fn find_matching_server_pids(
         let mut all_parents = std::collections::HashMap::new();
         let mut matched = std::collections::HashMap::new();
         let mut matched_names = std::collections::HashMap::new();
+        let mut unverified_pids = Vec::new();
         for (pid, process) in sys.processes() {
             let pid_u32 = pid.as_u32();
             let parent_u32 = process.parent().map(|p| p.as_u32());
@@ -98,40 +166,66 @@ pub(crate) async fn find_matching_server_pids(
             if !names.iter().any(|name| name.eq_ignore_ascii_case(&proc_name)) {
                 continue;
             }
-            let image = process.exe().ok_or_else(|| {
-                format!(
-                    "Cannot verify the owner of a running {engine} server. Check permissions and retry."
-                )
-            })?;
+            let Some(image) = process.exe() else {
+                // Exiting or elevated sibling processes can momentarily return None on Windows.
+                // Never abort checking unrelated servers whose executable path IS verified.
+                unverified_pids.push(pid_u32);
+                continue;
+            };
             if image.parent().map(&norm) == Some(base_norm.clone()) {
                 matched.insert(pid_u32, parent_u32);
                 matched_names.insert(pid_u32, proc_name);
             }
         }
-        // Treat a single API-loader/bootstrapper + child game process tree as one server instance.
-        let roots = count_distinct_process_roots(&matched, &all_parents);
-        if roots.len() > 1 {
-            let details = roots
-                .iter()
-                .map(|pid| {
-                    let name = matched_names.get(pid).map(String::as_str).unwrap_or("server");
-                    format!("{name} (PID {pid})")
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "Multiple server processes use the same folder for #{id}: {details}. Check process ownership and retry."
-            ));
-        }
-        Ok((tracked, roots))
+        evaluate_process_scan(
+            id,
+            &engine,
+            tracked,
+            stored_pid,
+            matched,
+            &matched_names,
+            &all_parents,
+            unverified_pids,
+        )
     })
     .await
     .map_err(|e| format!("Cannot verify process state: {e}"))?
 }
 
 pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool, String> {
-    let (tracked, roots) = find_matching_server_pids(app, id, ase).await?;
-    Ok(tracked || !roots.is_empty())
+    let found = find_matching_server_pids(app, id, ase).await?;
+    Ok(found.running())
+}
+
+async fn force_kill_verified_roots(pids_to_kill: Vec<u32>) -> Result<(), String> {
+    if pids_to_kill.is_empty() {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        for pid in pids_to_kill {
+            #[cfg(windows)]
+            {
+                use crate::platform::CommandNoWindowExt;
+                let mut cmd = std::process::Command::new("taskkill");
+                cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+                cmd.no_window();
+                let _ = cmd.output();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::process::Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .output();
+                std::thread::sleep(Duration::from_millis(500));
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .output();
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Force stop worker failed: {e}"))?
 }
 
 fn can_force_shutdown(id: i64, is_restoring: bool, is_updating: bool) -> Result<(), String> {
@@ -148,6 +242,11 @@ fn can_force_shutdown(id: i64, is_restoring: bool, is_updating: bool) -> Result<
     Ok(())
 }
 
+fn is_server_updating_key(set: &std::collections::HashSet<i64>, id: i64, ase: bool) -> bool {
+    let key = if ase { -id } else { id };
+    set.contains(&key)
+}
+
 /// Explicitly requested, user-confirmed force termination for unresponsive/hung servers.
 /// Never invoked silently by normal `stop_server`, updates, restarts, or scheduled tasks.
 pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool, String> {
@@ -159,12 +258,14 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
     let is_restoring = crate::commands::backup::is_restoring(id, ase);
     let is_updating = crate::services::server_installer::ACTIVE_SERVER_UPDATES
         .lock()
-        .map(|set| set.contains(&key) || set.contains(&id))
+        .map(|set| is_server_updating_key(&set, id, ase))
         .unwrap_or(false);
     can_force_shutdown(id, is_restoring, is_updating)?;
 
-    let (tracked, roots) = find_matching_server_pids(app, id, ase).await?;
-    if !tracked && roots.is_empty() {
+    let reservation = app.try_state::<crate::commands::rcon::RconState>()
+        .map(|rcon| rcon.0.reserve_shutdown(key)).transpose()?;
+    let processes = find_matching_server_pids(app, id, ase).await?;
+    if !processes.running() {
         let _ = reconcile(app, id, ase).await;
         return Ok(false);
     }
@@ -175,8 +276,8 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
     }
 
     // Disconnect RCON cleanly first (bounded) so no stale socket lingers.
-    if let Some(rcon) = app.try_state::<crate::commands::rcon::RconState>() {
-        let _ = tokio::time::timeout(Duration::from_secs(3), rcon.0.disconnect(key)).await;
+    if let Some(stop) = &reservation {
+        let _ = tokio::time::timeout(Duration::from_secs(3), stop.disconnect()).await;
     }
 
     if !ase {
@@ -187,35 +288,15 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
             .process_manager
             .stop_server_with_reason(id, crate::services::process_manager::StopReason::UserAction)
             .map_err(|e| format!("Force stop failed for server #{id}: {e}"))?;
+        // Orphan instances launched before a manager/PC restart may have a stale/null SQLite PID.
+        // Terminate only verified root PIDs matched to this server's install folder.
+        let remaining = find_matching_server_pids(app, id, false).await?;
+        if !remaining.roots.is_empty() {
+            force_kill_verified_roots(remaining.roots).await?;
+        }
     } else {
         // Kill only verified root PIDs belonging to this ASE server's install folder.
-        let pids_to_kill = roots.clone();
-        let kill_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
-            for pid in pids_to_kill {
-                #[cfg(windows)]
-                {
-                    use crate::platform::CommandNoWindowExt;
-                    let mut cmd = std::process::Command::new("taskkill");
-                    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
-                    cmd.no_window();
-                    let _ = cmd.output();
-                }
-                #[cfg(not(windows))]
-                {
-                    let _ = std::process::Command::new("kill")
-                        .args(["-TERM", &pid.to_string()])
-                        .output();
-                    std::thread::sleep(Duration::from_millis(500));
-                    let _ = std::process::Command::new("kill")
-                        .args(["-KILL", &pid.to_string()])
-                        .output();
-                }
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|e| format!("Force stop worker failed: {e}"))?;
-        kill_res?;
+        force_kill_verified_roots(processes.roots).await?;
     }
 
     // Wait up to 5s for the OS process tree to disappear.
@@ -243,11 +324,88 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
     Ok(true)
 }
 
-pub(crate) async fn shutdown(app:&AppHandle,id:i64,ase:bool) -> Result<bool,String> {
-    use crate::services::{ark_rcon::ShutdownCommandResult,guardian::GuardianState,rcon::check_reply};
-    let state=app.state::<AppState>();
-    if !running(app,id,ase).await? {return Ok(false);}
-    let key=if ase {-id} else {id};
+const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+async fn save_before_exit(
+    client: &mut crate::services::ark_rcon::ArkRconClient,
+) -> Result<(), String> {
+    let reply = client.send_command_with_timeout("SaveWorld", SAVE_TIMEOUT).await?;
+    crate::services::rcon::check_reply(&reply)?;
+    // ARK can acknowledge the request before it finishes flushing the world.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    Ok(())
+}
+
+async fn send_exit_and_verify<F, Fut>(
+    client: &mut crate::services::ark_rcon::ArkRconClient,
+    id: i64,
+    timeout: Duration,
+    mut still_running: F,
+) -> Result<(), String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<bool, String>>,
+{
+    use crate::services::ark_rcon::ShutdownCommandResult;
+    // EOF and a missing reply after the write are common during shutdown.
+    // Never replay DoExit or report success based on the reply alone.
+    let sent = client.send_shutdown_command("DoExit", Duration::from_secs(6)).await;
+    client.close().await;
+    match sent {
+        Ok(ShutdownCommandResult::Acknowledged(body)) => {
+            crate::services::rcon::check_reply(&body)
+                .map_err(|e| format!("DoExit failed for server #{id}. {e}"))?;
+        }
+        Ok(ShutdownCommandResult::ConnectionClosedAfterSend | ShutdownCommandResult::TimedOutAfterSend) => {}
+        Err(e) => {
+            if !still_running().await? {
+                return Ok(());
+            }
+            return Err(format!("DoExit failed for server #{id}. {e}"));
+        }
+    }
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut last_probe_err: Option<String>;
+    loop {
+        match still_running().await {
+            Ok(false) => return Ok(()),
+            Ok(true) => {
+                last_probe_err = None;
+            }
+            Err(e) => {
+                // Process teardown on Windows can momentarily return ERROR_ACCESS_DENIED / None for exe().
+                // Keep waiting until deadline rather than prematurely clearing stopping marks mid-exit.
+                last_probe_err = Some(e);
+            }
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            if let Some(err) = last_probe_err {
+                return Err(format!(
+                    "Could not confirm server #{id} exit {} seconds after DoExit ({err}). Check Task Manager and its log before retrying.",
+                    timeout.as_secs()
+                ));
+            }
+            return Err(format!("Server #{id} is still running {} seconds after DoExit. Check its log before retrying or use Stop -> Force Stop.", timeout.as_secs()));
+        }
+        tokio::time::sleep(remaining.min(Duration::from_secs(1))).await;
+    }
+}
+
+pub(crate) async fn shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool, String> {
+    use crate::services::{guardian::GuardianState, process_manager::StopReason};
+    if id <= 0 {
+        return Err("Invalid server ID".into());
+    }
+    let state = app.state::<AppState>();
+    let key = if ase { -id } else { id };
+    let rcon = app.try_state::<crate::commands::rcon::RconState>().ok_or("RCON unavailable")?;
+    let stop = rcon.0.reserve_shutdown(key)?;
+    let processes = find_matching_server_pids(app, id, ase).await?;
+    if !processes.running() {
+        return Ok(false);
+    }
     let ah_db = app.clone();
     let (host, port, password): (String, u16, String) =
         crate::services::discord::bridge_core::run_db_blocking(
@@ -266,53 +424,65 @@ pub(crate) async fn shutdown(app:&AppHandle,id:i64,ase:bool) -> Result<bool,Stri
                 };
                 conn.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .map_err(|_| {
-                        "RCON disabled or credentials missing. Enable RCON or use Force Stop."
+                        "RCON is disabled or its credentials are missing. Enable RCON in settings or use Stop -> Force Stop after checking players and backups."
                             .to_owned()
                     })
             },
         )
         .await??;
-    let host=match host.trim() {""|"0.0.0.0"|"::"=>"127.0.0.1", s=>s};
-    let password=password.split("?ServerPassword=").next().unwrap_or_default();
-    if port==0 || password.trim().is_empty() { return Err("Cannot confirm SaveWorld. Configure RCON or use Force Stop.".into()); }
-    let rcon=app.try_state::<crate::commands::rcon::RconState>().ok_or("RCON unavailable")?.0.clone();
-    let saved=tokio::time::timeout(Duration::from_secs(28),async {
-        if !rcon.connect(key,host,port,password).await?.success {return Err("RCON connection rejected".to_owned());}
-        let response=rcon.save_world(key).await?;
-        if !response.success { return Err("SaveWorld rejected".into()); }
-        check_reply(response.data.as_deref().unwrap_or_default())
-    }).await.map_err(|_|"SaveWorld timed out".to_owned()).and_then(|r|r);
-    if let Err(e)=saved {
-        if !running(app,id,ase).await? { return Ok(false); }
-        return Err(format!("SaveWorld failed. {e}. You can use Force Stop if the server is unresponsive."));
+    let password = password.split("?ServerPassword=").next().unwrap_or_default();
+    if port == 0 || password.trim().is_empty() {
+        return Err("Cannot save the world. Check the RCON port and password, or use Stop -> Force Stop after checking players and backups.".into());
     }
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    if !running(app,id,ase).await? {return Ok(false);}
-    if let Some(guardian)=app.try_state::<GuardianState>() {
+    // Use the game PID as well as its launcher. A public listing address may
+    // never have been bound by ARK. Never probe another server with credentials.
+    let host = endpoint::local_host(&host, port, &processes.members)?;
+    let mut client = stop.take_client(&host, port, password).await
+        .map_err(|e| format!("Could not connect to server #{id} for SaveWorld. {e}. Check RCON settings or use Stop -> Force Stop after checking players and backups."))?;
+
+    log::info!("[Stop] Saving world for server {key}");
+    save_before_exit(&mut client).await.map_err(|e| {
+        format!("SaveWorld failed for server #{id}. {e}. No exit command was sent.")
+    })?;
+    let current = find_matching_server_pids(app, id, ase).await?;
+    if !current.running() {
+        return Ok(true);
+    }
+    if !current.members.iter().any(|pid| processes.members.contains(pid)) {
+        return Err(format!("The running process for server #{id} changed during SaveWorld. Check its status and retry."));
+    }
+
+    if let Some(guardian) = app.try_state::<GuardianState>() {
         guardian.0.lock().await.mark_as_stopping(key).await;
     }
-    if !ase { state.process_manager.set_pending_stop_reason(id,crate::services::process_manager::StopReason::UserAction); }
-    let result=async {
-        let sent=tokio::time::timeout(Duration::from_secs(10),rcon.send_shutdown_command(key,"DoExit")).await;
-        if let Ok(Ok(ShutdownCommandResult::Acknowledged(body)))=&sent {check_reply(body)?;}
-        // EOF after write is normal. A timeout or ack alone never proves shutdown.
-        for _ in 0..30 {
-            if !running(app,id,ase).await? {return Ok(true);}
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        Err(format!("DoExit could not be confirmed for server #{id}. Stop it manually and retry."))
-    }.await;
-    let _=rcon.disconnect(key).await;
+    state.process_manager.set_pending_stop_reason(key, StopReason::UserAction);
+
+    log::info!("[Stop] Sending DoExit once to server {key}");
+    let result = send_exit_and_verify(&mut client, id, EXIT_TIMEOUT, || running(app, id, ase)).await;
     if result.is_err() {
-        if let Some(guardian)=app.try_state::<GuardianState>() {guardian.0.lock().await.clear_stopping(key).await;}
-        if !ase {state.process_manager.clear_pending_stop_reason(id);}
+        if let Some(guardian) = app.try_state::<GuardianState>() {
+            guardian.0.lock().await.clear_stopping(key).await;
+        }
+        state.process_manager.clear_pending_stop_reason(key);
     }
-    result
+    result.map(|()| true)
 }
 
 pub(crate) async fn require_stopped(app: &AppHandle, id: i64, ase: bool) -> Result<(),String> {
-    if running(app,id,ase).await? {
+    let found = find_matching_server_pids(app, id, ase).await?;
+    if found.running() {
         return Err(format!("Server #{id} is already running. Confirm shutdown and retry."));
+    }
+    if !found.unverified_pids.is_empty() {
+        let pids = found
+            .unverified_pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "Cannot confirm server #{id} is stopped because process inspection was denied (PID {pids}). Run ARK Server Manager as Administrator and retry."
+        ));
     }
     Ok(())
 }
@@ -440,6 +610,9 @@ pub(crate) async fn patch<T>(
 }
 
 #[cfg(test)]
+mod shutdown_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
@@ -504,5 +677,56 @@ mod tests {
         assert!(can_force_shutdown(5, true, false).unwrap_err().contains("backup restore"));
         assert!(can_force_shutdown(5, false, true).unwrap_err().contains("update or repair"));
         assert!(can_force_shutdown(5, false, false).is_ok());
+    }
+
+    #[test]
+    fn active_server_updates_check_is_engine_scoped() {
+        let mut updates = std::collections::HashSet::new();
+        updates.insert(1); // ASA #1 updating
+        assert!(is_server_updating_key(&updates, 1, false));
+        assert!(!is_server_updating_key(&updates, 1, true));
+        updates.insert(-1); // ASE #1 updating
+        assert!(is_server_updating_key(&updates, 1, true));
+    }
+
+    #[test]
+    fn unreadable_sibling_process_does_not_block_verified_owner_match() {
+        let mut all_parents = std::collections::HashMap::new();
+        all_parents.insert(100, Some(10));
+        let mut matched = std::collections::HashMap::new();
+        matched.insert(100, Some(10));
+        let mut matched_names = std::collections::HashMap::new();
+        matched_names.insert(100, "ArkAscendedServer.exe".to_owned());
+
+        let found = evaluate_process_scan(
+            1,
+            "ASA",
+            true,
+            Some(100),
+            matched.clone(),
+            &matched_names,
+            &all_parents,
+            vec![999], // unrelated unreadable process
+        )
+        .unwrap();
+        assert_eq!(found.roots, vec![100]);
+        assert_eq!(found.unverified_pids, vec![999]);
+
+        // Unreadable stored PID for THIS server yields an actionable permission message.
+        let err = evaluate_process_scan(
+            1,
+            "ASA",
+            true,
+            Some(999),
+            matched,
+            &matched_names,
+            &all_parents,
+            vec![999],
+        );
+        let msg = match err {
+            Ok(_) => panic!("expected permission error for unreadable stored PID"),
+            Err(m) => m,
+        };
+        assert!(msg.contains("Administrator"), "unexpected message: {msg}");
     }
 }

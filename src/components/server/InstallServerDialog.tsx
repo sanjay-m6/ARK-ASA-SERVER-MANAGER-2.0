@@ -119,6 +119,7 @@ export default function InstallServerDialog({ onClose }: Props) {
     const [showConsole, setShowConsole] = useState(true);
     const consoleRef = useRef<HTMLDivElement>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
+    const cancelMenuRef = useRef<HTMLDivElement>(null);
 
     const isInstalling = !!activeTask && !activeTask.isComplete && !activeTask.isError;
     const progress = activeTask ? {
@@ -314,17 +315,38 @@ export default function InstallServerDialog({ onClose }: Props) {
         }
     };
 
+    useEffect(() => {
+        if (!showCancelMenu) return;
+        const onPointerDown = (e: MouseEvent) => {
+            if (cancelMenuRef.current && !cancelMenuRef.current.contains(e.target as Node)) {
+                setShowCancelMenu(false);
+            }
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setShowCancelMenu(false);
+        };
+        document.addEventListener('mousedown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [showCancelMenu]);
+
     const handleCancelInstall = async (deleteFiles: boolean, clearCache: boolean) => {
+        const jobId = activeTask?.jobId;
+        if (!jobId) {
+            toast.error(t('dialogs.installServer.cancelNoJob', 'No active installation job found to cancel.'), { id: 'cancel-install' });
+            return;
+        }
         try {
             setIsCancelling(true);
+            setShowCancelMenu(false);
             toast.loading(t('dialogs.installServer.cancelling', 'Cancelling installation...'), { id: 'cancel-install' });
             const { cancelInstallation } = await import('../../utils/tauri');
-            await cancelInstallation(formData.installPath, deleteFiles, clearCache);
-            if (currentlyViewingPath) {
-                removeInstall(currentlyViewingPath);
-            }
+            await cancelInstallation(jobId, deleteFiles, clearCache);
+            removeInstall(jobId);
             toast.success(t('dialogs.installServer.cancelSuccess', 'Installation cancelled successfully.'), { id: 'cancel-install' });
-            setShowCancelMenu(false);
             setIsCancelling(false);
             if (deleteFiles) {
                 setStep(1);
@@ -367,9 +389,12 @@ export default function InstallServerDialog({ onClose }: Props) {
 
             addServer(server);
         } catch (error) {
+            if (useInstallStore.getState().retiredJobIds[jobId] || /installation cancelled/i.test(String(error))) {
+                return;
+            }
             console.error('Installation failed:', error);
             toast.error(`${t('dialogs.installServer.installationFailed')}: ${error}`, {
-                id: `install-toast-${formData.installPath}`
+                id: `install-toast-${jobId}`
             });
         }
     };
@@ -1613,12 +1638,12 @@ export default function InstallServerDialog({ onClose }: Props) {
                 {/* Footer Buttons - Fixed at bottom */}
                 <div className="px-5 py-3.5 bg-[var(--bg-deep)] border-t border-[var(--border)] flex justify-between items-center relative z-20">
                     {isInstalling ? (
-                        <div className="relative z-50">
+                        <div className="relative z-50" ref={cancelMenuRef}>
                             <button
                                 type="button"
                                 onClick={() => setShowCancelMenu(!showCancelMenu)}
                                 disabled={isCancelling}
-                                className="flex items-center gap-2 px-4 h-9 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 font-medium text-xs transition-colors cursor-pointer"
+                                className="flex items-center gap-2 px-4 h-9 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 font-medium text-xs transition-colors cursor-pointer disabled:opacity-50"
                             >
                                 <XCircle className="w-4 h-4" strokeWidth={1.5} />
                                 <span>{isCancelling ? t('dialogs.installServer.cancelling', 'Cancelling...') : t('dialogs.installServer.cancelInstall', 'Cancel installation')}</span>
@@ -1634,8 +1659,9 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                     <button
                                         type="button"
+                                        disabled={isCancelling}
                                         onClick={() => handleCancelInstall(false, false)}
-                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors mt-1 cursor-pointer"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors mt-1 cursor-pointer disabled:opacity-50"
                                     >
                                         <PauseCircle className="w-4 h-4 text-[#e5933a] flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>
@@ -1650,8 +1676,9 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                     <button
                                         type="button"
+                                        disabled={isCancelling}
                                         onClick={() => handleCancelInstall(true, false)}
-                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-red-500/15 transition-colors cursor-pointer"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-red-500/15 transition-colors cursor-pointer disabled:opacity-50"
                                     >
                                         <Trash2 className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>
@@ -1666,8 +1693,9 @@ export default function InstallServerDialog({ onClose }: Props) {
 
                                     <button
                                         type="button"
+                                        disabled={isCancelling}
                                         onClick={() => handleCancelInstall(true, true)}
-                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                                        className="w-full text-left flex items-start gap-2.5 p-2.5 rounded-lg hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-50"
                                     >
                                         <RefreshCw className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" strokeWidth={1.5} />
                                         <div>

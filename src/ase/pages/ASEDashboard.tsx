@@ -13,12 +13,13 @@ import { useAseServerStore } from '../stores/aseServerStore';
 import { useUIStore } from '../../stores/uiStore';
 import { cn } from '../../utils/helpers';
 import { getSystemInfo } from '../../utils/tauri';
-import { startAseServer, stopAseServer, restartAseServer } from '../utils/aseCommands';
+import { startAseServer, restartAseServer } from '../utils/aseCommands';
 import { useTauriEvent } from '../../hooks/useTauriEvent';
 import { invoke } from '@tauri-apps/api/core';
 import PerformanceMonitor from '../../components/performance/PerformanceMonitor';
 import SponsorBanner from '../../components/ui/SponsorBanner';
 import { getAseMapDisplayName } from '../data/aseMaps';
+import { stopManagedServer } from '../../stores/timedShutdownStore';
 import { TimedShutdownModal } from '../../components/server/TimedShutdownModal';
 import { ServerTimedShutdownBanner } from '../../components/server/ServerTimedShutdownBanner';
 
@@ -28,10 +29,9 @@ const containerVariants: Variants = {
 };
 
 export default function ASEDashboard() {
-  const { servers, updateServerStatus, refreshServers } = useAseServerStore();
+  const { servers, operationStates, updateServerStatus, refreshServers } = useAseServerStore();
   const { systemInfo, setSystemInfo } = useUIStore();
   const [performanceHistory, setPerformanceHistory] = useState<any[]>([]);
-  const [stoppingServers, setStoppingServers] = useState<number[]>([]);
   const navigate = useNavigate();
   const { t } = useTranslation();
 
@@ -164,18 +164,7 @@ export default function ASEDashboard() {
     try { updateServerStatus(id, 'starting'); await startAseServer(id); toast.success(t('clusterManager.serverStarted', 'Server started')); }
     catch (e) { updateServerStatus(id, 'stopped'); toast.error(t('ase.dashboard.failed', { defaultValue: 'Failed: {{error}}', error: String(e) })); }
   };
-  const handleStop = async (id: number) => {
-    try {
-      setStoppingServers(prev => [...prev, id]);
-      await stopAseServer(id);
-      updateServerStatus(id, 'stopped');
-      toast.success(t('clusterManager.serverStopped', 'Server stopped'));
-    } catch (e) {
-      toast.error(t('ase.dashboard.failed', { defaultValue: 'Failed: {{error}}', error: String(e) }));
-    } finally {
-      setStoppingServers(prev => prev.filter(x => x !== id));
-    }
-  };
+  const handleStop = (id: number) => stopManagedServer(id, 'ASE');
 
   const handleRestart = async (id: number, wipeDinos?: boolean) => {
     try {
@@ -683,11 +672,11 @@ export default function ASEDashboard() {
                             </span>
                           ))}
                         </div>
-                        <ServerTimedShutdownBanner serverId={srv.id} className="mt-2" />
+                        <ServerTimedShutdownBanner serverId={srv.id} serverType="ASE" className="mt-2" />
                       </div>
                     </div>
                     <div className="flex items-center gap-2.5">
-                      {(srv.status === 'stopped' || srv.status === 'crashed') && !stoppingServers.includes(srv.id) ? (
+                      {(srv.status === 'stopped' || srv.status === 'crashed') && operationStates[srv.id]?.state !== 'stopping' && operationStates[srv.id]?.state !== 'backing_up' ? (
                         <button
                           onClick={() => handleStart(srv.id)}
                           className="w-[34px] h-[34px] flex items-center justify-center bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 hover:scale-105 active:scale-95 cursor-pointer shadow-sm"
@@ -696,7 +685,7 @@ export default function ASEDashboard() {
                         >
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </button>
-                      ) : (srv.status === 'running' || srv.status === 'online') && !stoppingServers.includes(srv.id) ? (
+                      ) : (srv.status === 'running' || srv.status === 'online') && operationStates[srv.id]?.state !== 'stopping' && operationStates[srv.id]?.state !== 'backing_up' ? (
                         <>
                           <div className="relative group/stop">
                             <button
@@ -727,7 +716,7 @@ export default function ASEDashboard() {
                                 <Square className="w-4 h-4 fill-current text-rose-500 shrink-0" />
                                 <div className="flex flex-col">
                                   <span>{t('serverManager.actions.immediateStop', 'Immediate Stop')}</span>
-                                  <span className="text-[10px] text-[var(--text-muted)] font-normal">{t('serverManager.actions.immediateStopDesc', 'Halt process right away')}</span>
+                                  <span className="text-[10px] text-[var(--text-muted)] font-normal">{t('timedShutdown.saveWorldBefore', 'Save World before stopping')}</span>
                                 </div>
                               </button>
                             </div>
@@ -767,17 +756,22 @@ export default function ASEDashboard() {
                           disabled
                           className={cn(
                             "w-[34px] h-[34px] flex items-center justify-center border rounded-xl opacity-80 cursor-not-allowed focus:outline-none transition-all",
-                            (srv.status === 'starting' && !stoppingServers.includes(srv.id)) && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
-                            stoppingServers.includes(srv.id) && 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30',
-                            srv.status === 'updating' && 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30',
+                            (srv.status === 'starting' && operationStates[srv.id]?.state !== 'stopping' && operationStates[srv.id]?.state !== 'backing_up') && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+                            operationStates[srv.id]?.state === 'stopping' && 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30',
+                            (srv.status === 'updating' || operationStates[srv.id]?.state === 'backing_up') && 'bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30',
                             'bg-slate-500/15 text-slate-700 dark:text-slate-400 border-slate-500/30'
                           )}
                           aria-label={t('ase.dashboard.updatingAria', { defaultValue: 'Server {{name}} status updating', name: displayName })}
                         >
-                          {stoppingServers.includes(srv.id) ? (
+                          {operationStates[srv.id]?.state === 'stopping' ? (
                             <div className="relative w-4 h-4 flex items-center justify-center">
                               <div className="absolute inset-0 border-2 border-rose-500/20 border-t-rose-400 rounded-full animate-spin" />
                               <Square className="w-1.5 h-1.5 fill-current text-rose-500 animate-pulse" />
+                            </div>
+                          ) : operationStates[srv.id]?.state === 'backing_up' ? (
+                            <div className="relative w-4 h-4 flex items-center justify-center">
+                              <div className="absolute inset-0 border-2 border-sky-500/20 border-t-sky-400 rounded-full animate-spin" />
+                              <RefreshCw className="w-2 h-2 text-sky-500 animate-spin [animation-duration:3s]" />
                             </div>
                           ) : srv.status === 'starting' ? (
                             <div className="relative w-4 h-4 flex items-center justify-center">

@@ -37,9 +37,9 @@ import {
     installAsaApi,
     createDefaultPlugin,
     toggleApiLoader,
-    startServer,
-    stopServer
+    startServer
 } from '../utils/tauri';
+import { stopManagedServer } from '../stores/timedShutdownStore';
 import { PluginInfo, PluginScanResult } from '../types';
 import toast from 'react-hot-toast';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -84,9 +84,9 @@ export default function PluginManager() {
         if (!selectedServerId) return;
         setIsActionLoading(true);
         try {
-            await stopServer(selectedServerId);
-            toast.success(t('serverManager.serverStopped', 'Server stopped successfully'));
-            await refreshServers();
+            if (await stopManagedServer(selectedServerId, 'ASA')) {
+                await refreshServers();
+            }
         } catch (error) {
             console.error('Failed to stop server:', error);
             toast.error(String(error));

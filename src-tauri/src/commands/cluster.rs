@@ -1223,49 +1223,12 @@ pub async fn stop_cluster(state: State<'_, AppState>, cluster_id: i64) -> Result
         result
     };
 
-    // Stop each server and record confirmed stops vs failures
-    let mut stop_failures: Vec<(i64, String)> = Vec::new();
-    let mut attempted_ids: Vec<i64> = Vec::new();
+    // Use the same SaveWorld, DoExit and verified-exit sequence as Server Manager.
+    let mut stop_failures = Vec::new();
     for server_id in server_ids {
-        attempted_ids.push(server_id);
-        if let Err(e) = state.process_manager.stop_server_with_reason(
-            server_id,
-            crate::services::process_manager::StopReason::UserAction,
-        ) {
-            println!("  ⚠️ Failed to stop server {}: {}", server_id, e);
-            stop_failures.push((server_id, e.to_string()));
+        if let Err(error) = crate::commands::server::stop_server(state.clone(), server_id).await {
+            stop_failures.push((server_id, error));
         }
-    }
-
-    // Verify actual process exit for every server where stop was dispatched
-    let wait_start = std::time::Instant::now();
-    while wait_start.elapsed().as_secs() < 30 {
-        let still_running = attempted_ids.iter().any(|id| {
-            !stop_failures.iter().any(|(fid, _)| fid == id) && state.process_manager.is_running(*id)
-        });
-        if !still_running {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
-
-    for server_id in attempted_ids {
-        if stop_failures.iter().any(|(fid, _)| *fid == server_id) {
-            continue;
-        }
-        if state.process_manager.is_running(server_id) {
-            stop_failures.push((server_id, "Server process did not exit within 30s".to_string()));
-            continue;
-        }
-        if let Ok(db) = state.db.lock() {
-            if let Ok(conn) = db.get_connection() {
-                let _ = conn.execute(
-                    "UPDATE servers SET status = 'stopped' WHERE id = ?1",
-                    [server_id],
-                );
-            }
-        }
-        println!("  ✅ Stopped server {}", server_id);
     }
 
     if !stop_failures.is_empty() {

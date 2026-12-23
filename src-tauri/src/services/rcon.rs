@@ -9,6 +9,7 @@
 use crate::models::{RconPlayer, RconResponse};
 use crate::services::ark_rcon::{ArkRconClient, ShutdownCommandResult};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use tauri::Manager;
 use tokio::sync::Mutex;
@@ -37,10 +38,78 @@ struct RconSession {
     password: String,
 }
 
+/// One operation at a time per signed server ID, including read-only reconnects.
+/// A Stop gets priority over queued heartbeat and chat requests.
+#[derive(Default)]
+struct ServerGate {
+    io: Mutex<()>,
+    stopping: AtomicBool,
+}
+
+impl ServerGate {
+    fn check_available(&self) -> Result<(), String> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err("Server shutdown is already in progress.".to_owned());
+        }
+        Ok(())
+    }
+
+    async fn enter(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
+        self.check_available()?;
+        let guard = tokio::time::timeout(RCON_CONNECT_LOCK_TIMEOUT, self.io.lock())
+            .await
+            .map_err(|_| "RCON is busy with another command. Please retry.".to_owned())?;
+        self.check_available()?;
+        Ok(guard)
+    }
+}
+
+/// Held until process exit is verified, including while the RCON socket is closed.
+/// Dropping the reservation also handles early return and task cancellation.
+pub(crate) struct ShutdownReservation {
+    gate: Arc<ServerGate>,
+    service: RconService,
+    key: i64,
+}
+
+impl Drop for ShutdownReservation {
+    fn drop(&mut self) {
+        self.gate.stopping.store(false, Ordering::Release);
+    }
+}
+
+impl ShutdownReservation {
+    /// Drain any in-flight command before taking the existing authenticated session
+    /// out of the shared pool. A cancelled save then drops the socket, never reuses it.
+    pub(crate) async fn take_client(
+        &self,
+        host: &str,
+        port: u16,
+        password: &str,
+    ) -> Result<tokio::sync::OwnedMutexGuard<ArkRconClient>, String> {
+        let _io = tokio::time::timeout(Duration::from_secs(30), self.gate.io.lock())
+            .await
+            .map_err(|_| "Waiting for pending RCON commands timed out. Please retry.".to_owned())?;
+        let connected = self.service.connect_inner(self.key, host, port, password).await?;
+        if !connected.success {
+            return Err("RCON connection rejected".to_owned());
+        }
+        let session = self.service.sessions.lock().await.remove(&self.key)
+            .ok_or("RCON session closed before SaveWorld")?;
+        session.connection.try_lock_owned().map_err(|_| "RCON session still busy".to_owned())
+    }
+
+    pub(crate) async fn disconnect(&self) {
+        if let Ok(_io) = tokio::time::timeout(Duration::from_secs(10), self.gate.io.lock()).await {
+            let _ = self.service.disconnect_inner(self.key).await;
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct RconService {
     sessions: Arc<Mutex<HashMap<i64, RconSession>>>,
-    connect_locks: Arc<std::sync::Mutex<HashMap<i64, Weak<Mutex<()>>>>>,
+    server_gates: Arc<std::sync::Mutex<HashMap<i64, Weak<ServerGate>>>>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
 }
 
@@ -48,7 +117,7 @@ impl RconService {
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            connect_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            server_gates: Arc::new(std::sync::Mutex::new(HashMap::new())),
             app_handle: Arc::new(Mutex::new(None)),
         }
     }
@@ -56,25 +125,44 @@ impl RconService {
     pub fn with_app_handle(app_handle: tauri::AppHandle) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            connect_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            server_gates: Arc::new(std::sync::Mutex::new(HashMap::new())),
             app_handle: Arc::new(Mutex::new(Some(app_handle))),
         }
     }
 
-    /// Per-server mutex ensuring heartbeat, cross-chat, and shutdown never open
-    /// colliding TCP RCON sockets to the same Unreal Engine server simultaneously.
-    fn server_connect_lock(&self, server_id: i64) -> Arc<Mutex<()>> {
-        let mut map = self
-            .connect_locks
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+    fn server_gate(&self, server_id: i64) -> Arc<ServerGate> {
+        let mut map = self.server_gates.lock().unwrap_or_else(|p| p.into_inner());
         map.retain(|_, weak| weak.strong_count() > 0);
         if let Some(existing) = map.get(&server_id).and_then(Weak::upgrade) {
             return existing;
         }
-        let created = Arc::new(Mutex::new(()));
+        let created = Arc::new(ServerGate::default());
         map.insert(server_id, Arc::downgrade(&created));
         created
+    }
+
+    pub(crate) fn is_shutting_down(&self, key: i64) -> bool {
+        self.server_gate(key).stopping.load(Ordering::Acquire)
+    }
+
+    /// ASE also has a short-lived client for console and scheduled commands.
+    /// It must drain before a save and cannot open a new socket during DoExit.
+    pub(crate) async fn run_external_command<T>(
+        &self,
+        key: i64,
+        operation: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let gate = self.server_gate(key);
+        let _io = gate.enter().await?;
+        operation.await
+    }
+
+    pub(crate) fn reserve_shutdown(&self, key: i64) -> Result<ShutdownReservation, String> {
+        let gate = self.server_gate(key);
+        if gate.stopping.swap(true, Ordering::AcqRel) {
+            return Err("Server shutdown is already in progress.".to_owned());
+        }
+        Ok(ShutdownReservation { gate, service: self.clone(), key })
     }
 
     /// Connect to a server's RCON with timeout and retry logic.
@@ -87,22 +175,18 @@ impl RconService {
         port: u16,
         password: &str,
     ) -> Result<RconResponse, String> {
-        let connect_guard_arc = self.server_connect_lock(server_id);
-        let _connect_guard = match tokio::time::timeout(
-            RCON_CONNECT_LOCK_TIMEOUT,
-            connect_guard_arc.lock(),
-        )
-        .await
-        {
-            Ok(g) => g,
-            Err(_) => {
-                return Err(format!(
-                    "RCON connection attempt for server #{} is already in progress (timed out waiting)",
-                    server_id
-                ));
-            }
-        };
+        let gate = self.server_gate(server_id);
+        let _io = gate.enter().await?;
+        self.connect_inner(server_id, address, port, password).await
+    }
 
+    async fn connect_inner(
+        &self,
+        server_id: i64,
+        address: &str,
+        port: u16,
+        password: &str,
+    ) -> Result<RconResponse, String> {
         let clean_address = address.trim();
 
         // 1. Session reuse: Check if an active session already exists with matching port & credentials
@@ -306,6 +390,12 @@ impl RconService {
 
     /// Disconnect from a server's RCON
     pub async fn disconnect(&self, server_id: i64) -> Result<RconResponse, String> {
+        let gate = self.server_gate(server_id);
+        let _io = gate.enter().await?;
+        self.disconnect_inner(server_id).await
+    }
+
+    async fn disconnect_inner(&self, server_id: i64) -> Result<RconResponse, String> {
         let session_opt = {
             let mut sessions = self.sessions.lock().await;
             sessions.remove(&server_id)
@@ -360,6 +450,8 @@ impl RconService {
                 Err(e) => Err(e),
             };
         }
+        let gate = self.server_gate(server_id);
+        let _io = gate.enter().await?;
         let mut command_owned = trimmed.to_string();
         let mut broadcast_msg: Option<String> = None;
 
@@ -572,7 +664,7 @@ impl RconService {
                     .unwrap_or(&pwd)
                     .to_string();
 
-                if let Ok(resp) = self.connect(server_id, &ip, port, &clean_password).await {
+                if let Ok(resp) = self.connect_inner(server_id, &ip, port, &clean_password).await {
                     if resp.success {
                         log::info!("[RCON] Auto-connect successful for server {}. Retrying command...", server_id);
                         let conn_opt = {
@@ -810,6 +902,8 @@ impl RconService {
         server_id: i64,
         command: &str,
     ) -> Result<ShutdownCommandResult, String> {
+        let gate = self.server_gate(server_id);
+        let _io = gate.enter().await?;
         let session_opt = {
             let mut sessions = self.sessions.lock().await;
             sessions.remove(&server_id)

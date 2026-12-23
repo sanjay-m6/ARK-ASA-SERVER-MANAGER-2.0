@@ -14,7 +14,7 @@ import { useInstallStore } from '../stores/installStore';
 import { useServerOrganizationStore } from '../stores/serverOrganizationStore';
 import { updateServerCustomization as apiUpdateServerCustomization } from '../utils/serverOrganization';
 import { cn } from '../utils/helpers';
-import { getAllServers, getSystemInfo, startServer, stopServer, restartServer, cloneServer, transferSettings, extractSaveData, openInExplorer, moveServer } from '../utils/tauri';
+import { getAllServers, getSystemInfo, startServer, restartServer, cloneServer, transferSettings, extractSaveData, openInExplorer, moveServer } from '../utils/tauri';
 import { useTauriEvent } from '../hooks/useTauriEvent';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -23,19 +23,20 @@ import CloneOptionsModal from '../components/server/CloneOptionsModal';
 import MoveServerDialog from '../components/server/MoveServerDialog';
 import SponsorBanner from '../components/ui/SponsorBanner';
 import ServerOrganizationBar from '../components/server/ServerOrganizationBar';
+import { stopManagedServer } from '../stores/timedShutdownStore';
 import { TimedShutdownModal } from '../components/server/TimedShutdownModal';
 import { ServerTimedShutdownBanner } from '../components/server/ServerTimedShutdownBanner';
 import StatTile from '../components/ui/StatTile';
 import FilterTabs from '../components/ui/FilterTabs';
 import StatusBadge from '../components/ui/StatusBadge';
+import { resolveEffectiveServerStatus } from '../utils/serverStatus';
 import { getEngineTheme } from '../utils/gameTheme';
 import { Server as ServerType } from '../types';
 
 export default function Dashboard() {
-  const { servers, setServers, updateServerStatus, refreshServers, serverVersions, fetchLatestPublicVersion, fetchAllServerVersions, isServerOutdated } = useServerStore();
+  const { servers, setServers, operationStates, updateServerStatus, refreshServers, serverVersions, fetchLatestPublicVersion, fetchAllServerVersions, isServerOutdated } = useServerStore();
   const { systemInfo, setSystemInfo } = useUIStore();
   const [performanceHistory, setPerformanceHistory] = useState<any[]>([]);
-  const [stoppingServers, setStoppingServers] = useState<number[]>([]);
   const { setDraftOpen } = useInstallStore();
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -282,18 +283,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleStopServer = async (serverId: number) => {
-    try {
-      setStoppingServers(prev => [...prev, serverId]);
-      await stopServer(serverId);
-      updateServerStatus(serverId, 'stopped');
-      toast.success(t('dashboard.serverStopped'));
-    } catch (error) {
-      toast.error(t('dashboard.failed', { error }));
-    } finally {
-      setStoppingServers(prev => prev.filter(id => id !== serverId));
-    }
-  };
+  const handleStopServer = (id: number) => stopManagedServer(id, 'ASA');
 
   const handleRestartServer = async (serverId: number, wipeDinos?: boolean) => {
     try {
@@ -727,7 +717,9 @@ export default function Dashboard() {
                 const isOnline = server.status === 'online' || server.status === 'running';
                 const isStarting = server.status === 'starting';
                 const isUpdating = server.status === 'updating';
-                const isStopping = stoppingServers.includes(server.id);
+                const isStopping = operationStates[server.id]?.state === 'stopping';
+                const isBackingUp = operationStates[server.id]?.state === 'backing_up';
+                const effectiveStatus = resolveEffectiveServerStatus(server.status, operationStates[server.id]?.state);
                 const isCrashed = server.status === 'crashed' || server.status === 'startup_timeout';
 
                 return (
@@ -918,7 +910,7 @@ export default function Dashboard() {
 
                     {/* Right: Power & Management Actions */}
                     <div className="flex items-center gap-2 flex-wrap xl:flex-nowrap justify-end shrink-0">
-                      {(server.status === 'stopped' || server.status === 'crashed') && !isStopping ? (
+                      {(server.status === 'stopped' || server.status === 'crashed') && !isStopping && !isBackingUp ? (
                         <button
                           type="button"
                           onClick={() => handleStartServer(server.id)}
@@ -928,7 +920,7 @@ export default function Dashboard() {
                           <Play className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
                           <span>{t('common.start', 'Start')}</span>
                         </button>
-                      ) : isOnline && !isStopping ? (
+                      ) : isOnline && !isStopping && !isBackingUp ? (
                         <div className="relative group/stop" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
@@ -960,16 +952,29 @@ export default function Dashboard() {
                               <Square className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                               <div>
                                 <div>{t('dashboard.immediateStop', 'Immediate stop')}</div>
-                                <div className="text-xs text-[var(--text-muted)] font-normal">{t('dashboard.immediateStopDesc', 'Halt process now')}</div>
+                                <div className="text-xs text-[var(--text-muted)] font-normal">{t('timedShutdown.saveWorldBefore', 'Save World before stopping')}</div>
                               </div>
                             </button>
                           </div>
                         </div>
                       ) : (
-                        <div className="h-9 px-3 flex items-center gap-2 border border-[var(--border)] rounded-[8px] text-xs font-medium bg-[var(--surface)] text-[var(--text-secondary)]">
+                        <div className={cn(
+                          'h-9 px-3 flex items-center gap-2 border rounded-[8px] text-xs font-medium',
+                          isBackingUp
+                            ? 'border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                            : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'
+                        )}>
                           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                           <span>
-                            {isStopping ? t('dashboard.stopping', 'Stopping') : isStarting ? t('dashboard.starting', 'Starting') : isUpdating ? t('dashboard.updating', 'Updating') : t('dashboard.processing', 'Processing')}
+                            {isBackingUp
+                              ? t('serverManager.serverStatus.backing_up', 'Backing up...')
+                              : isStopping
+                                ? t('dashboard.stopping', 'Stopping')
+                                : isStarting
+                                  ? t('dashboard.starting', 'Starting')
+                                  : isUpdating
+                                    ? t('dashboard.updating', 'Updating')
+                                    : t('dashboard.processing', 'Processing')}
                           </span>
                         </div>
                       )}
@@ -1042,8 +1047,14 @@ export default function Dashboard() {
                       </button>
 
                       <StatusBadge
-                        status={server.status}
-                        label={t(`dashboard.serverStatus.${server.status}`, server.status)}
+                        status={effectiveStatus}
+                        label={
+                          isBackingUp
+                            ? t('serverManager.serverStatus.backing_up', 'Backing up...')
+                            : isStopping
+                              ? t('dashboard.stopping', 'Stopping')
+                              : t(`dashboard.serverStatus.${effectiveStatus}`, effectiveStatus)
+                        }
                         className="min-w-[84px] h-9 justify-center px-3"
                       />
                     </div>

@@ -101,7 +101,9 @@ pub async fn update_server_status_in_db(
         .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
 
     conn.execute(
-        "UPDATE servers SET status = ?1 WHERE id = ?2",
+        // A startup log event can be delivered after a verified Stop cleared the PID.
+        "UPDATE servers SET status = ?1 WHERE id = ?2
+         AND (?1 <> 'online' OR status <> 'stopped' OR process_id IS NOT NULL)",
         rusqlite::params![status, server_id],
     )
     .map_err(|e: rusqlite::Error| e.to_string())?;
@@ -471,6 +473,16 @@ pub async fn install_server(
         installer.emit_console("Pre-flight checks passed. Starting server download...", "success");
         installer.emit_console("", "info");
 
+        if let Some(req) = crate::services::server_installer::cancel_request() {
+            let mut notes = vec!["cancelled before SteamCMD started"];
+            if req.delete_files {
+                notes.push("no server files were downloaded");
+            }
+            if req.clear_cache {
+                notes.push("cache unchanged");
+            }
+            return Err(format!("Installation cancelled ({}).", notes.join(", ")));
+        }
         // ---------------------------------------------------------
         // INSTALL: Run SteamCMD to download/validate server files
         // ---------------------------------------------------------
@@ -1994,7 +2006,7 @@ enum ShutdownOutcome {
 }
 
 /// Graceful stop helper: SaveWorld → DoExit (reusing shared RconState, bounded timeout,
-/// no EOF reconnect loop) → verified exit → policy-approved cleanup if still alive.
+/// no EOF reconnect loop) → verified process exit. Force Stop is a separate command.
 /// Never reports success if a verified ARK process remains active.
 async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<ShutdownOutcome, String> {
     let save_gen_before = crate::commands::config::current_config_save_generation();
@@ -2055,21 +2067,8 @@ pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(
 
     let outcome = graceful_stop(&state, server_id).await?;
 
-    // Persist 'stopped' ONLY after process exit has been confirmed
-    {
-        let db = state
-            .db
-            .lock()
-            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-        let conn = db
-            .get_connection()
-            .map_err(|e: std::sync::PoisonError<_>| e.to_string())?;
-        conn.execute(
-            "UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-            [server_id],
-        )
-        .map_err(|e: rusqlite::Error| e.to_string())?;
-    }
+    // Persist 'stopped', clear process_id, and emit server-status-change ONLY after process exit is confirmed.
+    maintenance::set_status(&state.app_handle, server_id, false, "stopped")?;
 
     println!("  ✅ Server {} stopped (outcome: {:?})", server_id, outcome);
 
@@ -4034,8 +4033,17 @@ pub async fn clear_steamcmd_cache(app_handle: tauri::AppHandle) -> Result<(), St
 }
 
 #[tauri::command]
-pub async fn cancel_installation(job_id: String) -> Result<(), String> {
-    crate::services::server_installer::cancel_install_job(&job_id)
+pub async fn cancel_installation(
+    job_id: String,
+    delete_files: Option<bool>,
+    clear_cache: Option<bool>,
+) -> Result<(), String> {
+    crate::services::server_installer::cancel_install_job_and_wait(
+        &job_id,
+        delete_files.unwrap_or(false),
+        clear_cache.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]

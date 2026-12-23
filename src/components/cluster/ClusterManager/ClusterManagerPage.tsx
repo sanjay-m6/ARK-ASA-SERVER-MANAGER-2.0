@@ -31,7 +31,6 @@ import {
     scanExistingClusters,
     selectFolder,
     startServer,
-    stopServer,
     toggleAseClusterCrossChat,
     updateAseCluster,
     updateCluster,
@@ -39,6 +38,9 @@ import {
     createBackup,
 } from '../../../utils/tauri';
 import { startAseServer, stopAseServer, updateAseServerInstall } from '../../../ase/utils/aseCommands';
+import { stopManagedServer } from '../../../stores/timedShutdownStore';
+import { useServerStore } from '../../../stores/serverStore';
+import { useAseServerStore } from '../../../ase/stores/aseServerStore';
 import { useInstallStore } from '../../../stores/installStore';
 import { useTauriEvent } from '../../../hooks/useTauriEvent';
 import { getEngineTheme } from '../../../utils/gameTheme';
@@ -474,16 +476,13 @@ export function ClusterManagerPage({
 
     const handleSingleStop = async (serverId: number) => {
         const srv = nodes.find((n) => n.serverId === serverId);
-        try {
-            if (isAse) await stopAseServer(serverId);
-            else await stopServer(serverId);
-            toast.success(`Stopping ${srv?.name ?? 'server'}...`);
-            logActivity('info', 'Stop command dispatched.', { id: serverId, name: srv?.name });
+        const stopped = await stopManagedServer(serverId, isAse ? 'ASE' : 'ASA');
+        if (stopped) {
+            logActivity('info', 'Stop completed.', { id: serverId, name: srv?.name });
             onRefreshServers();
             refreshMetrics();
-        } catch (err) {
-            toast.error(String(err));
-            logActivity('error', `Stop failed: ${String(err)}`, { id: serverId, name: srv?.name });
+        } else {
+            logActivity('error', 'Stop did not complete. Check notification details.', { id: serverId, name: srv?.name });
         }
     };
 
@@ -519,6 +518,11 @@ export function ClusterManagerPage({
 
     const handleSingleBackup = async (serverId: number) => {
         const srv = nodes.find((n) => n.serverId === serverId);
+        const opStore = isAse ? useAseServerStore.getState() : useServerStore.getState();
+        if (!opStore.beginServerOperation(serverId, 'backing_up', 'Creating backup...')) {
+            toast('Server operation is already in progress.');
+            return;
+        }
         try {
             if (isAse) {
                 await invoke('create_ase_backup', { serverId, backupType: 'manual' });
@@ -531,6 +535,8 @@ export function ClusterManagerPage({
         } catch (err) {
             toast.error(String(err));
             logActivity('error', `Backup failed: ${String(err)}`, { id: serverId, name: srv?.name });
+        } finally {
+            opStore.endServerOperation(serverId);
         }
     };
 
@@ -571,8 +577,15 @@ export function ClusterManagerPage({
                         if (isAse) await startAseServer(node.serverId);
                         else await startServer(node.serverId);
                     } else if (action === 'stop_all') {
-                        if (isAse) await stopAseServer(node.serverId);
-                        else await stopServer(node.serverId);
+                        const stopped = await stopManagedServer(node.serverId, isAse ? 'ASE' : 'ASA');
+                        if (!stopped) {
+                            fail += 1;
+                            logActivity('error', 'stop all failed.', {
+                                id: node.serverId,
+                                name: node.name,
+                            });
+                            continue;
+                        }
                     } else if (action === 'restart_all') {
                         if (isAse) {
                             await stopAseServer(node.serverId);

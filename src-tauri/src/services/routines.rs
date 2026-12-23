@@ -451,15 +451,8 @@ async fn stop(app: &AppHandle, server_id: i64, server_type: &str, cancel: &Arc<A
     }
     let state = app.state::<AppState>();
     if is_ase_type(server_type) {
-        if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-            guardian.0.lock().await.mark_as_stopping(-server_id.abs()).await;
-        }
         crate::ase::commands::server::stop_ase_server(server_id, state).await?;
     } else {
-        state.process_manager.set_pending_stop_reason(server_id, crate::services::process_manager::StopReason::ScheduledRestart);
-        if let Some(guardian) = app.try_state::<crate::services::guardian::GuardianState>() {
-            guardian.0.lock().await.mark_as_stopping(server_id).await;
-        }
         crate::commands::server::stop_server(state, server_id).await?;
     }
     wait_until_stopped(app, server_id, server_type, cancel).await

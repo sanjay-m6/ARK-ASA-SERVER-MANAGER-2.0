@@ -140,18 +140,13 @@ impl FileWatcherService {
                                     if let Ok(db) = state.db.lock() {
                                         if let Ok(conn) = db.get_connection() {
                                             let s_info = conn.query_row(
-                                                "SELECT install_path, server_type, auto_stop, intelligent_mode, rcon_enabled, admin_password, query_port, ip_address FROM servers WHERE id = ?1",
+                                                "SELECT install_path, server_type, auto_stop FROM servers WHERE id = ?1",
                                                 [server_id_clone],
                                                 |row: &Row| {
                                                     Ok((
                                                         row.get::<usize, String>(0)?,
                                                         row.get::<usize, Option<String>>(1)?.unwrap_or_else(|| "ASA".to_string()),
                                                         row.get::<usize, i32>(2)? != 0, // auto_stop
-                                                        row.get::<usize, i32>(3)? != 0, // intelligent_mode
-                                                        row.get::<usize, i32>(4)? != 0, // rcon_enabled
-                                                        row.get::<usize, String>(5)?,   // admin_password
-                                                        row.get::<usize, u16>(6)?,      // query_port
-                                                        row.get::<usize, Option<String>>(7)?, // ip_address
                                                     ))
                                                 }
                                             ).ok();
@@ -184,65 +179,19 @@ impl FileWatcherService {
                                 }
 
                                 // 2. Check if Auto-Stop is enabled and server is running
-                                if let Some((_, _, auto_stop, intel_mode, rcon_on, pass, port, ip)) = server_details {
-                                    if !auto_stop {
-                                        return;
-                                    }
-
-                                    // Check if the server process is actually running before attempting to stop
+                                if let Some((_, _, true)) = server_details {
                                     if !state.process_manager.is_server_running(server_id_clone) {
-                                        println!("🛡️ Automation: Server {} is not running, skipping auto-stop.", server_id_clone);
                                         return;
                                     }
 
-                                    println!("🛡️ Automation: Stopping server {} (Intelligent Mode: {})...", server_id_clone, intel_mode);
-
-                                    if intel_mode && rcon_on {
-                                        // Graceful shutdown
-                                        let addr = ip.unwrap_or_else(|| "127.0.0.1".to_string());
-                                        let rcon_state = state
-                                            .app_handle
-                                            .state::<crate::commands::rcon::RconState>(
-                                        );
-                                        let rcon = &rcon_state.0;
-
-                                        if let Err(e) = state
-                                            .process_manager
-                                            .shutdown_server(
-                                                server_id_clone,
-                                                rcon,
-                                                &addr,
-                                                port,
-                                                &pass,
-                                            )
-                                            .await
-                                        {
-                                            println!(
-                                                "[LIFECYCLE] Auto-stop graceful shutdown failed: {}",
-                                                e
-                                            );
-                                        }
-                                    } else {
-                                        // Force stop with AutoStop reason
-                                        if let Err(e) = state
-                                            .process_manager
-                                            .stop_server_with_reason(
-                                            server_id_clone,
-                                            crate::services::process_manager::StopReason::AutoStop,
-                                        ) {
-                                            println!("[LIFECYCLE] Auto-stop failed: {}", e);
-                                        }
+                                    // Config writes also occur during exit. Use the same exclusive
+                                    // save/stop path as Server Manager and never kill on RCON failure.
+                                    if let Err(error) = crate::commands::server::stop_server(
+                                        state,
+                                        server_id_clone,
+                                    ).await {
+                                        log::warn!("[FileWatcher] Auto-stop of server {server_id_clone} failed: {error}");
                                     }
-
-                                    // Update DB status
-                                    if let Ok(db) = state.db.lock() {
-                                        if let Ok(conn) = db.get_connection() {
-                                            let _ = conn.execute(
-                                                "UPDATE servers SET status = 'stopped' WHERE id = ?1",
-                                                [server_id_clone],
-                                            );
-                                        }
-                                    };
                                 }
                             });
                         }

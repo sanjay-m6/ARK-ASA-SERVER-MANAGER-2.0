@@ -596,6 +596,10 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             }
         })
         .setup(move |app| {
+            #[cfg(windows)]
+            crate::services::notifications::NotificationService::set_windows_process_aumid(
+                &app.config().identifier,
+            );
             // Check for Admin Privileges (Windows)
             let is_admin = crate::utils::admin_check::is_app_elevated();
             #[cfg(windows)]

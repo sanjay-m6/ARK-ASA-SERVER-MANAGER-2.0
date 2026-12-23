@@ -1035,6 +1035,29 @@ struct ServerProcess {
     is_loader: bool,
 }
 
+/// The background monitor and the Stop command can both observe the same exit.
+/// Only the observer that removes the matching PID may consume its stop reason.
+/// Take the reason lock first, then the process lock, and do no I/O under either.
+/// An unconditional cleanup (no expected PID) also clears an untracked stop.
+fn take_tracked_exit(
+    processes: &Mutex<HashMap<i64, ServerProcess>>,
+    reasons: &Mutex<HashMap<i64, StopReason>>,
+    id: i64,
+    expected_pid: Option<u32>,
+) -> Option<(ServerProcess, Option<StopReason>)> {
+    let mut reasons = reasons.lock().unwrap_or_else(|e| e.into_inner());
+    let mut processes = processes.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pid) = expected_pid {
+        if processes.get(&id)?.pid != pid {
+            return None;
+        }
+    }
+    let reason = reasons.remove(&id);
+    let process = processes.remove(&id)?;
+    process.stop_flag.store(true, Ordering::SeqCst);
+    Some((process, reason))
+}
+
 pub struct ProcessManager {
     processes: Arc<Mutex<HashMap<i64, ServerProcess>>>,
     app_handle: AppHandle,
@@ -1293,10 +1316,8 @@ impl ProcessManager {
                     }
                 }
 
-                // 1C. Briefly re-lock `processes` to apply swaps, add alive PID servers to query list,
-                //     and remove exited entries.
+                // 1C. Briefly re-lock `processes` to apply swaps and add live servers to the query list.
                 let mut db_pid_updates: Vec<(i64, u32, String)> = Vec::new();
-                let mut raw_exits: Vec<(i64, i32, u16, Option<String>, bool, u64)> = Vec::new();
 
                 {
                     let mut p_lock = monitor_processes.lock().unwrap_or_else(|e| e.into_inner());
@@ -1333,26 +1354,6 @@ impl ProcessManager {
                         }
                     }
 
-                    for exit in all_exits {
-                        let should_remove = p_lock
-                            .get(&exit.id)
-                            .map(|proc| exit.expected_pid.map_or(true, |ep| proc.pid == ep))
-                            .unwrap_or(false);
-                        if should_remove {
-                            if let Some(proc) = p_lock.remove(&exit.id) {
-                                let uptime = proc.started_at.elapsed().as_secs();
-                                proc.stop_flag.store(true, Ordering::SeqCst);
-                                raw_exits.push((
-                                    exit.id,
-                                    exit.exit_code,
-                                    proc.query_port,
-                                    proc.ip_address,
-                                    proc.has_been_online,
-                                    uptime,
-                                ));
-                            }
-                        }
-                    }
                 } // Lock released
 
                 // 1D. Persist handoff PID updates and emit exit lifecycle events off-lock.
@@ -1388,11 +1389,15 @@ impl ProcessManager {
                 }
 
                 let mut crashed_servers: Vec<(i64, i32, u16, Option<String>, bool, bool)> = Vec::new();
-                for (id, status_code, query_port, ip_address, has_been_online, uptime) in raw_exits {
-                    let stop_reason = {
-                        let mut reasons = monitor_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                        reasons.remove(&id)
+                for exit in all_exits {
+                    let id = exit.id;
+                    let status_code = exit.exit_code;
+                    let Some((proc, stop_reason)) = take_tracked_exit(
+                        &monitor_processes, &monitor_stop_reasons, id, exit.expected_pid,
+                    ) else {
+                        continue;
                     };
+                    let uptime = proc.started_at.elapsed().as_secs();
                     let is_authorized = stop_reason.is_some();
                     let reason_str = stop_reason
                         .as_ref()
@@ -1416,7 +1421,7 @@ impl ProcessManager {
                         },
                     );
 
-                    crashed_servers.push((id, status_code, query_port, ip_address, has_been_online, is_authorized));
+                    crashed_servers.push((id, status_code, proc.query_port, proc.ip_address, proc.has_been_online, is_authorized));
                 }
 
                 // 2. Query Servers (Slow, NO lock)
@@ -1498,6 +1503,15 @@ impl ProcessManager {
                 // Resolve startup timeout candidates off-lock.
                 for (id, query_port, pid, uptime_secs) in timeout_candidates {
                     let final_check_reachable = crate::services::network::query_server("127.0.0.1", query_port);
+                    // A slow save can temporarily stop responding to queries. Never
+                    // escalate an intentional Stop to a startup-timeout kill.
+                    if monitor_handle.try_state::<crate::commands::rcon::RconState>()
+                        .is_some_and(|rcon| rcon.0.is_shutting_down(id))
+                        || !monitor_processes.lock().unwrap_or_else(|e| e.into_inner())
+                            .get(&id).is_some_and(|proc| proc.pid == pid)
+                    {
+                        continue;
+                    }
                     if final_check_reachable {
                         println!(
                             "  ✅ [LIFECYCLE] Server {} passed FINAL reachability check at {}s — marking online instead of killing.",
@@ -1585,18 +1599,15 @@ impl ProcessManager {
                     let (db_updated, online_server_name) = if let Some(state) = monitor_handle.try_state::<AppState>() {
                         if let Ok(db) = state.db.lock() {
                             if let Ok(conn) = db.get_connection() {
-                                match conn.execute(
-                                    "UPDATE servers SET status = ?1 WHERE id = ?2",
-                                    rusqlite::params![status, id],
-                                ) {
+                                let table = if id < 0 { "ase_servers" } else { "servers" };
+                                let db_id = id.abs();
+                                let update_sql = format!("UPDATE {} SET status = ?1 WHERE id = ?2", table);
+                                match conn.execute(&update_sql, rusqlite::params![status, db_id]) {
                                     Ok(_) => {
                                         let name = if status == "online" {
-                                            conn.query_row(
-                                                "SELECT name FROM servers WHERE id = ?1",
-                                                [id],
-                                                |row| row.get::<_, String>(0),
-                                            )
-                                            .ok()
+                                            let select_sql = format!("SELECT name FROM {} WHERE id = ?1", table);
+                                            conn.query_row(&select_sql, [db_id], |row| row.get::<_, String>(0))
+                                                .ok()
                                         } else {
                                             None
                                         };
@@ -1651,6 +1662,10 @@ impl ProcessManager {
 
                 // Now process crashed servers without holding the lock
                 for (id, exit_code, query_port, ip_address, has_been_online, is_authorized) in crashed_servers {
+                    // Slow queries of other servers may outlast a complete restart.
+                    if monitor_processes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id) {
+                        continue;
+                    }
                     // Determine status based on exit code and authorization
                     // Exit code 0 = normal stop, anything else = crash/error
                     // CRITICAL UE5 (ARK ASA) process handoff check:
@@ -3000,21 +3015,6 @@ impl ProcessManager {
                                 "server-status-change",
                                 ServerStatusEvent::from_signed_id(server_id, "online"),
                             );
-                            let online_name = get_server_name(&app_handle, server_id);
-                            crate::services::notifications::NotificationService::dispatch(
-                                &app_handle,
-                                crate::services::notifications::NotificationDispatch {
-                                    title: &format!("Server Online — {}", online_name),
-                                    message: "Server is online and accepting connections.",
-                                    category: "server",
-                                    severity: "success",
-                                    source: if server_id < 0 { "ASE" } else { "ASA" },
-                                    server_id: Some(server_id.abs()),
-                                    server_name: Some(online_name),
-                                    action_route: Some(if server_id < 0 { "/ase/servers" } else { "/servers" }.to_string()),
-                                    force_os_notification: false,
-                                },
-                            );
 
                             // Update DB immediately
                             if let Some(state) = app_handle.try_state::<AppState>() {
@@ -3027,7 +3027,8 @@ impl ProcessManager {
                                     }
                                 }
                             }
-                            // NOTE: Discord webhook is handled by the dedicated sender thread.
+                            // NOTE: Both the "Server Online" notification and the Discord webhook
+                            // are sent once by the monitor/webhook loops after startup_confirmed flips.
                         }
 
                     // DISCORD WEBHOOKS: Player Join/Leave
@@ -3137,11 +3138,16 @@ impl ProcessManager {
         processes.contains_key(&server_id)
     }
 
-    /// Explicitly record a stop reason (useful for RCON DoExit)
+    /// Withdraw a stop that failed before the server exited.
     pub(crate) fn clear_pending_stop_reason(&self,server_id:i64) {
         self.pending_stop_reasons.lock().unwrap_or_else(|e|e.into_inner()).remove(&server_id);
     }
 
+    fn has_pending_stop(&self, server_id: i64) -> bool {
+        self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&server_id)
+    }
+
+    /// Explicitly record a stop reason (useful for RCON DoExit)
     pub fn set_pending_stop_reason(&self, server_id: i64, reason: StopReason) {
         let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
         reasons.insert(server_id, reason);
@@ -3464,63 +3470,6 @@ impl ProcessManager {
         self.stop_server_with_reason(server_id, StopReason::UserAction)
     }
 
-    /// Graceful shutdown via RCON
-    pub async fn shutdown_server(
-        &self,
-        server_id: i64,
-        rcon: &crate::services::rcon::RconService,
-        address: &str,
-        port: u16,
-        password: &str,
-    ) -> Result<()> {
-        println!(
-            "🛡️ Intelligent Mode: Attempting graceful shutdown for server {}...",
-            server_id
-        );
-
-        // 1. Connect and send RCON commands
-        if let Ok(resp) = rcon.connect(server_id, address, port, password).await {
-            if resp.success {
-                println!("  📡 RCON connected, sending SaveWorld...");
-                let _ = rcon.save_world(server_id).await;
-
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-
-                println!("  📡 Sending DoExit/Quit...");
-                use tauri::Manager;
-                if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
-                    let guard = guardian.0.lock().await;
-                    guard.mark_as_stopping(server_id).await;
-                }
-                match tokio::time::timeout(
-                    std::time::Duration::from_secs(8),
-                    rcon.send_shutdown_command(server_id, "DoExit"),
-                )
-                .await
-                {
-                    Ok(Ok(_)) => println!("  ✅ DoExit dispatched for server {}", server_id),
-                    Ok(Err(e)) => println!("  ⚠️ DoExit failed for server {}: {}", server_id, e),
-                    Err(_) => println!("  ⚠️ DoExit timed out (8s) for server {}", server_id),
-                }
-
-                // Wait for process to exit naturally
-                let mut attempts = 0;
-                while self.is_running(server_id) && attempts < 15 {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    attempts += 1;
-                }
-            }
-        }
-
-        // 2. If still running, force stop
-        if self.is_running(server_id) {
-            println!("  ⚠️ Graceful shutdown timed out or failed, force stopping...");
-            self.stop_server_with_reason(server_id, StopReason::UserAction)?;
-        }
-
-        Ok(())
-    }
-
     /// Check if server is running (snapshots `processes` briefly; never holds mutexes across OS/DB work)
     pub fn is_running(&self, server_id: i64) -> bool {
         enum RunningSnapshot {
@@ -3601,13 +3550,8 @@ impl ProcessManager {
                 game_port,
                 other_pids,
             } => {
-                let is_authorized = {
-                    let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-                    reasons.remove(&server_id).is_some()
-                };
-
                 let mut handoff_pid = None;
-                if is_loader && !is_authorized {
+                if is_loader && !self.has_pending_stop(server_id) {
                     for _ in 0..10 {
                         if let Some(new_pid) = find_game_server_pid_by_install_path(
                             &install_path.to_string_lossy(),
@@ -3648,7 +3592,7 @@ impl ProcessManager {
                                 let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
                                 let _ = conn.execute(
                                     &format!("UPDATE {} SET process_id = ?1 WHERE id = ?2", table),
-                                    rusqlite::params![new_pid, server_id],
+                                    rusqlite::params![new_pid, server_id.abs()],
                                 );
                             }
                         }
@@ -3668,22 +3612,18 @@ impl ProcessManager {
                     }
                     true
                 } else {
+                    let Some((_, reason)) = take_tracked_exit(
+                        &self.processes, &self.pending_stop_reasons, server_id, Some(pid),
+                    ) else {
+                        return self.is_server_running(server_id);
+                    };
+                    let is_authorized = reason.is_some();
                     let is_clean_exit = exit_code == 0 || exit_code == 1 || exit_code == 3;
                     let status_str = if is_authorized || is_clean_exit { "stopped" } else { "crashed" };
                     println!(
                         "  ⚠️ Server {} exited with status: exit_code {} (status: {}, authorized: {})",
                         server_id, exit_code, status_str, is_authorized
                     );
-
-                    {
-                        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(proc) = processes.get(&server_id) {
-                            if proc.pid == pid {
-                                proc.stop_flag.store(true, Ordering::SeqCst);
-                                processes.remove(&server_id);
-                            }
-                        }
-                    }
 
                     self.emit_status_change(server_id, status_str);
 
@@ -3693,7 +3633,7 @@ impl ProcessManager {
                                 let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
                                 let _ = conn.execute(
                                     &format!("UPDATE {} SET status = ?1 WHERE id = ?2", table),
-                                    rusqlite::params![status_str, server_id],
+                                    rusqlite::params![status_str, server_id.abs()],
                                 );
                             }
                         }
@@ -3717,7 +3657,7 @@ impl ProcessManager {
                 };
 
                 let mut rediscovered_pid = None;
-                if !is_alive {
+                if !is_alive && !self.has_pending_stop(server_id) {
                     if let Some(new_pid) = find_game_server_pid_by_install_path(
                         &install_path.to_string_lossy(),
                         &server_type,
@@ -3746,19 +3686,15 @@ impl ProcessManager {
                     }
                     true
                 } else if !is_alive {
+                    if take_tracked_exit(
+                        &self.processes, &self.pending_stop_reasons, server_id, Some(pid),
+                    ).is_none() {
+                        return self.is_server_running(server_id);
+                    }
                     println!(
                         "  ⚠️ Server {} (PID {}) is no longer running",
                         server_id, pid
                     );
-                    {
-                        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(proc) = processes.get(&server_id) {
-                            if proc.pid == pid {
-                                proc.stop_flag.store(true, Ordering::SeqCst);
-                                processes.remove(&server_id);
-                            }
-                        }
-                    }
 
                     self.emit_status_change(server_id, "stopped");
 
@@ -3768,7 +3704,7 @@ impl ProcessManager {
                                 let table = if server_type == "ASE" { "ase_servers" } else { "servers" };
                                 let _ = conn.execute(
                                     &format!("UPDATE {} SET status = 'stopped' WHERE id = ?1", table),
-                                    [server_id],
+                                    [server_id.abs()],
                                 );
                             }
                         }
@@ -3940,10 +3876,7 @@ impl ProcessManager {
 
     /// Clear tracking entry and pending stop reason for a server (used prior to forced restart)
     pub fn force_cleanup_server_entry(&self, server_id: i64) {
-        let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
-        processes.remove(&server_id);
-        let mut reasons = self.pending_stop_reasons.lock().unwrap_or_else(|e| e.into_inner());
-        reasons.remove(&server_id);
+        let _ = take_tracked_exit(&self.processes, &self.pending_stop_reasons, server_id, None);
     }
 }
 
@@ -4101,6 +4034,48 @@ pub async fn trigger_intelligent_repair(app_handle: tauri::AppHandle, server_id:
 mod tests {
     use super::*;
     use crate::db::Database;
+
+    #[test]
+    fn concurrent_stop_poll_and_monitor_claim_one_authorized_exit() {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let proc = ServerProcess {
+            child: None,
+            pid: 42,
+            install_path: PathBuf::new(),
+            server_type: "ASA".to_owned(),
+            stop_flag: stop_flag.clone(),
+            query_port: 0,
+            started_at: std::time::Instant::now(),
+            is_online: true,
+            ip_address: None,
+            startup_confirmed: Arc::new(AtomicBool::new(true)),
+            has_been_online: true,
+            game_port: 0,
+            is_loader: false,
+        };
+        let processes = Mutex::new(HashMap::from([(7, proc)]));
+        let reasons = Mutex::new(HashMap::from([
+            (7, StopReason::UserAction),
+            (-7, StopReason::ScheduledRestart),
+        ]));
+
+        // A stale snapshot from a previous run must not consume the current reason.
+        assert!(take_tracked_exit(&processes, &reasons, 7, Some(41)).is_none());
+        assert!(!stop_flag.load(Ordering::SeqCst));
+        let claims = std::thread::scope(|scope| {
+            let claim = || take_tracked_exit(&processes, &reasons, 7, Some(42))
+                .map(|(_, reason)| reason);
+            let monitor = scope.spawn(claim);
+            let poll = scope.spawn(claim);
+            [monitor.join().unwrap(), poll.join().unwrap()]
+        });
+        assert_eq!(claims.into_iter().flatten().collect::<Vec<_>>(), vec![Some(StopReason::UserAction)]);
+        assert!(stop_flag.load(Ordering::SeqCst));
+        assert_eq!(reasons.lock().unwrap().get(&-7), Some(&StopReason::ScheduledRestart));
+        // ASE may be monitored by its launcher alone, leaving no tracked PID here.
+        assert!(take_tracked_exit(&processes, &reasons, -7, None).is_none());
+        assert!(reasons.lock().unwrap().is_empty());
+    }
 
     fn create_temp_db(suffix: &str) -> (PathBuf, Arc<Mutex<Database>>) {
         let dir = std::env::temp_dir().join(format!(

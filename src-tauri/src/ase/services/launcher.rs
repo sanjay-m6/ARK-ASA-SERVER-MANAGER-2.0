@@ -973,6 +973,7 @@ impl AseLauncher {
         };
         let stopped = maintenance::shutdown(&state.app_handle,server_id,true).await?;
         maintenance::require_stopped(&state.app_handle,server_id,true).await?;
+        state.process_manager.force_cleanup_server_entry(-server_id);
         maintenance::set_status(&state.app_handle,server_id,true,"stopped")?;
         if !stopped { return Ok(()); }
 

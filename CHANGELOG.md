@@ -5,6 +5,39 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.2] — 2026-12-23
+
+### Bug Fixes & Stability
+- **Server Stop Regression Fix (`v5.2.0`/`v5.2.1` — `maintenance.rs`, `maintenance/endpoint.rs`, `rcon.rs`, `commands/rcon.rs`, `commands/server.rs`, `cluster.rs`, `cluster_ops.rs`, `file_watcher.rs`, `routines.rs`, `ase/commands/rcon.rs`, `ase/services/launcher.rs`, `ServerManager.tsx`, `ASEServerManager.tsx`, `ClusterManagerPage.tsx`, `PluginManager.tsx`, `DiscordControlPanel.tsx`, `TimedShutdownModal.tsx`)**:
+  - Unified graceful shutdown across Server Manager, Cluster Stop, Rolling Restart, File Watcher Auto-Stop, Routines, Plugin Manager, Discord Control Panel, and Timed Shutdown onto one `SaveWorld` → `DoExit`/`Quit` → verified-PID exit flow (`stopManagedServer` on the frontend and `stop_server` on the backend).
+  - Fixed `evaluate_process_scan()` so unreadable sibling processes (`exe() == None`) no longer abort verified server matches, and added a clear Administrator hint when `stored_pid` is unreadable.
+  - Added IPv4 + IPv6 (`MIB_TCP6ROW_OWNER_PID`) endpoint matching, normalized `::ffff:a.b.c.d` and bracketed `[::1]`, fixed wildcard-vs-specific bind conflicts and `dedup_by` ordering, and scoped `ACTIVE_SERVER_UPDATES` by signed engine key so ASA `#1` and ASE `#1` never collide.
+  - Added a 10s timeout on `ShutdownReservation::disconnect()`, handled both `DoExit` and `Quit` with cleanup on error, persisted `stopped` only after verified exit, tolerated transient `running()` probe errors during teardown, and enabled stopping servers stuck in `'unknown'` or stale `'restarting'` states.
+  - Added safe verified-PID orphan fallback in `force_kill_verified_roots()` for explicit Force Stop confirmation flows without introducing silent destructive kills on failed `SaveWorld`/`DoExit`.
+- **Mid-Process Installation Cancellation Fix (`server_installer.rs`, `server_installer/job.rs`, `steamcmd.rs`, `commands/server.rs`, `tauri.ts`, `installStore.ts`, `InstallServerDialog.tsx`, `FloatingInstallCenter.tsx`, `ASEInstallWizard.tsx`)**:
+  - Fixed `invalid args 'jobId'` errors when cancelling active installations by passing `jobId` cleanly from both the Install dialog and Floating Install Center (including keyboard actions).
+  - Added `CancelRequest { delete_files, clear_cache }`, job-lifetime registration covering preflight checks, `cancel_install_job_and_wait()` (up to 30s wait for exit and lock release), queue-cancellation formatting without holding locks, and protected cleanup (`cleanup_after_cancel()` refuses deletion outside `InstallMode::Fresh` or when saves/mods/plugins exist).
+  - Suppressed duplicate failure toasts on `stage: 'cancelled'`, added click-outside/`Escape` closing on cancellation options, and added matching **Cancel installation** options to `ASEInstallWizard`.
+- **Windows Notification Tray Logo & Sender Identity Fix (`Cargo.toml`, `notifications.rs`, `lib.rs`)**:
+  - Registered the app's explicit AUMID (`SetCurrentProcessExplicitAppUserModelID`) early in `.setup(...)` on Windows and ensured `HKCU\Software\Classes\AppUserModelId\com.ark.asaservermanager` writes `DisplayName`, `IconBackgroundColor = 0`, and `IconUri` pointing to an idempotently extracted `app-icon.png`.
+  - Dispatched native Windows toasts via `tauri-winrt-notification` (`IconCrop::Square`, `Sound::Default`) so notifications show **ARK Server Manager** and the app logo instead of **Windows PowerShell** in dev/portable/release builds (with plugin fallback on WinRT error).
+- **Duplicate "Server Online" Notification Fix (`process_manager.rs`)**:
+  - Removed the duplicate `NotificationService::dispatch` call from the log-file watcher (`"Server is online and accepting connections."`) so the 3-second monitor loop is the single authoritative emitter (`"Server is online and ready for players."`).
+  - Updated the monitor loop's status update and name lookup to query `ase_servers` with `id.abs()` for negative ASE IDs so ASE servers persist status to the right table and display their real profile name instead of `"Server #1"`.
+
+### New Features
+- **Backup & Shutdown + Inline Warning Banners (`ServerStopMenu.tsx`, `ServerTimedShutdownBanner.tsx`, `timedShutdownStore.ts`, `serverStore.ts`, `aseServerStore.ts`, `en.json`)**:
+  - Added **Backup & Shutdown** to the Stop menu (`ASA` & `ASE`) with an inline warning banner; gracefully stops the server first and creates a backup only after confirmed exit (never backing up over a live/hung server; preserves a dismissible warning banner if the post-stop backup fails).
+  - Added live **Stopping** (amber) and **Backing up** (sky + pulsing progress bar + warning message) inline banners inside server cards with ticking `0m Xs` elapsed timers.
+- **First-Class `backing_up` Status Badge & Chrome Sync (`serverStore.ts`, `aseServerStore.ts`, `serverStatus.ts`, `StatusBadge.tsx`, `ServerManager.tsx`, `ASEServerManager.tsx`, `Dashboard.tsx`, `ASEDashboard.tsx`, `ClusterManagerPage.tsx`, `Backups.tsx`, `ASEBackups.tsx`)**:
+  - Added `'backing_up'` as a first-class operation state with atomic `setServerOperationState()` transitions (`'stopping' → 'backing_up'` with zero lock gap), status-overwrite protection against delayed polls/events, sky hairline `• Backing up... (0m Xs)` pill matching `• Starting... (0m 0s)`, and automatic aggregate sync across TopBar, Sidebar, BottomBar, and TitleBar.
+  - Wrapped manual backups in Cluster Manager and ASA/ASE Backups pages so they show the live `backing_up` indicator and revert cleanly to `online`/`stopped` afterward.
+
+### Tests
+- Added Rust unit tests covering engine-scoped update guards, unreadable sibling process scans, IPv4/IPv6 endpoint matching, transient exit-probe errors, cancel-and-wait/protected-save cleanup, toast icon extraction and registry parsing, plus Vitest suites covering `backupAndStop`, `backing_up` status precedence/styling, and `cancelInstallation` `jobId` propagation (`cargo test --lib`: 165 passed, 1 ignored; `vitest`: 18 files / 99 tests passed).
+
+---
+
 ## [5.2.1] — 2026-12-22
 
 ### Bug Fixes & Hotfixes

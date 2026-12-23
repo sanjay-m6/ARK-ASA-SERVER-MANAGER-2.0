@@ -80,14 +80,31 @@ impl GuardianService {
         }
     }
 
+    /// Re-registering the current PID must not cancel an in-flight DoExit.
+    async fn track_pid(&self, key: i64, pid: u32) {
+        let mut pids = self.server_pids.lock().await;
+        if pids.insert(key, pid) != Some(pid) {
+            self.clear_stopping(key).await;
+        }
+    }
+
+    /// A single exit can reach the watchdog, process monitor, and ASE child waiter.
+    /// Keep the mark visible to all of them until a new launch or a failed stop.
+    async fn skip_dead_pid(&self, key: i64, pid: u32) -> bool {
+        let mut pids = self.server_pids.lock().await;
+        if pids.get(&key) != Some(&pid) {
+            return true; // stale heartbeat from a previous run
+        }
+        if self.is_stopping(key).await {
+            pids.remove(&key);
+            return true;
+        }
+        false
+    }
+
     /// Register a server PID for monitoring and sync auto-restart from database
     pub async fn register_server(&self, app_handle: AppHandle, server_id: i64, pid: u32) {
-        {
-            let mut stopping = self.stopping_servers.lock().await;
-            stopping.remove(&server_id);
-        }
-        let mut pids = self.server_pids.lock().await;
-        pids.insert(server_id, pid);
+        self.track_pid(server_id, pid).await;
         println!(
             "🛡️ Guardian: Registered server {} with PID {}",
             server_id, pid
@@ -107,12 +124,7 @@ impl GuardianService {
     /// Register an ASE server PID for monitoring and sync watchdog_enabled from database
     pub async fn register_ase_server(&self, app_handle: AppHandle, server_id: i64, pid: u32) {
         let watchdog_key = -server_id.abs();
-        {
-            let mut stopping = self.stopping_servers.lock().await;
-            stopping.remove(&watchdog_key);
-        }
-        let mut pids = self.server_pids.lock().await;
-        pids.insert(watchdog_key, pid);
+        self.track_pid(watchdog_key, pid).await;
         println!(
             "🛡️ Guardian: Registered ASE server {} with watchdog key {} and PID {}",
             server_id, watchdog_key, pid
@@ -213,10 +225,8 @@ impl GuardianService {
 
     /// Get health status for a server
     pub async fn get_server_health(&self, server_id: i64) -> Option<ServerHealth> {
-        let pids = self.server_pids.lock().await;
-        let pid = pids.get(&server_id)?;
-
-        let target_pid = Pid::from_u32(*pid);
+        let pid = self.server_pids.lock().await.get(&server_id).copied()?;
+        let target_pid = Pid::from_u32(pid);
         let mut sys = System::new();
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
 
@@ -286,11 +296,12 @@ impl GuardianService {
 
     /// Get all monitored server health statuses
     pub async fn get_all_health(&self) -> Vec<ServerHealth> {
-        let pids = self.server_pids.lock().await;
+        // get_server_health takes this lock too. Never hold it while awaiting a probe.
+        let ids: Vec<_> = self.server_pids.lock().await.keys().copied().collect();
         let mut health = Vec::new();
 
-        for server_id in pids.keys() {
-            if let Some(h) = self.get_server_health(*server_id).await {
+        for server_id in ids {
+            if let Some(h) = self.get_server_health(server_id).await {
                 health.push(h);
             }
         }
@@ -310,9 +321,8 @@ impl GuardianService {
         *running = true;
 
         let server_pids = self.server_pids.clone();
-        let stopping_servers = self.stopping_servers.clone();
         let last_motd_broadcast = self.last_motd_broadcast.clone();
-        let self_service = Arc::new(Mutex::new(self.clone_ref()));
+        let service = self.clone_ref();
 
         tauri::async_runtime::spawn(async move {
             println!("🛡️ Guardian Watchdog: Self-healing and active process monitoring thread started.");
@@ -382,15 +392,7 @@ impl GuardianService {
                             });
                         }
                     } else {
-                        let is_intentionally_stopping: bool = {
-                            let mut stopping = stopping_servers.lock().await;
-                            stopping.remove(&server_id)
-                        };
-
-                        if is_intentionally_stopping {
-                            println!("🛡️ Guardian Watchdog: Server {} (PID {}) intentionally stopped. Skipping handoff & crash recovery.", server_id, pid);
-                            let mut pids = server_pids.lock().await;
-                            pids.remove(&server_id);
+                        if service.skip_dead_pid(server_id, pid).await {
                             continue;
                         }
 
@@ -444,6 +446,9 @@ impl GuardianService {
                             println!("🛡️ Guardian Watchdog: Handoff detected for server {}! Swapped watchdog tracking to new PID {}.", server_id, new_pid);
                             {
                                 let mut pids = server_pids.lock().await;
+                                if pids.get(&server_id) != Some(&pid) {
+                                    continue;
+                                }
                                 pids.insert(server_id, new_pid);
                             }
                             if let Ok(db_guard) = state.db.lock() {
@@ -464,18 +469,16 @@ impl GuardianService {
                             continue;
                         }
 
-                        println!("🛡️ Guardian Watchdog: Server {} (PID {}) crashed or terminated!", server_id, pid);
-
-                        // Stop tracking crashed PID to prevent duplicate restarts
+                        // A new run may have registered while we searched for a handoff.
                         {
                             let mut pids = server_pids.lock().await;
+                            if pids.get(&server_id) != Some(&pid) {
+                                continue;
+                            }
                             pids.remove(&server_id);
                         }
 
-                        let is_intentionally_stopping: bool = {
-                            let mut stopping = stopping_servers.lock().await;
-                            stopping.remove(&server_id)
-                        };
+                        let is_intentionally_stopping = service.is_stopping(server_id).await;
 
                         let server_name: String = {
                             let mut name = format!("Server {}", server_id);
@@ -569,9 +572,6 @@ impl GuardianService {
                         }
 
                         // Server crashed or terminated unexpectedly - trigger self-healing auto-restart
-                        // Clone the Arc-backed handle and drop the outer mutex immediately to prevent
-                        // AB/BA lock-order inversion with `state.db.lock()` inside trigger_auto_restart_if_enabled.
-                        let service = self_service.lock().await.clone();
                         let _ = service.trigger_auto_restart_if_enabled(
                             app_handle.clone(),
                             server_id,
@@ -593,11 +593,7 @@ impl GuardianService {
     ) -> bool {
         if crate::commands::server::ServerUpdateGuard::is_active(server_id) { return false; }
         // 1. Check if intentionally stopping
-        let is_intentionally_stopping = {
-            let mut stopping = self.stopping_servers.lock().await;
-            stopping.remove(&server_id)
-        };
-        if is_intentionally_stopping {
+        if self.is_stopping(server_id).await {
             println!("🛡️ Guardian Watchdog: Server {} was intentionally stopped. Skipping auto-restart.", server_id);
             return false;
         }
@@ -1084,6 +1080,38 @@ mod tests {
     #[test]
     fn non_retryable_error_is_not_detected() {
         assert!(!is_retryable_restart_error("Invalid map name"));
+    }
+
+    #[tokio::test]
+    async fn health_poll_releases_guardian_for_stop() {
+        let guardian = super::GuardianService::new();
+        guardian.track_pid(9, std::process::id()).await;
+        let health = tokio::time::timeout(std::time::Duration::from_secs(3), guardian.get_all_health())
+            .await
+            .expect("health polling must not lock out shutdown");
+        assert_eq!(health.len(), 1);
+        assert_eq!(health[0].server_id, 9);
+        guardian.mark_as_stopping(9).await;
+        assert!(guardian.is_stopping(9).await);
+    }
+
+    #[tokio::test]
+    async fn stop_mark_survives_multiple_observers_until_the_next_run() {
+        let guardian = super::GuardianService::new();
+        guardian.track_pid(-7, 101).await;
+        guardian.mark_as_stopping(-7).await;
+        guardian.track_pid(-7, 101).await;
+        assert!(guardian.skip_dead_pid(-7, 101).await);
+        assert!(guardian.is_stopping(-7).await, "ASE child waiter still needs the stop mark");
+        assert!(!guardian.is_stopping(7).await);
+
+        guardian.track_pid(-7, 102).await;
+        assert!(!guardian.is_stopping(-7).await);
+        assert!(guardian.skip_dead_pid(-7, 101).await, "stale watchdog snapshot");
+        assert!(!guardian.skip_dead_pid(-7, 102).await, "a new crash must trigger recovery");
+        guardian.mark_as_stopping(-7).await;
+        guardian.clear_stopping(-7).await;
+        assert!(!guardian.skip_dead_pid(-7, 102).await, "failed stop must re-enable recovery");
     }
 
     #[test]

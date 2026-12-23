@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '../../utils/helpers';
 
 interface ActionDropdownProps {
-    trigger: (helpers: { isOpen: boolean; toggle: () => void }) => React.ReactNode;
+    trigger: (helpers: { isOpen: boolean; toggle: () => void; open: () => void }) => React.ReactNode;
     children: (helpers: { close: () => void }) => React.ReactNode;
     align?: 'left' | 'right';
     preferredDirection?: 'down' | 'up';
@@ -136,7 +136,7 @@ export default function ActionDropdown({
             onMouseLeave={scheduleClose}
             className={cn('relative inline-flex', className)}
         >
-            {trigger({ isOpen, toggle })}
+            {trigger({ isOpen, toggle, open: openNow })}
 
             {isOpen &&
                 createPortal(

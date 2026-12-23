@@ -54,6 +54,24 @@ describe('serverStatus utilities', () => {
         expect(getStatusDotClass(stoppingSummary.aggregateStatus)).toBe('bg-amber-500');
     });
 
+    it('reports backing_up prominently over online and stopped with sky styling', () => {
+        expect(resolveEffectiveServerStatus('online', 'backing_up')).toBe('backing_up');
+        expect(resolveEffectiveServerStatus('stopped', 'backing_up')).toBe('backing_up');
+        expect(normalizeBadgeServerStatus('backing_up')).toBe('backing_up');
+        expect(getServerStatusDisplayLabel(fakeT, 'backing_up')).toBe('Backing up');
+        expect(getStatusDotClass('backing_up')).toBe('bg-sky-500');
+        expect(getStatusTextClass('backing_up')).toContain('sky');
+
+        const summary = summarizeServerStatuses(
+            [{ id: 1, status: 'stopped' }],
+            { 1: { state: 'backing_up' } }
+        );
+        expect(summary.aggregateStatus).toBe('backing_up');
+        expect(summary.backingUpCount).toBe(1);
+        expect(summary.activeCount).toBe(1);
+        expect(summary.onlineCount).toBe(0);
+    });
+
     it('reports crashed, startup_timeout, and offline accurately', () => {
         expect(summarizeServerStatuses([{ id: 1, status: 'crashed' }]).aggregateStatus).toBe('crashed');
         expect(summarizeServerStatuses([{ id: 1, status: 'startup_timeout' }]).aggregateStatus).toBe('startup_timeout');

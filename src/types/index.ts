@@ -2,7 +2,7 @@
 
 export type ServerType = 'ASA' | 'ASE';
 
-export type ServerStatus = 'stopped' | 'starting' | 'running' | 'crashed' | 'updating' | 'restarting' | 'online' | 'repairing' | 'startup_timeout';
+export type ServerStatus = 'stopped' | 'starting' | 'running' | 'crashed' | 'updating' | 'restarting' | 'online' | 'repairing' | 'startup_timeout' | 'unknown';
 
 export interface ServerStartupProgressEvent {
     server_id: number;

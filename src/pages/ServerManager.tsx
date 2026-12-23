@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import {
     Plus, Play, Square, RotateCw, Trash2, Download, Settings, Terminal, Globe, Shield,
     ChevronDown, ChevronUp, Copy, AppWindow, RefreshCw, ExternalLink,
-    Check, XCircle, GripVertical, Network, FolderOpen, FolderInput, Users, PenLine, Cpu, HelpCircle,
-    Loader2, AlertTriangle, GitBranch, FileText, Edit2, LayoutGrid, LayoutList, Layers, Timer,
+    Check, GripVertical, Network, FolderOpen, FolderInput, Users, PenLine, Cpu, HelpCircle,
+    Loader2, AlertTriangle, GitBranch, FileText, Edit2, LayoutGrid, LayoutList, Layers,
     Stethoscope, Server as ServerIcon
 } from 'lucide-react';
 import PageHeader from '../components/ui/PageHeader';
@@ -24,13 +24,15 @@ import MoveServerDialog from '../components/server/MoveServerDialog';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import PortConflictModal from '../components/server/PortConflictModal';
 import CrashDoctorModal from '../components/server/CrashDoctorModal';
+import { ServerStopMenu } from '../components/server/ServerStopMenu';
+import { stopManagedServer } from '../stores/timedShutdownStore';
 import { TimedShutdownModal } from '../components/server/TimedShutdownModal';
 import { ServerTimedShutdownBanner } from '../components/server/ServerTimedShutdownBanner';
 import { useServerOrganizationStore } from '../stores/serverOrganizationStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 
-import { startServer, stopServer, forceStopServer, restartServer, deleteServer, checkServerHasSaves, ServerSaveInfo, updateServer, updateServerSettings, getServerLogs, cloneServer, transferSettings, extractSaveData, showServerConsole, hardcoreRetryMods, startServerNoMods, toggleServerAutomation, checkPortConflicts, ConflictCheckResult, setServerStartupConfig, moveServer, clearModCache, openInExplorer, getAllServersUpdateSettings, syncServerFromIni } from '../utils/tauri';
+import { startServer, restartServer, deleteServer, checkServerHasSaves, ServerSaveInfo, updateServer, updateServerSettings, getServerLogs, cloneServer, transferSettings, extractSaveData, showServerConsole, hardcoreRetryMods, startServerNoMods, toggleServerAutomation, checkPortConflicts, ConflictCheckResult, setServerStartupConfig, moveServer, clearModCache, openInExplorer, getAllServersUpdateSettings, syncServerFromIni } from '../utils/tauri';
 import { updateServerCustomization as apiUpdateServerCustomization } from '../utils/serverOrganization';
 import toast from 'react-hot-toast';
 import { useTauriEvent } from '../hooks/useTauriEvent';
@@ -51,6 +53,11 @@ interface ServerLogEvent {
     line: string;
     lines?: string[];
     is_stderr: boolean;
+}
+
+function isStarting(serverId: number) {
+    const server = useServerStore.getState().servers.find(s => s.id === serverId);
+    return server?.status === 'starting' || server?.status === 'running' || server?.status === 'startup_timeout';
 }
 
 export default function ServerManager() {
@@ -97,7 +104,6 @@ export default function ServerManager() {
     const [deleteConfirmServer, setDeleteConfirmServer] = useState<Server | null>(null);
     const [deleteSaveInfo, setDeleteSaveInfo] = useState<ServerSaveInfo | null>(null);
     const [forceStopServerId, setForceStopServerId] = useState<number | null>(null);
-    const [forceStopReason, setForceStopReason] = useState<string | null>(null);
     const [deepRepairServerId, setDeepRepairServerId] = useState<number | null>(null);
     const [timedShutdownServer, setTimedShutdownServer] = useState<Server | null>(null);
     const [showImportDialog, setShowImportDialog] = useState(false);
@@ -314,6 +320,15 @@ export default function ServerManager() {
     // Startup Progress State
     const [startupProgress, setStartupProgress] = useState<Record<number, { elapsed: number, confirmed: boolean }>>({});
 
+    // Elapsed clock for active backup badges (runs only while a server is backing up)
+    const hasBackingUp = Object.values(operationStates).some((op) => op?.state === 'backing_up');
+    const [backupNowMs, setBackupNowMs] = useState<number>(() => Date.now());
+    useEffect(() => {
+        if (!hasBackingUp) return;
+        const timer = window.setInterval(() => setBackupNowMs(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [hasBackingUp]);
+
     // Move Progress State
     const [moveProgress, setMoveProgress] = useState<Record<number, { status: string, progress: number }>>({});
 
@@ -376,35 +391,11 @@ export default function ServerManager() {
         return `${mins}m ${secs}s`;
     };
 
-    const handleForceStop = (serverId: number, e: React.MouseEvent) => {
-        e.stopPropagation();
-        setForceStopReason(null);
-        setForceStopServerId(serverId);
+    const formatBackupElapsed = (serverId: number) => {
+        const startedAt = operationStates[serverId]?.startedAt;
+        if (!startedAt) return '';
+        return formatElapsedTime(Math.max(0, Math.floor((backupNowMs - startedAt) / 1000)));
     };
-
-    const confirmForceStop = async () => {
-        if (forceStopServerId === null) return;
-        const targetId = forceStopServerId;
-        try {
-            await forceStopServer(targetId);
-            endServerOperation(targetId);
-            updateServerStatus(targetId, 'stopped');
-            setServerLogs(prev => ({ ...prev, [targetId]: [] }));
-            setExpandedConsoles(prev => ({ ...prev, [targetId]: false }));
-            toast.success(t('serverManager.serverStopped'));
-            refreshServers();
-        } catch (error) {
-            failServerOperation(targetId, String(error));
-            toast.error(t('serverManager.stopFailed', { error }));
-            refreshServers().catch(() => { });
-        } finally {
-            setForceStopServerId(null);
-            setForceStopReason(null);
-        }
-    };
-
-
-
 
     const handleDialogClose = async () => {
         setDraftOpen(false);
@@ -682,7 +673,7 @@ export default function ServerManager() {
             });
 
             // Failsafe: If log indicates startup, force UI to update status
-            if (lines.some(value => value.toLowerCase().includes('advertising for join'))) {
+            if (isStarting(server_id) && lines.some(value => value.toLowerCase().includes('advertising for join'))) {
                 console.log(`[Frontend] Detected startup log for server ${server_id}, forcing ONLINE status.`);
                 updateServerStatus(server_id, 'online');
                 refreshServers().catch(() => { });
@@ -739,7 +730,7 @@ export default function ServerManager() {
                             const hasStartupLine = logLines.some((line: string) =>
                                 line.toLowerCase().includes('advertising for join')
                             );
-                            if (hasStartupLine) {
+                            if (hasStartupLine && isStarting(server.id)) {
                                 console.log(`[Frontend] Initial fetch detected online for server ${server.id} (already running from DB)`);
                                 updateServerStatus(server.id, 'online');
                             }
@@ -799,7 +790,7 @@ export default function ServerManager() {
                         const hasStartupLine = newLines.some((line: string) =>
                             line.toLowerCase().includes('advertising for join')
                         );
-                        if (hasStartupLine) {
+                        if (hasStartupLine && isStarting(server.id)) {
                             console.log(`[Frontend] Startup poll detected online for server ${server.id} (new lines after baseline ${baseline})`);
                             updateServerStatus(server.id, 'online');
                         }
@@ -905,33 +896,17 @@ export default function ServerManager() {
         }
     };
 
-    const handleStopServer = async (serverId: number) => {
-        if (!beginServerOperation(serverId, 'stopping')) {
-            toast(t('serverManager.errors.operationInProgress', 'Server operation is already in progress.'), {
-                id: `op-busy-${serverId}`,
-            });
-            return;
-        }
-
-        const toastId = `stop-server-${serverId}`;
-        toast.loading(t('serverManager.serverStopping', 'Stopping server gracefully...'), { id: toastId });
-        try {
-            await stopServer(serverId);
-            endServerOperation(serverId);
-            updateServerStatus(serverId, 'stopped');
+    const handleStopServer = async (serverId: number, mode: 'graceful' | 'confirmedForce' | 'backupAndStop' = 'graceful') => {
+        if (await stopManagedServer(serverId, 'ASA', mode)) {
             setServerLogs(prev => ({ ...prev, [serverId]: [] }));
             setExpandedConsoles(prev => ({ ...prev, [serverId]: false }));
-            toast.success(t('serverManager.serverStopped'), { id: toastId });
-        } catch (error) {
-            const errorMsg = String(error);
-            failServerOperation(serverId, errorMsg);
-            toast.error(t('serverManager.stopFailed', { error: errorMsg }), { id: toastId, duration: 8000 });
-            if (/saveworld|rcon|doexit|authentication|timeout/i.test(errorMsg)) {
-                setForceStopReason(errorMsg);
-                setForceStopServerId(serverId);
-            }
-            refreshServers().catch(() => { });
         }
+    };
+
+    const confirmForceStop = async () => {
+        if (forceStopServerId === null) return;
+        await handleStopServer(forceStopServerId, 'confirmedForce');
+        setForceStopServerId(null);
     };
 
     const handleRestartServer = async (serverId: number, wipeDinos?: boolean) => {
@@ -1183,13 +1158,19 @@ export default function ServerManager() {
     };
 
     const handleBulkStop = async () => {
-        const serversToStop = servers.filter(s => selectedServers.includes(s.id) && s.status !== 'stopped');
+        const serversToStop = servers.filter(
+            s =>
+                selectedServers.includes(s.id) &&
+                !['stopped', 'crashed', 'updating', 'repairing'].includes(s.status) &&
+                operationStates[s.id]?.state !== 'stopping' &&
+                operationStates[s.id]?.state !== 'backing_up'
+        );
         if (serversToStop.length === 0) {
             toast.error(t('serverManager.noStoppableServersSelected', 'No active servers selected to stop.'));
             return;
         }
 
-        toast.success(t('serverManager.bulkStopInitiated', { count: serversToStop.length }));
+        toast(t('serverManager.bulkStopInitiated', { count: serversToStop.length }));
         await Promise.all(serversToStop.map(s => handleStopServer(s.id)));
         setSelectedServers([]); // Clear selection after stopping
     };
@@ -1225,17 +1206,37 @@ export default function ServerManager() {
     };
 
     const handleStopAll = async () => {
-        const serversToStop = servers.filter(s => s.status !== 'stopped');
+        const serversToStop = servers.filter(
+            s =>
+                !['stopped', 'crashed', 'updating', 'repairing'].includes(s.status) &&
+                operationStates[s.id]?.state !== 'stopping' &&
+                operationStates[s.id]?.state !== 'backing_up'
+        );
         if (serversToStop.length === 0) {
             toast.error(t('serverManager.noStoppableServers', 'No active servers available to stop.'));
             return;
         }
 
-        toast.success(t('serverManager.bulkStopInitiated', { count: serversToStop.length }));
+        toast(t('serverManager.bulkStopInitiated', { count: serversToStop.length }));
         await Promise.all(serversToStop.map(s => handleStopServer(s.id)));
     };
 
+    const displayStatus = (server: Server) => {
+        const opState = operationStates[server.id]?.state;
+        if (opState === 'stopping') return 'stopping';
+        if (opState === 'backing_up') return 'backing_up';
+        return server.status;
+    };
+
     const getServerStatusLabel = (server: Server) => {
+        const currentDisplay = displayStatus(server);
+        if (currentDisplay === 'stopping') {
+            return operationStates[server.id]?.message || t('serverManager.labels.stopping', 'Stopping...');
+        }
+        if (currentDisplay === 'backing_up') {
+            const elapsed = formatBackupElapsed(server.id);
+            return `${t('serverManager.serverStatus.backing_up', 'Backing up...')}${elapsed ? ` (${elapsed})` : ''}`;
+        }
         if (server.status === 'running' || server.status === 'starting') {
             const elapsed = startupProgress[server.id]
                 ? ` (${formatElapsedTime(startupProgress[server.id].elapsed)})`
@@ -1255,9 +1256,9 @@ export default function ServerManager() {
         const dotTone =
             status === 'online'
                 ? 'bg-emerald-500'
-                : status === 'running' || status === 'starting' || status === 'repairing'
+                : status === 'running' || status === 'starting' || status === 'stopping' || status === 'repairing'
                     ? 'bg-amber-500'
-                    : status === 'updating'
+                    : status === 'updating' || status === 'backing_up'
                         ? 'bg-sky-500'
                         : status === 'crashed' || status === 'startup_timeout'
                             ? 'bg-rose-500'
@@ -1273,12 +1274,14 @@ export default function ServerManager() {
             opEntry.state !== 'failed'
         );
         const isStoppedOrCrashed = !opBusy && (server.status === 'stopped' || server.status === 'crashed');
-        const isRunningOrOnline = !opBusy && (server.status === 'running' || server.status === 'online');
+        const canStop = !opBusy && ['running', 'online', 'starting', 'startup_timeout', 'unknown', 'restarting'].includes(server.status);
         const isOutdated = isServerOutdated(server.id);
         const isStopLocked = server.status !== 'stopped' && server.status !== 'crashed';
         const busyLabel =
             opEntry?.state === 'stopping'
-                ? t('serverManager.labels.stopping', 'Stopping...')
+                ? (opEntry.message || t('serverManager.labels.stopping', 'Stopping...'))
+                : opEntry?.state === 'backing_up'
+                    ? `${t('serverManager.labels.backingUp', 'Backing up...')}${formatBackupElapsed(server.id) ? ` (${formatBackupElapsed(server.id)})` : ''}`
                 : opEntry?.state === 'restarting'
                     ? t('serverManager.labels.restarting', 'Restarting...')
                     : opEntry?.state === 'updating' || server.status === 'updating'
@@ -1391,66 +1394,22 @@ export default function ServerManager() {
                             </button>
                         )}
                     </div>
-                ) : isRunningOrOnline ? (
-                    <ActionDropdown
-                        align="left"
-                        preferredDirection={dropdownDirection}
-                        trigger={() => (
-                            <button
-                                type="button"
-                                onClick={() => setTimedShutdownServer(server)}
-                                className="flex items-center gap-1.5 h-8 px-3 bg-rose-500/12 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/30 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
-                                title={t('dashboard.stopOptions', 'Stop / Shutdown Options')}
-                            >
-                                <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
-                                <span>{t('common.stop', 'Stop')}</span>
-                                <ChevronDown className="w-3.5 h-3.5 opacity-70" strokeWidth={1.5} />
-                            </button>
-                        )}
-                    >
-                        {({ close }) => (
-                            <div className="w-56 bg-[var(--surface)] border border-[var(--border-hover)] rounded-xl shadow-xl p-1.5 space-y-0.5">
-                                <div className="px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
-                                    {t('serverManager.actions.shutdownOptions', 'Shutdown Options')}
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        close();
-                                        setTimedShutdownServer(server);
-                                    }}
-                                    className="w-full text-left px-2.5 py-2 hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
-                                >
-                                    <Timer className="w-4 h-4 text-amber-500 shrink-0" strokeWidth={1.5} />
-                                    <div className="flex flex-col min-w-0">
-                                        <span>{t('serverManager.actions.timedShutdown', 'Timed Shutdown')}</span>
-                                        <span className="text-[11px] text-[var(--text-muted)] font-normal truncate">
-                                            {t('serverManager.actions.timedShutdownDesc', 'Countdown with broadcasts')}
-                                        </span>
-                                    </div>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        close();
-                                        handleStopServer(server.id);
-                                    }}
-                                    className="w-full text-left px-2.5 py-2 hover:bg-rose-500/10 text-rose-500 dark:text-[#e5484d] rounded-[8px] transition-colors flex items-center gap-2.5 text-xs font-medium cursor-pointer"
-                                >
-                                    <Square className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                                    <div className="flex flex-col min-w-0">
-                                        <span>{t('serverManager.actions.immediateStop', 'Immediate Stop')}</span>
-                                        <span className="text-[11px] text-[var(--text-muted)] font-normal truncate">
-                                            {t('serverManager.actions.immediateStopDesc', 'Halt process right away')}
-                                        </span>
-                                    </div>
-                                </button>
-                            </div>
-                        )}
-                    </ActionDropdown>
+                ) : canStop ? (
+                    <ServerStopMenu
+                        direction={dropdownDirection}
+                        onStop={() => handleStopServer(server.id)}
+                        onBackupAndStop={() => handleStopServer(server.id, 'backupAndStop')}
+                        onTimed={() => setTimedShutdownServer(server)}
+                        onRequestForce={() => setForceStopServerId(server.id)}
+                    />
                 ) : (
                     <span
-                        className="flex items-center gap-1.5 h-8 px-3 rounded-[8px] bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-medium whitespace-nowrap"
+                        className={cn(
+                            'flex items-center gap-1.5 h-8 px-3 rounded-[8px] border text-xs font-medium whitespace-nowrap',
+                            opEntry?.state === 'backing_up'
+                                ? 'bg-sky-500/10 border-sky-500/25 text-sky-600 dark:text-sky-400'
+                                : 'bg-amber-500/10 border-amber-500/25 text-amber-600 dark:text-amber-400'
+                        )}
                         title={busyLabel}
                     >
                         <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
@@ -1467,7 +1426,7 @@ export default function ServerManager() {
                         trigger={({ toggle }) => (
                             <button
                                 type="button"
-                                disabled={server.status === 'stopped'}
+                                disabled={opBusy || server.status === 'stopped'}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     toggle();
@@ -1822,23 +1781,12 @@ export default function ServerManager() {
                             </button>
                         )}
 
-                        <StatusBadge status={server.status} label={getServerStatusLabel(server)} />
+                        <StatusBadge status={displayStatus(server)} label={getServerStatusLabel(server)} />
 
-                        {startupProgress[server.id]?.confirmed && (server.status === 'running' || server.status === 'starting') && (
+                        {startupProgress[server.id]?.confirmed && (displayStatus(server) === 'running' || displayStatus(server) === 'starting') && (
                             <Check className="w-4 h-4 text-emerald-500 shrink-0" strokeWidth={1.75} />
                         )}
 
-                        {(server.status === 'running' || server.status === 'starting' || server.status === 'startup_timeout') && (
-                            <button
-                                type="button"
-                                onClick={(e) => handleForceStop(server.id, e)}
-                                className="h-6 px-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-[#e5484d] border border-rose-500/25 rounded-[6px] text-xs font-medium transition-colors flex items-center gap-1 no-collapse cursor-pointer"
-                                title={t('serverManager.tooltips.forceStop')}
-                            >
-                                <XCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                <span>{server.status === 'starting' ? t('serverManager.buttons.cancel') : t('serverManager.buttons.forceStop')}</span>
-                            </button>
-                        )}
                     </div>
                 )}
 
@@ -2396,7 +2344,7 @@ export default function ServerManager() {
                             </div>
                         </label>
 
-                        {renderStatusDot(server.status)}
+                        {renderStatusDot(displayStatus(server))}
                     </div>
 
                     {renderNameAndProfile(server, true)}
@@ -2826,7 +2774,7 @@ export default function ServerManager() {
                                                                             </div>
                                                                         </label>
 
-                                                                        {renderStatusDot(server.status)}
+                                                                        {renderStatusDot(displayStatus(server))}
                                                                     </div>
 
                                                                     {renderNameAndProfile(server, false)}
@@ -2955,17 +2903,11 @@ export default function ServerManager() {
             {/* Force Stop Confirmation Dialog */}
             <ConfirmDialog
                 isOpen={forceStopServerId !== null}
-                onClose={() => {
-                    setForceStopServerId(null);
-                    setForceStopReason(null);
-                }}
+                isLoading={forceStopServerId !== null && operationStates[forceStopServerId]?.state === 'stopping'}
+                onClose={() => setForceStopServerId(null)}
                 onConfirm={confirmForceStop}
                 title={t('serverManager.confirmForceStopTitle', 'Force Stop Server')}
-                message={
-                    forceStopReason
-                        ? `${forceStopReason}\n\n${t('serverManager.confirmForceStop')}`
-                        : t('serverManager.confirmForceStop')
-                }
+                message={`${servers.find(s => s.id === forceStopServerId)?.name ?? ''} (#${forceStopServerId})\n\n${t('serverManager.confirmForceStop')}`}
                 confirmText={t('serverManager.buttons.forceStop', 'Force Stop')}
                 variant="danger"
             />
