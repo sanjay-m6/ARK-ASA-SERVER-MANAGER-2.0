@@ -1,5 +1,5 @@
 use std::path::Path;
-use sysinfo::{System, Disks, Networks};
+use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
 use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,8 +56,13 @@ fn get_local_ip() -> std::net::Ipv4Addr {
 
 /// Retrieves all physical system specifications and disk details for the installation path
 pub fn get_system_specs(install_path: &Path) -> SystemHardwareSpecs {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let mut sys = System::new_with_specifics(
+        RefreshKind::new()
+            .with_cpu(CpuRefreshKind::everything())
+            .with_memory(MemoryRefreshKind::everything()),
+    );
+    sys.refresh_cpu_list(CpuRefreshKind::everything());
+    sys.refresh_memory();
 
     // OS info
     let os_name = System::name().unwrap_or_else(|| "Unknown OS".to_string());

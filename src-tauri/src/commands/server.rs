@@ -4004,10 +4004,22 @@ pub async fn toggle_automation(
 // ==========================================
 
 #[tauri::command]
-pub async fn repair_steamcmd(app_handle: tauri::AppHandle) -> Result<(), String> {
+pub async fn repair_steamcmd(
+    app_handle: tauri::AppHandle,
+    target_install_path: Option<String>,
+) -> Result<String, String> {
     use crate::services::steamcmd::SteamCmdService;
+    let target_buf = target_install_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
     let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {
-        let dir = crate::services::resolve_steamcmd_dir_from_state(&state, &app_handle)?;
+        let dir = crate::services::resolve_steamcmd_dir_from_state_for_target(
+            &state,
+            &app_handle,
+            target_buf.as_deref(),
+        )?;
         SteamCmdService::with_custom_dir(app_handle, dir)
     } else {
         SteamCmdService::new(app_handle)
@@ -4019,16 +4031,29 @@ pub async fn repair_steamcmd(app_handle: tauri::AppHandle) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn clear_steamcmd_cache(app_handle: tauri::AppHandle) -> Result<(), String> {
+pub async fn clear_steamcmd_cache(
+    app_handle: tauri::AppHandle,
+    target_install_path: Option<String>,
+) -> Result<(), String> {
     use crate::services::steamcmd::SteamCmdService;
+    let target_buf = target_install_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
     let steamcmd = if let Some(state) = app_handle.try_state::<AppState>() {
-        let dir = crate::services::resolve_steamcmd_dir_from_state(&state, &app_handle)?;
+        let dir = crate::services::resolve_steamcmd_dir_from_state_for_target(
+            &state,
+            &app_handle,
+            target_buf.as_deref(),
+        )?;
         SteamCmdService::with_custom_dir(app_handle, dir)
     } else {
         SteamCmdService::new(app_handle)
     };
     steamcmd
-        .clear_cache().await
+        .clear_cache()
+        .await
         .map_err(|e| format!("Failed to clear SteamCMD cache: {}", e))
 }
 
@@ -5621,25 +5646,21 @@ pub async fn diagnose_server_crash(
     let mut primary_cause = "Unknown / Process Crash".to_string();
     let mut recommended_action = "Run 1-Click Auto-Fix to quarantine outdated hooks, clear cache, and launch safely.".to_string();
 
-    // Check Issue: Unavailable / Rogue CurseForge Mod (e.g. Mongoland 960144)
-    let has_unavailable_mod = log_tail.iter().any(|l| {
-        let low = l.to_lowercase();
-        low.contains("unavailable mod") || low.contains("mongoland") || low.contains("960144")
-    }) || cf_errors.iter().any(|l| {
-        let low = l.to_lowercase();
-        low.contains("unavailable mod") || low.contains("mongoland") || low.contains("960144")
-    });
-
-    if has_unavailable_mod {
+    // Check Issue: Unavailable / Rogue CurseForge Mod (only blame Mongoland 960144 when present!)
+    let mut combined_diag_lines = log_tail.clone();
+    combined_diag_lines.extend(cf_errors.iter().cloned());
+    if let Some((title, description, fix, cause, rec)) =
+        classify_unavailable_mod_issue(&combined_diag_lines)
+    {
         issues.push(serde_json::json!({
             "id": "unavailable_mod_crash",
             "severity": "critical",
-            "title": "Unavailable / Rogue CurseForge Mod (Mongoland 960144)",
-            "description": "LogCFCore detected an unavailable mod ID (960144 - Mongoland) that crashes the server on boot. Astraeos is an official expansion map and does not require this mod.",
-            "fix": "Run 1-Click Recovery to purge rogue mod 960144 from database, launch arguments, and server files."
+            "title": title,
+            "description": description,
+            "fix": fix
         }));
-        primary_cause = "Unavailable CurseForge Mod (Mongoland 960144)".to_string();
-        recommended_action = "Run 1-Click Recovery to purge rogue mod 960144 and launch Astraeos cleanly.".to_string();
+        primary_cause = cause;
+        recommended_action = rec;
     }
 
     // Check Issue: Multiple Conflicting Map Mods Active
@@ -5665,8 +5686,8 @@ pub async fn diagnose_server_crash(
         ("893657", "Svartalfheim (Free)"),
         ("928623", "Svartalfheim"),
         ("962796", "Svartalfheim (Premium)"),
-        ("945244", "Forglar (Free)"),
-        ("952876", "Forglar (Premium)"),
+        ("935835", "Forglar (Free)"),
+        ("1009169", "Forglar (Premium)"),
         ("965379", "Amissa"),
         ("940428", "Amissa"),
         ("939532", "Insaluna"),
@@ -5971,6 +5992,62 @@ pub async fn sync_official_maps(
     crate::services::official_maps::sync_official_maps_internal(&app_handle, force.unwrap_or(true)).await
 }
 
+/// Classifies CurseForge unavailable-mod errors without falsely blaming Mongoland (960144) or Astraeos.
+fn classify_unavailable_mod_issue(lines: &[String]) -> Option<(String, String, String, String, String)> {
+    let mut is_mongoland = false;
+    let mut found_unavailable = false;
+    let mut parsed_mod_id: Option<String> = None;
+
+    for line in lines {
+        let low = line.to_ascii_lowercase();
+        if low.contains("mongoland") || low.contains("960144") {
+            is_mongoland = true;
+            break;
+        }
+        if low.contains("unavailable mod") {
+            found_unavailable = true;
+            if parsed_mod_id.is_none() {
+                // Extract the first 5-8 digit mod ID present on the offending log line.
+                parsed_mod_id = line
+                    .split(|c: char| !c.is_ascii_digit())
+                    .find(|tok| (5..=8).contains(&tok.len()))
+                    .map(|tok| tok.to_string());
+            }
+        }
+    }
+
+    if is_mongoland {
+        return Some((
+            "Unavailable / Rogue CurseForge Mod (Mongoland 960144)".to_string(),
+            "LogCFCore detected an unavailable mod ID (960144 - Mongoland) that crashes the server on boot.".to_string(),
+            "Run 1-Click Recovery to purge rogue mod 960144 from database, launch arguments, and server files.".to_string(),
+            "Unavailable CurseForge Mod (Mongoland 960144)".to_string(),
+            "Run 1-Click Recovery to purge rogue mod 960144 and restart cleanly.".to_string(),
+        ));
+    }
+
+    if found_unavailable {
+        return match parsed_mod_id {
+            Some(id) => Some((
+                format!("Unavailable CurseForge Mod (ID: {id})"),
+                format!("LogCFCore reported that mod ID {id} is unavailable, invalid, or removed from CurseForge, preventing server boot."),
+                format!("Remove or replace mod ID {id} in the Mods tab and custom launch arguments (-MapModID / -mods), then restart."),
+                format!("Unavailable CurseForge Mod (ID: {id})"),
+                format!("Remove invalid/unavailable mod ID {id} from your server configuration and mod list."),
+            )),
+            None => Some((
+                "Unavailable CurseForge Mod".to_string(),
+                "LogCFCore reported an unavailable or invalid mod on CurseForge that prevented server boot.".to_string(),
+                "Inspect ShooterGame.log for the failing mod ID, remove or replace it in the Mods tab and launch arguments, then restart.".to_string(),
+                "Unavailable CurseForge Mod".to_string(),
+                "Remove the unavailable mod referenced in ShooterGame.log and restart.".to_string(),
+            )),
+        };
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6167,6 +6244,25 @@ mod tests {
         assert_eq!(availability, "unavailable");
         assert_eq!(listing, "unavailable");
         assert_eq!(stage, "stopped");
+    }
+
+    #[test]
+    fn crash_doctor_does_not_blame_mongoland_for_other_unavailable_mods() {
+        let lines = vec!["LogCFCore: Error: Unavailable mod 952876 for Forglar".to_string()];
+        let (title, desc, fix, cause, rec) = classify_unavailable_mod_issue(&lines)
+            .expect("should classify generic unavailable mod");
+        assert!(title.contains("952876"));
+        assert!(desc.contains("952876"));
+        assert!(fix.contains("952876"));
+        for text in [&title, &desc, &fix, &cause, &rec] {
+            assert!(!text.contains("960144"), "must not blame 960144: {text}");
+            assert!(!text.to_lowercase().contains("mongoland"), "must not blame mongoland: {text}");
+            assert!(!text.to_lowercase().contains("astraeos"), "must not mention astraeos: {text}");
+        }
+
+        let rogue = vec!["LogCFCore: Unavailable mod Mongoland 960144".to_string()];
+        let (r_title, _, _, _, _) = classify_unavailable_mod_issue(&rogue).unwrap();
+        assert!(r_title.contains("960144"));
     }
 }
 

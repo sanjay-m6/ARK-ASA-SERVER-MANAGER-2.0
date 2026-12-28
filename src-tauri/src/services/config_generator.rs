@@ -1742,10 +1742,10 @@ pub fn resolve_map_mod_id(map: &str, active_mods: &[String]) -> Option<String> {
         || trimmed.eq_ignore_ascii_case("Forglar_WP")
         || trimmed.eq_ignore_ascii_case("FORGLAR")
     {
-        if active_mods.iter().any(|m| m == "945244") {
-            return Some("945244".to_string());
+        if active_mods.iter().any(|m| m == "1009169") {
+            return Some("1009169".to_string());
         }
-        return Some("952876".to_string());
+        return Some("935835".to_string());
     }
     if trimmed.eq_ignore_ascii_case("Amissa")
         || trimmed.eq_ignore_ascii_case("Amissa_WP")
@@ -1840,7 +1840,7 @@ pub fn get_mod_id_for_map(map: &str) -> Option<&'static str> {
     match map.trim() {
         // Astraeos is an official expansion DLC map; do not auto-inject CurseForge mod ID 988598.
         "Svartalfheim_WP" | "Svartalfheim" | "SVARTALFHEIM" => Some("962796"), // Svartalfheim Premium (962796)
-        "Forglar_WP" | "Forglar" | "FORGLAR" => Some("952876"),
+        "Forglar_WP" | "Forglar" | "FORGLAR" => Some("935835"),
         "Amissa_WP" | "Amissa" | "AMISSA" => Some("965379"),
         "Insaluna_WP" | "Insaluna" | "INSALUNA" => Some("939532"),
         "TemptressLagoon_WP" | "TemptressLagoon" | "Temptress_Lagoon" => Some("935048"),
@@ -1861,6 +1861,14 @@ pub fn get_mod_id_for_map(map: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_forglar_mod_id_resolution() {
+        assert_eq!(resolve_map_mod_id("Forglar_WP", &[]), Some("935835".to_string()));
+        assert_eq!(resolve_map_mod_id("Forglar", &["1009169".to_string()]), Some("1009169".to_string()));
+        assert_eq!(resolve_map_mod_id("Forglar_WP", &["945244".to_string()]), Some("935835".to_string()));
+        assert_eq!(get_mod_id_for_map("Forglar_WP"), Some("935835"));
+    }
 
     #[test]
     fn test_insaluna_mod_id_resolution() {

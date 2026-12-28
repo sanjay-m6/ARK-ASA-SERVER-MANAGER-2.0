@@ -53,6 +53,9 @@ export default function ASEInstallWizard({ onClose }: Props) {
   const { activeInstalls, currentlyViewingPath, startInstall, setViewingPath, removeInstall, draftSetup, setDraftSetup } = useInstallStore();
   const [showCancelMenu, setShowCancelMenu] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [isRepairingSteamcmd, setIsRepairingSteamcmd] = useState(false);
+  const [isClearingCache, setIsClearingCache] = useState(false);
+  const [repairFeedback, setRepairFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const cancelMenuRef = useRef<HTMLDivElement>(null);
   const activeTask = resolveInstallTask(activeInstalls, currentlyViewingPath);
   const isInstalling = !!activeTask && !activeTask.isComplete && !activeTask.isError;
@@ -462,36 +465,87 @@ export default function ASEInstallWizard({ onClose }: Props) {
 
                       {/* Recovery Actions */}
                       <div className="flex flex-wrap justify-center gap-2.5 pt-1">
-                        <button onClick={handleInstall}
-                          className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-emerald-500/20 text-xs">
+                        <button
+                          disabled={isRepairingSteamcmd || isClearingCache}
+                          onClick={() => {
+                            setRepairFeedback(null);
+                            if (activeTask?.jobId) {
+                              removeInstall(activeTask.jobId);
+                            }
+                            handleInstall();
+                          }}
+                          className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-emerald-500/20 text-xs disabled:opacity-50">
                           <Zap className="w-3.5 h-3.5" />
                           {t('dialogs.installServer.tryAgain', 'Try Again')}
                         </button>
-                        <button onClick={async () => {
+                        <button
+                          disabled={isRepairingSteamcmd || isClearingCache}
+                          onClick={async () => {
+                            setIsRepairingSteamcmd(true);
+                            setRepairFeedback(null);
                             try {
                               const { repairSteamcmd } = await import('../../../utils/tauri');
                               toast.loading(t('ase.installWizard.repairing', 'Repairing SteamCMD...'), { id: 'repair' });
-                              await repairSteamcmd();
-                              toast.success(t('ase.installWizard.repaired', 'SteamCMD repaired! Try installing again.'), { id: 'repair' });
-                            } catch (e) { toast.error(t('ase.installWizard.repairFailed', { defaultValue: 'Repair failed: {{error}}', error: String(e) }), { id: 'repair' }); }
+                              const repairedDir = await repairSteamcmd(activeTask?.installPath);
+                              const okText = t('ase.installWizard.repairedPath', {
+                                defaultValue: 'SteamCMD repaired at {{path}}! Try installing again.',
+                                path: repairedDir,
+                              });
+                              setRepairFeedback({ ok: true, text: okText });
+                              toast.success(okText, { id: 'repair' });
+                            } catch (e) {
+                              const errText = t('ase.installWizard.repairFailed', { defaultValue: 'Repair failed: {{error}}', error: String(e) });
+                              setRepairFeedback({ ok: false, text: errText });
+                              toast.error(errText, { id: 'repair' });
+                            } finally {
+                              setIsRepairingSteamcmd(false);
+                            }
                           }}
-                          className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-amber-500/20 text-xs">
-                          <Settings className="w-3.5 h-3.5" />
-                          {t('dialogs.installServer.repairSteamcmd', 'Repair SteamCMD')}
+                          className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-semibold transition-all shadow-lg shadow-amber-500/20 text-xs disabled:opacity-50">
+                          {isRepairingSteamcmd ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Settings className="w-3.5 h-3.5" />}
+                          {isRepairingSteamcmd
+                            ? t('ase.installWizard.repairing', 'Repairing SteamCMD...')
+                            : t('dialogs.installServer.repairSteamcmd', 'Repair SteamCMD')}
                         </button>
-                        <button onClick={async () => {
+                        <button
+                          disabled={isRepairingSteamcmd || isClearingCache}
+                          onClick={async () => {
+                            setIsClearingCache(true);
+                            setRepairFeedback(null);
                             try {
                               const { clearSteamcmdCache } = await import('../../../utils/tauri');
                               toast.loading(t('ase.installWizard.clearingCache', 'Clearing cache...'), { id: 'cache' });
-                              await clearSteamcmdCache();
-                              toast.success(t('ase.installWizard.cacheCleared', 'Cache cleared! Try installing again.'), { id: 'cache' });
-                            } catch (e) { toast.error(t('ase.installWizard.clearCacheFailed', { defaultValue: 'Clear cache failed: {{error}}', error: String(e) }), { id: 'cache' }); }
+                              await clearSteamcmdCache(activeTask?.installPath);
+                              const okText = t('ase.installWizard.cacheCleared', 'Cache cleared! Try installing again.');
+                              setRepairFeedback({ ok: true, text: okText });
+                              toast.success(okText, { id: 'cache' });
+                            } catch (e) {
+                              const errText = t('ase.installWizard.clearCacheFailed', { defaultValue: 'Clear cache failed: {{error}}', error: String(e) });
+                              setRepairFeedback({ ok: false, text: errText });
+                              toast.error(errText, { id: 'cache' });
+                            } finally {
+                              setIsClearingCache(false);
+                            }
                           }}
-                          className="flex items-center gap-2 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-xl font-semibold transition-all text-xs">
-                          <HardDrive className="w-3.5 h-3.5" />
-                          {t('dialogs.installServer.clearCache', 'Clear Cache')}
+                          className="flex items-center gap-2 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-xl font-semibold transition-all text-xs disabled:opacity-50">
+                          {isClearingCache ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <HardDrive className="w-3.5 h-3.5" />}
+                          {isClearingCache
+                            ? t('ase.installWizard.clearingCache', 'Clearing cache...')
+                            : t('dialogs.installServer.clearCache', 'Clear Cache')}
                         </button>
                       </div>
+                      {repairFeedback && (
+                        <div
+                          role="status"
+                          className={`max-w-md mx-auto rounded-lg border px-3 py-2 text-xs ${
+                            repairFeedback.ok
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : 'bg-red-500/10 border-red-500/30 text-red-300'
+                          }`}
+                        >
+                          {repairFeedback.text}
+                        </div>
+                      )}
 
                       {/* Diagnostic Tips */}
                       <div className="text-left bg-slate-800/50 border border-slate-700/50 rounded-xl p-4 text-xs space-y-1.5 max-w-md mx-auto leading-normal">

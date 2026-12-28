@@ -109,14 +109,27 @@ export const MODDED_MAP_PRESETS: ModdedMapPreset[] = [
   {
     id: 'asa_forglar',
     serverType: 'ASA',
-    name: 'Forglar',
-    author: 'TheRealGiga',
-    description: 'Massive fantasy RPG mod map with diverse biomes, dungeons, and unique magical aesthetics.',
+    name: 'Forglar (Free)',
+    author: 'SnowyTrain_Studio',
+    description: 'Massive fantasy RPG mod map with diverse biomes, dungeons, and unique magical aesthetics (Free Test Version).',
     icon: '🌲',
     color: '#059669',
     mapArgument: 'Forglar_WP',
-    mapModId: '947113',
+    mapModId: '935835',
     dlcType: 'CurseForge Mod',
+    size: 'Large (~11 GB)'
+  },
+  {
+    id: 'asa_forglar_premium',
+    serverType: 'ASA',
+    name: 'Forglar Part I (Premium)',
+    author: 'SnowyTrain_Studio',
+    description: 'Completed premium fantasy RPG map featuring snow, desert, lava, and magical biomes, custom dinos, caves, and bosses.',
+    icon: '🌲',
+    color: '#10b981',
+    mapArgument: 'Forglar_WP',
+    mapModId: '1009169',
+    dlcType: 'CurseForge Premium Mod',
     size: 'Large (~11 GB)'
   },
   {

@@ -24,7 +24,7 @@ import ASEEnvironmentManager from './ASEEnvironmentManager';
 import { ASEDinoSpawnControl } from '../components/config/ASEDinoSpawnControl';
 import { CodeEditor } from '../../components/ui/CodeEditor';
 import { cn } from '../../utils/helpers';
-import aseLogo from '../../assets/ASE.png';
+import aseLogo from '../../assets/ase-icon.png';
 import { ASE_MAPS } from '../data/aseMaps';
 import { getModdedMapByMapArg, buildLaunchArgs } from '../../data/moddedMapRegistry';
 import { NumberInput } from '../../components/ui/NumberInput';

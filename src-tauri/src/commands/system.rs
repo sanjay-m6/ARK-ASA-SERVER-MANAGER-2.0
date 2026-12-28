@@ -351,17 +351,80 @@ pub async fn get_steamcmd_dir(
     Ok(dir.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub async fn optimize_memory() -> Result<(), String> {
+pub fn is_eco_mode_active() -> bool {
+    ECO_MODE_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Trims working sets of the Rust host process and all descendant processes
+/// (including embedded `msedgewebview2.exe` processes) on Windows.
+pub fn trim_process_tree_working_set() {
     #[cfg(windows)]
     {
-        // Using SetProcessWorkingSetSize with -1 (usize::MAX) trims the working set
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        use std::collections::{HashMap, HashSet};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcess, OpenProcess, SetProcessWorkingSetSize,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        };
+
         unsafe {
-            let process = GetCurrentProcess();
-            let _ = SetProcessWorkingSetSize(process, usize::MAX, usize::MAX);
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return;
+            }
+            let mut children_by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snapshot, &mut entry) != 0 {
+                loop {
+                    children_by_parent
+                        .entry(entry.th32ParentProcessID)
+                        .or_default()
+                        .push(entry.th32ProcessID);
+                    if Process32NextW(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+
+            let root_pid = std::process::id();
+            let mut stack = vec![root_pid];
+            let mut seen = HashSet::new();
+            seen.insert(root_pid);
+            while let Some(pid) = stack.pop() {
+                if let Some(kids) = children_by_parent.get(&pid) {
+                    for &kid in kids {
+                        if seen.insert(kid) {
+                            let h = OpenProcess(
+                                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                                0,
+                                kid,
+                            );
+                            if !h.is_null() {
+                                let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                                CloseHandle(h);
+                            }
+                            stack.push(kid);
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+#[tauri::command]
+pub async fn optimize_memory() -> Result<(), String> {
+    tokio::task::spawn_blocking(trim_process_tree_working_set)
+        .await
+        .map_err(|e| format!("Failed to trim memory: {e}"))?;
     Ok(())
 }
 
@@ -388,15 +451,18 @@ pub async fn set_process_priority(_high: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn toggle_eco_mode(enable: bool) -> Result<(), String> {
-    ECO_MODE_ACTIVE.store(enable, Ordering::Relaxed);
+pub async fn toggle_eco_mode(state: State<'_, AppState>, enable: bool) -> Result<(), String> {
+    let was_active = ECO_MODE_ACTIVE.swap(enable, Ordering::Relaxed);
+    if let Ok(db) = state.db.lock() {
+        let _ = db.set_setting("eco_mode_enabled", if enable { "true" } else { "false" });
+    }
 
-    if enable {
-        // Spawn a background task to aggressively trim memory
+    if enable && !was_active {
+        // Spawn a background task to aggressively trim host + WebView2 memory while Eco Mode is active
         tauri::async_runtime::spawn(async move {
             while ECO_MODE_ACTIVE.load(Ordering::Relaxed) {
-                let _ = optimize_memory().await;
-                sleep(Duration::from_secs(5)).await; // Trim every 5 seconds
+                let _ = tokio::task::spawn_blocking(trim_process_tree_working_set).await;
+                sleep(Duration::from_secs(5)).await;
             }
         });
     }

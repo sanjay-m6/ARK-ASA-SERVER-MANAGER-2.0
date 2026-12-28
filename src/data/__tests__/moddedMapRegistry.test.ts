@@ -17,6 +17,14 @@ describe('moddedMapRegistry - Insaluna and Map Presets', () => {
     expect(args).toContain('-mods=939532');
   });
 
+  it('should use valid CurseForge IDs for Forglar Free (935835) and Premium (1009169)', () => {
+    const forglarFree = MODDED_MAP_PRESETS.find(p => p.id === 'asa_forglar');
+    const forglarPremium = MODDED_MAP_PRESETS.find(p => p.id === 'asa_forglar_premium');
+    expect(forglarFree?.mapModId).toBe('935835');
+    expect(forglarPremium?.mapModId).toBe('1009169');
+    expect(MODDED_MAP_PRESETS.some(p => ['947113', '945244', '952876'].includes(p.mapModId ?? ''))).toBe(false);
+  });
+
   it('should accurately classify official vs custom map arguments', () => {
     expect(isOfficialMap('TheIsland_WP')).toBe(true);
     expect(isOfficialMap('Astraeos_WP')).toBe(true);

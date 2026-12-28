@@ -42,6 +42,10 @@ impl Database {
         // Set busy timeout to 5 seconds to handle potential locks gracefully
         conn.pragma_update(None, "busy_timeout", 5000)?;
 
+        // Cap SQLite page cache to 2 MB and spill temp tables to disk to keep RAM low
+        conn.pragma_update(None, "cache_size", -2000)?;
+        conn.pragma_update(None, "temp_store", "FILE")?;
+
         // Enable foreign keys
         conn.execute("PRAGMA foreign_keys = ON", [])?;
 
@@ -53,28 +57,33 @@ impl Database {
             println!("⚠️ Database cleanup warning: failed to purge invalid mods: {}", e);
         }
 
-        // Clean up rogue non-ASA/Minecraft mods (e.g. Mongoland 960144, 982315, 980421) from the database
+        // Clean up rogue non-ASA/Minecraft mods (e.g. Mongoland 960144, 982315, 980421)
+        // and invalid legacy Forglar IDs (947113, 945244, 952876) from the database.
         if let Err(e) = conn.execute(
-            "DELETE FROM mods WHERE mod_id IN ('960144', '982315', '980421') OR LOWER(name) LIKE '%mongoland%'",
+            "DELETE FROM mods WHERE mod_id IN ('960144', '982315', '980421', '947113', '945244', '952876') OR LOWER(name) LIKE '%mongoland%'",
             [],
         ) {
-            println!("⚠️ Database cleanup warning: failed to purge rogue mods: {}", e);
+            println!("⚠️ Database cleanup warning: failed to purge rogue/invalid mods: {}", e);
         }
 
-        // Clean up rogue -MapModID=960144 and other bad arguments from servers table custom_args
-        if let Ok(mut stmt) = conn.prepare("SELECT id, custom_args FROM servers WHERE custom_args LIKE '%960144%' OR custom_args LIKE '%982315%' OR custom_args LIKE '%980421%'") {
-            let rows: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        // Clean up rogue/invalid mod IDs from servers table custom_args without mangling valid IDs
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, custom_args FROM servers WHERE \
+             custom_args LIKE '%960144%' OR custom_args LIKE '%982315%' OR custom_args LIKE '%980421%' \
+             OR custom_args LIKE '%947113%' OR custom_args LIKE '%945244%' OR custom_args LIKE '%952876%'",
+        ) {
+            let rows: Vec<(i64, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map(|mapped| mapped.filter_map(Result::ok).collect())
                 .unwrap_or_default();
             for (sid, cargs) in rows {
-                let cleaned = cargs
-                    .replace("-MapModID=960144", "")
-                    .replace("-MapModID=982315", "")
-                    .replace("-MapModID=980421", "")
-                    .replace("960144", "")
-                    .replace("982315", "")
-                    .replace("980421", "");
-                let _ = conn.execute("UPDATE servers SET custom_args = ?1 WHERE id = ?2", rusqlite::params![cleaned.trim(), sid]);
+                let cleaned = sanitize_rogue_mod_args(&cargs);
+                if cleaned != cargs.trim() {
+                    let _ = conn.execute(
+                        "UPDATE servers SET custom_args = ?1 WHERE id = ?2",
+                        rusqlite::params![cleaned, sid],
+                    );
+                }
             }
         }
 
@@ -1038,6 +1047,24 @@ impl Database {
             Self::get_setting_static(conn, migration_key)?.unwrap_or("0".to_string()) == "1";
 
         if !has_migrated {
+            let table_sql: String = conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='servers'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or_default();
+            let lower_sql = table_sql.to_ascii_lowercase();
+            let already_allows_online = !lower_sql.contains("check")
+                || !lower_sql.contains("status")
+                || lower_sql.contains("'online'");
+
+            if already_allows_online {
+                // Fresh DBs created from schema.sql already allow 'online' — never rebuild and drop columns.
+                Self::set_setting_static(conn, migration_key, "1")?;
+                return Ok(());
+            }
+
             println!("📦 Migration: Removing restrictive CHECK constraint on server status");
 
             // Disable FKs to prevent constraint errors during table swap and to prevent
@@ -1049,8 +1076,7 @@ impl Database {
             // Rename old table
             conn.execute("ALTER TABLE servers RENAME TO servers_old", [])?;
 
-            // Create new table without CHECK constraint on status
-            // NOTE: We must include ALL columns from the original schema
+            // Create new table without CHECK constraint on status, preserving all current columns.
             conn.execute(
                 "CREATE TABLE servers (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1073,26 +1099,53 @@ impl Database {
                     auto_start INTEGER DEFAULT 0,
                     auto_stop INTEGER DEFAULT 0,
                     intelligent_mode INTEGER DEFAULT 0,
+                    startup_delay INTEGER DEFAULT 0,
+                    startup_priority INTEGER DEFAULT 100,
+                    auto_restart INTEGER DEFAULT 0,
+                    auto_update INTEGER DEFAULT 0,
+                    update_on_start INTEGER DEFAULT 0,
                     mods TEXT,
                     custom_args TEXT,
                     rcon_enabled INTEGER DEFAULT 1,
                     cluster_id INTEGER REFERENCES clusters(id) ON DELETE SET NULL,
-                    battleye INTEGER DEFAULT 1
+                    battleye INTEGER DEFAULT 1,
+                    crossplay INTEGER DEFAULT 1,
+                    pve_mode INTEGER DEFAULT 1,
+                    use_store INTEGER DEFAULT 0,
+                    api_loader_enabled INTEGER DEFAULT 1,
+                    process_id INTEGER
                 )",
                 [],
             )?;
 
-            // Copy data - assuming servers_old has these columns (if it was created from schema.sql)
-            // If servers_old came from the BROKEN migration, it lacks them.
-            // But this block only runs if !has_migrated.
-            // If the user hasn't migrated, they have the ORIGINAL schema which HAS these columns.
-            // So we select them.
-            conn.execute(
-                "INSERT INTO servers (id, name, server_type, install_path, status, game_port, query_port, rcon_port, max_players, server_password, admin_password, map_name, session_name, motd, ip_address, created_at, last_started, auto_start, auto_stop, intelligent_mode, mods, custom_args, rcon_enabled, cluster_id, battleye)
-                 SELECT id, name, server_type, install_path, status, game_port, query_port, rcon_port, max_players, server_password, admin_password, map_name, session_name, motd, ip_address, created_at, last_started, auto_start, auto_stop, intelligent_mode, mods, custom_args, rcon_enabled, cluster_id, COALESCE(battleye, 1)
-                 FROM servers_old",
-                [],
-            )?;
+            // Copy all common columns dynamically so no column added by prior migrations is ever dropped.
+            let old_columns: Vec<String> = {
+                let mut stmt_old = conn.prepare("PRAGMA table_info(servers_old)")?;
+                let cols = stmt_old
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                cols
+            };
+            let new_columns: Vec<String> = {
+                let mut stmt_new = conn.prepare("PRAGMA table_info(servers)")?;
+                let cols = stmt_new
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                cols
+            };
+            let common_columns: Vec<String> = old_columns
+                .into_iter()
+                .filter(|c| new_columns.contains(c))
+                .collect();
+            let col_list = common_columns.join(", ");
+            if !col_list.is_empty() {
+                conn.execute(
+                    &format!("INSERT INTO servers ({col_list}) SELECT {col_list} FROM servers_old"),
+                    [],
+                )?;
+            }
 
             // Drop old table
             conn.execute("DROP TABLE servers_old", [])?;
@@ -1170,6 +1223,30 @@ impl Database {
                 [],
             )?;
             changes_made = true;
+        }
+
+        // Restore any columns lost by legacy run_status_migration table rebuilds
+        let required_server_columns: &[(&str, &str)] = &[
+            ("startup_delay", "INTEGER DEFAULT 0"),
+            ("startup_priority", "INTEGER DEFAULT 100"),
+            ("auto_restart", "INTEGER DEFAULT 0"),
+            ("auto_update", "INTEGER DEFAULT 0"),
+            ("update_on_start", "INTEGER DEFAULT 0"),
+            ("crossplay", "INTEGER DEFAULT 1"),
+            ("pve_mode", "INTEGER DEFAULT 1"),
+            ("use_store", "INTEGER DEFAULT 0"),
+            ("api_loader_enabled", "INTEGER DEFAULT 1"),
+            ("process_id", "INTEGER"),
+        ];
+        for (col_name, col_def) in required_server_columns {
+            if !columns.iter().any(|c| c == col_name) {
+                println!("📦 Repair Migration: Restoring '{}'", col_name);
+                conn.execute(
+                    &format!("ALTER TABLE servers ADD COLUMN {col_name} {col_def}"),
+                    [],
+                )?;
+                changes_made = true;
+            }
         }
 
         if changes_made {
@@ -2016,6 +2093,143 @@ impl Database {
             );"
         )?;
         Ok(())
+    }
+}
+
+const INVALID_DB_MOD_IDS: &[&str] = &["960144", "982315", "980421", "947113", "945244", "952876"];
+
+/// Removes rogue or invalid legacy Forglar mod IDs from space-separated launch args without mangling valid IDs.
+fn sanitize_rogue_mod_args(raw: &str) -> String {
+    let mut out = Vec::new();
+    for token in raw.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if let Some(val) = lower.strip_prefix("-mapmodid=") {
+            if INVALID_DB_MOD_IDS.contains(&val.trim()) {
+                continue;
+            }
+        }
+        if let Some((_, val)) = token.split_once('=') {
+            if lower.starts_with("-mods=") {
+                let kept: Vec<&str> = val
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && !INVALID_DB_MOD_IDS.contains(id))
+                    .collect();
+                if !kept.is_empty() {
+                    out.push(format!("-mods={}", kept.join(",")));
+                }
+                continue;
+            }
+        }
+        out.push(token.to_string());
+    }
+    out.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_db_has_crossplay_and_accepts_install_server_insert() {
+        let dir = std::env::temp_dir().join(format!("asm-db-fresh-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::new(dir.join("asa_manager.db")).unwrap();
+        let conn = db.get_connection().unwrap();
+
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(servers)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        for required in ["crossplay", "pve_mode", "use_store", "auto_update", "update_on_start"] {
+            assert!(cols.contains(&required.to_string()), "missing column {required}");
+        }
+
+        // Exact INSERT issued by install_server in commands/server.rs
+        conn.execute(
+            "INSERT INTO servers (name, install_path, status, game_port, query_port, rcon_port,
+             max_players, admin_password, server_password, map_name, session_name, server_type, custom_args, battleye, crossplay, pve_mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            rusqlite::params![
+                "TestServer",
+                "C:\\Servers\\TestServer",
+                "stopped",
+                7777,
+                27015,
+                27020,
+                70,
+                "admin123",
+                "",
+                "TheIsland_WP",
+                "Test Session",
+                "ASA",
+                "-ServerPlatform=ALL -crossplay",
+                1,
+                1,
+                1
+            ],
+        )
+        .expect("fresh DB insert with crossplay and pve_mode must succeed");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_status_migration_preserves_crossplay_and_extra_columns() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+             CREATE TABLE clusters (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+             CREATE TABLE servers (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 server_type TEXT NOT NULL DEFAULT 'ASA',
+                 install_path TEXT NOT NULL,
+                 status TEXT NOT NULL DEFAULT 'stopped' CHECK(status IN ('stopped', 'running')),
+                 game_port INTEGER NOT NULL DEFAULT 7777,
+                 query_port INTEGER NOT NULL DEFAULT 27015,
+                 rcon_port INTEGER NOT NULL DEFAULT 27020,
+                 max_players INTEGER NOT NULL DEFAULT 70,
+                 server_password TEXT DEFAULT '',
+                 admin_password TEXT DEFAULT '',
+                 map_name TEXT NOT NULL DEFAULT 'TheIsland_WP',
+                 session_name TEXT NOT NULL DEFAULT 'Ark Server',
+                 crossplay INTEGER DEFAULT 1,
+                 pve_mode INTEGER DEFAULT 1,
+                 use_store INTEGER DEFAULT 0
+             );
+             INSERT INTO servers (name, install_path, status, crossplay, pve_mode, use_store)
+             VALUES ('Legacy', 'D:\\Legacy', 'stopped', 0, 0, 1);",
+        )
+        .unwrap();
+
+        Database::run_status_migration(&conn).unwrap();
+        Database::run_schema_repair(&mut conn).unwrap();
+
+        let (status, crossplay, pve_mode, use_store): (String, i32, i32, i32) = conn
+            .query_row(
+                "SELECT status, crossplay, pve_mode, use_store FROM servers WHERE name = 'Legacy'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((status.as_str(), crossplay, pve_mode, use_store), ("stopped", 0, 0, 1));
+        conn.execute("UPDATE servers SET status = 'online' WHERE name = 'Legacy'", [])
+            .expect("online status must be permitted after migration");
+    }
+
+    #[test]
+    fn sanitize_rogue_mod_args_strips_only_invalid_ids() {
+        let raw = "-ServerPlatform=ALL -MapModID=947113 -mods=947113,123456,952876,960144 -crossplay";
+        assert_eq!(
+            sanitize_rogue_mod_args(raw),
+            "-ServerPlatform=ALL -mods=123456 -crossplay"
+        );
+        let clean = "-ServerPlatform=ALL -MapModID=1009169 -mods=1009169,999999";
+        assert_eq!(sanitize_rogue_mod_args(clean), clean);
     }
 }
 

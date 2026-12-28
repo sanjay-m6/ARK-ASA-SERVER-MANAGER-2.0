@@ -432,6 +432,24 @@ fn build_health_report_blocking(
     let servers_base = if cluster.is_ase { "/ase/servers" } else { "/servers" };
     let expected_cluster_norm = normalize_path_cmp(&cluster.cluster_path);
 
+    // 0. Weak/generic Cluster ID warning — ARK matches Obelisk transfers globally by -clusterid, not passwords
+    if is_weak_cluster_id(&cluster.cluster_id_string) {
+        checks.push(ClusterHealthCheckItem {
+            id: "weak_cluster_id".into(),
+            server_id: None,
+            server_name: cluster.name.clone(),
+            severity: "warning".into(),
+            category: "cluster_flags".into(),
+            title: "Generic or short Cluster ID may show unrelated servers".into(),
+            description: "ARK discovers cross-ARK travel servers globally by -clusterid, not by server passwords. Common or short IDs can make strangers' PvP/PvE servers appear in your Obelisk transfer list.".into(),
+            current_value: Some(cluster.cluster_id_string.clone()),
+            expected_value: Some("Unique 12+ character ID (e.g. MyCluster_a4f9c21e)".into()),
+            suggestion: Some("Open Edit Cluster, click Generate Unique ID, save, and restart your cluster servers.".into()),
+            fix_kind: None,
+            settings_route: None,
+        });
+    }
+
     // 1. Shared cluster directory checks (supports spaces & UNC paths)
     if cluster.cluster_path.trim().is_empty() {
         checks.push(ClusterHealthCheckItem {
@@ -2409,6 +2427,32 @@ pub async fn get_cluster_ui_layout(
     Ok(val)
 }
 
+/// Returns true when a Cluster ID is short or generic enough to collide with strangers' public ARK clusters.
+pub(crate) fn is_weak_cluster_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    if trimmed.len() < 12 {
+        return true;
+    }
+    let normalized = trimmed.to_ascii_lowercase().replace(['-', '_', ' '], "");
+    matches!(
+        normalized.as_str(),
+        "cluster"
+            | "mycluster"
+            | "maincluster"
+            | "arkcluster"
+            | "ark"
+            | "pve"
+            | "pvp"
+            | "pvecluster"
+            | "pvpcluster"
+            | "server"
+            | "test"
+            | "testcluster"
+            | "cluster1"
+            | "defaultcluster"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2498,5 +2542,14 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         assert!(report.checks.iter().any(|c| c.id == "cluster_dir_writable" && c.severity == "passed"));
         assert!(report.checks.iter().any(|c| c.id.starts_with("port_conflict_game_port") && c.severity == "critical"));
+    }
+
+    #[test]
+    fn weak_cluster_id_flags_generic_and_short_ids() {
+        assert!(is_weak_cluster_id("MyCluster"));
+        assert!(is_weak_cluster_id("Main_Cluster"));
+        assert!(is_weak_cluster_id("ark"));
+        assert!(is_weak_cluster_id("PVP_Cluster"));
+        assert!(!is_weak_cluster_id("MainCluster_a4f9c21e"));
     }
 }

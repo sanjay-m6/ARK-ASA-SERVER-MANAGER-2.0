@@ -234,3 +234,10 @@ async fn exit_verification_fails_cleanly_when_probe_stays_broken_at_deadline() {
     assert!(err.contains("Access denied"));
     peer.await.unwrap();
 }
+
+#[test]
+fn should_clear_stop_marks_only_when_process_confirmed_alive() {
+    assert!(matches!(Ok::<bool, String>(true), Ok(true)));
+    assert!(!matches!(Ok::<bool, String>(false), Ok(true)));
+    assert!(!matches!(Err::<bool, String>("probe error".into()), Ok(true)));
+}

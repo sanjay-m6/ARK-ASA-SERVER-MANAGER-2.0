@@ -5,6 +5,38 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.3] — 2026-12-29
+
+### Bug Fixes & Stability
+- **Fresh Install SQLite `crossplay` Schema & Legacy Migration Fix (`db/schema.sql`, `db/mod.rs`)**:
+  - Added missing `auto_update`, `update_on_start`, `crossplay`, `pve_mode`, and `use_store` columns to `CREATE TABLE IF NOT EXISTS servers` so creating a new server on a fresh database no longer fails with `"table servers has no column named crossplay"`.
+  - Updated `run_status_migration()` to skip unnecessary table rebuilds when `'online'` is already allowed and dynamically copy all common columns on legacy databases; expanded `run_schema_repair()` to restore missing required columns safely.
+- **Forglar Map Mod IDs, Duplicate `-mods=` & Crash Doctor Attribution Fix (`moddedMapRegistry.ts`, `config_generator.rs`, `process_manager.rs`, `db/mod.rs`, `commands/server.rs`)**:
+  - Replaced invalid Forglar CurseForge IDs (`947113`, `945244`, `952876`) with the official **SnowyTrain_Studio** editions: **Forglar Free (`935835`)** and **Forglar Part I Premium (`1009169`)**.
+  - Added `sanitize_rogue_mod_args()` in DB initialization and `resolve_and_merge_launch_mods_and_args()` in `process_manager.rs` so invalid IDs are stripped, explicit user `-MapModID=` overrides win over defaults, and DB mods + custom `-mods=` merge into at most one `-mods=` and one `-MapModID=` launch argument.
+  - Updated Crash Doctor (`classify_unavailable_mod_issue()`) so Mongoland `960144` is only blamed when `960144`/`mongoland` actually appears in the logs, reporting the real failing mod ID for other `"unavailable mod"` errors.
+- **Clean Shutdown Falsely Marked `'crashed'` Fix (`maintenance.rs`, `guardian.rs`, `process_manager.rs`, `ase/services/launcher.rs`)**:
+  - Marked servers as stopping (`guardian.mark_as_stopping` + `process_manager.set_pending_stop_reason`) before `save_before_exit()`, cleared stop marks on error only while the process is still running, and unregistered servers from Guardian after confirmed exit.
+  - Added `update_handoff_or_adopted_pid()` so PID handoff/adoption never clears an active stop mark; cross-checked `guardian.is_stopping` and DB `status == 'stopped'` in both Guardian auto-restart and the 3s monitor loop; updated ASE `launcher.rs` to target the single PID, respect `guardian.is_stopping(-server_id)`, and treat exit code `0` as `'stopped'`.
+- **`Fix CMD` (Repair SteamCMD) & Install Retry Fix (`services/mod.rs`, `steamcmd.rs`, `commands/server.rs`, `tauri.ts`, `InstallServerDialog.tsx`, `ASEInstallWizard.tsx`, `ServerManager.tsx`)**:
+  - Added non-ASCII fallback path handling for `custom_steamcmd_path` and targeted `repair_steamcmd` / `clear_steamcmd_cache` against `target_install_path`.
+  - Upgraded `SteamCmdService::repair()` with a 5s lock timeout, download-to-memory-first safety, `clear_repair_metadata()` (preserving `steamapps/`), binary size verification, inline repair feedback, loading spinners, **Back to settings** recovery on Step 4 errors, and fixed **Try again** / **Dismiss** to clear `activeTask?.jobId`.
+- **Cluster ID Collision & `-clusterid=` Launch Flag Fix (`commands/cluster.rs`, `commands/cluster_ops.rs`, `EditClusterDialog.tsx`, `ClusterManagerPage.tsx`)**:
+  - Fixed `start_cluster_excluding` and `validate_cluster_configuration` to use the configured `cluster_id_string` (falling back to sanitized cluster name) instead of raw `name` for `-clusterid=`.
+  - Generated collision-resistant unique default Cluster IDs (`<Name>_<8_hex>`) via `generate_unique_cluster_id()`, added **Generate Unique ID** buttons in Create/Edit Cluster dialogs, and added `is_weak_cluster_id()` warnings in Cluster Health Doctor to prevent unrelated servers matching globally over weak IDs.
+- **Compiler Warning Cleanup (`server_installer/job.rs`)**:
+  - Gated the test-only `cancel_install_job` helper with `#[cfg(test)]` to eliminate the `dead_code` warning in non-test builds.
+
+### Performance & Memory Improvements
+- **Aggressive RAM Reduction & Ultra-Low RAM Tray Mode (`i18n/index.ts`, `src/assets/asa-icon.png`, `src/assets/ase-icon.png`, `startup.rs`, `tauri.conf.json`, `db/mod.rs`, `system_analyzer.rs`, `commands/system.rs`, `lib.rs`)**:
+  - Lazy-loaded all 13 non-English locale bundles on demand via `ensureLocaleLoaded()`, shrinking the main JS bundle from **`4,932.77 kB`** (`1,403.72 kB` gzip) to **`1,511.47 kB`** (`457.43 kB` gzip) (**−69.4%**).
+  - Replaced `2.04 MB` `ASA.png` and `2.40 MB` `ASE.png` chrome imports with optimized `128×128` icons (`28.6 KB` / `32.4 KB`).
+  - Applied low-memory WebView2 browser flags consistently across `splash` and `main` (`--renderer-process-limit=1`, `--disable-background-networking`, `--disable-gpu-shader-disk-cache`, `--disk-cache-size=10485760`, `--js-flags=--max-old-space-size=128`).
+  - Bounded SQLite cache (`PRAGMA cache_size = -2000`, `PRAGMA temp_store = FILE`), replaced `System::new_all()`/`refresh_all()` with targeted CPU/memory refreshes, and added `trim_process_tree_working_set()` to trim both the Rust host and child `msedgewebview2.exe` working sets on minimize/Eco Mode.
+  - Added **Ultra-Low RAM Tray Mode** so hiding to tray while Eco Mode is enabled keeps the backend running while releasing the `main` WebView until reopened from the tray.
+
+---
+
 ## [5.2.2] — 2026-12-23
 
 ### Bug Fixes & Stability

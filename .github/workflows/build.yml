@@ -111,19 +111,26 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.2
+            ### ✨ What's New & Fixed in v5.2.3
 
             #### 🐛 Bug Fixes
-            - **Server Stop Regression (`v5.2.0`/`v5.2.1`)**: Unified graceful shutdown (`SaveWorld` → `DoExit`/`Quit` → verified-PID exit) across Server Manager, Cluster Stop, Rolling Restart, Auto-Stop, Routines, Plugin Manager, Discord Control Panel, and Timed Shutdown; fixed unreadable sibling process scans (`exe() == None`) with Admin hints for unreadable target PIDs; added IPv4 + IPv6 endpoint matching and engine-scoped update locks (fixing ASA `#1` vs ASE `#1` collisions); added 10s RCON disconnect timeout, transient teardown probe tolerance, and stopping support for `'unknown'`/`'restarting'` states.
-            - **Mid-Process Install Cancellation (`invalid args 'jobId'`)**: Passed `jobId` cleanly from the Install dialog and Floating Install Center (including keyboard actions), registered cancellation across preflight with `cancel_install_job_and_wait()`, protected existing saves/mods/plugins during cleanup, suppressed duplicate failure toasts on `'cancelled'`, and added **Cancel installation** to `ASEInstallWizard`.
-            - **Windows Notification Tray Logo & Identity**: Registered the explicit Windows AUMID (`DisplayName`, `IconBackgroundColor`, `IconUri` with extracted `app-icon.png`) and dispatched native toasts via `tauri-winrt-notification` (`IconCrop::Square`, `Sound::Default`) so notifications display **ARK Server Manager** and the app icon instead of **Windows PowerShell**.
-            - **Duplicate "Server Online" Notification**: Removed the duplicate log-watcher dispatch so only the 3s monitor loop emits `"Server Online"` once per launch, and fixed ASE `ase_servers` status/name lookup using `id.abs()`.
+            - **Fresh Install `crossplay` Schema Error**: Added missing `auto_update`, `update_on_start`, `crossplay`, `pve_mode`, and `use_store` columns to fresh `servers` tables, made legacy status migrations copy all common columns dynamically, and expanded `run_schema_repair()`.
+            - **Forglar Map Mod IDs, Duplicate `-mods=` & Crash Doctor**: Replaced invalid Forglar IDs (`947113`, `945244`, `952876`) with official **SnowyTrain_Studio** editions (**Free `935835`**, **Premium `1009169`**), stripped invalid IDs on DB init, merged DB mods + custom `-mods=` into a single flag (preserving explicit `-MapModID=`), and fixed Crash Doctor so Mongoland `960144` is only blamed when actually present in logs.
+            - **Clean Shutdown Marked as `'crashed'`**: Set Guardian and Process Manager stop marks before `save_before_exit()`, preserved stop marks across PID handoff/adoption, cross-checked `is_stopping` and DB `'stopped'` status before auto-restart/crash classification, and updated ASE launcher exit handling.
+            - **`Fix CMD` (Repair SteamCMD) & Install Retry**: Added non-ASCII fallback path handling, target-aware `repair_steamcmd` / `clear_steamcmd_cache` (5s lock timeout, memory-first download, safe metadata cleanup preserving `steamapps/`), inline UI feedback, **Back to settings** recovery, and `jobId` cleanup on **Try again** / **Dismiss**.
+            - **Cluster ID Collision & `-clusterid=` Fix**: Used configured `cluster_id_string` (instead of raw cluster name) when launching/validating clusters, generated collision-resistant unique Cluster IDs (`<Name>_<8_hex>`), added **Generate Unique ID** buttons, and warned on weak/generic IDs in Cluster Health Doctor.
+            - **Build Cleanliness**: Gated test-only `cancel_install_job` with `#[cfg(test)]` to clear the non-test `dead_code` warning.
 
-            #### 🚀 New Features
-            - **Backup & Shutdown + Live In-UI Banners**: Added **Backup & Shutdown** to the Stop menu (ASA & ASE) with inline warnings—stops cleanly before creating the backup (skips backup if stop fails; shows dismissible warning if backup fails)—plus live amber **Stopping** and sky **Backing up** banners with ticking `0m Xs` timers.
-            - **First-Class `backing_up` Status Indicator**: Added atomic `'stopping' → 'backing_up'` operation transitions with status-overwrite protection, sky hairline `• Backing up... (0m Xs)` pills matching `• Starting... (0m 0s)` across Server Manager, Dashboard, Cluster Manager, and Backups, and automatic sync to TopBar, Sidebar, BottomBar, and TitleBar.
+            #### ⚡ Performance & Memory Improvements
+            - **Major RAM Reduction & Ultra-Low RAM Tray Mode**: Lazy-loaded 13 non-English i18n locales (**main JS bundle −69.4%**: `4.93 MB` → `1.51 MB`), shrunk chrome icons (`ASA.png`/`ASE.png` `4.44 MB` → `61 KB`), applied low-memory WebView2 flags to `splash` and `main`, bounded SQLite cache (`cache_size = -2000`, `temp_store = FILE`), narrowed `sysinfo` refreshes, added process-tree working-set trimming (host + `msedgewebview2.exe`), and added **Ultra-Low RAM Tray Mode** when Eco Mode hides to tray.
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.2.2 — Stop-Server Fix, Backup & Shutdown, `backing_up` Badge, Cancel Install, Notification Icon & Single Online Alert</summary>
+
+            - **🐛 Bug Fixes**: Unified graceful shutdown (`SaveWorld` → `DoExit`/`Quit` → verified-PID exit) across ASA/ASE views and services; fixed `cancel_installation` `jobId` handling and protected cleanup; registered explicit Windows AUMID + `tauri-winrt-notification` logo; removed duplicate `"Server Online"` log-watcher notification.
+            - **🚀 Features**: Added **Backup & Shutdown** with inline warning banners and first-class sky `• Backing up... (0m Xs)` status badges synced across TopBar, Sidebar, BottomBar, and TitleBar.
+            </details>
             <details>
             <summary>v5.2.1 — Hotfix Discord/RCON/Startup, WPS Splash, Scheduler /unslop & Bottom Bar Support</summary>
 
@@ -137,14 +144,6 @@ jobs:
             - **🐛 Critical Discord Bot Deadlock & Freeze Fix (D1–D10)**: Eliminated all four non-reentrant Tokio `Mutex` self-deadlocks in ASA/ASE chat relay, released config/shard locks around HTTP/RCON/DB/shutdown, added `bridge_core.rs` lifecycle/backoff/cancellation, cached system metrics (15s TTL), coalesced dashboard refreshes, bounded `CommandExecutor`, fixed echo filtering and ASE negative RCON IDs, and added `BridgeHealthSnapshot` diagnostics.
             - **🗺️ Cluster Topology Rework & Repair Pass**: Interactive topology canvas, inspector, health/activity panels, `ClusterSyncWizard`, `ClusterBackupDialog`, `RollingRestartDialog`, `SelectiveRestoreModal`, 8 MB Windows stack, backup safety & SteamCMD serialization, and virtualized log streaming.
             - **🎨 UI Polish**: Redesigned Crash Doctor & Map Recovery and polished Logs Console.
-            </details>
-            <details>
-            <summary>v5.1.1 — Stability, Deadlock, Shutdown, Status Sync & UI Hotfix</summary>
-
-            - **🐛 Freeze & Deadlock Fix (ASM-001)**: Fixed `v5.1.0` SQLite mutex self-deadlock on `online` transition, Guardian AB/BA lock inversion, blocking shutdown sleep, Discord HTTP timeouts, and notification listener dedup/cleanup.
-            - **🎮 Per-Server Controls & RCON `DoExit` (ASM-002, ASM-003)**: Independent per-server operation states, bounded `send_shutdown_command`, and PID-verified `'stopped'` transitions (ASA & ASE).
-            - **🌐 Visibility & Config Safety (ASM-004, ASM-005)**: Separated process/RCON/A2S/listing diagnostics and added atomic INI writes with revision/sidecar guards.
-            - **🎨 UI & Localization (ASM-006)**: Fixed header layout, chrome status sync (`serverStatus.ts`), static Config Editor sidebars, and 14-locale translations.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

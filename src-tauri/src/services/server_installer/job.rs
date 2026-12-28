@@ -103,6 +103,7 @@ impl Drop for JobRegistration {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn cancel_install_job(id: &str) -> Result<(), String> {
     cancel_install_job_with_options(id, false, false).map(|_| ())
 }

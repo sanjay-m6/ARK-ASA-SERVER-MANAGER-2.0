@@ -78,6 +78,18 @@ fn show_main_window_and_focus(app: &tauri::AppHandle) {
     } else if let Some(splash) = app.get_webview_window(startup::SPLASH_WINDOW_LABEL) {
         let _ = splash.show();
         let _ = splash.set_focus();
+    } else if app.try_state::<AppState>().is_some() {
+        // Ultra-Low RAM Tray Mode suspended/destroyed the WebView; recreate it cleanly.
+        let (disable_gpu, is_admin) = app
+            .try_state::<startup::StartupState>()
+            .map(|st| (st.disable_gpu, st.is_admin))
+            .unwrap_or((false, false));
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Err(e) = create_main_window_resilient(&h, disable_gpu, is_admin, true) {
+                eprintln!("⚠️ Failed to restore main window from Ultra-Low RAM Tray Mode: {}", e);
+            }
+        });
     }
 }
 
@@ -568,23 +580,67 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         None => return,
                     };
 
-                    let minimize_to_tray = {
+                    let (minimize_to_tray, ultra_low_ram_tray) = {
                         if let Ok(db_guard) = state.db.lock() {
                             if let Ok(conn) = db_guard.get_connection() {
-                                conn.query_row(
-                                    "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
-                                    [],
-                                    |row| row.get::<_, String>(0)
-                                ).map(|v| v == "true").unwrap_or(false)
-                            } else { false }
-                        } else { false }
+                                let min = conn
+                                    .query_row(
+                                        "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
+                                        [],
+                                        |row| row.get::<_, String>(0),
+                                    )
+                                    .map(|v| v == "true")
+                                    .unwrap_or(false);
+                                let eco = conn
+                                    .query_row(
+                                        "SELECT value FROM settings WHERE key = 'eco_mode_enabled'",
+                                        [],
+                                        |row| row.get::<_, String>(0),
+                                    )
+                                    .map(|v| v == "true")
+                                    .unwrap_or(false);
+                                let ultra = conn
+                                    .query_row(
+                                        "SELECT value FROM settings WHERE key = 'ultra_low_ram_tray'",
+                                        [],
+                                        |row| row.get::<_, String>(0),
+                                    )
+                                    .map(|v| v == "true")
+                                    .unwrap_or(false);
+                                (min, ultra || eco)
+                            } else {
+                                (false, false)
+                            }
+                        } else {
+                            (false, false)
+                        }
                     };
 
                     if minimize_to_tray {
-                        let _ = window.hide();
-                        api.prevent_close();
+                        if ultra_low_ram_tray || commands::system::is_eco_mode_active() {
+                            // Ultra-Low RAM Tray Mode: destroy the WebView window so all
+                            // msedgewebview2.exe processes exit (total RAM drops well below 50 MB)
+                            // while all Rust background services stay alive.
+                            println!("💤 [Ultra-Low RAM Tray Mode] Suspending WebView window to minimize RAM...");
+                            tauri::async_runtime::spawn_blocking(
+                                commands::system::trim_process_tree_working_set,
+                            );
+                        } else {
+                            let _ = window.hide();
+                            api.prevent_close();
+                            tauri::async_runtime::spawn_blocking(
+                                commands::system::trim_process_tree_working_set,
+                            );
+                        }
                     } else {
                         println!("🚪 Application closing — keeping running server processes active in background...");
+                    }
+                }
+                tauri::WindowEvent::Resized(_) => {
+                    if window.label() == "main" && window.is_minimized().unwrap_or(false) {
+                        tauri::async_runtime::spawn_blocking(
+                            commands::system::trim_process_tree_working_set,
+                        );
                     }
                 }
                 tauri::WindowEvent::Destroyed => {
@@ -1195,12 +1251,62 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
               commands::boost::deactivate_ase_boost_profile,
         ])
         .build(tauri::generate_context!())?
-        .run(|_app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                crate::utils::single_instance::set_window_ready(false);
-                crate::utils::single_instance::cleanup_active_runtime(
-                    &crate::utils::single_instance::default_runtime_dir(),
-                );
+        .run(|app_handle, event| {
+            match event {
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    // Keep the Rust host alive when Ultra-Low RAM Tray Mode destroys the main WebView.
+                    if !FORCE_EXIT.load(Ordering::SeqCst)
+                        && app_handle.tray_by_id("main-tray").is_some()
+                    {
+                        let keep_alive = app_handle
+                            .try_state::<AppState>()
+                            .and_then(|st| {
+                                st.db.lock().ok().and_then(|db| {
+                                    db.get_connection().ok().map(|conn| {
+                                        let min = conn
+                                            .query_row(
+                                                "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .map(|v| v == "true")
+                                            .unwrap_or(false);
+                                        let eco = conn
+                                            .query_row(
+                                                "SELECT value FROM settings WHERE key = 'eco_mode_enabled'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .map(|v| v == "true")
+                                            .unwrap_or(false);
+                                        let ultra = conn
+                                            .query_row(
+                                                "SELECT value FROM settings WHERE key = 'ultra_low_ram_tray'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .map(|v| v == "true")
+                                            .unwrap_or(false);
+                                        min && (eco || ultra || commands::system::is_eco_mode_active())
+                                    })
+                                })
+                            })
+                            .unwrap_or(false);
+                        if keep_alive {
+                            api.prevent_exit();
+                            tauri::async_runtime::spawn_blocking(
+                                commands::system::trim_process_tree_working_set,
+                            );
+                        }
+                    }
+                }
+                tauri::RunEvent::Exit => {
+                    crate::utils::single_instance::set_window_ready(false);
+                    crate::utils::single_instance::cleanup_active_runtime(
+                        &crate::utils::single_instance::default_runtime_dir(),
+                    );
+                }
+                _ => {}
             }
         });
     Ok(())

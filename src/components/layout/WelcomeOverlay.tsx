@@ -3,8 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useGameStore } from '../../stores/gameStore';
 import { ArrowRight, Check } from 'lucide-react';
-import asaLogo from '../../assets/ASA.png';
-import aseLogo from '../../assets/ASE.png';
+import asaLogo from '../../assets/asa-icon.png';
+import aseLogo from '../../assets/ase-icon.png';
 import { cn } from '../../utils/helpers';
 
 const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;

@@ -145,6 +145,9 @@ export default function InstallServerDialog({ onClose }: Props) {
     const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);
     const [showCancelMenu, setShowCancelMenu] = useState(false);
     const [isCancelling, setIsCancelling] = useState(false);
+    const [isRepairingSteamcmd, setIsRepairingSteamcmd] = useState(false);
+    const [isClearingCache, setIsClearingCache] = useState(false);
+    const [repairFeedback, setRepairFeedback] = useState<{ ok: boolean; text: string } | null>(null);
     const [hardwareSpecs, setHardwareSpecs] = useState<SystemHardwareSpecs | null>(null);
 
     const { servers } = useServerStore();
@@ -1456,43 +1459,110 @@ export default function InstallServerDialog({ onClose }: Props) {
                                             <div className="flex flex-wrap justify-center gap-2 pt-1">
                                                 <button
                                                     type="button"
-                                                    onClick={() => { removeInstall(formData.installPath); handleInstall(); }}
-                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer"
+                                                    disabled={isRepairingSteamcmd || isClearingCache}
+                                                    onClick={() => {
+                                                        setRepairFeedback(null);
+                                                        removeInstall(activeTask?.jobId || formData.installPath);
+                                                        handleInstall();
+                                                    }}
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#30a46c] hover:bg-[#38b87b] text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer disabled:opacity-50"
                                                 >
                                                     <Zap className="w-3.5 h-3.5" strokeWidth={1.5} />
                                                     {t('dialogs.installServer.tryAgain', 'Try again')}
                                                 </button>
                                                 <button
                                                     type="button"
+                                                    disabled={isRepairingSteamcmd || isClearingCache}
                                                     onClick={async () => {
+                                                        setIsRepairingSteamcmd(true);
+                                                        setRepairFeedback(null);
                                                         try {
                                                             const { repairSteamcmd } = await import('../../utils/tauri');
                                                             toast.loading(t('dialogs.installServer.repairing', 'Repairing SteamCMD...'), { id: 'repair' });
-                                                            await repairSteamcmd();
-                                                            toast.success(t('dialogs.installServer.repaired', 'SteamCMD repaired. Try installing again.'), { id: 'repair' });
-                                                        } catch (e) { toast.error(t('dialogs.installServer.repairFailed', { defaultValue: 'Repair failed: {{error}}', error: String(e) }), { id: 'repair' }); }
+                                                            const repairedDir = await repairSteamcmd(formData.installPath);
+                                                            const okText = t('dialogs.installServer.repairedPath', {
+                                                                defaultValue: 'SteamCMD repaired at {{path}}. Click Try again to install.',
+                                                                path: repairedDir,
+                                                            });
+                                                            setRepairFeedback({ ok: true, text: okText });
+                                                            toast.success(okText, { id: 'repair' });
+                                                        } catch (e) {
+                                                            const errText = t('dialogs.installServer.repairFailed', { defaultValue: 'Repair failed: {{error}}', error: String(e) });
+                                                            setRepairFeedback({ ok: false, text: errText });
+                                                            toast.error(errText, { id: 'repair' });
+                                                        } finally {
+                                                            setIsRepairingSteamcmd(false);
+                                                        }
                                                     }}
-                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#e5933a] hover:bg-amber-400 text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer"
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[#e5933a] hover:bg-amber-400 text-slate-950 rounded-lg font-semibold transition-colors text-xs cursor-pointer disabled:opacity-50"
                                                 >
-                                                    <Settings className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                                    {t('dialogs.installServer.repairSteamcmd', 'Repair SteamCMD')}
+                                                    {isRepairingSteamcmd ? (
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                                                    ) : (
+                                                        <Settings className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    )}
+                                                    {isRepairingSteamcmd
+                                                        ? t('dialogs.installServer.repairing', 'Repairing SteamCMD...')
+                                                        : t('dialogs.installServer.repairSteamcmd', 'Repair SteamCMD')}
                                                 </button>
                                                 <button
                                                     type="button"
+                                                    disabled={isRepairingSteamcmd || isClearingCache}
                                                     onClick={async () => {
+                                                        setIsClearingCache(true);
+                                                        setRepairFeedback(null);
                                                         try {
                                                             const { clearSteamcmdCache } = await import('../../utils/tauri');
                                                             toast.loading(t('dialogs.installServer.clearingCache', 'Clearing cache...'), { id: 'cache' });
-                                                            await clearSteamcmdCache();
-                                                            toast.success(t('dialogs.installServer.cacheCleared', 'Cache cleared. Try installing again.'), { id: 'cache' });
-                                                        } catch (e) { toast.error(t('dialogs.installServer.clearCacheFailed', { defaultValue: 'Clear cache failed: {{error}}', error: String(e) }), { id: 'cache' }); }
+                                                            await clearSteamcmdCache(formData.installPath);
+                                                            const okText = t('dialogs.installServer.cacheCleared', 'Cache cleared. Try installing again.');
+                                                            setRepairFeedback({ ok: true, text: okText });
+                                                            toast.success(okText, { id: 'cache' });
+                                                        } catch (e) {
+                                                            const errText = t('dialogs.installServer.clearCacheFailed', { defaultValue: 'Clear cache failed: {{error}}', error: String(e) });
+                                                            setRepairFeedback({ ok: false, text: errText });
+                                                            toast.error(errText, { id: 'cache' });
+                                                        } finally {
+                                                            setIsClearingCache(false);
+                                                        }
                                                     }}
-                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg font-medium transition-colors text-xs cursor-pointer"
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-primary)] rounded-lg font-medium transition-colors text-xs cursor-pointer disabled:opacity-50"
                                                 >
-                                                    <HardDrive className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                                    {t('dialogs.installServer.clearCache', 'Clear cache')}
+                                                    {isClearingCache ? (
+                                                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                                                    ) : (
+                                                        <HardDrive className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    )}
+                                                    {isClearingCache
+                                                        ? t('dialogs.installServer.clearingCache', 'Clearing cache...')
+                                                        : t('dialogs.installServer.clearCache', 'Clear cache')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isRepairingSteamcmd || isClearingCache}
+                                                    onClick={() => {
+                                                        setRepairFeedback(null);
+                                                        removeInstall(activeTask?.jobId || formData.installPath);
+                                                        setStep(2);
+                                                    }}
+                                                    className="flex items-center gap-1.5 px-4 h-9 bg-[var(--bg-deep)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg font-medium transition-colors text-xs cursor-pointer disabled:opacity-50"
+                                                >
+                                                    <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                                    {t('dialogs.installServer.backToSettings', 'Back to settings')}
                                                 </button>
                                             </div>
+                                            {repairFeedback && (
+                                                <div
+                                                    role="status"
+                                                    className={`max-w-md mx-auto rounded-lg border px-3 py-2 text-xs ${
+                                                        repairFeedback.ok
+                                                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                                                            : 'bg-red-500/10 border-red-500/30 text-red-400'
+                                                    }`}
+                                                >
+                                                    {repairFeedback.text}
+                                                </div>
+                                            )}
 
                                             {/* Diagnostic Tips */}
                                             <div className="text-left bg-[var(--bg-deep)] border border-[var(--border)] rounded-lg p-3.5 text-xs space-y-1 max-w-md mx-auto">

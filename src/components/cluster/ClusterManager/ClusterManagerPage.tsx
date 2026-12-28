@@ -657,7 +657,7 @@ export function ClusterManagerPage({
                     newClusterName.trim(),
                     newClusterServers,
                     newClusterPath.trim() || undefined,
-                    newClusterIdStr.trim() || newClusterName.trim().replace(/\s+/g, '_'),
+                    newClusterIdStr.trim() || undefined,
                     true
                 );
             }
@@ -961,12 +961,27 @@ export function ClusterManagerPage({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                                 <label className="space-y-1 block">
                                     <span className="text-[var(--text-secondary)]">Cluster Name</span>
-                                    <input type="text" value={newClusterName} onChange={(e) => { setNewClusterName(e.target.value); if (!newClusterIdStr) setNewClusterIdStr(e.target.value.replace(/\s+/g, '_')); }} className="w-full h-9 px-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-primary)]" placeholder="The Enclosure" />
+                                    <input type="text" value={newClusterName} onChange={(e) => setNewClusterName(e.target.value)} className="w-full h-9 px-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] text-[var(--text-primary)]" placeholder="The Enclosure" />
                                 </label>
                                 {!isAse && (
                                     <label className="space-y-1 block">
-                                        <span className="text-[var(--text-secondary)]">Cluster ID (-clusterid)</span>
-                                        <input type="text" value={newClusterIdStr} onChange={(e) => setNewClusterIdStr(e.target.value)} className="w-full h-9 px-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] font-mono text-[var(--text-primary)]" placeholder="The_Enclosure" />
+                                        <span className="text-[var(--text-secondary)]">Cluster ID (optional — auto-generated unique)</span>
+                                        <div className="flex gap-1.5">
+                                            <input type="text" value={newClusterIdStr} onChange={(e) => setNewClusterIdStr(e.target.value)} className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[var(--bg-deep)] border border-[var(--border)] font-mono text-[var(--text-primary)]" placeholder="Auto unique (e.g. Enclosure_a4f9c21e)" />
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const base = (newClusterName.trim() || 'ARKCluster').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'ARKCluster';
+                                                    const buf = new Uint32Array(1);
+                                                    crypto.getRandomValues(buf);
+                                                    setNewClusterIdStr(`${base}_${buf[0].toString(16).padStart(8, '0')}`);
+                                                }}
+                                                className="h-9 px-2.5 rounded-lg bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-sky-400 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                                                title="Generate a unique Cluster ID so unrelated public servers cannot appear in Obelisk travel lists"
+                                            >
+                                                Unique ID
+                                            </button>
+                                        </div>
                                     </label>
                                 )}
                             </div>

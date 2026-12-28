@@ -3,19 +3,6 @@ import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 
 import en from './locales/en.json';
-import de from './locales/de.json';
-import fr from './locales/fr.json';
-import es from './locales/es.json';
-import it from './locales/it.json';
-import ptBR from './locales/pt-BR.json';
-import ru from './locales/ru.json';
-import tr from './locales/tr.json';
-import ja from './locales/ja.json';
-import ko from './locales/ko.json';
-import zhCN from './locales/zh-CN.json';
-import zhTW from './locales/zh-TW.json';
-import ta from './locales/ta.json';
-import km from './locales/km.json';
 
 export const supportedLanguages = [
     { code: 'en', name: 'English', nativeName: 'English', flag: 'EN' },
@@ -36,25 +23,65 @@ export const supportedLanguages = [
 
 export type LanguageCode = typeof supportedLanguages[number]['code'];
 
+const localeLoaders: Partial<Record<LanguageCode, () => Promise<{ default: Record<string, unknown> }>>> = {
+    de: () => import('./locales/de.json'),
+    fr: () => import('./locales/fr.json'),
+    es: () => import('./locales/es.json'),
+    it: () => import('./locales/it.json'),
+    'pt-BR': () => import('./locales/pt-BR.json'),
+    ru: () => import('./locales/ru.json'),
+    tr: () => import('./locales/tr.json'),
+    ja: () => import('./locales/ja.json'),
+    ko: () => import('./locales/ko.json'),
+    'zh-CN': () => import('./locales/zh-CN.json'),
+    'zh-TW': () => import('./locales/zh-TW.json'),
+    ta: () => import('./locales/ta.json'),
+    km: () => import('./locales/km.json'),
+};
+
+const pendingLocaleLoads = new Map<string, Promise<void>>();
+
+/**
+ * Lazily loads non-English translation bundles on demand so unused locales
+ * are never parsed into WebView2's V8 heap at startup.
+ * Returns `true` only when a new bundle was actually added.
+ */
+export function ensureLocaleLoaded(lng?: string): Promise<boolean> {
+    if (!lng || lng === 'en') return Promise.resolve(false);
+    const exact = supportedLanguages.find((l) => l.code.toLowerCase() === lng.toLowerCase())?.code;
+    const base = lng.split('-')[0].toLowerCase();
+    const target: LanguageCode | undefined =
+        exact ?? supportedLanguages.find((l) => l.code.toLowerCase() === base)?.code;
+
+    if (!target || target === 'en') return Promise.resolve(false);
+    if (i18n.hasResourceBundle(target, 'translation')) return Promise.resolve(false);
+
+    const existing = pendingLocaleLoads.get(target);
+    if (existing) return existing.then(() => false);
+
+    const loader = localeLoaders[target];
+    if (!loader) return Promise.resolve(false);
+
+    const task = loader()
+        .then((mod) => {
+            i18n.addResourceBundle(target, 'translation', mod.default, true, true);
+        })
+        .catch((err) => {
+            console.warn(`[i18n] Failed to load locale "${target}":`, err);
+        })
+        .finally(() => {
+            pendingLocaleLoads.delete(target);
+        });
+    pendingLocaleLoads.set(target, task);
+    return task.then(() => i18n.hasResourceBundle(target, 'translation'));
+}
+
 i18n
     .use(LanguageDetector)
     .use(initReactI18next)
     .init({
         resources: {
             en: { translation: en },
-            de: { translation: de },
-            fr: { translation: fr },
-            es: { translation: es },
-            it: { translation: it },
-            'pt-BR': { translation: ptBR },
-            ru: { translation: ru },
-            tr: { translation: tr },
-            ja: { translation: ja },
-            ko: { translation: ko },
-            'zh-CN': { translation: zhCN },
-            'zh-TW': { translation: zhTW },
-            ta: { translation: ta },
-            km: { translation: km },
         },
         fallbackLng: 'en',
         interpolation: {
@@ -84,7 +111,35 @@ const applyDocumentLanguage = (lng?: string) => {
     document.documentElement.classList.toggle('lang-cjk', isCjk);
 };
 
-i18n.on('languageChanged', applyDocumentLanguage);
-applyDocumentLanguage(i18n.language);
+// Automatically lazy-load any non-English locale requested at runtime or detected on boot.
+const originalChangeLanguage = i18n.changeLanguage.bind(i18n);
+i18n.changeLanguage = ((lng?: string, callback?: Parameters<typeof originalChangeLanguage>[1]) => {
+    if (lng && lng !== 'en' && !i18n.hasResourceBundle(lng, 'translation')) {
+        return ensureLocaleLoaded(lng).then(() => originalChangeLanguage(lng, callback));
+    }
+    return originalChangeLanguage(lng, callback);
+}) as typeof i18n.changeLanguage;
+
+i18n.on('languageChanged', (lng) => {
+    applyDocumentLanguage(lng);
+    if (lng && lng !== 'en') {
+        void ensureLocaleLoaded(lng).then((added) => {
+            if (added && i18n.language === lng) {
+                i18n.emit('languageChanged', lng);
+            }
+        });
+    }
+});
+
+if (i18n.language && i18n.language !== 'en') {
+    void ensureLocaleLoaded(i18n.language).then((added) => {
+        applyDocumentLanguage(i18n.language);
+        if (added) {
+            i18n.emit('languageChanged', i18n.language);
+        }
+    });
+} else {
+    applyDocumentLanguage(i18n.language);
+}
 
 export default i18n;

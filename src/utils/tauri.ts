@@ -119,12 +119,16 @@ export interface SteamCmdHealth {
     installPath: string;
 }
 
-export async function repairSteamcmd(): Promise<void> {
-    return await invoke('repair_steamcmd');
+export async function repairSteamcmd(targetInstallPath?: string): Promise<string> {
+    return await invoke('repair_steamcmd', {
+        targetInstallPath: targetInstallPath || undefined,
+    });
 }
 
-export async function clearSteamcmdCache(): Promise<void> {
-    return await invoke('clear_steamcmd_cache');
+export async function clearSteamcmdCache(targetInstallPath?: string): Promise<void> {
+    return await invoke('clear_steamcmd_cache', {
+        targetInstallPath: targetInstallPath || undefined,
+    });
 }
 
 export async function getSteamcmdHealth(): Promise<SteamCmdHealth> {

@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const SPLASH_WINDOW_LABEL: &str = "splash";
 pub const MAIN_WINDOW_LABEL: &str = "main";
-pub const DEFAULT_BROWSER_ARGS: &str = "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api";
+pub const DEFAULT_BROWSER_ARGS: &str = "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --renderer-process-limit=1 --disable-background-networking --disable-gpu-shader-disk-cache --disk-cache-size=10485760 --js-flags=--max-old-space-size=128";
 pub const TOTAL_CRITICAL_STEPS: u8 = 5;
 const MAIN_READY_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(20);
 const WINDOW_STATE_FILE: &str = "window_state.json";

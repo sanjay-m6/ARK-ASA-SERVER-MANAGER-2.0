@@ -321,6 +321,9 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
             "Force stop could not confirm process exit for server #{id}. Check Task Manager and retry."
         ));
     }
+    if let Some(guardian) = app.try_state::<GuardianState>() {
+        guardian.0.lock().await.unregister_server(key).await;
+    }
     Ok(true)
 }
 
@@ -440,30 +443,60 @@ pub(crate) async fn shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool
     let mut client = stop.take_client(&host, port, password).await
         .map_err(|e| format!("Could not connect to server #{id} for SaveWorld. {e}. Check RCON settings or use Stop -> Force Stop after checking players and backups."))?;
 
-    log::info!("[Stop] Saving world for server {key}");
-    save_before_exit(&mut client).await.map_err(|e| {
-        format!("SaveWorld failed for server #{id}. {e}. No exit command was sent.")
-    })?;
-    let current = find_matching_server_pids(app, id, ase).await?;
-    if !current.running() {
-        return Ok(true);
-    }
-    if !current.members.iter().any(|pid| processes.members.contains(pid)) {
-        return Err(format!("The running process for server #{id} changed during SaveWorld. Check its status and retry."));
-    }
-
+    // Mark server as intentionally stopping BEFORE SaveWorld so any exit during or
+    // right after saving is never misclassified as a crash by Guardian or ProcessManager.
     if let Some(guardian) = app.try_state::<GuardianState>() {
         guardian.0.lock().await.mark_as_stopping(key).await;
     }
     state.process_manager.set_pending_stop_reason(key, StopReason::UserAction);
 
-    log::info!("[Stop] Sending DoExit once to server {key}");
-    let result = send_exit_and_verify(&mut client, id, EXIT_TIMEOUT, || running(app, id, ase)).await;
-    if result.is_err() {
+    log::info!("[Stop] Saving world for server {key}");
+    if let Err(e) = save_before_exit(&mut client).await {
+        // Only clear stop marks if the server is confirmed still running.
+        if matches!(running(app, id, ase).await, Ok(true)) {
+            if let Some(guardian) = app.try_state::<GuardianState>() {
+                guardian.0.lock().await.clear_stopping(key).await;
+            }
+            state.process_manager.clear_pending_stop_reason(key);
+        }
+        return Err(format!(
+            "SaveWorld failed for server #{id}. {e}. No exit command was sent."
+        ));
+    }
+    let current = find_matching_server_pids(app, id, ase).await?;
+    if !current.running() {
+        if let Some(guardian) = app.try_state::<GuardianState>() {
+            guardian.0.lock().await.unregister_server(key).await;
+        }
+        return Ok(true);
+    }
+    if !current.members.iter().any(|pid| processes.members.contains(pid)) {
         if let Some(guardian) = app.try_state::<GuardianState>() {
             guardian.0.lock().await.clear_stopping(key).await;
         }
         state.process_manager.clear_pending_stop_reason(key);
+        return Err(format!("The running process for server #{id} changed during SaveWorld. Check its status and retry."));
+    }
+
+    log::info!("[Stop] Sending DoExit once to server {key}");
+    let result = send_exit_and_verify(&mut client, id, EXIT_TIMEOUT, || running(app, id, ase)).await;
+    match &result {
+        Ok(()) => {
+            if let Some(guardian) = app.try_state::<GuardianState>() {
+                // Keep stopping_servers sticky until the next fresh launch; just stop heartbeat tracking.
+                guardian.0.lock().await.unregister_server(key).await;
+            }
+        }
+        Err(_) => {
+            // Only clear stop marks when the process is confirmed still alive.
+            // If it already exited or is mid-teardown, keep the mark so it never triggers a false crash.
+            if matches!(running(app, id, ase).await, Ok(true)) {
+                if let Some(guardian) = app.try_state::<GuardianState>() {
+                    guardian.0.lock().await.clear_stopping(key).await;
+                }
+                state.process_manager.clear_pending_stop_reason(key);
+            }
+        }
     }
     result.map(|()| true)
 }

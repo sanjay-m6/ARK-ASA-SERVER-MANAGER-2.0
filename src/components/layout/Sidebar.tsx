@@ -32,8 +32,8 @@ import { cn } from '../../utils/helpers';
 import { useServerStore } from '../../stores/serverStore';
 import { useAseServerStore } from '../../ase/stores/aseServerStore';
 import { useGameStore } from '../../stores/gameStore';
-import asaLogo from '../../assets/ASA.png';
-import aseLogo from '../../assets/ASE.png';
+import asaLogo from '../../assets/asa-icon.png';
+import aseLogo from '../../assets/ase-icon.png';
 import DiscordIcon from '../ui/DiscordIcon';
 import { getEngineTheme } from '../../utils/gameTheme';
 import {

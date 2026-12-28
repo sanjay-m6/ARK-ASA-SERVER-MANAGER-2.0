@@ -144,10 +144,24 @@ impl AseLauncher {
         let mut is_process_alive = false;
         if let Some(pid) = process_id {
             use sysinfo::System;
+            let target_pid = sysinfo::Pid::from_u32(pid);
             let mut sys = System::new();
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-            is_process_alive = sys.process(sysinfo::Pid::from_u32(pid)).is_some();
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), false);
+            is_process_alive = sys.process(target_pid).is_some();
         }
+
+        let is_guardian_stopping = {
+            use tauri::Manager;
+            state
+                .app_handle
+                .try_state::<crate::services::guardian::GuardianState>()
+                .and_then(|g| {
+                    g.0.try_lock().ok().and_then(|svc| {
+                        svc.stopping_servers.try_lock().ok().map(|s| s.contains(&-server_id))
+                    })
+                })
+                .unwrap_or(false)
+        };
 
         let local_ip = Self::get_local_ip().to_string();
         let is_query_reachable = crate::services::network::query_server("127.0.0.1", query_port)
@@ -172,6 +186,8 @@ impl AseLauncher {
                     } else {
                         "starting".to_string()
                     }
+                } else if is_guardian_stopping {
+                    "stopped".to_string()
                 } else {
                     "crashed".to_string()
                 }
@@ -179,6 +195,8 @@ impl AseLauncher {
             "online" | "running" => {
                 if is_process_alive {
                     "online".to_string()
+                } else if is_guardian_stopping {
+                    "stopped".to_string()
                 } else {
                     "crashed".to_string()
                 }
@@ -798,7 +816,7 @@ impl AseLauncher {
                     false
                 };
 
-                let status_str = if is_stopping { "stopped" } else { "crashed" };
+                let status_str = if is_stopping || exit_code == 0 { "stopped" } else { "crashed" };
                 println!("📢 [ASE] Server {} process exited (code {}). Status marked as '{}'.", server_id, exit_code, status_str);
 
                 if let Some(state) = app_for_guard.try_state::<crate::AppState>() {

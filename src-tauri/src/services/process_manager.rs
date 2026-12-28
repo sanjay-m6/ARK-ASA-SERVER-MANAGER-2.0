@@ -1374,14 +1374,18 @@ impl ProcessManager {
                             for (server_id, new_pid, server_type) in db_pid_updates {
                                 let guardian_inner = guardian.0.clone();
                                 let app_clone = monitor_handle.clone();
-                                let is_ase = server_type == "ASE";
+                                let key = if server_type == "ASE" { -server_id.abs() } else { server_id };
+                                let stop_reasons_ref = monitor_stop_reasons.clone();
                                 tauri::async_runtime::spawn(async move {
-                                    let guard = guardian_inner.lock().await;
-                                    if is_ase {
-                                        guard.register_ase_server(app_clone, server_id, new_pid).await;
-                                    } else {
-                                        guard.register_server(app_clone, server_id, new_pid).await;
+                                    if stop_reasons_ref
+                                        .lock()
+                                        .map(|r| r.contains_key(&server_id) || r.contains_key(&key))
+                                        .unwrap_or(false)
+                                    {
+                                        return;
                                     }
+                                    let guard = guardian_inner.lock().await;
+                                    guard.update_handoff_or_adopted_pid(app_clone, key, new_pid).await;
                                 });
                             }
                         }
@@ -1672,7 +1676,32 @@ impl ProcessManager {
                     // If the parent/launcher process exited (even with code 0 or 1), but the actual
                     // game server is still active (reachable on query port or port is still bound),
                     // this is an authorized process handoff, NOT a crash/stop.
-                    let status = if is_authorized {
+                    // Cross-check Guardian stopping mark and persisted DB status off-lock so an
+                    // intentional shutdown (e.g. adopted PID exiting with -1) is never flagged 'crashed'.
+                    let guardian_is_stopping = monitor_handle
+                        .try_state::<crate::services::guardian::GuardianState>()
+                        .and_then(|g| g.0.try_lock().ok().and_then(|svc| {
+                            svc.stopping_servers.try_lock().ok().map(|s| s.contains(&id))
+                        }))
+                        .unwrap_or(false);
+                    let db_already_stopped = monitor_handle
+                        .try_state::<AppState>()
+                        .and_then(|st| st.db.lock().ok().and_then(|db| {
+                            db.get_connection().ok().and_then(|conn| {
+                                let table = if id < 0 { "ase_servers" } else { "servers" };
+                                conn.query_row(
+                                    &format!("SELECT status FROM {table} WHERE id = ?1"),
+                                    [id.abs()],
+                                    |r| r.get::<_, String>(0),
+                                )
+                                .ok()
+                                .map(|s| s.eq_ignore_ascii_case("stopped"))
+                            })
+                        }))
+                        .unwrap_or(false);
+                    let treated_as_authorized = is_authorized || guardian_is_stopping || db_already_stopped;
+
+                    let status = if treated_as_authorized {
                         "stopped"
                     } else if exit_code == 0 {
                         // Exit code 0 is STATUS_SUCCESS. It is NEVER a crash!
@@ -1715,7 +1744,7 @@ impl ProcessManager {
                     );
 
                     // Send Discord webhook ONLY for genuine unexpected crashes
-                    if status == "crashed" && !is_authorized {
+                    if status == "crashed" && !treated_as_authorized {
                         let wh_handle = monitor_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let name = get_server_name(&wh_handle, id);
@@ -1789,7 +1818,7 @@ impl ProcessManager {
                     );
 
                     // If server crashed unexpectedly, immediately trigger Guardian auto-recovery
-                    if status == "crashed" && !is_authorized {
+                    if status == "crashed" && !treated_as_authorized {
                         if let Some(guardian_state) = monitor_handle.try_state::<crate::services::guardian::GuardianState>() {
                             let guardian_inner = guardian_state.0.clone();
                             let gh = monitor_handle.clone();
@@ -1973,14 +2002,18 @@ impl ProcessManager {
                             for &(_, db_id, ref server_type, pid, _) in &adopted_entries {
                                 let guardian_inner = guardian.0.clone();
                                 let app_clone = monitor_handle.clone();
-                                let is_ase = server_type == "ASE";
+                                let key = if server_type == "ASE" { -db_id.abs() } else { db_id };
+                                let stop_reasons_ref = monitor_stop_reasons.clone();
                                 tauri::async_runtime::spawn(async move {
-                                    let guard = guardian_inner.lock().await;
-                                    if is_ase {
-                                        guard.register_ase_server(app_clone, db_id, pid).await;
-                                    } else {
-                                        guard.register_server(app_clone, db_id, pid).await;
+                                    if stop_reasons_ref
+                                        .lock()
+                                        .map(|r| r.contains_key(&key) || r.contains_key(&db_id))
+                                        .unwrap_or(false)
+                                    {
+                                        return;
                                     }
+                                    let guard = guardian_inner.lock().await;
+                                    guard.update_handoff_or_adopted_pid(app_clone, key, pid).await;
                                 });
                             }
                         }
@@ -2275,7 +2308,7 @@ impl ProcessManager {
         };
 
         // Purge any rogue / unavailable mod folders on disk (e.g. Mongoland 960144)
-        for rogue_id in &["960144", "982315", "980421"] {
+        for rogue_id in ROGUE_OR_INVALID_MOD_IDS {
             let r_path1 = install_path
                 .join("ShooterGame")
                 .join("Binaries")
@@ -2296,99 +2329,18 @@ impl ProcessManager {
             }
         }
 
-        // Always strip known rogue / unavailable mods from server launch list
-        valid_mods.retain(|m| m != "960144" && m != "982315" && m != "980421");
-
-        // DYNAMIC MAP MOD DETECTION & AUTO-INJECTION
-        // Official DLC maps (e.g. Astraeos, The Center, Scorched Earth) NEVER use -MapModID or auto-injected map mods
+        // Parse custom_args once up front so explicit -MapModID= takes precedence over defaults
+        // and custom -mods= values merge into a single deduplicated -mods= flag.
         let is_official = crate::services::config_generator::is_official_map(&effective_map);
-        let mut detected_map_mod: Option<String> = if is_official {
-            None
-        } else {
-            crate::services::config_generator::resolve_map_mod_id(&effective_map, &valid_mods)
-        };
-
-        if !is_official && detected_map_mod.is_none() {
-            if let Some(custom) = custom_args {
-                for part in custom.split_whitespace() {
-                    if part.to_lowercase().starts_with("-mapmodid=") {
-                        let id = part.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
-                        if !id.is_empty() && id != "0" && id != "960144" && id != "982315" && id != "980421" && id.chars().all(|c| c.is_ascii_digit()) {
-                            detected_map_mod = Some(id.to_string());
-                            println!("  🔍 Detected custom map mod ID from launch args: {}", id);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(ref map_mod_id) = detected_map_mod {
-            if !valid_mods.contains(map_mod_id) {
-                valid_mods.insert(0, map_mod_id.clone());
-                println!("  ✨ Auto-injected required map mod ID {} for map {}", map_mod_id, effective_map);
-            }
-        } else if effective_map == "Astraeos_WP" || effective_map == "Astraeos" {
-            // Astraeos is an official expansion DLC map — do not send -mods=988598 or rogue 960144
-            valid_mods.retain(|m| m != "988598" && m != "960144");
-        }
-
-        // MAP MOD CONFLICT SAFETY FILTER:
-        // Loading multiple custom map/terrain mods simultaneously causes fatal UE5 crashes.
-        // Also loading standalone custom map mods (e.g. Bjarnheim 1376189, Amissa 940428) when running an official map (e.g. TheIsland_WP) causes fatal crash.
-        let known_map_mods = [
-            ("893657", "Svartalfheim (Free)"),
-            ("928623", "Svartalfheim"),
-            ("962796", "Svartalfheim (Premium)"),
-            ("945244", "Forglar (Free)"),
-            ("952876", "Forglar (Premium)"),
-            ("965379", "Amissa"),
-            ("940428", "Amissa"),
-            ("939532", "Insaluna"),
-            ("935639", "Insaluna"),
-            ("935048", "Temptress Lagoon"),
-            ("932906", "Reverence"),
-            ("1376189", "Bjarnheim"),
-            ("1465909", "Scorched Earth Reborn"),
-            ("1460513", "The Island Reforged"),
-            ("949666", "ClubARK"),
-            ("1016843", "Althemia"),
-            ("944358", "Vanna"),
-            ("965905", "TaeniaStella"),
-        ];
-
-        let is_the_island = effective_map.eq_ignore_ascii_case("TheIsland_WP") || effective_map.eq_ignore_ascii_case("TheIsland");
-        let is_scorched = effective_map.eq_ignore_ascii_case("ScorchedEarth_WP") || effective_map.eq_ignore_ascii_case("ScorchedEarth");
-
-        if is_official {
-            // Official maps: strip standalone custom map mods that cannot run on official maps
-            for (m_id, m_name) in &known_map_mods {
-                if *m_id == "1460513" && is_the_island {
-                    continue;
-                }
-                if *m_id == "1465909" && is_scorched {
-                    continue;
-                }
-                if valid_mods.contains(&m_id.to_string()) {
-                    valid_mods.retain(|m| m != *m_id);
-                    println!(
-                        "  🛡️ [Map Mod Filter] Excluded incompatible standalone map mod {} ({}) for official map {}",
-                        m_name, m_id, effective_map
-                    );
-                }
-            }
-        } else if let Some(ref map_mod_id) = detected_map_mod {
-            // Custom maps: only retain the detected map mod, remove all other conflicting map mods
-            for (m_id, m_name) in &known_map_mods {
-                if m_id != map_mod_id && valid_mods.contains(&m_id.to_string()) {
-                    valid_mods.retain(|m| m != *m_id);
-                    println!(
-                        "  🛡️ [Map Mod Filter] Excluded conflicting map mod {} ({}) for custom map {}",
-                        m_name, m_id, effective_map
-                    );
-                }
-            }
-        }
+        let merged_launch = resolve_and_merge_launch_mods_and_args(
+            &effective_map,
+            server_type,
+            is_official,
+            valid_mods,
+            custom_args,
+        );
+        valid_mods = merged_launch.mods;
+        let detected_map_mod = merged_launch.detected_map_mod;
 
         if !valid_mods.is_empty() {
             let mods_string = valid_mods.join(",");
@@ -2452,17 +2404,23 @@ impl ProcessManager {
                     }
                 }
 
-                // Clean rogue or unavailable mod IDs from ActiveMods in GameUserSettings.ini
+                // Clean rogue or invalid mod IDs from ActiveMods in GameUserSettings.ini
                 if let Some(active_mods_val) = crate::services::ini_parser::IniParser::get_value(&cleaned, "ServerSettings", "ActiveMods") {
-                    if active_mods_val.contains("960144") || active_mods_val.contains("982315") || active_mods_val.contains("980421") || (is_official && active_mods_val.contains("988598")) {
+                    let has_bad = ROGUE_OR_INVALID_MOD_IDS.iter().any(|bad| active_mods_val.contains(bad))
+                        || (is_official && active_mods_val.contains("988598"));
+                    if has_bad {
                         let cleaned_mods: Vec<&str> = active_mods_val
                             .split(',')
                             .map(|s| s.trim())
-                            .filter(|s| !s.is_empty() && *s != "960144" && *s != "982315" && *s != "980421" && !(is_official && *s == "988598"))
+                            .filter(|s| {
+                                !s.is_empty()
+                                    && !ROGUE_OR_INVALID_MOD_IDS.contains(s)
+                                    && !(is_official && *s == "988598")
+                            })
                             .collect();
                         cleaned = crate::services::ini_parser::IniParser::update_key(&cleaned, "ServerSettings", "ActiveMods", &cleaned_mods.join(","));
                         modified = true;
-                        println!("  🧹 Sanitized rogue mod IDs from ActiveMods in GameUserSettings.ini for server {}", server_id);
+                        println!("  🧹 Sanitized rogue/invalid mod IDs from ActiveMods in GameUserSettings.ini for server {}", server_id);
                     }
                 }
 
@@ -2496,86 +2454,14 @@ impl ProcessManager {
             }
         }
 
-        // Add custom launch arguments — strip -mods= to prevent conflicts with manager-generated list,
-        // parse quotes correctly, and append URL parameters (?) to the map connection string.
-        if let Some(custom) = custom_args {
-            if !custom.is_empty() {
-                let mut custom_parts = Vec::new();
-                let mut current_arg = String::new();
-                let mut in_quotes = false;
-                
-                for c in custom.chars() {
-                    match c {
-                        '"' | '\'' => in_quotes = !in_quotes,
-                        ' ' | '\t' if !in_quotes => {
-                            if !current_arg.is_empty() {
-                                custom_parts.push(current_arg.clone());
-                                current_arg.clear();
-                            }
-                        }
-                        _ => current_arg.push(c),
-                    }
-                }
-                if !current_arg.is_empty() {
-                    custom_parts.push(current_arg);
-                }
-
-                for s in custom_parts {
-                    let lower = s.to_lowercase();
-                    // In ARK: Survival Ascended, seasonal events are delivered as CurseForge mods (-mods=),
-                    // NOT legacy ASE -activeevent= flags (which have no effect in ASA).
-                    if server_type != "ASE" && lower.starts_with("-activeevent=") {
-                        println!(
-                            "  🧹 Stripped legacy ASE {} flag for ASA server {} (events in ASA use CurseForge mods via -mods=)",
-                            s, server_id
-                        );
-                        continue;
-                    }
-                    // Strip -MapModID if this is an official map or if it points to rogue mods
-                    if lower.starts_with("-mapmodid=") {
-                        if is_official || lower.contains("960144") || lower.contains("982315") || lower.contains("980421") {
-                            println!("  🧹 Stripped invalid/redundant {} from launch args", s);
-                            continue;
-                        }
-                    }
-                    // Strip rogue mod IDs from custom launch args
-                    if lower.contains("960144") || lower.contains("982315") || lower.contains("980421") {
-                        println!("  🧹 Stripped rogue mod ID from launch arg: {}", s);
-                        continue;
-                    }
-                    // Strip legacy ASE -activeevent= arguments on ASA servers (ASA uses CurseForge event mods)
-                    if server_type == "ASA" && lower.starts_with("-activeevent=") {
-                        println!(
-                            "  ⚠️ Stripped legacy ASE argument '{}' from ASA launch args for server {} (ASA handles seasonal events via CurseForge mods in -mods=)",
-                            s, server_id
-                        );
-                        continue;
-                    }
-                    if lower.starts_with("-mods=") {
-                        let has_managed_mods = match mods {
-                            Some(m) => !m.is_empty(),
-                            None => false,
-                        };
-                        if has_managed_mods {
-                            println!(
-                                "  ⚠️ Stripped conflicting -mods= from custom_args for server {} (mods are managed automatically)",
-                                server_id
-                            );
-                        } else {
-                            println!(
-                                "  🧩 Preserved custom -mods= from custom_args for server {} (no active mods in manager)",
-                                server_id
-                            );
-                            args.push(s);
-                        }
-                    } else if s.starts_with('?') {
-                        // Append URL parameters to the connection URL (args[0])
-                        args[0].push_str(&s);
-                        println!("  🔗 Appended URL parameter to connection string: {}", s);
-                    } else {
-                        args.push(s);
-                    }
-                }
+        // Append filtered custom launch arguments (never emits a duplicate -mods= or -MapModID=).
+        for s in merged_launch.extra_args {
+            if s.starts_with('?') {
+                // Append URL parameters to the connection URL (args[0])
+                args[0].push_str(&s);
+                println!("  🔗 Appended URL parameter to connection string: {}", s);
+            } else {
+                args.push(s);
             }
         }
 
@@ -3599,14 +3485,18 @@ impl ProcessManager {
                         if let Some(guardian) = self.app_handle.try_state::<crate::services::guardian::GuardianState>() {
                             let guardian_inner = guardian.0.clone();
                             let app_clone = self.app_handle.clone();
-                            let is_ase = server_type == "ASE";
+                            let key = if server_type == "ASE" { -server_id.abs() } else { server_id };
+                            let stop_reasons_ref = self.pending_stop_reasons.clone();
                             tauri::async_runtime::spawn(async move {
-                                let guard = guardian_inner.lock().await;
-                                if is_ase {
-                                    guard.register_ase_server(app_clone, server_id, new_pid).await;
-                                } else {
-                                    guard.register_server(app_clone, server_id, new_pid).await;
+                                if stop_reasons_ref
+                                    .lock()
+                                    .map(|r| r.contains_key(&key) || r.contains_key(&server_id))
+                                    .unwrap_or(false)
+                                {
+                                    return;
                                 }
+                                let guard = guardian_inner.lock().await;
+                                guard.update_handoff_or_adopted_pid(app_clone, key, new_pid).await;
                             });
                         }
                     }
@@ -4030,6 +3920,170 @@ pub async fn trigger_intelligent_repair(app_handle: tauri::AppHandle, server_id:
     Ok(())
 }
 
+const ROGUE_OR_INVALID_MOD_IDS: &[&str] =
+    &["960144", "982315", "980421", "947113", "945244", "952876"];
+
+struct MergedLaunchMods {
+    mods: Vec<String>,
+    detected_map_mod: Option<String>,
+    extra_args: Vec<String>,
+}
+
+fn split_custom_args(custom: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for c in custom.chars() {
+        match c {
+            '"' | '\'' => in_quotes = !in_quotes,
+            ' ' | '\t' if !in_quotes => {
+                if !current.is_empty() {
+                    parts.push(current.clone());
+                    current.clear();
+                }
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+/// Resolves map mod precedence (explicit valid `-MapModID=` wins over defaults)
+/// and merges DB mods + custom `-mods=` into one deduplicated list while emitting
+/// at most one `-MapModID=` flag and zero duplicate `-mods=` flags in `extra_args`.
+fn resolve_and_merge_launch_mods_and_args(
+    effective_map: &str,
+    server_type: &str,
+    is_official: bool,
+    db_mods: Vec<String>,
+    custom_args: Option<&str>,
+) -> MergedLaunchMods {
+    let mut valid_mods: Vec<String> = Vec::new();
+    let push_unique = |list: &mut Vec<String>, id: &str| {
+        let trimmed = id.trim();
+        if !trimmed.is_empty()
+            && trimmed != "0"
+            && trimmed.chars().all(|c| c.is_ascii_digit())
+            && !ROGUE_OR_INVALID_MOD_IDS.contains(&trimmed)
+            && !list.iter().any(|existing| existing == trimmed)
+        {
+            list.push(trimmed.to_string());
+        }
+    };
+
+    for m in &db_mods {
+        push_unique(&mut valid_mods, m);
+    }
+
+    let mut explicit_map_mod: Option<String> = None;
+    let mut extra_args: Vec<String> = Vec::new();
+    if let Some(custom) = custom_args {
+        for s in split_custom_args(custom) {
+            let lower = s.to_ascii_lowercase();
+            if server_type != "ASE" && lower.starts_with("-activeevent=") {
+                continue;
+            }
+            if lower.starts_with("-mapmodid=") {
+                if is_official {
+                    continue;
+                }
+                let id = s.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
+                if !id.is_empty()
+                    && id != "0"
+                    && id.chars().all(|c| c.is_ascii_digit())
+                    && !ROGUE_OR_INVALID_MOD_IDS.contains(&id)
+                {
+                    explicit_map_mod = Some(id.to_string());
+                }
+                continue;
+            }
+            if lower.starts_with("-mods=") {
+                if let Some((_, val)) = s.split_once('=') {
+                    for id in val.split(',') {
+                        push_unique(&mut valid_mods, id);
+                    }
+                }
+                continue;
+            }
+            if ROGUE_OR_INVALID_MOD_IDS.iter().any(|bad| lower.contains(bad)) {
+                continue;
+            }
+            extra_args.push(s);
+        }
+    }
+
+    // Explicit valid -MapModID= from custom_args takes precedence over hardcoded map defaults.
+    let detected_map_mod: Option<String> = if is_official {
+        None
+    } else {
+        explicit_map_mod
+            .clone()
+            .or_else(|| crate::services::config_generator::resolve_map_mod_id(effective_map, &valid_mods))
+    };
+
+    if let Some(ref map_mod_id) = detected_map_mod {
+        if !valid_mods.contains(map_mod_id) {
+            valid_mods.insert(0, map_mod_id.clone());
+        }
+        // Emit a single canonical -MapModID= when explicitly requested or non-official
+        if explicit_map_mod.is_some() {
+            extra_args.insert(0, format!("-MapModID={}", map_mod_id));
+        }
+    } else if effective_map == "Astraeos_WP" || effective_map == "Astraeos" {
+        valid_mods.retain(|m| m != "988598");
+    }
+
+    let known_map_mods = [
+        ("893657", "Svartalfheim (Free)"),
+        ("928623", "Svartalfheim"),
+        ("962796", "Svartalfheim (Premium)"),
+        ("935835", "Forglar (Free)"),
+        ("1009169", "Forglar (Premium)"),
+        ("965379", "Amissa"),
+        ("940428", "Amissa"),
+        ("939532", "Insaluna"),
+        ("935639", "Insaluna"),
+        ("935048", "Temptress Lagoon"),
+        ("932906", "Reverence"),
+        ("1376189", "Bjarnheim"),
+        ("1465909", "Scorched Earth Reborn"),
+        ("1460513", "The Island Reforged"),
+        ("949666", "ClubARK"),
+        ("1016843", "Althemia"),
+        ("944358", "Vanna"),
+        ("965905", "TaeniaStella"),
+    ];
+
+    let is_the_island = effective_map.eq_ignore_ascii_case("TheIsland_WP")
+        || effective_map.eq_ignore_ascii_case("TheIsland");
+    let is_scorched = effective_map.eq_ignore_ascii_case("ScorchedEarth_WP")
+        || effective_map.eq_ignore_ascii_case("ScorchedEarth");
+
+    if is_official {
+        for (m_id, _) in &known_map_mods {
+            if (*m_id == "1460513" && is_the_island) || (*m_id == "1465909" && is_scorched) {
+                continue;
+            }
+            valid_mods.retain(|m| m != *m_id);
+        }
+    } else if let Some(ref map_mod_id) = detected_map_mod {
+        for (m_id, _) in &known_map_mods {
+            if m_id != map_mod_id {
+                valid_mods.retain(|m| m != *m_id);
+            }
+        }
+    }
+
+    MergedLaunchMods {
+        mods: valid_mods,
+        detected_map_mod,
+        extra_args,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4258,6 +4312,43 @@ mod tests {
             std::time::Duration::from_millis(120),
         );
         assert!(timed_out.is_none(), "slow command should abort on timeout");
+    }
+
+    #[test]
+    fn forglar_explicit_map_mod_precedence_and_single_mods_flag() {
+        let merged = resolve_and_merge_launch_mods_and_args(
+            "Forglar_WP",
+            "ASA",
+            false,
+            vec![],
+            Some("-MapModID=1009169 -mods=1009169,12345 -crossplay"),
+        );
+        assert_eq!(merged.detected_map_mod.as_deref(), Some("1009169"));
+        assert_eq!(merged.mods, vec!["1009169", "12345"]);
+        assert_eq!(
+            merged.extra_args.iter().filter(|a| a.to_lowercase().starts_with("-mods=")).count(),
+            0,
+            "extra_args must never contain a duplicate -mods= flag"
+        );
+        assert_eq!(
+            merged.extra_args.iter().filter(|a| a.to_lowercase().starts_with("-mapmodid=")).count(),
+            1
+        );
+        assert!(merged.extra_args.contains(&"-MapModID=1009169".to_string()));
+    }
+
+    #[test]
+    fn forglar_stale_invalid_ids_are_stripped_to_valid_free_default() {
+        let merged = resolve_and_merge_launch_mods_and_args(
+            "Forglar_WP",
+            "ASA",
+            false,
+            vec!["952876".to_string()],
+            Some("-MapModID=947113 -mods=947113,945244"),
+        );
+        assert_eq!(merged.detected_map_mod.as_deref(), Some("935835"));
+        assert_eq!(merged.mods, vec!["935835"]);
+        assert!(merged.extra_args.is_empty());
     }
 }
 

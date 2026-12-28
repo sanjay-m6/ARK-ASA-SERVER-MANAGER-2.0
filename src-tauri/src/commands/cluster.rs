@@ -75,7 +75,7 @@ pub async fn create_cluster(
 
     let cluster_id_str_val = match cluster_id_string {
         Some(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-        _ => Some(trimmed_name.replace(' ', "_")),
+        _ => Some(generate_unique_cluster_id(&trimmed_name)),
     };
 
     // Check if cluster name matches existing one
@@ -1032,13 +1032,13 @@ pub(crate) async fn start_cluster_excluding(
     let delay = delay_seconds.unwrap_or(15).clamp(1, 300);
     println!("▶️ Starting all servers in cluster {} (delay: {}s)", cluster_id, delay);
 
-    // Get cluster info first
+    // Get cluster info first — always use the configured cluster_id_string as -clusterid=
     let (cluster_name, cluster_path): (String, String) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
 
         conn.query_row(
-            "SELECT name, cluster_path FROM clusters WHERE id = ?1",
+            "SELECT COALESCE(NULLIF(TRIM(cluster_id_string), ''), REPLACE(name, ' ', '_')), cluster_path FROM clusters WHERE id = ?1",
             [cluster_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -2039,10 +2039,10 @@ pub async fn validate_cluster_configuration(
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let conn = db.get_connection().map_err(|e| e.to_string())?;
 
-    // Load cluster basic info
+    // Load cluster basic info — validate against configured cluster_id_string
     let (cluster_name, raw_cluster_path): (String, String) = conn
         .query_row(
-            "SELECT name, cluster_path FROM clusters WHERE id = ?1",
+            "SELECT COALESCE(NULLIF(TRIM(cluster_id_string), ''), REPLACE(name, ' ', '_')), cluster_path FROM clusters WHERE id = ?1",
             [cluster_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -2358,6 +2358,23 @@ pub async fn validate_cluster_configuration(
     Ok(result)
 }
 
+/// Generates a collision-resistant default `-clusterid` value (`<alnum_name>_<8_hex>`).
+/// ARK matches cross-ARK travel servers globally by `-clusterid`, not by server passwords.
+pub(crate) fn generate_unique_cluster_id(name: &str) -> String {
+    let base: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(24)
+        .collect();
+    let prefix = if base.trim_matches(['_', '-']).is_empty() {
+        "ARKCluster"
+    } else {
+        base.trim_matches(['_', '-'])
+    };
+    let suffix: u32 = rand::random();
+    format!("{prefix}_{suffix:08x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2398,5 +2415,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original-bytes\n");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generate_unique_cluster_id_is_ascii_safe_and_randomized() {
+        let a = generate_unique_cluster_id("Main Cluster!");
+        let b = generate_unique_cluster_id("Main Cluster!");
+        assert!(a.starts_with("MainCluster_"));
+        assert!(a.len() >= 20);
+        assert_ne!(a, b);
     }
 }

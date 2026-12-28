@@ -119,7 +119,7 @@ pub fn resolve_steamcmd_dir_for_target(
         // Strip surrounding quotes/whitespace that can slip in from manual entry.
         let trimmed = custom_path.trim().trim_matches('"').trim();
         if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
+            let mut p = PathBuf::from(trimmed);
             // The setting is meant to be a folder. If the user pointed it directly
             // at steamcmd.exe (or any file), use its parent directory instead.
             let is_exe = p
@@ -133,8 +133,21 @@ pub fn resolve_steamcmd_dir_for_target(
                 .unwrap_or(false);
             if is_exe || p.is_file() {
                 if let Some(parent) = p.parent() {
-                    return Ok(parent.to_path_buf());
+                    p = parent.to_path_buf();
                 }
+            }
+            if has_non_ascii_chars(&p.to_string_lossy()) {
+                let safe_fallback = if cfg!(target_os = "windows") {
+                    PathBuf::from("C:\\ARKServerManager\\steamcmd")
+                } else {
+                    PathBuf::from("/opt/steamcmd")
+                };
+                log::warn!(
+                    "[SteamCMD Path Resolver] Custom SteamCMD path {:?} contains non-ASCII characters; falling back to {:?}",
+                    p,
+                    safe_fallback
+                );
+                return Ok(safe_fallback);
             }
             return Ok(p);
         }

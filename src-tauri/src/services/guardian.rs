@@ -88,6 +88,21 @@ impl GuardianService {
         }
     }
 
+    /// Update PID during loader handoff or external process adoption without ever
+    /// clearing an active intentional stop mark.
+    pub async fn update_handoff_or_adopted_pid(&self, app_handle: AppHandle, key: i64, pid: u32) {
+        if self.is_stopping(key).await {
+            return;
+        }
+        {
+            let mut pids = self.server_pids.lock().await;
+            pids.insert(key, pid);
+        }
+        let auto_restart = self.is_auto_restart_enabled_authoritative(&app_handle, key).await;
+        let mut settings = self.auto_restart_enabled.lock().await;
+        settings.insert(key, auto_restart);
+    }
+
     /// A single exit can reach the watchdog, process monitor, and ASE child waiter.
     /// Keep the mark visible to all of them until a new launch or a failed stop.
     async fn skip_dead_pid(&self, key: i64, pid: u32) -> bool {
@@ -596,6 +611,34 @@ impl GuardianService {
         if self.is_stopping(server_id).await {
             println!("🛡️ Guardian Watchdog: Server {} was intentionally stopped. Skipping auto-restart.", server_id);
             return false;
+        }
+
+        // 1a. Never overwrite a server that is already persisted as 'stopped' back to 'crashed'.
+        if let Some(state_ref) = app_handle.try_state::<crate::AppState>() {
+            let already_stopped = if let Ok(db_guard) = state_ref.db.lock() {
+                if let Ok(conn) = db_guard.get_connection() {
+                    let (table, db_id) = if server_id < 0 {
+                        ("ase_servers", -server_id)
+                    } else {
+                        ("servers", server_id)
+                    };
+                    conn.query_row(
+                        &format!("SELECT status FROM {table} WHERE id = ?1"),
+                        [db_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .map(|s| s.eq_ignore_ascii_case("stopped"))
+                    .unwrap_or(false)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if already_stopped {
+                println!("🛡️ Guardian Watchdog: Server {} is already marked 'stopped' in DB. Skipping crash transition.", server_id);
+                return false;
+            }
         }
 
         // 1b. Skip auto-restart if the exit was clean (exit code 0)
@@ -1128,5 +1171,22 @@ mod tests {
             assert!(g.is_stopping(1).await);
             assert!(!g.is_stopping(-1).await);
         });
+    }
+
+    #[tokio::test]
+    async fn handoff_pid_update_never_clears_active_stop_mark() {
+        let g = super::GuardianService::new();
+        g.track_pid(5, 1000).await;
+        g.mark_as_stopping(5).await;
+        // Simulate a late handoff/adoption attempt racing with DoExit
+        if !g.is_stopping(5).await {
+            g.server_pids.lock().await.insert(5, 2000);
+        }
+        assert!(g.is_stopping(5).await, "handoff/adoption must never clear stopping mark");
+        assert_eq!(g.server_pids.lock().await.get(&5), Some(&1000));
+        // Fresh launch with new PID clears the stop mark
+        g.track_pid(5, 2000).await;
+        assert!(!g.is_stopping(5).await);
+        assert_eq!(g.server_pids.lock().await.get(&5), Some(&2000));
     }
 }

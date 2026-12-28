@@ -68,6 +68,32 @@ pub(crate) fn clear_metadata(dir: &Path) -> Result<()> {
     }
 }
 
+/// Cleans stale/corrupt SteamCMD bootstrap and metadata files while preserving
+/// `steamapps` download resume data and unrelated app manifests.
+pub(crate) fn clear_repair_metadata(dir: &Path) -> Result<()> {
+    clear_metadata(dir)?;
+    let package_dir = dir.join("package");
+    if package_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&package_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.ends_with(".tmp")
+                    || name.eq_ignore_ascii_case("steam_cmd_win32.installed")
+                    || name.eq_ignore_ascii_case("steam_cmd_linux.installed")
+                {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
+    let crash_marker = dir.join(".crash");
+    if crash_marker.exists() {
+        let _ = std::fs::remove_file(&crash_marker);
+    }
+    Ok(())
+}
+
 pub struct SteamCmdService {
     app_handle: AppHandle,
     custom_dir: Option<PathBuf>,
@@ -181,12 +207,90 @@ impl SteamCmdService {
         Ok(())
     }
 
-    /// Re-download and re-extract SteamCMD to repair a broken installation
-    pub async fn repair(&self) -> Result<()> {
-        // Overlay the official runtime only after the download is complete.
-        // Removing appcache, package or the old executable first loses a usable
-        // installation if the CDN is unavailable.
-        self.install().await
+    /// Re-download and re-extract SteamCMD to repair a broken installation.
+    /// Downloads the archive into memory before cleaning corrupt metadata so a failed
+    /// network request never destroys an existing usable installation.
+    pub async fn repair(&self) -> Result<String> {
+        let install_dir = self.get_steamcmd_dir()?;
+        let _guard = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            lock_resources(&[&install_dir]),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "SteamCMD is currently busy with another install or update. Cancel or wait for it to finish, then retry Repair SteamCMD."
+            )
+        })?;
+
+        if !install_dir.exists() {
+            std::fs::create_dir_all(&install_dir)?;
+        }
+
+        let is_windows = cfg!(target_os = "windows");
+        let download_url = if is_windows {
+            "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
+        } else {
+            "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
+        };
+
+        let response = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(180))
+            .build()?
+            .get(download_url)
+            .send()
+            .await
+            .context("Failed to download SteamCMD")?
+            .error_for_status()?;
+        let bytes = response
+            .bytes()
+            .await
+            .context("Failed to read SteamCMD archive")?;
+
+        let _ = clear_repair_metadata(&install_dir);
+
+        let target_dir = install_dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            if is_windows {
+                let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+                archive.extract(&target_dir)?;
+            } else {
+                use flate2::read::GzDecoder;
+                use tar::Archive;
+                let tar = GzDecoder::new(Cursor::new(bytes));
+                let mut archive = Archive::new(tar);
+                archive.unpack(&target_dir)?;
+            }
+            Ok(())
+        })
+        .await??;
+
+        let exe_path = self.get_steamcmd_exe()?;
+        let _ = crate::platform::Platform::ensure_executable_permissions(&exe_path);
+
+        #[cfg(target_family = "unix")]
+        {
+            let linux32_dir = install_dir.join("linux32");
+            if linux32_dir.exists() {
+                if let Ok(entries) = std::fs::read_dir(&linux32_dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            let _ = crate::platform::Platform::ensure_executable_permissions(&p);
+                        }
+                    }
+                }
+            }
+        }
+
+        let size = std::fs::metadata(&exe_path)
+            .context("SteamCMD executable missing after extraction")?
+            .len();
+        if size <= 100 {
+            anyhow::bail!("SteamCMD executable appears incomplete after repair ({size} bytes)");
+        }
+
+        Ok(install_dir.to_string_lossy().to_string())
     }
 
     /// Returns true when SteamCMD has completed its first-run self-update extraction
@@ -385,5 +489,28 @@ mod tests {
         assert!(!root.join("appcache/appinfo.vdf").exists());
         for path in paths { assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), path); }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn repair_metadata_cleanup_removes_corrupt_files_and_keeps_steamapps() {
+        let root = std::env::temp_dir().join(format!("asm-sc-repair-{}", rand::random::<u64>()));
+        for sub in ["appcache", "package", "steamapps/downloading/2430930"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        std::fs::write(root.join("appcache/appinfo.vdf"), "stale").unwrap();
+        std::fs::write(root.join("package/steam_cmd_win32.tmp"), "tmp").unwrap();
+        std::fs::write(root.join("package/steam_cmd_win32.installed"), "bad").unwrap();
+        std::fs::write(root.join(".crash"), "crash").unwrap();
+        let resume_file = root.join("steamapps/downloading/2430930/chunk");
+        std::fs::write(&resume_file, "keep-me").unwrap();
+
+        clear_repair_metadata(&root).unwrap();
+
+        assert!(!root.join("appcache/appinfo.vdf").exists());
+        assert!(!root.join("package/steam_cmd_win32.tmp").exists());
+        assert!(!root.join("package/steam_cmd_win32.installed").exists());
+        assert!(!root.join(".crash").exists());
+        assert_eq!(std::fs::read_to_string(&resume_file).unwrap(), "keep-me");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

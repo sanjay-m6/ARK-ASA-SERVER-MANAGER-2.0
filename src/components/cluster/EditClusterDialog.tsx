@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Pencil, FolderOpen, Plus, Minus, AlertTriangle, Loader2, Copy, Check, Info } from 'lucide-react';
+import { X, Pencil, FolderOpen, Plus, Minus, AlertTriangle, Loader2, Copy, Check, Info, RefreshCw } from 'lucide-react';
 import { cn } from '../../utils/helpers';
 import { Cluster, Server } from '../../types';
 import { updateCluster, addServerToCluster, removeServerFromCluster, selectFolder, validateClusterPath } from '../../utils/tauri';
@@ -50,6 +50,17 @@ export default function EditClusterDialog({
     const pathChanged = clusterPath !== cluster.clusterPath;
     const nameChanged = clusterName.trim() !== cluster.name;
     const idStringChanged = clusterIdString.trim() !== (cluster.clusterIdString || cluster.name.replace(/\s+/g, '_'));
+
+    const handleGenerateUniqueId = () => {
+        const base = (clusterName.trim() || cluster.name || 'ARKCluster')
+            .replace(/[^A-Za-z0-9_-]/g, '')
+            .replace(/^[-_]+|[-_]+$/g, '')
+            .slice(0, 24) || 'ARKCluster';
+        const buf = new Uint32Array(1);
+        crypto.getRandomValues(buf);
+        const suffix = buf[0].toString(16).padStart(8, '0');
+        setClusterIdString(`${base}_${suffix}`);
+    };
 
     const handleCopyId = () => {
         navigator.clipboard.writeText(clusterIdString);
@@ -186,6 +197,15 @@ export default function EditClusterDialog({
                             />
                             <button
                                 type="button"
+                                onClick={handleGenerateUniqueId}
+                                className="px-3 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-sky-400 hover:text-sky-300 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+                                title={t('clusterManager.generateUniqueIdTitle', 'Generate a unique Cluster ID so unrelated public servers cannot appear in Obelisk travel lists')}
+                            >
+                                <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                {t('clusterManager.generateUniqueId', 'Generate Unique ID')}
+                            </button>
+                            <button
+                                type="button"
                                 onClick={handleCopyId}
                                 className="px-3 py-2 bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                             >
@@ -195,7 +215,7 @@ export default function EditClusterDialog({
                         </div>
                         <p className="text-xs text-[var(--text-muted)] mt-1.5 flex items-center gap-1.5">
                             <Info className="w-3.5 h-3.5 text-sky-400 shrink-0" strokeWidth={1.5} />
-                            {t('clusterManager.clusterIdHint', 'Must match EXACTLY on all computers in this cluster.')}
+                            {t('clusterManager.clusterIdHint', 'Must match EXACTLY on all computers in this cluster. Use a unique ID because ARK matches Obelisk transfers by Cluster ID, not by server passwords.')}
                         </p>
                     </div>
 

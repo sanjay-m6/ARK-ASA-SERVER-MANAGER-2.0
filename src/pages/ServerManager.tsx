@@ -2129,8 +2129,14 @@ export default function ServerManager() {
                                     try {
                                         const { repairSteamcmd } = await import('../utils/tauri');
                                         toast.loading(t('serverManager.toast.repairingSteamcmd', 'Repairing SteamCMD...'), { id: 'repair' });
-                                        await repairSteamcmd();
-                                        toast.success(t('serverManager.toast.steamcmdRepaired', 'SteamCMD repaired! Try updating again.'), { id: 'repair' });
+                                        const repairedDir = await repairSteamcmd(server.installPath);
+                                        toast.success(
+                                            t('serverManager.toast.steamcmdRepairedPath', {
+                                                defaultValue: 'SteamCMD repaired at {{path}}! Try updating again.',
+                                                path: repairedDir,
+                                            }),
+                                            { id: 'repair' }
+                                        );
                                     } catch (e) {
                                         toast.error(t('serverManager.toast.repairFailed', { error: String(e), defaultValue: `Repair failed: ${e}` }), { id: 'repair' });
                                     }
@@ -2141,7 +2147,7 @@ export default function ServerManager() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => removeInstall(server.installPath)}
+                                onClick={() => removeInstall(activeInstall?.jobId || server.installPath)}
                                 className="h-7 px-3 bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)] rounded-[6px] text-xs font-medium transition-colors cursor-pointer"
                             >
                                 {t('common.dismiss', 'Dismiss')}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ARK Server Manager",
-  "version": "5.2.2",
+  "version": "5.2.3",
   "identifier": "com.ark.asaservermanager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,7 +29,7 @@
         "shadow": true,
         "alwaysOnTop": false,
         "visible": false,
-        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api"
+        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --renderer-process-limit=1 --disable-background-networking --disable-gpu-shader-disk-cache --disk-cache-size=10485760 --js-flags=--max-old-space-size=128"
       },
       {
         "label": "main",
@@ -43,7 +43,7 @@
         "decorations": false,
         "visible": false,
         "backgroundColor": "#141415",
-        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api"
+        "additionalBrowserArgs": "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --renderer-process-limit=1 --disable-background-networking --disable-gpu-shader-disk-cache --disk-cache-size=10485760 --js-flags=--max-old-space-size=128"
       }
     ],
     "security": {
