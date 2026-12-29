@@ -203,11 +203,34 @@ export default function ASEDashboard() {
         console.warn('[ASEDashboard] System telemetry poll failed:', err);
       }
     };
+    const isWindowVisible = () =>
+      document.visibilityState === 'visible' && document.documentElement.dataset.windowHidden !== 'true';
     fetchSys();
-    const i1 = setInterval(() => { if (document.visibilityState === 'visible') fetchSys(); }, 10000);
-    const i2 = setInterval(() => { if (document.visibilityState === 'visible') refreshServers(); }, 10000);
-    return () => { clearInterval(i1); clearInterval(i2); };
+    const i1 = setInterval(() => { if (isWindowVisible()) fetchSys(); }, 10000);
+    const i2 = setInterval(() => { if (isWindowVisible()) refreshServers(); }, 10000);
+    const handleVisibilityRestore = () => {
+      if (isWindowVisible()) {
+        fetchSys();
+        refreshServers();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRestore);
+    return () => {
+      clearInterval(i1);
+      clearInterval(i2);
+      document.removeEventListener('visibilitychange', handleVisibilityRestore);
+    };
   }, []);
+
+  useTauriEvent('asm-eco-cache-trim', () => {
+    setPerformanceHistory(prev => (prev.length > 10 ? prev.slice(-10) : prev));
+  });
+
+  useTauriEvent<{ visible?: boolean; minimized?: boolean }>('asm-window-visibility', (payload) => {
+    if (payload?.visible && !payload?.minimized) {
+      refreshServers();
+    }
+  });
 
   useTauriEvent<{ server_id: number; status: any; is_ase?: boolean; server_type?: string }>(
     'server-status-change',

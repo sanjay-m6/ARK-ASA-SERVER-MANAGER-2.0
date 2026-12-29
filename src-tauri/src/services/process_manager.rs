@@ -1022,6 +1022,7 @@ pub fn find_game_server_pid_by_install_path(
 struct ServerProcess {
     child: Option<Child>,
     pid: u32,
+    start_time: Option<u64>,
     install_path: PathBuf,
     server_type: String,
     stop_flag: Arc<AtomicBool>,
@@ -1109,6 +1110,7 @@ impl ProcessManager {
         let monitor_stop_reasons = pending_stop_reasons.clone();
         std::thread::spawn(move || {
             let mut tick_counter: u32 = 0;
+            let mut monitor_sys = sysinfo::System::new();
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(3)); // Check every 3s
                 tick_counter = tick_counter.wrapping_add(1);
@@ -1134,6 +1136,7 @@ impl ProcessManager {
                 struct PidProbe {
                     id: i64,
                     pid: u32,
+                    start_time: Option<u64>,
                     install_path: PathBuf,
                     server_type: String,
                     query_port: u16,
@@ -1209,6 +1212,7 @@ impl ProcessManager {
                             pid_probes.push(PidProbe {
                                 id: *id,
                                 pid: proc.pid,
+                                start_time: proc.start_time,
                                 install_path: proc.install_path.clone(),
                                 server_type: proc.server_type.clone(),
                                 query_port: proc.query_port,
@@ -1268,11 +1272,58 @@ impl ProcessManager {
                 }
 
                 for probe in pid_probes {
-                    let mut is_alive = {
-                        let target_pid = sysinfo::Pid::from_u32(probe.pid);
-                        let mut sys = sysinfo::System::new();
-                        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
-                        sys.process(target_pid).is_some()
+                    use crate::services::lifecycle_coordinator::{
+                        log_event, probe_pid_with_sysinfo, ProcessProbeStatus,
+                    };
+                    let expected_exes: &[&str] = if probe.server_type == "ASE" {
+                        &["shootergame", "serverapiloader"]
+                    } else {
+                        &["arkascendedserver", "asaapiloader"]
+                    };
+                    let observation = probe_pid_with_sysinfo(
+                        &mut monitor_sys,
+                        probe.pid,
+                        probe.start_time,
+                        expected_exes,
+                    );
+                    let mut is_alive = match &observation {
+                        ProcessProbeStatus::Running { .. } => true,
+                        ProcessProbeStatus::QueryUnavailable(reason) => {
+                            // Never misclassify a transient process query error as a crash or exit.
+                            log_event(
+                                "SERVER",
+                                "WARN",
+                                Some(probe.id),
+                                &[
+                                    ("operation", "process_probe"),
+                                    ("pid", &probe.pid.to_string()),
+                                    ("result", "process_query_failed"),
+                                    ("reason", reason),
+                                ],
+                            );
+                            alive_pid_ids.push(probe.id);
+                            continue;
+                        }
+                        ProcessProbeStatus::IdentityMismatch {
+                            pid,
+                            expected_start,
+                            actual_start,
+                        } => {
+                            log_event(
+                                "SERVER",
+                                "WARN",
+                                Some(probe.id),
+                                &[
+                                    ("operation", "process_probe"),
+                                    ("pid", &pid.to_string()),
+                                    ("expected_start", &expected_start.to_string()),
+                                    ("actual_start", &actual_start.to_string()),
+                                    ("result", "pid_reuse_detected"),
+                                ],
+                            );
+                            false
+                        }
+                        ProcessProbeStatus::ConfirmedExited => false,
                     };
 
                     let stopped_now = probe.is_stopping
@@ -1676,13 +1727,30 @@ impl ProcessManager {
                     // If the parent/launcher process exited (even with code 0 or 1), but the actual
                     // game server is still active (reachable on query port or port is still bound),
                     // this is an authorized process handoff, NOT a crash/stop.
-                    // Cross-check Guardian stopping mark and persisted DB status off-lock so an
-                    // intentional shutdown (e.g. adopted PID exiting with -1) is never flagged 'crashed'.
+                    // Cross-check Guardian stopping mark, active lifecycle operation, and persisted
+                    // DB status off-lock so an intentional shutdown (including under lock contention)
+                    // is never misclassified as 'crashed'.
+                    let active_op_is_stopping = matches!(
+                        crate::services::lifecycle_coordinator::active_operation(id),
+                        Some(crate::services::lifecycle_coordinator::OperationKind::Stopping)
+                            | Some(crate::services::lifecycle_coordinator::OperationKind::Restarting)
+                    );
                     let guardian_is_stopping = monitor_handle
                         .try_state::<crate::services::guardian::GuardianState>()
-                        .and_then(|g| g.0.try_lock().ok().and_then(|svc| {
-                            svc.stopping_servers.try_lock().ok().map(|s| s.contains(&id))
-                        }))
+                        .map(|g| {
+                            let inner = g.0.clone();
+                            tauri::async_runtime::block_on(async move {
+                                tokio::time::timeout(
+                                    std::time::Duration::from_millis(250),
+                                    async {
+                                        let svc = inner.lock().await;
+                                        svc.is_stopping(id).await
+                                    },
+                                )
+                                .await
+                                .unwrap_or(false)
+                            })
+                        })
                         .unwrap_or(false);
                     let db_already_stopped = monitor_handle
                         .try_state::<AppState>()
@@ -1699,7 +1767,7 @@ impl ProcessManager {
                             })
                         }))
                         .unwrap_or(false);
-                    let treated_as_authorized = is_authorized || guardian_is_stopping || db_already_stopped;
+                    let treated_as_authorized = is_authorized || active_op_is_stopping || guardian_is_stopping || db_already_stopped;
 
                     let status = if treated_as_authorized {
                         "stopped"
@@ -1944,6 +2012,7 @@ impl ProcessManager {
                                             ServerProcess {
                                                 child: None,
                                                 pid,
+                                                start_time: None,
                                                 install_path: std::path::PathBuf::from(&path),
                                                 server_type: server_type.to_string(),
                                                 stop_flag: Arc::new(AtomicBool::new(false)),
@@ -2820,12 +2889,30 @@ impl ProcessManager {
         let wh_startup_confirmed = startup_confirmed.clone(); // Clone for the dedicated webhook thread
         let wh_stop_flag = stop_flag_clone.clone(); // Clone for the dedicated webhook thread
 
+        // Capture process start time for PID-reuse validation
+        let child_start_time = {
+            let mut sys = sysinfo::System::new();
+            match crate::services::lifecycle_coordinator::probe_pid_with_sysinfo(
+                &mut sys,
+                child_pid,
+                None,
+                &[],
+            ) {
+                crate::services::lifecycle_coordinator::ProcessProbeStatus::Running {
+                    start_time,
+                    ..
+                } => start_time,
+                _ => None,
+            }
+        };
+
         // Store process
         {
             let mut processes = self.processes.lock().unwrap_or_else(|e| e.into_inner());
             processes.insert(server_id, ServerProcess { 
                 child: Some(child), 
                 pid: child_pid,
+                start_time: child_start_time,
                 install_path: install_path.clone(),
                 server_type: server_type.to_string(),
                 stop_flag,
@@ -3729,6 +3816,7 @@ impl ProcessManager {
             processes.insert(server_id, ServerProcess {
                 child: None,
                 pid,
+                start_time: None,
                 install_path: install_path.clone(),
                 server_type: server_type.clone(),
                 stop_flag,
@@ -4095,6 +4183,7 @@ mod tests {
         let proc = ServerProcess {
             child: None,
             pid: 42,
+            start_time: Some(100),
             install_path: PathBuf::new(),
             server_type: "ASA".to_owned(),
             stop_flag: stop_flag.clone(),

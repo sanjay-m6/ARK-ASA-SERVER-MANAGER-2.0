@@ -64,6 +64,48 @@ pub struct GuardianService {
     is_running: Arc<Mutex<bool>>,
     /// Track last MOTD broadcast time per server
     last_motd_broadcast: Arc<Mutex<HashMap<i64, chrono::DateTime<chrono::Utc>>>>,
+    /// Guard against overlapping MOTD broadcast tasks for the same ASE server
+    motd_in_flight: Arc<std::sync::Mutex<HashSet<i64>>>,
+    /// Guard against overlapping auto-restart recovery tasks for the same signed server key
+    recovering_servers: Arc<std::sync::Mutex<HashSet<i64>>>,
+}
+
+struct RecoveryFlightGuard {
+    set: Arc<std::sync::Mutex<HashSet<i64>>>,
+    key: i64,
+}
+
+impl Drop for RecoveryFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.set.lock() {
+            guard.remove(&self.key);
+        }
+    }
+}
+
+/// Evaluates whether Guardian recovery must stand down due to active stop, update,
+/// backup, restore, or lifecycle coordinator operations.
+pub(crate) fn guardian_recovery_block_reason(
+    _key: i64,
+    is_update_active: bool,
+    is_backup_active: bool,
+    is_restoring: bool,
+    is_stopping: bool,
+    lifecycle_reason: Option<String>,
+) -> Option<String> {
+    if is_stopping {
+        return Some("explicit_shutdown_active".to_string());
+    }
+    if is_update_active {
+        return Some("update_or_maintenance_active".to_string());
+    }
+    if is_backup_active {
+        return Some("backup_in_progress".to_string());
+    }
+    if is_restoring {
+        return Some("backup_restore_in_progress".to_string());
+    }
+    lifecycle_reason
 }
 
 impl GuardianService {
@@ -77,6 +119,8 @@ impl GuardianService {
             stopping_servers: Arc::new(Mutex::new(HashSet::new())),
             is_running: Arc::new(Mutex::new(false)),
             last_motd_broadcast: Arc::new(Mutex::new(HashMap::new())),
+            motd_in_flight: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            recovering_servers: Arc::new(std::sync::Mutex::new(HashSet::new())),
         }
     }
 
@@ -240,16 +284,30 @@ impl GuardianService {
 
     /// Get health status for a server
     pub async fn get_server_health(&self, server_id: i64) -> Option<ServerHealth> {
+        use crate::services::lifecycle_coordinator::{probe_pid_with_sysinfo, ProcessProbeStatus};
         let pid = self.server_pids.lock().await.get(&server_id).copied()?;
         let target_pid = Pid::from_u32(pid);
         let mut sys = System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), true);
+        let expected_exes: &[&str] = if server_id < 0 {
+            &["shootergame", "serverapiloader"]
+        } else {
+            &["arkascendedserver", "asaapiloader"]
+        };
+        let probe = probe_pid_with_sysinfo(&mut sys, pid, None, expected_exes);
+        let is_alive = match probe {
+            ProcessProbeStatus::Running { .. } => true,
+            ProcessProbeStatus::QueryUnavailable(_) => return None,
+            ProcessProbeStatus::ConfirmedExited | ProcessProbeStatus::IdentityMismatch { .. } => {
+                false
+            }
+        };
 
-        let process = sys.process(target_pid);
-        let is_alive = process.is_some();
-
-        let (memory_mb, cpu_percent) = if let Some(p) = process {
-            (p.memory() as f64 / 1_048_576.0, p.cpu_usage())
+        let (memory_mb, cpu_percent) = if is_alive {
+            if let Some(p) = sys.process(target_pid) {
+                (p.memory() as f64 / 1_048_576.0, p.cpu_usage())
+            } else {
+                return None;
+            }
         } else {
             (0.0, 0.0)
         };
@@ -337,10 +395,12 @@ impl GuardianService {
 
         let server_pids = self.server_pids.clone();
         let last_motd_broadcast = self.last_motd_broadcast.clone();
+        let motd_in_flight = self.motd_in_flight.clone();
         let service = self.clone_ref();
 
         tauri::async_runtime::spawn(async move {
             println!("🛡️ Guardian Watchdog: Self-healing and active process monitoring thread started.");
+            let mut watchdog_sys = System::new();
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
 
@@ -361,45 +421,77 @@ impl GuardianService {
                     continue;
                 }
 
-                // Query process statuses using lightweight targeted sysinfo
-                let sys_pids: Vec<sysinfo::Pid> = pids_to_check.iter().map(|(_, pid)| Pid::from_u32(*pid)).collect();
-                let mut sys = System::new();
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&sys_pids), false);
-
                 for (server_id, pid) in pids_to_check {
-                    let process = sys.process(Pid::from_u32(pid));
-                    let is_alive = process.is_some();
+                    use crate::services::lifecycle_coordinator::{
+                        log_event, probe_pid_with_sysinfo, ProcessProbeStatus,
+                    };
+                    let expected_exes: &[&str] = if server_id < 0 {
+                        &["shootergame", "serverapiloader"]
+                    } else {
+                        &["arkascendedserver", "asaapiloader"]
+                    };
+                    let observation =
+                        probe_pid_with_sysinfo(&mut watchdog_sys, pid, None, expected_exes);
+                    let is_alive = match observation {
+                        ProcessProbeStatus::Running { .. } => true,
+                        ProcessProbeStatus::QueryUnavailable(reason) => {
+                            log_event(
+                                "GUARDIAN",
+                                "WARN",
+                                Some(server_id),
+                                &[
+                                    ("action", "recovery_skipped"),
+                                    ("reason", "process_query_unavailable"),
+                                    ("detail", &reason),
+                                ],
+                            );
+                            continue;
+                        }
+                        ProcessProbeStatus::ConfirmedExited
+                        | ProcessProbeStatus::IdentityMismatch { .. } => false,
+                    };
 
                     if is_alive {
-                        // Periodic MOTD broadcast for online ASE servers
+                        // Periodic MOTD broadcast for online ASE servers (overlap-guarded)
                         if server_id < 0 {
                             let real_server_id = -server_id;
+                            let acquired = motd_in_flight
+                                .lock()
+                                .map(|mut s| s.insert(real_server_id))
+                                .unwrap_or(false);
+                            if !acquired {
+                                continue;
+                            }
+                            let motd_flight_ref = motd_in_flight.clone();
                             let app_handle_clone = app_handle.clone();
                             let last_motd_broadcast_clone = last_motd_broadcast.clone();
                             tauri::async_runtime::spawn(async move {
+                                let _flight = RecoveryFlightGuard {
+                                    set: motd_flight_ref,
+                                    key: real_server_id,
+                                };
                                 if let Some(state) = app_handle_clone.try_state::<crate::AppState>() {
                                     if let Ok(config) = crate::ase::commands::config::read_ase_config(real_server_id, state.clone()).await {
                                         if config.motd_interval_enabled && !config.motd.is_empty() {
                                             let now = chrono::Utc::now();
-                                            let mut broadcasts = last_motd_broadcast_clone.lock().await;
-                                            let last_sent = broadcasts.get(&real_server_id).cloned();
-                                            let should_send = match last_sent {
-                                                None => true,
-                                                Some(t) => {
-                                                    let diff = now.signed_duration_since(t);
-                                                    diff.num_minutes() >= config.motd_interval as i64
+                                            let should_send = {
+                                                let mut broadcasts = last_motd_broadcast_clone.lock().await;
+                                                let last_sent = broadcasts.get(&real_server_id).cloned();
+                                                let due = match last_sent {
+                                                    None => true,
+                                                    Some(t) => now.signed_duration_since(t).num_minutes() >= config.motd_interval as i64,
+                                                };
+                                                if due {
+                                                    broadcasts.insert(real_server_id, now);
                                                 }
+                                                due
                                             };
                                             if should_send {
-                                                broadcasts.insert(real_server_id, now);
                                                 let message = config.motd.clone();
-                                                let app_handle_inner = app_handle_clone.clone();
-                                                tauri::async_runtime::spawn(async move {
-                                                    if let Some(inner_state) = app_handle_inner.try_state::<crate::AppState>() {
-                                                        let rcon_command = format!("broadcast {}", message);
-                                                        let _ = crate::ase::commands::rcon::send_ase_rcon(real_server_id, rcon_command, inner_state).await;
-                                                    }
-                                                });
+                                                if let Some(inner_state) = app_handle_clone.try_state::<crate::AppState>() {
+                                                    let rcon_command = format!("broadcast {}", message);
+                                                    let _ = crate::ase::commands::rcon::send_ase_rcon(real_server_id, rcon_command, inner_state).await;
+                                                }
                                             }
                                         }
                                     }
@@ -606,12 +698,55 @@ impl GuardianService {
         server_id: i64,
         reason: &str,
     ) -> bool {
-        if crate::commands::server::ServerUpdateGuard::is_active(server_id) { return false; }
-        // 1. Check if intentionally stopping
-        if self.is_stopping(server_id).await {
-            println!("🛡️ Guardian Watchdog: Server {} was intentionally stopped. Skipping auto-restart.", server_id);
+        use crate::services::lifecycle_coordinator::{log_event, should_skip_guardian_recovery};
+        let is_ase = server_id < 0;
+        let is_stopping = self.is_stopping(server_id).await;
+        let is_update = crate::commands::server::ServerUpdateGuard::is_active(server_id);
+        let is_backup = crate::commands::backup::BackupLockGuard::is_in_progress(server_id);
+        let is_restoring = crate::commands::backup::is_restoring(server_id.abs(), is_ase);
+        let lifecycle_reason = should_skip_guardian_recovery(server_id);
+        if let Some(block_reason) = guardian_recovery_block_reason(
+            server_id,
+            is_update,
+            is_backup,
+            is_restoring,
+            is_stopping,
+            lifecycle_reason,
+        ) {
+            log_event(
+                "GUARDIAN",
+                "INFO",
+                Some(server_id),
+                &[
+                    ("action", "recovery_skipped"),
+                    ("reason", &block_reason),
+                    ("trigger", reason),
+                ],
+            );
             return false;
         }
+        // Prevent overlapping recovery tasks for the same signed server key.
+        let acquired_recovery = self
+            .recovering_servers
+            .lock()
+            .map(|mut s| s.insert(server_id))
+            .unwrap_or(false);
+        if !acquired_recovery {
+            log_event(
+                "GUARDIAN",
+                "INFO",
+                Some(server_id),
+                &[
+                    ("action", "recovery_skipped"),
+                    ("reason", "recovery_already_in_flight"),
+                ],
+            );
+            return false;
+        }
+        let recovery_guard = RecoveryFlightGuard {
+            set: self.recovering_servers.clone(),
+            key: server_id,
+        };
 
         // 1a. Never overwrite a server that is already persisted as 'stopped' back to 'crashed'.
         if let Some(state_ref) = app_handle.try_state::<crate::AppState>() {
@@ -764,11 +899,10 @@ impl GuardianService {
         if timestamps.len() > max_crashes {
             println!("🛡️ Guardian Watchdog: Loop Prevention triggered for server {}! {} crashes in {} mins. Auto-restart disabled.", server_id, timestamps.len(), window_mins);
 
-            // Disable in-memory state
+            // Disable in-memory state for THIS signed engine key only (never cross-disable ASA/ASE).
             {
                 let mut enabled = self.auto_restart_enabled.lock().await;
                 enabled.insert(server_id, false);
-                enabled.insert(-server_id, false);
             }
 
             // Disable in DB & update status
@@ -898,7 +1032,9 @@ impl GuardianService {
         let h = app_handle.clone();
         if server_id < 0 {
             let real_id = -server_id;
+            let recovery_guard = recovery_guard;
             tauri::async_runtime::spawn(async move {
+                let _recovery_guard = recovery_guard;
                 // Short 3-second cooldown to let sockets deallocate
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let mut last_error: Option<String> = None;
@@ -970,7 +1106,9 @@ impl GuardianService {
                 }
             });
         } else {
+            let recovery_guard = recovery_guard;
             tauri::async_runtime::spawn(async move {
+                let _recovery_guard = recovery_guard;
                 // Short 3-second cooldown to let sockets deallocate
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let mut last_error: Option<String> = None;
@@ -1052,6 +1190,8 @@ impl GuardianService {
             stopping_servers: self.stopping_servers.clone(),
             is_running: self.is_running.clone(),
             last_motd_broadcast: self.last_motd_broadcast.clone(),
+            motd_in_flight: self.motd_in_flight.clone(),
+            recovering_servers: self.recovering_servers.clone(),
         }
     }
 }
@@ -1188,5 +1328,49 @@ mod tests {
         g.track_pid(5, 2000).await;
         assert!(!g.is_stopping(5).await);
         assert_eq!(g.server_pids.lock().await.get(&5), Some(&2000));
+    }
+
+    #[test]
+    fn guardian_skips_recovery_during_stop_backup_restore_update_or_lifecycle_op() {
+        use super::guardian_recovery_block_reason;
+        assert_eq!(
+            guardian_recovery_block_reason(1, false, false, false, true, None).as_deref(),
+            Some("explicit_shutdown_active")
+        );
+        assert_eq!(
+            guardian_recovery_block_reason(1, true, false, false, false, None).as_deref(),
+            Some("update_or_maintenance_active")
+        );
+        assert_eq!(
+            guardian_recovery_block_reason(1, false, true, false, false, None).as_deref(),
+            Some("backup_in_progress")
+        );
+        assert_eq!(
+            guardian_recovery_block_reason(1, false, false, true, false, None).as_deref(),
+            Some("backup_restore_in_progress")
+        );
+        assert_eq!(
+            guardian_recovery_block_reason(1, false, false, false, false, Some("active_operation=saving".into())).as_deref(),
+            Some("active_operation=saving")
+        );
+        assert_eq!(
+            guardian_recovery_block_reason(1, false, false, false, false, None),
+            None
+        );
+    }
+
+    #[test]
+    fn guardian_recovery_flight_guard_prevents_overlap_and_releases_on_drop() {
+        let g = super::GuardianService::new();
+        let acquired = g.recovering_servers.lock().unwrap().insert(42);
+        assert!(acquired);
+        assert!(!g.recovering_servers.lock().unwrap().insert(42), "duplicate recovery must be blocked");
+        assert!(g.recovering_servers.lock().unwrap().insert(-42), "ASE #42 must stay independent of ASA #42");
+        let guard = super::RecoveryFlightGuard {
+            set: g.recovering_servers.clone(),
+            key: 42,
+        };
+        drop(guard);
+        assert!(g.recovering_servers.lock().unwrap().insert(42), "dropped guard must release slot");
     }
 }

@@ -155,8 +155,10 @@ export default function BottomBar() {
         };
 
         pollStatus();
+        const isWindowVisible = () =>
+            document.visibilityState === 'visible' && document.documentElement.dataset.windowHidden !== 'true';
         const interval = setInterval(() => {
-            if (document.visibilityState === 'visible') {
+            if (isWindowVisible()) {
                 pollStatus();
             }
         }, 5000);
@@ -197,7 +199,7 @@ export default function BottomBar() {
         setIsOptimizingRam(true);
         try {
             await optimizeMemory();
-            toast.success(t('bottomBar.ramTrimmed', 'Working set memory trimmed'));
+            toast.success(t('bottomBar.ramCleaned', 'Manager caches cleared'));
             const info = await getSystemInfo().catch(() => null);
             if (info) setSystemInfo(info);
         } catch (err) {

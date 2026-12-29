@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
 import { useServerStore } from '../../stores/serverStore';
-import { updateServerSettings, optimizeMemory, setProcessPriority, toggleEcoMode, startServer, restartServer, getInstalledMods, installMod, toggleMod } from '../../utils/tauri';
+import { updateServerSettings, optimizeMemory, setProcessPriority, toggleEcoMode, getEcoModeState, startServer, restartServer, getInstalledMods, installMod, toggleMod } from '../../utils/tauri';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 import type { ModInfo } from '../../types';
 import {
   Cpu, Save, Loader2, AlertTriangle, Zap, Activity, Eraser, BarChart2, Leaf, Copy,
@@ -98,6 +99,22 @@ export default function AdvancedPage() {
     const [togglingEventId, setTogglingEventId] = useState<string | null>(null);
 
     const loadedServerIdRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        getEcoModeState()
+            .then((enabled) => {
+                if (!cancelled) setEcoModeActive(enabled);
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, []);
+
+    useTauriEvent<{ enabled?: boolean }>('eco-mode-changed', (payload) => {
+        if (typeof payload?.enabled === 'boolean') {
+            setEcoModeActive(payload.enabled);
+        }
+    });
 
     // Load installed mods for the selected server so ASA event mod toggles stay in sync
     useEffect(() => {
@@ -214,7 +231,7 @@ export default function AdvancedPage() {
         setIsOptimizing(true);
         try {
             await optimizeMemory();
-            toast.success(t('advanced.memoryOptimized', 'Memory vacuumed & optimized successfully'));
+            toast.success(t('advanced.memoryOptimized', 'Manager caches cleared (game servers untouched)'));
         } catch (err) {
             console.error(err);
             toast.error(t('advanced.memoryOptimizeFailed', 'Failed to optimize memory'));

@@ -443,10 +443,43 @@ impl CommandHandler {
                             .run_mutating("ASA", "slash_backup", Some(srv_id), move |_corr_id| async move {
                                 let start_time = std::time::Instant::now();
 
-                                // 1. Trigger SaveWorld via RCON if available
-                                if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
-                                    let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
-                                    tokio::time::sleep(Duration::from_secs(3)).await;
+                                // 1. Trigger coordinated SaveWorld with evidence check if server is online
+                                let mut save_note = "Offline (no live SaveWorld needed)".to_string();
+                                let server_online = ah
+                                    .try_state::<AppState>()
+                                    .is_some_and(|st| st.process_manager.is_server_running(srv_id));
+                                if server_online {
+                                    match crate::commands::server::maintenance::save_server_world_coordinated(
+                                        &ah,
+                                        srv_id,
+                                        false,
+                                        "discord_slash_backup",
+                                    )
+                                    .await
+                                    {
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::Completed { .. }) => {
+                                            save_note = "✅ SaveWorld verified on disk/log".to_string();
+                                        }
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { reason }) => {
+                                            save_note = format!("⚠️ SaveWorld acknowledged (flush unverified: {reason})");
+                                        }
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::TimedOut { reason, .. }) => {
+                                            let embed = CreateEmbed::new()
+                                                .title("❌ Backup Aborted — SaveWorld Did Not Stabilize")
+                                                .description(format!("World save is still changing or timed out: {}", reason))
+                                                .color(0xEF4444);
+                                            let _ = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await;
+                                            return;
+                                        }
+                                        Err(e) => {
+                                            let embed = CreateEmbed::new()
+                                                .title("❌ Backup Aborted — SaveWorld Failed")
+                                                .description(format!("Could not safely save the live world before backup: {}", e))
+                                                .color(0xEF4444);
+                                            let _ = cmd_clone.edit_response(&http, EditInteractionResponse::new().content("").embed(embed)).await;
+                                            return;
+                                        }
+                                    }
                                 }
 
                                 // 2. Call backup creation (preserves existing backup safety locks)
@@ -476,11 +509,12 @@ impl CommandHandler {
                                                 .title("✅ Remote Backup Completed")
                                                 .description(format!(
                                                     "**Server:** `#{}`\n\
+                                                    **Save Status:** {}\n\
                                                     **Archive Size:** `{:.2} MB`\n\
                                                     **Duration:** `{}s`\n\
                                                     **Local Archive:** ✅ Verified\n\
                                                     **Path:** `{}`",
-                                                    srv_id, size_mb, duration, backup_record.file_path.display()
+                                                    srv_id, save_note, size_mb, duration, backup_record.file_path.display()
                                                 ))
                                                 .color(0x10B981)
                                                 .footer(CreateEmbedFooter::new("ARK Server Manager • Backup Subsystem"))

@@ -241,3 +241,33 @@ fn should_clear_stop_marks_only_when_process_confirmed_alive() {
     assert!(!matches!(Ok::<bool, String>(false), Ok(true)));
     assert!(!matches!(Err::<bool, String>("probe error".into()), Ok(true)));
 }
+
+#[tokio::test]
+async fn rcon_saveworld_ack_without_disk_baseline_reports_completion_unknown() {
+    let service = RconService::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = tokio::spawn(async move {
+        let mut socket = authenticate(&listener).await;
+        let id = expect_packet(&mut socket, 2, "SaveWorld").await;
+        reply(&mut socket, id, 0, "World Saved").await;
+        // Keep TCP socket open across the 60ms ASA multi-packet fragment timeout window.
+        let _ = socket.read(&mut [0; 4]).await;
+    });
+
+    let outcome = {
+        let stop = service.reserve_shutdown(91_009).unwrap();
+        let mut client = stop.take_client("127.0.0.1", port, "test").await.unwrap();
+        save_before_exit_with_evidence(&mut client, None, 91_009, "unit_test")
+            .await
+            .expect("RCON ack must not fail")
+    };
+    assert!(
+        matches!(
+            outcome,
+            crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { .. }
+        ),
+        "RCON ack alone without disk baseline must not fabricate SaveCompleted, got {outcome:?}"
+    );
+    peer.await.unwrap();
+}

@@ -1,6 +1,5 @@
 // Discord Component Interaction Dispatcher & Handlers (Buttons, Select Menus, Modals)
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use serenity::all::{
@@ -236,9 +235,40 @@ impl ComponentHandler {
                             .command_executor()
                             .run_mutating("ASA", "component_backup", Some(srv_id), move |_corr_id| async move {
                                 let start_time = std::time::Instant::now();
-                                if let Some(rcon) = ah.try_state::<crate::commands::rcon::RconState>() {
-                                    let _ = rcon.inner().0.send_command(srv_id, "SaveWorld").await;
-                                    tokio::time::sleep(Duration::from_secs(3)).await;
+                                let mut save_note = "Offline (no live SaveWorld needed)".to_string();
+                                let server_online = ah
+                                    .try_state::<AppState>()
+                                    .is_some_and(|st| st.process_manager.is_server_running(srv_id));
+                                if server_online {
+                                    match crate::commands::server::maintenance::save_server_world_coordinated(
+                                        &ah,
+                                        srv_id,
+                                        false,
+                                        "discord_button_backup",
+                                    )
+                                    .await
+                                    {
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::Completed { .. }) => {
+                                            save_note = "✅ SaveWorld verified on disk/log".to_string();
+                                        }
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { reason }) => {
+                                            save_note = format!("⚠️ SaveWorld acknowledged (flush unverified: {reason})");
+                                        }
+                                        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::TimedOut { reason, .. }) => {
+                                            let _ = int_clone.edit_response(
+                                                &http,
+                                                EditInteractionResponse::new().content(format!("❌ Backup aborted — SaveWorld did not stabilize: {}", reason)),
+                                            ).await;
+                                            return;
+                                        }
+                                        Err(e) => {
+                                            let _ = int_clone.edit_response(
+                                                &http,
+                                                EditInteractionResponse::new().content(format!("❌ Backup aborted — SaveWorld failed: {}", e)),
+                                            ).await;
+                                            return;
+                                        }
+                                    }
                                 }
 
                                 if let Some(state) = ah.try_state::<AppState>() {
@@ -267,10 +297,11 @@ impl ComponentHandler {
                                                 .title("✅ Backup Complete")
                                                 .description(format!(
                                                     "**Server:** `#{}`\n\
+                                                    **Save Status:** {}\n\
                                                     **Size:** `{:.2} MB`\n\
                                                     **Duration:** `{}s`\n\
                                                     **Status:** Saved & Archived",
-                                                    srv_id, size_mb, duration
+                                                    srv_id, save_note, size_mb, duration
                                                 ))
                                                 .color(0x10B981)
                                                 .timestamp(serenity::model::Timestamp::now());

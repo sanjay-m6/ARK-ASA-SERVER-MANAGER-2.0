@@ -1140,6 +1140,10 @@ export async function toggleEcoMode(enable: boolean): Promise<void> {
     return await invoke('toggle_eco_mode', { enable });
 }
 
+export async function getEcoModeState(): Promise<boolean> {
+    return await invoke<boolean>('get_eco_mode_state');
+}
+
 // ============================================================================
 // Anti-Cheat Commands
 // ============================================================================

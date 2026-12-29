@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const SPLASH_WINDOW_LABEL: &str = "splash";
 pub const MAIN_WINDOW_LABEL: &str = "main";
-pub const DEFAULT_BROWSER_ARGS: &str = "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --renderer-process-limit=1 --disable-background-networking --disable-gpu-shader-disk-cache --disk-cache-size=10485760 --js-flags=--max-old-space-size=128";
+pub const DEFAULT_BROWSER_ARGS: &str = "--disable-features=AudioServiceOutOfProcess,HardwareMediaKeyHandling,MediaSessionService --disable-speech-api --renderer-process-limit=1 --disable-background-networking --disable-gpu-shader-disk-cache --disk-cache-size=10485760";
 pub const TOTAL_CRITICAL_STEPS: u8 = 5;
 const MAIN_READY_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(20);
 const WINDOW_STATE_FILE: &str = "window_state.json";
@@ -733,9 +733,14 @@ mod tests {
             splash["additionalBrowserArgs"], main["additionalBrowserArgs"],
             "splash and main must share identical additionalBrowserArgs to avoid WebView2 0x8007139F"
         );
+        assert_eq!(
+            main["additionalBrowserArgs"].as_str(),
+            Some(DEFAULT_BROWSER_ARGS),
+            "tauri.conf.json browser args must match DEFAULT_BROWSER_ARGS"
+        );
         assert!(
-            main["additionalBrowserArgs"].as_str().is_some_and(|s| !s.trim().is_empty()),
-            "main additionalBrowserArgs should be non-empty"
+            !DEFAULT_BROWSER_ARGS.contains("--max-old-space-size=128"),
+            "aggressive 128 MB V8 heap cap must remain removed for renderer stability"
         );
     }
 }

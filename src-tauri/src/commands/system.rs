@@ -4,12 +4,96 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use sysinfo::Disks;
-use tauri::Manager;
-use tauri::State;
-use tokio::time::{sleep, Duration};
+use tauri::{Emitter, Manager, State};
 
-// Global flag for Eco Mode
+// Global runtime policy caches so window/exit lifecycle callbacks never lock SQLite on the UI thread.
 static ECO_MODE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ECO_MODE_GENERATION: AtomicU64 = AtomicU64::new(0);
+static TRAY_MINIMIZE_ENABLED: AtomicBool = AtomicBool::new(false);
+static ULTRA_LOW_RAM_TRAY_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Snapshot of tray/eco runtime flags safe to read lock-free on the main window event loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuntimeUiPolicy {
+    pub minimize_to_tray: bool,
+    pub eco_mode_enabled: bool,
+    pub ultra_low_ram_tray: bool,
+}
+
+impl RuntimeUiPolicy {
+    pub fn should_suspend_webview_on_close(self) -> bool {
+        self.minimize_to_tray && (self.ultra_low_ram_tray || self.eco_mode_enabled)
+    }
+}
+
+pub fn get_cached_ui_policy() -> RuntimeUiPolicy {
+    RuntimeUiPolicy {
+        minimize_to_tray: TRAY_MINIMIZE_ENABLED.load(Ordering::Acquire),
+        eco_mode_enabled: ECO_MODE_ACTIVE.load(Ordering::Acquire),
+        ultra_low_ram_tray: ULTRA_LOW_RAM_TRAY_ENABLED.load(Ordering::Acquire),
+    }
+}
+
+pub fn sync_cached_ui_policy_key(key: &str, value: &str) {
+    let enabled = value.eq_ignore_ascii_case("true") || value == "1";
+    match key {
+        "start_minimized_to_tray" => TRAY_MINIMIZE_ENABLED.store(enabled, Ordering::Release),
+        "ultra_low_ram_tray" => ULTRA_LOW_RAM_TRAY_ENABLED.store(enabled, Ordering::Release),
+        "eco_mode_enabled" => {
+            ECO_MODE_ACTIVE.store(enabled, Ordering::Release);
+            ECO_MODE_GENERATION.fetch_add(1, Ordering::AcqRel);
+        }
+        _ => {}
+    }
+}
+
+/// Restores persisted Eco Mode and tray policy flags from SQLite during startup.
+pub fn restore_runtime_ui_policies_from_db(db: &crate::db::Database) -> RuntimeUiPolicy {
+    let read_bool = |key: &str| -> bool {
+        db.get_setting(key)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+    };
+    let min = read_bool("start_minimized_to_tray");
+    let eco = read_bool("eco_mode_enabled");
+    let ultra = read_bool("ultra_low_ram_tray");
+    TRAY_MINIMIZE_ENABLED.store(min, Ordering::Release);
+    ECO_MODE_ACTIVE.store(eco, Ordering::Release);
+    ULTRA_LOW_RAM_TRAY_ENABLED.store(ultra, Ordering::Release);
+    ECO_MODE_GENERATION.fetch_add(1, Ordering::AcqRel);
+
+    let policy = RuntimeUiPolicy {
+        minimize_to_tray: min,
+        eco_mode_enabled: eco,
+        ultra_low_ram_tray: ultra,
+    };
+    crate::services::lifecycle_coordinator::log_event(
+        "MEMORY",
+        "INFO",
+        None,
+        &[
+            ("operation", "restore_eco_policy"),
+            ("eco_mode", if eco { "true" } else { "false" }),
+            ("minimize_to_tray", if min { "true" } else { "false" }),
+            ("ultra_low_ram_tray", if ultra { "true" } else { "false" }),
+            ("automatic_working_set_trim", "false"),
+        ],
+    );
+    policy
+}
+
+/// Idempotent, cancellation-safe Eco Mode state transition helper with zero recurring
+/// working-set eviction workers. Returns `(changed, new_generation)`.
+pub fn apply_eco_mode_transition(enable: bool) -> (bool, u64) {
+    let previous = ECO_MODE_ACTIVE.swap(enable, Ordering::AcqRel);
+    let gen = ECO_MODE_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    (previous != enable, gen)
+}
+
+pub fn eco_mode_generation() -> u64 {
+    ECO_MODE_GENERATION.load(Ordering::Acquire)
+}
 
 // Disk info cache — disk partitions don't change rapidly, refresh every 60s
 static LAST_DISK_REFRESH: AtomicU64 = AtomicU64::new(0);
@@ -189,8 +273,16 @@ pub async fn set_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting(&key, &value).map_err(|e| e.to_string())
+    let key_clone = key.clone();
+    let val_clone = value.clone();
+    let res = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting(&key, &value).map_err(|e| e.to_string())
+    };
+    if res.is_ok() {
+        sync_cached_ui_policy_key(&key_clone, &val_clone);
+    }
+    res
 }
 
 #[derive(Serialize)]
@@ -352,80 +444,43 @@ pub async fn get_steamcmd_dir(
 }
 
 pub fn is_eco_mode_active() -> bool {
-    ECO_MODE_ACTIVE.load(Ordering::Relaxed)
+    ECO_MODE_ACTIVE.load(Ordering::Acquire)
 }
 
-/// Trims working sets of the Rust host process and all descendant processes
-/// (including embedded `msedgewebview2.exe` processes) on Windows.
-pub fn trim_process_tree_working_set() {
-    #[cfg(windows)]
-    {
-        use std::collections::{HashMap, HashSet};
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-            TH32CS_SNAPPROCESS,
-        };
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentProcess, OpenProcess, SetProcessWorkingSetSize,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-        };
-
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return;
-            }
-            let mut children_by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    children_by_parent
-                        .entry(entry.th32ParentProcessID)
-                        .or_default()
-                        .push(entry.th32ProcessID);
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snapshot);
-
-            let root_pid = std::process::id();
-            let mut stack = vec![root_pid];
-            let mut seen = HashSet::new();
-            seen.insert(root_pid);
-            while let Some(pid) = stack.pop() {
-                if let Some(kids) = children_by_parent.get(&pid) {
-                    for &kid in kids {
-                        if seen.insert(kid) {
-                            let h = OpenProcess(
-                                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
-                                0,
-                                kid,
-                            );
-                            if !h.is_null() {
-                                let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
-                                CloseHandle(h);
-                            }
-                            stack.push(kid);
-                        }
-                    }
-                }
-            }
-        }
-    }
+/// Performs safe manager-owned cache/resource cleanup only.
+///
+/// Structural isolation guarantee: this routine accepts no PID arguments, performs no
+/// process-tree traversal, opens no external process handles, and never invokes
+/// `SetProcessWorkingSetSize` or `EmptyWorkingSet`. Dedicated game servers, SteamCMD,
+/// and all external processes are strictly outside optimizer scope.
+pub fn cleanup_app_resources_only() {
+    LAST_DISK_REFRESH.store(0, Ordering::Relaxed);
+    CACHED_DISK_TOTAL.store(0, Ordering::Relaxed);
+    CACHED_DISK_AVAILABLE.store(0, Ordering::Relaxed);
+    crate::services::discord::bridge_core::SystemMetricsCache::global().clear();
+    crate::services::lifecycle_coordinator::log_event(
+        "MEMORY",
+        "INFO",
+        None,
+        &[
+            ("operation", "optimize_memory"),
+            ("scope", "app_resources_only"),
+            ("automatic_working_set_trim", "false"),
+            ("external_processes_touched", "false"),
+        ],
+    );
 }
 
 #[tauri::command]
-pub async fn optimize_memory() -> Result<(), String> {
-    tokio::task::spawn_blocking(trim_process_tree_working_set)
-        .await
-        .map_err(|e| format!("Failed to trim memory: {e}"))?;
+pub async fn optimize_memory(app: tauri::AppHandle) -> Result<(), String> {
+    cleanup_app_resources_only();
+    let _ = app.emit("asm-eco-cache-trim", serde_json::json!({ "scope": "app_resources_only" }));
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_eco_mode_state() -> Result<bool, String> {
+    Ok(is_eco_mode_active())
 }
 
 #[tauri::command]
@@ -451,21 +506,47 @@ pub async fn set_process_priority(_high: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn toggle_eco_mode(state: State<'_, AppState>, enable: bool) -> Result<(), String> {
-    let was_active = ECO_MODE_ACTIVE.swap(enable, Ordering::Relaxed);
-    if let Ok(db) = state.db.lock() {
-        let _ = db.set_setting("eco_mode_enabled", if enable { "true" } else { "false" });
+pub async fn toggle_eco_mode(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
+    let (changed, generation) = apply_eco_mode_transition(enable);
+    let app_for_db = app.clone();
+    let persist_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let Some(state) = app_for_db.try_state::<AppState>() else {
+            return Err("Application state unavailable".to_string());
+        };
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting("eco_mode_enabled", if enable { "true" } else { "false" })
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Failed to persist eco mode setting: {e}"))?;
+    persist_res?;
+
+    if enable {
+        cleanup_app_resources_only();
+        let _ = app.emit("asm-eco-cache-trim", serde_json::json!({ "scope": "eco_enable" }));
     }
 
-    if enable && !was_active {
-        // Spawn a background task to aggressively trim host + WebView2 memory while Eco Mode is active
-        tauri::async_runtime::spawn(async move {
-            while ECO_MODE_ACTIVE.load(Ordering::Relaxed) {
-                let _ = tokio::task::spawn_blocking(trim_process_tree_working_set).await;
-                sleep(Duration::from_secs(5)).await;
-            }
-        });
-    }
+    let _ = app.emit(
+        "eco-mode-changed",
+        serde_json::json!({
+            "enabled": enable,
+            "generation": generation,
+            "changed": changed,
+        }),
+    );
+
+    crate::services::lifecycle_coordinator::log_event(
+        "MEMORY",
+        "INFO",
+        None,
+        &[
+            ("operation", "eco_mode_changed"),
+            ("eco_mode", if enable { "true" } else { "false" }),
+            ("changed", if changed { "true" } else { "false" }),
+            ("generation", &generation.to_string()),
+            ("automatic_working_set_trim", "false"),
+        ],
+    );
 
     Ok(())
 }
@@ -620,6 +701,7 @@ pub async fn set_auto_start_config(config: AutoStartConfig, state: State<'_, App
     set_val("windows_startup_shortcut", &config.windows_startup_shortcut.to_string()).map_err(|e| e.to_string())?;
     set_val("loop_prevention_max_crashes", &config.loop_prevention_max_crashes.to_string()).map_err(|e| e.to_string())?;
     set_val("loop_prevention_time_window_mins", &config.loop_prevention_time_window_mins.to_string()).map_err(|e| e.to_string())?;
+    TRAY_MINIMIZE_ENABLED.store(config.start_minimized_to_tray, Ordering::Release);
 
     // Apply Registry Startup setting on Windows!
     #[cfg(windows)]
@@ -892,7 +974,7 @@ pub async fn get_platform_info() -> Result<PlatformInfoResponse, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_semver;
+    use super::*;
 
     #[test]
     fn semver_comparison_avoids_downgrade_false_positives() {
@@ -902,6 +984,74 @@ mod tests {
         assert!(is_newer_semver("4.10.0", "4.9.9"));
         assert!(is_newer_semver("4.6.38", "4.6.38-beta.1"));
         assert!(!is_newer_semver("", "4.6.37"));
+    }
+
+    #[test]
+    fn memory_cleanup_is_repeatable_and_leaves_child_processes_alive() {
+        // Spawn an isolated disposable child process to verify app-only cache cleanup
+        // never terminates or interferes with descendant processes.
+        let mut child = if cfg!(windows) {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "ping -n 3 127.0.0.1 >NUL"]);
+            cmd.spawn().expect("spawn disposable child")
+        } else {
+            std::process::Command::new("sleep")
+                .arg("2")
+                .spawn()
+                .expect("spawn disposable child")
+        };
+
+        LAST_DISK_REFRESH.store(999_999, Ordering::Relaxed);
+        CACHED_DISK_TOTAL.store(123, Ordering::Relaxed);
+        CACHED_DISK_AVAILABLE.store(45, Ordering::Relaxed);
+
+        for _ in 0..5 {
+            cleanup_app_resources_only();
+        }
+
+        assert_eq!(LAST_DISK_REFRESH.load(Ordering::Relaxed), 0);
+        assert_eq!(CACHED_DISK_TOTAL.load(Ordering::Relaxed), 0);
+        assert_eq!(CACHED_DISK_AVAILABLE.load(Ordering::Relaxed), 0);
+        assert!(
+            child.try_wait().expect("check child").is_none(),
+            "app cache cleanup must never terminate or stall a child process"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn eco_mode_transitions_are_idempotent_and_persist_round_trip() {
+        let dir = std::env::temp_dir().join(format!("asm-eco-test-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Database::new(dir.join("eco.db")).unwrap();
+
+        let (changed_on, gen1) = apply_eco_mode_transition(true);
+        assert!(is_eco_mode_active());
+        let (changed_on_again, gen2) = apply_eco_mode_transition(true);
+        assert!(!changed_on_again, "enabling eco mode twice must be idempotent");
+        assert!(gen2 > gen1);
+
+        // Rapid toggle sequence ON -> OFF -> ON -> OFF -> ON leaves deterministic final state
+        for next in [false, true, false, true, false, true] {
+            let _ = apply_eco_mode_transition(next);
+            assert_eq!(is_eco_mode_active(), next);
+        }
+        let _ = changed_on;
+
+        db.set_setting("start_minimized_to_tray", "true").unwrap();
+        db.set_setting("eco_mode_enabled", "true").unwrap();
+        db.set_setting("ultra_low_ram_tray", "false").unwrap();
+        let restored = restore_runtime_ui_policies_from_db(&db);
+        assert!(restored.minimize_to_tray);
+        assert!(restored.eco_mode_enabled);
+        assert!(!restored.ultra_low_ram_tray);
+        assert!(restored.should_suspend_webview_on_close());
+
+        sync_cached_ui_policy_key("eco_mode_enabled", "false");
+        assert!(!get_cached_ui_policy().should_suspend_webview_on_close());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

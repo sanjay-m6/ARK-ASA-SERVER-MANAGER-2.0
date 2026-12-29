@@ -333,10 +333,14 @@ export default function Dashboard() {
     }
   };
 
+  const serverIdsKey = servers.map(s => s.id).sort((a, b) => a - b).join(',');
+
   useEffect(() => {
     fetchLatestPublicVersion();
-    fetchAllServerVersions();
-  }, [servers]);
+    if (serverIdsKey.length > 0) {
+      fetchAllServerVersions();
+    }
+  }, [serverIdsKey, fetchLatestPublicVersion, fetchAllServerVersions]);
 
   useEffect(() => {
     getAllServers().then(setServers).catch(console.error);
@@ -379,18 +383,40 @@ export default function Dashboard() {
     fetchSystemInfo();
     refreshServers();
 
+    const isWindowVisible = () =>
+      document.visibilityState === 'visible' && document.documentElement.dataset.windowHidden !== 'true';
+
     const perfInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') fetchSystemInfo();
+      if (isWindowVisible()) fetchSystemInfo();
     }, 10000);
     const serverInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') refreshServers();
+      if (isWindowVisible()) refreshServers();
     }, 10000);
+
+    const handleVisibilityRestore = () => {
+      if (isWindowVisible()) {
+        fetchSystemInfo();
+        refreshServers();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRestore);
 
     return () => {
       clearInterval(perfInterval);
       clearInterval(serverInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityRestore);
     };
   }, [setServers, setSystemInfo, updateServerStatus, refreshServers]);
+
+  useTauriEvent('asm-eco-cache-trim', () => {
+    setPerformanceHistory(prev => (prev.length > 10 ? prev.slice(-10) : prev));
+  });
+
+  useTauriEvent<{ visible?: boolean; minimized?: boolean }>('asm-window-visibility', (payload) => {
+    if (payload?.visible && !payload?.minimized) {
+      refreshServers();
+    }
+  });
 
   useTauriEvent<{ server_id: number; status: any; is_ase?: boolean; server_type?: string }>(
     'server-status-change',

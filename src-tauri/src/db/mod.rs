@@ -42,9 +42,10 @@ impl Database {
         // Set busy timeout to 5 seconds to handle potential locks gracefully
         conn.pragma_update(None, "busy_timeout", 5000)?;
 
-        // Cap SQLite page cache to 2 MB and spill temp tables to disk to keep RAM low
+        // Cap SQLite page cache to 2 MB to keep RAM low while avoiding forced temp-file spills
+        // that could contend with world saves and backups on disk.
         conn.pragma_update(None, "cache_size", -2000)?;
-        conn.pragma_update(None, "temp_store", "FILE")?;
+        conn.pragma_update(None, "temp_store", "DEFAULT")?;
 
         // Enable foreign keys
         conn.execute("PRAGMA foreign_keys = ON", [])?;

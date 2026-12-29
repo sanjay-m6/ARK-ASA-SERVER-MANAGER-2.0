@@ -1575,6 +1575,12 @@ impl SystemMetricsCache {
         })
     }
 
+    /// Drops the cached metrics snapshot during app-only resource cleanup.
+    pub fn clear(&self) {
+        let mut guard = self.snapshot.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = None;
+    }
+
     /// Returns a fresh cached snapshot, or refreshes on a blocking worker without blocking
     /// async threads or piling up concurrent refreshes. If a refresh is already running or
     /// `state.sys` is busy, returns the last cached snapshot marked stale (or `None`).

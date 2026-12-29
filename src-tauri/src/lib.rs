@@ -31,6 +31,15 @@ use tauri::{Manager, Emitter};
 
 static FORCE_EXIT: AtomicBool = AtomicBool::new(false);
 static STARTUP_DIALOG_SHOWN: AtomicBool = AtomicBool::new(false);
+static MAIN_WINDOW_CREATING: AtomicBool = AtomicBool::new(false);
+static MAIN_WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
+
+struct MainWindowCreatingGuard;
+impl Drop for MainWindowCreatingGuard {
+    fn drop(&mut self) {
+        MAIN_WINDOW_CREATING.store(false, Ordering::Release);
+    }
+}
 
 /// Mark shutdown as intentional so `CloseRequested` bypasses minimize-to-tray interception.
 pub fn request_force_exit() {
@@ -62,6 +71,7 @@ pub struct AppState {
 
 fn show_main_window_and_focus(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let was_minimized = MAIN_WINDOW_MINIMIZED.swap(false, Ordering::AcqRel);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -75,21 +85,70 @@ fn show_main_window_and_focus(app: &tauri::AppHandle) {
                 SetForegroundWindow(hwnd.0 as _);
             }
         }
+        let _ = app.emit(
+            "asm-window-visibility",
+            serde_json::json!({ "visible": true, "minimized": false }),
+        );
+        if was_minimized {
+            services::lifecycle_coordinator::log_event(
+                "WINDOW",
+                "INFO",
+                None,
+                &[("event", "window_restored")],
+            );
+        } else {
+            services::lifecycle_coordinator::log_event(
+                "TRAY",
+                "INFO",
+                None,
+                &[("event", "tray_exited")],
+            );
+        }
     } else if let Some(splash) = app.get_webview_window(startup::SPLASH_WINDOW_LABEL) {
         let _ = splash.show();
         let _ = splash.set_focus();
     } else if app.try_state::<AppState>().is_some() {
-        // Ultra-Low RAM Tray Mode suspended/destroyed the WebView; recreate it cleanly.
+        // Ultra-Low RAM Tray Mode suspended/destroyed the WebView; recreate it cleanly without racing.
+        if MAIN_WINDOW_CREATING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         let (disable_gpu, is_admin) = app
             .try_state::<startup::StartupState>()
             .map(|st| (st.disable_gpu, st.is_admin))
             .unwrap_or((false, false));
         let h = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Err(e) = create_main_window_resilient(&h, disable_gpu, is_admin, true) {
-                eprintln!("⚠️ Failed to restore main window from Ultra-Low RAM Tray Mode: {}", e);
+        let schedule_res = app.run_on_main_thread(move || {
+            let _guard = MainWindowCreatingGuard;
+            if h.get_webview_window("main").is_some() {
+                return;
+            }
+            match create_main_window_resilient(&h, disable_gpu, is_admin, true) {
+                Ok(()) => {
+                    MAIN_WINDOW_MINIMIZED.store(false, Ordering::Release);
+                    services::lifecycle_coordinator::log_event(
+                        "WEBVIEW",
+                        "INFO",
+                        None,
+                        &[("event", "webview_recreated"), ("source", "tray_restore")],
+                    );
+                }
+                Err(e) => {
+                    eprintln!("⚠️ Failed to restore main window from Ultra-Low RAM Tray Mode: {}", e);
+                    services::lifecycle_coordinator::log_event(
+                        "WEBVIEW",
+                        "ERROR",
+                        None,
+                        &[("event", "webview_recreate_failed"), ("error", &e.to_string())],
+                    );
+                }
             }
         });
+        if schedule_res.is_err() {
+            MAIN_WINDOW_CREATING.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -575,61 +634,46 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         return;
                     }
                     let app_handle = window.app_handle().clone();
-                    let state = match app_handle.try_state::<AppState>() {
-                        Some(s) => s,
-                        None => return,
-                    };
+                    if app_handle.try_state::<AppState>().is_none() {
+                        return;
+                    }
 
-                    let (minimize_to_tray, ultra_low_ram_tray) = {
-                        if let Ok(db_guard) = state.db.lock() {
-                            if let Ok(conn) = db_guard.get_connection() {
-                                let min = conn
-                                    .query_row(
-                                        "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
-                                        [],
-                                        |row| row.get::<_, String>(0),
-                                    )
-                                    .map(|v| v == "true")
-                                    .unwrap_or(false);
-                                let eco = conn
-                                    .query_row(
-                                        "SELECT value FROM settings WHERE key = 'eco_mode_enabled'",
-                                        [],
-                                        |row| row.get::<_, String>(0),
-                                    )
-                                    .map(|v| v == "true")
-                                    .unwrap_or(false);
-                                let ultra = conn
-                                    .query_row(
-                                        "SELECT value FROM settings WHERE key = 'ultra_low_ram_tray'",
-                                        [],
-                                        |row| row.get::<_, String>(0),
-                                    )
-                                    .map(|v| v == "true")
-                                    .unwrap_or(false);
-                                (min, ultra || eco)
-                            } else {
-                                (false, false)
-                            }
-                        } else {
-                            (false, false)
-                        }
-                    };
+                    // Read cached atomic UI policy — never block the UI/event loop thread on SQLite.
+                    let policy = commands::system::get_cached_ui_policy();
+                    let has_tray = app_handle.tray_by_id("main-tray").is_some();
 
-                    if minimize_to_tray {
-                        if ultra_low_ram_tray || commands::system::is_eco_mode_active() {
-                            // Ultra-Low RAM Tray Mode: destroy the WebView window so all
-                            // msedgewebview2.exe processes exit (total RAM drops well below 50 MB)
-                            // while all Rust background services stay alive.
-                            println!("💤 [Ultra-Low RAM Tray Mode] Suspending WebView window to minimize RAM...");
-                            tauri::async_runtime::spawn_blocking(
-                                commands::system::trim_process_tree_working_set,
+                    if policy.minimize_to_tray && has_tray {
+                        if policy.should_suspend_webview_on_close() {
+                            // Ultra-Low RAM Tray Mode: release ONLY the manager WebView window so
+                            // msedgewebview2.exe exits while Rust backend services and all game
+                            // servers continue unaffected. Zero external process trimming.
+                            println!("💤 [Ultra-Low RAM Tray Mode] Suspending WebView window (backend & servers unaffected)...");
+                            services::lifecycle_coordinator::log_event(
+                                "TRAY",
+                                "INFO",
+                                None,
+                                &[
+                                    ("event", "tray_entered"),
+                                    ("mode", "ultra_low_ram_suspend_webview"),
+                                    ("automatic_working_set_trim", "false"),
+                                ],
                             );
                         } else {
                             let _ = window.hide();
                             api.prevent_close();
-                            tauri::async_runtime::spawn_blocking(
-                                commands::system::trim_process_tree_working_set,
+                            let _ = app_handle.emit(
+                                "asm-window-visibility",
+                                serde_json::json!({ "visible": false, "minimized": false }),
+                            );
+                            services::lifecycle_coordinator::log_event(
+                                "TRAY",
+                                "INFO",
+                                None,
+                                &[
+                                    ("event", "tray_entered"),
+                                    ("mode", "hide_window"),
+                                    ("automatic_working_set_trim", "false"),
+                                ],
                             );
                         }
                     } else {
@@ -637,16 +681,34 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                     }
                 }
                 tauri::WindowEvent::Resized(_) => {
-                    if window.label() == "main" && window.is_minimized().unwrap_or(false) {
-                        tauri::async_runtime::spawn_blocking(
-                            commands::system::trim_process_tree_working_set,
-                        );
+                    if window.label() == "main" {
+                        let is_min = window.is_minimized().unwrap_or(false);
+                        let was_min = MAIN_WINDOW_MINIMIZED.swap(is_min, Ordering::AcqRel);
+                        if was_min != is_min {
+                            let _ = window.app_handle().emit(
+                                "asm-window-visibility",
+                                serde_json::json!({ "visible": !is_min, "minimized": is_min }),
+                            );
+                            services::lifecycle_coordinator::log_event(
+                                "WINDOW",
+                                "INFO",
+                                None,
+                                &[
+                                    ("event", if is_min { "window_minimized" } else { "window_restored" }),
+                                    ("automatic_working_set_trim", "false"),
+                                ],
+                            );
+                        }
                     }
                 }
-                tauri::WindowEvent::Destroyed => {
-                    if window.label() == "main" {
-                        crate::utils::single_instance::set_window_ready(false);
-                    }
+                tauri::WindowEvent::Destroyed if window.label() == "main" => {
+                    crate::utils::single_instance::set_window_ready(false);
+                    services::lifecycle_coordinator::log_event(
+                        "WEBVIEW",
+                        "INFO",
+                        None,
+                        &[("event", "webview_destroyed")],
+                    );
                 }
                 _ => {}
             }
@@ -1010,6 +1072,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             commands::system::optimize_memory,
             commands::system::set_process_priority,
             commands::system::toggle_eco_mode,
+            commands::system::get_eco_mode_state,
             commands::system::request_admin_privileges, // <-- New Command
             commands::system::get_platform_info,
             
@@ -1255,49 +1318,21 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             match event {
                 tauri::RunEvent::ExitRequested { api, .. } => {
                     // Keep the Rust host alive when Ultra-Low RAM Tray Mode destroys the main WebView.
+                    // Read lock-free cached policy — never block the event loop thread on SQLite.
                     if !FORCE_EXIT.load(Ordering::SeqCst)
                         && app_handle.tray_by_id("main-tray").is_some()
+                        && commands::system::get_cached_ui_policy().should_suspend_webview_on_close()
                     {
-                        let keep_alive = app_handle
-                            .try_state::<AppState>()
-                            .and_then(|st| {
-                                st.db.lock().ok().and_then(|db| {
-                                    db.get_connection().ok().map(|conn| {
-                                        let min = conn
-                                            .query_row(
-                                                "SELECT value FROM settings WHERE key = 'start_minimized_to_tray'",
-                                                [],
-                                                |r| r.get::<_, String>(0),
-                                            )
-                                            .map(|v| v == "true")
-                                            .unwrap_or(false);
-                                        let eco = conn
-                                            .query_row(
-                                                "SELECT value FROM settings WHERE key = 'eco_mode_enabled'",
-                                                [],
-                                                |r| r.get::<_, String>(0),
-                                            )
-                                            .map(|v| v == "true")
-                                            .unwrap_or(false);
-                                        let ultra = conn
-                                            .query_row(
-                                                "SELECT value FROM settings WHERE key = 'ultra_low_ram_tray'",
-                                                [],
-                                                |r| r.get::<_, String>(0),
-                                            )
-                                            .map(|v| v == "true")
-                                            .unwrap_or(false);
-                                        min && (eco || ultra || commands::system::is_eco_mode_active())
-                                    })
-                                })
-                            })
-                            .unwrap_or(false);
-                        if keep_alive {
-                            api.prevent_exit();
-                            tauri::async_runtime::spawn_blocking(
-                                commands::system::trim_process_tree_working_set,
-                            );
-                        }
+                        api.prevent_exit();
+                        services::lifecycle_coordinator::log_event(
+                            "TRAY",
+                            "INFO",
+                            None,
+                            &[
+                                ("event", "exit_prevented_for_tray"),
+                                ("automatic_working_set_trim", "false"),
+                            ],
+                        );
                     }
                 }
                 tauri::RunEvent::Exit => {
@@ -1408,6 +1443,7 @@ pub(crate) fn start_critical_initialization(app_handle: tauri::AppHandle) {
                 .map_err(|e| ("state".to_string(), format!("System metrics init failed: {}", e)))?;
 
                 services::official_maps::refresh_dynamic_cache_from_db(&db);
+                let _ = commands::system::restore_runtime_ui_policies_from_db(&db);
 
                 let file_watcher = FileWatcherService::new(ah_state.clone());
                 let log_watcher = LogWatcherService::new(ah_state.clone());
@@ -1577,287 +1613,250 @@ fn spawn_process_recovery_task(app_handle_clone: tauri::AppHandle, safe_mode: bo
                 };
 
                 // === PROCESS RECOVERY ===
-                // Query all servers (ASA and ASE) that are supposed to be active,
-                // check if their process is still running, and re-associate them in memory.
+                // Query all servers (ASA and ASE) under a tight DB lock, then run sysinfo/Win32
+                // discovery strictly off-lock before applying status updates in short DB scopes.
                 println!("🔍 [Process Recovery] Checking for running game servers to recover...");
-                if let Ok(db_guard) = state.db.lock() {
-                    if let Ok(conn) = db_guard.get_connection() {
-                        let active_servers: Vec<(i64, String, String, u16, u16, Option<u32>, Option<String>, String)> = {
-                            let stmt_result = conn.prepare(
+                type RecoveryRow = (i64, String, String, u16, u16, Option<u32>, Option<String>, String);
+                let (active_servers, active_ase_servers): (Vec<RecoveryRow>, Vec<RecoveryRow>) = {
+                    let mut asa_rows = Vec::new();
+                    let mut ase_rows = Vec::new();
+                    if let Ok(db_guard) = state.db.lock() {
+                        if let Ok(conn) = db_guard.get_connection() {
+                            if let Ok(mut stmt) = conn.prepare(
                                 "SELECT id, name, install_path, query_port, game_port, process_id, ip_address, status FROM servers"
-                            );
-                            if let Ok(mut stmt) = stmt_result {
-                                 stmt.query_map([], |row| {
-                                    let id: i64 = row.get::<usize, i64>(0)?;
-                                    let name: String = row.get::<usize, String>(1)?;
-                                    let install_path: String = row.get::<usize, String>(2)?;
-                                    let query_port: i32 = row.get::<usize, i32>(3)?;
-                                    let game_port: i32 = row.get::<_, Option<i32>>(4)?.unwrap_or(0);
-                                    let process_id: Option<i32> = row.get::<usize, Option<i32>>(5)?;
-                                    let ip_address: Option<String> = row.get::<usize, Option<String>>(6)?;
-                                    let status: String = row.get::<usize, String>(7)?;
+                            ) {
+                                if let Ok(iter) = stmt.query_map([], |row| {
                                     Ok((
-                                        id,
-                                        name,
-                                        install_path,
-                                        query_port as u16,
-                                        game_port as u16,
-                                        process_id.map(|v| v as u32),
-                                        ip_address,
-                                        status,
+                                        row.get::<usize, i64>(0)?,
+                                        row.get::<usize, String>(1)?,
+                                        row.get::<usize, String>(2)?,
+                                        row.get::<usize, i32>(3)? as u16,
+                                        row.get::<_, Option<i32>>(4)?.unwrap_or(0) as u16,
+                                        row.get::<usize, Option<i32>>(5)?.map(|v| v as u32),
+                                        row.get::<usize, Option<String>>(6)?,
+                                        row.get::<usize, String>(7)?,
                                     ))
-                                })
-                                .map(|iter| iter.filter_map(|r| r.ok()).collect())
-                                .unwrap_or_default()
-                            } else {
-                                Vec::new()
+                                }) {
+                                    asa_rows = iter.filter_map(|r| r.ok()).collect();
+                                }
                             }
-                        };
-
-                        let active_ase_servers: Vec<(i64, String, String, u16, u16, Option<u32>, Option<String>, String)> = {
-                            let stmt_result = conn.prepare(
+                            if let Ok(mut stmt) = conn.prepare(
                                 "SELECT id, name, install_path, query_port, port, process_id, ip_address, status FROM ase_servers"
-                            );
-                            if let Ok(mut stmt) = stmt_result {
-                                stmt.query_map([], |row| {
-                                    let id: i64 = row.get::<usize, i64>(0)?;
-                                    let name: String = row.get::<usize, String>(1)?;
-                                    let install_path: String = row.get::<usize, String>(2)?;
-                                    let query_port: i32 = row.get::<usize, i32>(3)?;
-                                    let game_port: i32 = row.get::<_, Option<i32>>(4)?.unwrap_or(0);
-                                    let process_id: Option<i32> = row.get::<usize, Option<i32>>(5)?;
-                                    let ip_address: Option<String> = row.get::<usize, Option<String>>(6)?;
-                                    let status: String = row.get::<usize, String>(7)?;
+                            ) {
+                                if let Ok(iter) = stmt.query_map([], |row| {
                                     Ok((
-                                        id,
-                                        name,
-                                        install_path,
-                                        query_port as u16,
-                                        game_port as u16,
-                                        process_id.map(|v| v as u32),
-                                        ip_address,
-                                        status,
+                                        row.get::<usize, i64>(0)?,
+                                        row.get::<usize, String>(1)?,
+                                        row.get::<usize, String>(2)?,
+                                        row.get::<usize, i32>(3)? as u16,
+                                        row.get::<_, Option<i32>>(4)?.unwrap_or(0) as u16,
+                                        row.get::<usize, Option<i32>>(5)?.map(|v| v as u32),
+                                        row.get::<usize, Option<String>>(6)?,
+                                        row.get::<usize, String>(7)?,
                                     ))
-                                })
-                                .map(|iter| iter.filter_map(|r| r.ok()).collect())
-                                .unwrap_or_default()
-                            } else {
-                                Vec::new()
-                            }
-                        };
-
-                        let mut check_sys = sysinfo::System::new();
-                        check_sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                        let mut recovered_pids: Vec<u32> = Vec::new();
-
-                        for (id, name, install_path, query_port, game_port, pid_opt, ip_address, status) in active_servers {
-                            let mut recovered = false;
-                            let mut active_pid = None;
-
-                            // 1. Try checking the stored process_id if present and not already claimed
-                            if let Some(pid) = pid_opt {
-                                if !recovered_pids.contains(&pid) {
-                                    if let Some(proc) = check_sys.process(sysinfo::Pid::from_u32(pid)) {
-                                        let proc_name = proc.name().to_string_lossy().to_lowercase();
-                                        if proc_name.contains("arkascendedserver") {
-                                            let matches_ports = {
-                                                if query_port > 0 || game_port > 0 {
-                                                    let cmd_str = proc.cmd().iter()
-                                                        .map(|arg| arg.to_string_lossy())
-                                                        .collect::<Vec<_>>()
-                                                        .join(" ")
-                                                        .to_lowercase();
-                                                    let q_match = query_port > 0 && (
-                                                        cmd_str.contains(&format!("queryport={}", query_port))
-                                                            || cmd_str.contains(&format!("?queryport={}", query_port))
-                                                            || cmd_str.contains(&format!("-queryport={}", query_port))
-                                                    );
-                                                    let g_match = game_port > 0 && (
-                                                        cmd_str.contains(&format!("port={}", game_port))
-                                                            || cmd_str.contains(&format!("?port={}", game_port))
-                                                            || cmd_str.contains(&format!("-port={}", game_port))
-                                                    );
-                                                    q_match || g_match
-                                                } else {
-                                                    true
-                                                }
-                                            };
-
-                                            if matches_ports {
-                                                active_pid = Some(pid);
-                                                recovered = true;
-                                            } else {
-                                                println!("  ⚠️ [Process Recovery] ASA Server '{}' (ID: {}) stored PID {} does not match server ports. Ignoring stored PID.", name, id, pid);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 2. Fallback to path-based search if not found via stored PID
-                            if !recovered {
-                                let q_opt = if query_port > 0 { Some(query_port) } else { None };
-                                let g_opt = if game_port > 0 { Some(game_port) } else { None };
-                                if let Some(found_pid) = services::process_manager::find_game_server_pid_by_install_path(
-                                    &install_path, "ASA", None, q_opt, g_opt, Some(&recovered_pids)
-                                ) {
-                                    if !recovered_pids.contains(&found_pid) {
-                                        active_pid = Some(found_pid);
-                                        recovered = true;
-                                        println!("  🔄 [Process Recovery] ASA Server '{}' (ID: {}) recovered running process by path: PID {}", name, id, found_pid);
-                                    }
-                                }
-                            }
-
-                            if recovered {
-                                if let Some(pid) = active_pid {
-                                    recovered_pids.push(pid);
-                                    state.process_manager.register_running_process(
-                                        id,
-                                        pid,
-                                        std::path::PathBuf::from(install_path),
-                                        "ASA".to_string(),
-                                        query_port,
-                                        game_port,
-                                        ip_address,
-                                    );
-                                    // Update Guardian Watchdog
-                                    if let Some(guardian) = app_handle_clone.try_state::<crate::services::guardian::GuardianState>() {
-                                        let guardian_inner = guardian.0.clone();
-                                        let app_clone = app_handle_clone.clone();
-                                        tauri::async_runtime::spawn(async move {
-                                            let guard = guardian_inner.lock().await;
-                                            guard.register_server(app_clone, id, pid).await;
-                                        });
-                                    }
-                                    
-                                    // If status in DB is not one of the active statuses, update it to online
-                                    let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
-                                    if !is_status_active {
-                                        let _ = conn.execute(
-                                            "UPDATE servers SET status = 'online', process_id = ?1 WHERE id = ?2",
-                                            rusqlite::params![pid, id],
-                                        );
-                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online", "is_ase": false, "server_type": "ASA" }));
-                                    }
-                                }
-                            } else {
-                                // If not running, but status was active, reset to stopped
-                                let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
-                                if is_status_active {
-                                    println!("  ❌ [Process Recovery] ASA Server '{}' (ID: {}) process not found. Resetting DB status to stopped.", name, id);
-                                    let _ = conn.execute(
-                                        "UPDATE servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-                                        [id],
-                                    );
-                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped", "is_ase": false, "server_type": "ASA" }));
+                                }) {
+                                    ase_rows = iter.filter_map(|r| r.ok()).collect();
                                 }
                             }
                         }
+                    }
+                    (asa_rows, ase_rows)
+                }; // `state.db.lock()` released BEFORE any sysinfo snapshot or Win32 process scan!
 
-                        for (id, name, install_path, query_port, game_port, pid_opt, ip_address, status) in active_ase_servers {
-                            let mut recovered = false;
-                            let mut active_pid = None;
+                let scan_res = tokio::task::spawn_blocking(move || {
+                    let mut check_sys = sysinfo::System::new();
+                    check_sys.refresh_processes_specifics(
+                        sysinfo::ProcessesToUpdate::All,
+                        true,
+                        sysinfo::ProcessRefreshKind::new()
+                            .with_cmd(sysinfo::UpdateKind::OnlyIfNotSet)
+                            .with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+                    );
+                    let mut recovered_pids: Vec<u32> = Vec::new();
+                    let mut asa_results = Vec::new();
+                    let mut ase_results = Vec::new();
 
-                            // 1. Try checking the stored process_id if present and not already claimed
-                            if let Some(pid) = pid_opt {
-                                if !recovered_pids.contains(&pid) {
-                                    if let Some(proc) = check_sys.process(sysinfo::Pid::from_u32(pid)) {
-                                        let proc_name = proc.name().to_string_lossy().to_lowercase();
-                                        if proc_name.contains("shootergameserver") {
-                                            let matches_ports = {
-                                                if query_port > 0 || game_port > 0 {
-                                                    let cmd_str = proc.cmd().iter()
-                                                        .map(|arg| arg.to_string_lossy())
-                                                        .collect::<Vec<_>>()
-                                                        .join(" ")
-                                                        .to_lowercase();
-                                                    let q_match = query_port > 0 && (
-                                                        cmd_str.contains(&format!("queryport={}", query_port))
-                                                            || cmd_str.contains(&format!("?queryport={}", query_port))
-                                                            || cmd_str.contains(&format!("-queryport={}", query_port))
-                                                    );
-                                                    let g_match = game_port > 0 && (
-                                                        cmd_str.contains(&format!("port={}", game_port))
-                                                            || cmd_str.contains(&format!("?port={}", game_port))
-                                                            || cmd_str.contains(&format!("-port={}", game_port))
-                                                    );
-                                                    q_match || g_match
-                                                } else {
-                                                    true
-                                                }
-                                            };
+                    let match_stored_pid = |sys: &sysinfo::System, pid: u32, exe_token: &str, query_port: u16, game_port: u16| -> bool {
+                        let Some(proc) = sys.process(sysinfo::Pid::from_u32(pid)) else {
+                            return false;
+                        };
+                        let proc_name = proc.name().to_string_lossy().to_lowercase();
+                        if !proc_name.contains(exe_token) {
+                            return false;
+                        }
+                        if query_port == 0 && game_port == 0 {
+                            return true;
+                        }
+                        let cmd_str = proc.cmd().iter()
+                            .map(|arg| arg.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .to_lowercase();
+                        let q_match = query_port > 0 && (
+                            cmd_str.contains(&format!("queryport={}", query_port))
+                                || cmd_str.contains(&format!("?queryport={}", query_port))
+                                || cmd_str.contains(&format!("-queryport={}", query_port))
+                        );
+                        let g_match = game_port > 0 && (
+                            cmd_str.contains(&format!("port={}", game_port))
+                                || cmd_str.contains(&format!("?port={}", game_port))
+                                || cmd_str.contains(&format!("-port={}", game_port))
+                        );
+                        q_match || g_match
+                    };
 
-                                            if matches_ports {
-                                                active_pid = Some(pid);
-                                                recovered = true;
-                                            } else {
-                                                println!("  ⚠️ [Process Recovery] ASE Server '{}' (ID: {}) stored PID {} does not match server ports. Ignoring stored PID.", name, id, pid);
-                                            }
-                                        }
-                                    }
+                    for row in active_servers {
+                        let (id, name, install_path, query_port, game_port, pid_opt, ip_address, status) = row;
+                        let mut active_pid = None;
+                        if let Some(pid) = pid_opt {
+                            if !recovered_pids.contains(&pid) {
+                                if match_stored_pid(&check_sys, pid, "arkascendedserver", query_port, game_port) {
+                                    active_pid = Some(pid);
+                                } else if check_sys.process(sysinfo::Pid::from_u32(pid)).is_some() {
+                                    println!("  ⚠️ [Process Recovery] ASA Server '{}' (ID: {}) stored PID {} does not match server ports. Ignoring stored PID.", name, id, pid);
                                 }
                             }
-
-                            // 2. Fallback to path-based search if not found via stored PID
-                            if !recovered {
-                                let q_opt = if query_port > 0 { Some(query_port) } else { None };
-                                let g_opt = if game_port > 0 { Some(game_port) } else { None };
-                                if let Some(found_pid) = services::process_manager::find_game_server_pid_by_install_path(
-                                    &install_path, "ASE", None, q_opt, g_opt, Some(&recovered_pids)
-                                ) {
-                                    if !recovered_pids.contains(&found_pid) {
-                                        active_pid = Some(found_pid);
-                                        recovered = true;
-                                        println!("  🔄 [Process Recovery] ASE Server '{}' (ID: {}) recovered running process by path: PID {}", name, id, found_pid);
-                                    }
+                        }
+                        if active_pid.is_none() {
+                            let q_opt = (query_port > 0).then_some(query_port);
+                            let g_opt = (game_port > 0).then_some(game_port);
+                            if let Some(found_pid) = services::process_manager::find_game_server_pid_by_install_path(
+                                &install_path, "ASA", None, q_opt, g_opt, Some(&recovered_pids)
+                            ) {
+                                if !recovered_pids.contains(&found_pid) {
+                                    active_pid = Some(found_pid);
+                                    println!("  🔄 [Process Recovery] ASA Server '{}' (ID: {}) recovered running process by path: PID {}", name, id, found_pid);
                                 }
                             }
+                        }
+                        if let Some(pid) = active_pid {
+                            recovered_pids.push(pid);
+                        }
+                        asa_results.push((id, name, install_path, query_port, game_port, ip_address, status, active_pid));
+                    }
 
-                            if recovered {
-                                if let Some(pid) = active_pid {
-                                    recovered_pids.push(pid);
-                                    state.process_manager.register_running_process(
-                                        id,
-                                        pid,
-                                        std::path::PathBuf::from(install_path),
-                                        "ASE".to_string(),
-                                        query_port,
-                                        game_port,
-                                        ip_address,
-                                    );
-                                    // Update Guardian Watchdog
-                                    if let Some(guardian) = app_handle_clone.try_state::<crate::services::guardian::GuardianState>() {
-                                        let guardian_inner = guardian.0.clone();
-                                        let app_clone = app_handle_clone.clone();
-                                        tauri::async_runtime::spawn(async move {
-                                            let guard = guardian_inner.lock().await;
-                                            guard.register_ase_server(app_clone, id, pid).await;
-                                        });
-                                    }
+                    for row in active_ase_servers {
+                        let (id, name, install_path, query_port, game_port, pid_opt, ip_address, status) = row;
+                        let mut active_pid = None;
+                        if let Some(pid) = pid_opt {
+                            if !recovered_pids.contains(&pid) {
+                                if match_stored_pid(&check_sys, pid, "shootergameserver", query_port, game_port) {
+                                    active_pid = Some(pid);
+                                } else if check_sys.process(sysinfo::Pid::from_u32(pid)).is_some() {
+                                    println!("  ⚠️ [Process Recovery] ASE Server '{}' (ID: {}) stored PID {} does not match server ports. Ignoring stored PID.", name, id, pid);
+                                }
+                            }
+                        }
+                        if active_pid.is_none() {
+                            let q_opt = (query_port > 0).then_some(query_port);
+                            let g_opt = (game_port > 0).then_some(game_port);
+                            if let Some(found_pid) = services::process_manager::find_game_server_pid_by_install_path(
+                                &install_path, "ASE", None, q_opt, g_opt, Some(&recovered_pids)
+                            ) {
+                                if !recovered_pids.contains(&found_pid) {
+                                    active_pid = Some(found_pid);
+                                    println!("  🔄 [Process Recovery] ASE Server '{}' (ID: {}) recovered running process by path: PID {}", name, id, found_pid);
+                                }
+                            }
+                        }
+                        if let Some(pid) = active_pid {
+                            recovered_pids.push(pid);
+                        }
+                        ase_results.push((id, name, install_path, query_port, game_port, ip_address, status, active_pid));
+                    }
 
-                                    // If status in DB is not one of the active statuses, update it to online
-                                    let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
-                                    if !is_status_active {
+                    (asa_results, ase_results)
+                }).await;
+
+                if let Ok((asa_results, ase_results)) = scan_res {
+                    let mut status_updates: Vec<(i64, bool, &'static str, Option<u32>)> = Vec::new();
+                    for (id, name, install_path, query_port, game_port, ip_address, status, active_pid) in asa_results {
+                        let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
+                        if let Some(pid) = active_pid {
+                            state.process_manager.register_running_process(
+                                id,
+                                pid,
+                                std::path::PathBuf::from(install_path),
+                                "ASA".to_string(),
+                                query_port,
+                                game_port,
+                                ip_address,
+                            );
+                            if let Some(guardian) = app_handle_clone.try_state::<crate::services::guardian::GuardianState>() {
+                                let guardian_inner = guardian.0.clone();
+                                let app_clone = app_handle_clone.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let guard = guardian_inner.lock().await;
+                                    guard.register_server(app_clone, id, pid).await;
+                                });
+                            }
+                            if !is_status_active {
+                                status_updates.push((id, false, "online", Some(pid)));
+                            }
+                        } else if is_status_active {
+                            println!("  ❌ [Process Recovery] ASA Server '{}' (ID: {}) process not found. Resetting DB status to stopped.", name, id);
+                            status_updates.push((id, false, "stopped", None));
+                        }
+                    }
+
+                    for (id, name, install_path, query_port, game_port, ip_address, status, active_pid) in ase_results {
+                        let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
+                        if let Some(pid) = active_pid {
+                            state.process_manager.register_running_process(
+                                id,
+                                pid,
+                                std::path::PathBuf::from(install_path),
+                                "ASE".to_string(),
+                                query_port,
+                                game_port,
+                                ip_address,
+                            );
+                            if let Some(guardian) = app_handle_clone.try_state::<crate::services::guardian::GuardianState>() {
+                                let guardian_inner = guardian.0.clone();
+                                let app_clone = app_handle_clone.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let guard = guardian_inner.lock().await;
+                                    guard.register_ase_server(app_clone, id, pid).await;
+                                });
+                            }
+                            if !is_status_active {
+                                status_updates.push((id, true, "online", Some(pid)));
+                            }
+                        } else if is_status_active {
+                            println!("  ❌ [Process Recovery] ASE Server '{}' (ID: {}) process not found. Resetting DB status to stopped.", name, id);
+                            status_updates.push((id, true, "stopped", None));
+                        }
+                    }
+
+                    if !status_updates.is_empty() {
+                        if let Ok(db_guard) = state.db.lock() {
+                            if let Ok(conn) = db_guard.get_connection() {
+                                for &(id, is_ase, new_status, pid_opt) in &status_updates {
+                                    let table = if is_ase { "ase_servers" } else { "servers" };
+                                    if let Some(pid) = pid_opt {
                                         let _ = conn.execute(
-                                            "UPDATE ase_servers SET status = 'online', process_id = ?1 WHERE id = ?2",
-                                            rusqlite::params![pid, id],
+                                            &format!("UPDATE {table} SET status = ?1, process_id = ?2 WHERE id = ?3"),
+                                            rusqlite::params![new_status, pid, id],
                                         );
-                                        let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "online", "is_ase": true, "server_type": "ASE" }));
+                                    } else {
+                                        let _ = conn.execute(
+                                            &format!("UPDATE {table} SET status = ?1, process_id = NULL WHERE id = ?2"),
+                                            rusqlite::params![new_status, id],
+                                        );
                                     }
                                 }
-                            } else {
-                                // If not running, but status was active, reset to stopped
-                                let is_status_active = matches!(status.as_str(), "online" | "running" | "starting" | "restarting" | "updating" | "stopping");
-                                if is_status_active {
-                                    println!("  ❌ [Process Recovery] ASE Server '{}' (ID: {}) process not found. Resetting DB status to stopped.", name, id);
-                                    let _ = conn.execute(
-                                        "UPDATE ase_servers SET status = 'stopped', process_id = NULL WHERE id = ?1",
-                                        [id],
-                                    );
-                                    let _ = app_handle_clone.emit("server-status-change", serde_json::json!({ "server_id": id, "status": "stopped", "is_ase": true, "server_type": "ASE" }));
-                                }
                             }
+                        }
+                        for (id, is_ase, new_status, _) in status_updates {
+                            let _ = app_handle_clone.emit(
+                                "server-status-change",
+                                serde_json::json!({
+                                    "server_id": id,
+                                    "status": new_status,
+                                    "is_ase": is_ase,
+                                    "server_type": if is_ase { "ASE" } else { "ASA" }
+                                }),
+                            );
                         }
                     }
                 }

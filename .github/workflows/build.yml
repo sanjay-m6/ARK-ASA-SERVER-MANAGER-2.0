@@ -111,20 +111,29 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.3
+            ### ✨ What's New & Fixed in v5.2.4
 
-            #### 🐛 Bug Fixes
-            - **Fresh Install `crossplay` Schema Error**: Added missing `auto_update`, `update_on_start`, `crossplay`, `pve_mode`, and `use_store` columns to fresh `servers` tables, made legacy status migrations copy all common columns dynamically, and expanded `run_schema_repair()`.
-            - **Forglar Map Mod IDs, Duplicate `-mods=` & Crash Doctor**: Replaced invalid Forglar IDs (`947113`, `945244`, `952876`) with official **SnowyTrain_Studio** editions (**Free `935835`**, **Premium `1009169`**), stripped invalid IDs on DB init, merged DB mods + custom `-mods=` into a single flag (preserving explicit `-MapModID=`), and fixed Crash Doctor so Mongoland `960144` is only blamed when actually present in logs.
-            - **Clean Shutdown Marked as `'crashed'`**: Set Guardian and Process Manager stop marks before `save_before_exit()`, preserved stop marks across PID handoff/adoption, cross-checked `is_stopping` and DB `'stopped'` status before auto-restart/crash classification, and updated ASE launcher exit handling.
-            - **`Fix CMD` (Repair SteamCMD) & Install Retry**: Added non-ASCII fallback path handling, target-aware `repair_steamcmd` / `clear_steamcmd_cache` (5s lock timeout, memory-first download, safe metadata cleanup preserving `steamapps/`), inline UI feedback, **Back to settings** recovery, and `jobId` cleanup on **Try again** / **Dismiss**.
-            - **Cluster ID Collision & `-clusterid=` Fix**: Used configured `cluster_id_string` (instead of raw cluster name) when launching/validating clusters, generated collision-resistant unique Cluster IDs (`<Name>_<8_hex>`), added **Generate Unique ID** buttons, and warned on weak/generic IDs in Cluster Health Doctor.
-            - **Build Cleanliness**: Gated test-only `cancel_install_job` with `#[cfg(test)]` to clear the non-test `dead_code` warning.
+            #### 🐛 Critical Bug Fixes
+            - **Fixed Server Freezing & Paging Stalls (`v5.2.3` Regression)**: Completely removed recursive descendant working-set trimming (`trim_process_tree_working_set`, `CreateToolhelp32Snapshot`, `OpenProcess`, `PROCESS_SET_QUOTA`, and `SetProcessWorkingSetSize`), the 5-second Eco Mode eviction loop (and its rapid-toggle worker accumulation race), the unconditional 3-minute `AppLayout` memory trim interval, and all 4 `lib.rs` trim hooks (tray close, `ExitRequested`, and every minimized resize event). Live `ArkAscendedServer.exe`, `ShooterGameServer.exe`, and `SteamCMD.exe` processes are now structurally isolated from manager memory optimization.
+            - **Safe Eco Mode & Tray Lifecycle**: Converted Eco Mode into idempotent, generation-tracked resource management that pauses decorative UI animations and hidden telemetry polling without touching external processes; restored persisted `eco_mode_enabled` state on startup (`get_eco_mode_state`); removed synchronous SQLite locks from `CloseRequested`/`ExitRequested` using lock-free cached policies; guarded Ultra-Low RAM Tray Mode on an active tray icon; added a `MAIN_WINDOW_CREATING` race guard; and released `state.db` locks before startup process recovery scans.
+            - **World Save & Discord/Routine Safety**: Stopped Routines (`SaveWorld`, `WipeWorld`) and Discord `/backup` + backup button from ignoring `SaveWorld` failures; stopped fabricating save success from RCON acknowledgement alone; and re-verified `is_ark_pid(pid)` immediately prior to force termination to protect against PID reuse.
+            - **Guardian False Crash & Cross-Engine Fixes**: Fixed the loop-prevention bug where ASA `#1` could disable ASE `#1`; blocked Guardian auto-restart during active stops, updates, backups, restores, and coordinator operations; replaced silent `try_lock()` contention fallbacks; prevented overlapping ASE MOTD broadcasts; and distinguished unreadable process queries (`QueryUnavailable` → `"unknown"`) from confirmed exits.
+            - **SQLite, WebView2 & Dashboard Stability**: Restored SQLite `PRAGMA temp_store = DEFAULT` (keeping `cache_size = -2000`, `WAL`, and `synchronous = NORMAL`), removed the aggressive `--js-flags=--max-old-space-size=128` heap cap across `splash` and `main` (exact parity preserved), fixed `Dashboard` re-fetching version checks on every server-list refresh, and paused hidden telemetry polling with immediate restore refresh.
 
-            #### ⚡ Performance & Memory Improvements
-            - **Major RAM Reduction & Ultra-Low RAM Tray Mode**: Lazy-loaded 13 non-English i18n locales (**main JS bundle −69.4%**: `4.93 MB` → `1.51 MB`), shrunk chrome icons (`ASA.png`/`ASE.png` `4.44 MB` → `61 KB`), applied low-memory WebView2 flags to `splash` and `main`, bounded SQLite cache (`cache_size = -2000`, `temp_store = FILE`), narrowed `sysinfo` refreshes, added process-tree working-set trimming (host + `msedgewebview2.exe`), and added **Ultra-Low RAM Tray Mode** when Eco Mode hides to tray.
+            #### 🚀 New Reliability Features
+            - **Per-Server Lifecycle & Save Evidence Coordinator (`lifecycle_coordinator.rs`)**: Added signed-engine-keyed (`+id` ASA / `-id` ASE) `OperationGuard` and `SaveFlightGuard` deduplicating `SaveWorld`, blocking conflicting stop/restart/update/backup/restore/Guardian operations atomically, and collecting real `SavedArks` / `ShooterGame.log` stabilization evidence with honest `Completed`, `CompletionUnknown`, `TimedOut`, and `Failed` states.
+            - **Process Identity Validation & Redacted Diagnostics**: Tracked `start_time` on managed processes to detect PID reuse, reused persistent `sysinfo::System` instances inside monitor/watchdog loops, and added redacted structured lifecycle diagnostics (`[SERVER]`, `[GUARDIAN]`, `[MEMORY]`, `[LIFECYCLE]`).
+            - **Preserved Safe RAM Savings**: Kept `v5.2.3`'s lazy-loaded non-English locales (`1,512.12 kB` main JS bundle / `457.64 kB` gzip), compressed `ASA`/`ASE` icons, targeted `sysinfo` refreshes, and WebView-only Ultra-Low RAM Tray Mode.
+
+            > **Upgrade Recommendation:** If you are on `v5.2.3`, updating to `v5.2.4` is strongly recommended to eliminate manager-induced server working-set eviction. If testing canary builds, always keep regular server backups.
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.2.3 — `crossplay` Schema, Forglar Mod IDs, Shutdown Crash Fix, `Fix CMD`, Cluster IDs & RAM Reduction</summary>
+
+            - **🐛 Bug Fixes**: Fixed fresh-install `crossplay` schema and legacy migrations, official Forglar mod IDs (`935835`/`1009169`), single `-mods=` merging and Crash Doctor attribution, clean shutdown `'crashed'` misclassification, `Fix CMD` SteamCMD repair, and collision-resistant Cluster IDs.
+            - **⚡ Memory**: Lazy-loaded 13 non-English locales (**−69.4%** main JS bundle), shrunk chrome icons (`4.44 MB` → `61 KB`), and added Ultra-Low RAM Tray Mode. *(Note: `v5.2.3`'s recursive working-set trimming was removed in `v5.2.4`.)*
+            </details>
             <details>
             <summary>v5.2.2 — Stop-Server Fix, Backup & Shutdown, `backing_up` Badge, Cancel Install, Notification Icon & Single Online Alert</summary>
 
@@ -137,13 +146,6 @@ jobs:
             - **🐛 Bug Fixes**: Bounded Discord DB blocking concurrency and `dispatch_sem`, fixed `CLUSTER COMMAND CENTER` dashboard refresh (`NULL` message IDs, HTTP `429`, 25-option cap), per-server RCON `connect_locks` & raised timeouts, WebView2 `additionalBrowserArgs` startup crash & 20s splash stall, and portaled Scheduler overlays.
             - **🚀 Features**: WPS-style `520×300` native startup splash screen, safe verified-PID Force Stop, and bottom bar **Support** modal shortcut.
             - **🎨 UI Polish**: Unified ASA/ASE `Scheduler` and `RoutinesPanel` onto Graphite tokens (`/unslop`).
-            </details>
-            <details>
-            <summary>v5.2.0 — Discord Deadlock Fix, Cluster Topology Rework & UI Polish</summary>
-
-            - **🐛 Critical Discord Bot Deadlock & Freeze Fix (D1–D10)**: Eliminated all four non-reentrant Tokio `Mutex` self-deadlocks in ASA/ASE chat relay, released config/shard locks around HTTP/RCON/DB/shutdown, added `bridge_core.rs` lifecycle/backoff/cancellation, cached system metrics (15s TTL), coalesced dashboard refreshes, bounded `CommandExecutor`, fixed echo filtering and ASE negative RCON IDs, and added `BridgeHealthSnapshot` diagnostics.
-            - **🗺️ Cluster Topology Rework & Repair Pass**: Interactive topology canvas, inspector, health/activity panels, `ClusterSyncWizard`, `ClusterBackupDialog`, `RollingRestartDialog`, `SelectiveRestoreModal`, 8 MB Windows stack, backup safety & SteamCMD serialization, and virtualized log streaming.
-            - **🎨 UI Polish**: Redesigned Crash Doctor & Map Recovery and polished Logs Console.
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

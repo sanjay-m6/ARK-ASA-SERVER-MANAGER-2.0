@@ -142,73 +142,117 @@ impl AseLauncher {
         };
 
         let mut is_process_alive = false;
+        let mut query_unavailable = false;
         if let Some(pid) = process_id {
-            use sysinfo::System;
-            let target_pid = sysinfo::Pid::from_u32(pid);
-            let mut sys = System::new();
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target_pid]), false);
-            is_process_alive = sys.process(target_pid).is_some();
+            use crate::services::lifecycle_coordinator::{probe_pid_with_sysinfo, ProcessProbeStatus};
+            let mut sys = sysinfo::System::new();
+            match probe_pid_with_sysinfo(&mut sys, pid, None, &["shootergame", "serverapiloader"]) {
+                ProcessProbeStatus::Running { .. } => {
+                    is_process_alive = true;
+                }
+                ProcessProbeStatus::QueryUnavailable(reason) => {
+                    crate::services::lifecycle_coordinator::log_event(
+                        "SERVER",
+                        "WARN",
+                        Some(-server_id.abs()),
+                        &[
+                            ("operation", "determine_server_state"),
+                            ("pid", &pid.to_string()),
+                            ("result", "process_query_failed"),
+                            ("reason", &reason),
+                        ],
+                    );
+                    query_unavailable = true;
+                }
+                ProcessProbeStatus::IdentityMismatch { .. }
+                | ProcessProbeStatus::ConfirmedExited => {
+                    is_process_alive = false;
+                }
+            }
         }
 
-        let is_guardian_stopping = {
+        let op_stopping = matches!(
+            crate::services::lifecycle_coordinator::active_operation(-server_id.abs()),
+            Some(crate::services::lifecycle_coordinator::OperationKind::Stopping)
+                | Some(crate::services::lifecycle_coordinator::OperationKind::Restarting)
+        );
+        // Never assume `false` silently when Guardian's async mutex is momentarily contended.
+        let guardian_stopping_opt: Option<bool> = {
             use tauri::Manager;
             state
                 .app_handle
                 .try_state::<crate::services::guardian::GuardianState>()
                 .and_then(|g| {
                     g.0.try_lock().ok().and_then(|svc| {
-                        svc.stopping_servers.try_lock().ok().map(|s| s.contains(&-server_id))
+                        svc.stopping_servers
+                            .try_lock()
+                            .ok()
+                            .map(|s| s.contains(&-server_id))
                     })
                 })
-                .unwrap_or(false)
         };
+        let is_guardian_stopping = op_stopping || guardian_stopping_opt == Some(true);
+        let guardian_contended = guardian_stopping_opt.is_none();
 
         let local_ip = Self::get_local_ip().to_string();
         let is_query_reachable = crate::services::network::query_server("127.0.0.1", query_port)
             || crate::services::network::query_server(&local_ip, query_port);
 
-        let determined_state = match current_status.as_str() {
-            "stopped" | "offline" => {
-                if is_process_alive {
-                    if is_query_reachable {
-                        "online".to_string()
+        let determined_state = if query_unavailable {
+            // Preserve non-destructive uncertainty instead of misclassifying an unreadable PID as crashed.
+            if is_query_reachable {
+                "online".to_string()
+            } else {
+                "unknown".to_string()
+            }
+        } else {
+            match current_status.as_str() {
+                "stopped" | "offline" => {
+                    if is_process_alive {
+                        if is_query_reachable {
+                            "online".to_string()
+                        } else {
+                            "starting".to_string()
+                        }
                     } else {
-                        "starting".to_string()
+                        "stopped".to_string()
                     }
-                } else {
-                    "stopped".to_string()
                 }
-            }
-            "starting" => {
-                if is_process_alive {
-                    if is_query_reachable {
-                        "online".to_string()
+                "starting" => {
+                    if is_process_alive {
+                        if is_query_reachable {
+                            "online".to_string()
+                        } else {
+                            "starting".to_string()
+                        }
+                    } else if is_guardian_stopping {
+                        "stopped".to_string()
+                    } else if guardian_contended {
+                        "unknown".to_string()
                     } else {
-                        "starting".to_string()
+                        "crashed".to_string()
                     }
-                } else if is_guardian_stopping {
-                    "stopped".to_string()
-                } else {
-                    "crashed".to_string()
                 }
-            }
-            "online" | "running" => {
-                if is_process_alive {
-                    "online".to_string()
-                } else if is_guardian_stopping {
-                    "stopped".to_string()
-                } else {
-                    "crashed".to_string()
+                "online" | "running" => {
+                    if is_process_alive {
+                        "online".to_string()
+                    } else if is_guardian_stopping {
+                        "stopped".to_string()
+                    } else if guardian_contended {
+                        "unknown".to_string()
+                    } else {
+                        "crashed".to_string()
+                    }
                 }
-            }
-            "stopping" => {
-                if is_process_alive {
-                    "stopping".to_string()
-                } else {
-                    "stopped".to_string()
+                "stopping" => {
+                    if is_process_alive {
+                        "stopping".to_string()
+                    } else {
+                        "stopped".to_string()
+                    }
                 }
+                other => other.to_string(),
             }
-            other => other.to_string(),
         };
 
         if determined_state != current_status {

@@ -1188,6 +1188,15 @@ async fn perform_server_startup(
     force_wipe_dinos: bool,
 ) -> Result<(), String> {
     let _guard = maintenance::reserve(server_id, false)?;
+    perform_server_startup_reserved(app_handle, server_id, update_on_start, force_wipe_dinos).await
+}
+
+async fn perform_server_startup_reserved(
+    app_handle: &tauri::AppHandle,
+    server_id: i64,
+    update_on_start: bool,
+    force_wipe_dinos: bool,
+) -> Result<(), String> {
     prepare_start(app_handle, server_id, update_on_start).await?;
     maintenance::set_status(app_handle, server_id, false, "starting")?;
     let result = perform_server_startup_inner(app_handle, server_id, force_wipe_dinos).await;
@@ -2063,6 +2072,8 @@ async fn graceful_stop(state: &State<'_, AppState>, server_id: i64) -> Result<Sh
 
 #[tauri::command]
 pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{OperationGuard, OperationKind};
+    let _op = OperationGuard::try_acquire(server_id, OperationKind::Stopping, "stop_server")?;
     println!("⏹️ Stopping server {} (graceful)", server_id);
 
     let outcome = graceful_stop(&state, server_id).await?;
@@ -2080,6 +2091,8 @@ pub async fn stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(
 /// Explicitly requested, user-confirmed force stop for hung/unresponsive ASA servers.
 #[tauri::command]
 pub async fn force_stop_server(state: State<'_, AppState>, server_id: i64) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{OperationGuard, OperationKind};
+    let _op = OperationGuard::try_acquire(server_id, OperationKind::Stopping, "force_stop_server")?;
     println!("🛑 Force stopping server {} (user confirmed)", server_id);
     let killed = maintenance::force_shutdown(&state.app_handle, server_id, false).await?;
     state.process_manager.force_cleanup_server_entry(server_id);
@@ -2091,10 +2104,18 @@ pub async fn force_stop_server(state: State<'_, AppState>, server_id: i64) -> Re
 
 #[tauri::command]
 pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_dinos: Option<bool>) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{log_event, OperationGuard, OperationKind};
+    let mut op = OperationGuard::try_acquire(server_id, OperationKind::Restarting, "restart_server")?;
+    let _update_guard = ServerUpdateGuard::try_acquire(server_id)
+        .ok_or_else(|| format!("Server #{server_id} already has a maintenance or startup operation in progress."))?;
+    log_event("SERVER", "INFO", Some(server_id), &[("operation", "restart"), ("state", "requested")]);
     println!("🔄 Restarting server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);
 
     // ASA and ASE have independent, overlapping primary keys. The ASE IPC uses its own handler.
-    stop_server(state.clone(), server_id).await?;
+    let outcome = graceful_stop(&state, server_id).await?;
+    maintenance::set_status(&state.app_handle, server_id, false, "stopped")?;
+    state.log_watcher.stop_watching(server_id);
+    println!("  ✅ Server {} stopped for restart (outcome: {:?})", server_id, outcome);
     maintenance::require_stopped(&state.app_handle, server_id, false).await?;
 
     // Optional: Backup before restart
@@ -2109,6 +2130,7 @@ pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_din
     };
 
     if backup_before_restart {
+        op.set_phase(OperationKind::BackingUp);
         println!("💾 Policy Active: Creating backup before restart for server {}...", server_id);
         match crate::commands::backup::create_backup(
             state.clone(),
@@ -2121,9 +2143,11 @@ pub async fn restart_server(state: State<'_, AppState>, server_id: i64, wipe_din
         }
     }
 
-    // Run full server startup pipeline (includes config generation, port checks, log watcher, Discord alerts, etc.)
+    // Run full server startup pipeline under the same held OperationGuard + ServerUpdateGuard.
+    op.set_phase(OperationKind::Starting);
     let app_handle = state.app_handle.clone();
-    perform_server_startup(&app_handle, server_id, false, wipe_dinos.unwrap_or(false)).await?;
+    perform_server_startup_reserved(&app_handle, server_id, false, wipe_dinos.unwrap_or(false)).await?;
+    log_event("SERVER", "INFO", Some(server_id), &[("operation", "restart"), ("state", "completed")]);
 
     if wipe_dinos.unwrap_or(false) {
         let app_clone = app_handle.clone();

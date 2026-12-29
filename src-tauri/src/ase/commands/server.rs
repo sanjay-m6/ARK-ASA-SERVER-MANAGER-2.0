@@ -349,12 +349,16 @@ pub async fn start_ase_server(app: AppHandle, server_id: i64, state: State<'_, A
 
 #[tauri::command]
 pub async fn stop_ase_server(server_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{OperationGuard, OperationKind};
+    let _op = OperationGuard::try_acquire(-server_id.abs(), OperationKind::Stopping, "stop_ase_server")?;
     AseLauncher::stop_server(server_id, &state).await
 }
 
 /// Explicitly requested, user-confirmed force stop for hung/unresponsive ASE servers.
 #[tauri::command]
 pub async fn force_stop_ase_server(server_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{OperationGuard, OperationKind};
+    let _op = OperationGuard::try_acquire(-server_id.abs(), OperationKind::Stopping, "force_stop_ase_server")?;
     println!("🛑 Force stopping ASE server {} (user confirmed)", server_id);
     let killed = crate::commands::server::maintenance::force_shutdown(&state.app_handle, server_id, true).await?;
     crate::commands::server::maintenance::set_status(&state.app_handle, server_id, true, "stopped")?;
@@ -364,11 +368,18 @@ pub async fn force_stop_ase_server(server_id: i64, state: State<'_, AppState>) -
 
 #[tauri::command]
 pub async fn restart_ase_server(app: AppHandle, server_id: i64, wipe_dinos: Option<bool>, state: State<'_, AppState>) -> Result<(), String> {
+    use crate::services::lifecycle_coordinator::{log_event, OperationGuard, OperationKind};
+    let mut op = OperationGuard::try_acquire(-server_id.abs(), OperationKind::Restarting, "restart_ase_server")?;
+    log_event("SERVER", "INFO", Some(-server_id.abs()), &[("operation", "restart"), ("state", "requested")]);
     println!("🔄 Restarting ASE server {} (graceful stop first, wipe_dinos: {:?})", server_id, wipe_dinos);
     AseLauncher::stop_server(server_id, &state).await?;
-    // Allow generous cooldown for Windows UDP socket release (ports, query port, peer port 7778)
+    crate::commands::server::maintenance::require_stopped(&app, server_id, true).await?;
+    // Allow brief cooldown for Windows UDP socket release (ports, query port, peer port 7778)
     tokio::time::sleep(tokio::time::Duration::from_secs(4)).await;
-    AseLauncher::spawn_server(app, server_id, &state, wipe_dinos).await
+    op.set_phase(OperationKind::Starting);
+    AseLauncher::spawn_server(app, server_id, &state, wipe_dinos).await?;
+    log_event("SERVER", "INFO", Some(-server_id.abs()), &[("operation", "restart"), ("state", "completed")]);
+    Ok(())
 }
 
 #[tauri::command]

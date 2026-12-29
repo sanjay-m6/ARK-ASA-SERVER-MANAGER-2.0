@@ -6,7 +6,8 @@ import TopBar from './TopBar';
 import TitleBar from './TitleBar';
 import BottomBar from './BottomBar';
 import GameTransitionHero from './GameTransitionHero';
-import { optimizeMemory } from '../../utils/tauri';
+import { getEcoModeState } from '../../utils/tauri';
+import { useTauriEvent } from '../../hooks/useTauriEvent';
 import FloatingInstallCenter from '../server/FloatingInstallCenter';
 import InstallServerDialog from '../server/InstallServerDialog';
 import ASEInstallWizard from '../../ase/components/install/ASEInstallWizard';
@@ -67,14 +68,35 @@ export default function AppLayout() {
     }, [serversLoaded, hasInstalledServers, isASE, location.pathname, navigate]);
 
     useEffect(() => {
-        // Memory optimization: Trim working set periodically without page-fault churn
-        const trimMemory = () => optimizeMemory().catch(() => { });
-
-        trimMemory();
-        const interval = setInterval(trimMemory, 180000);
-
-        return () => clearInterval(interval);
+        let cancelled = false;
+        getEcoModeState()
+            .then((enabled) => {
+                if (!cancelled && typeof document !== 'undefined') {
+                    document.documentElement.dataset.ecoMode = enabled ? 'true' : 'false';
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            if (typeof document !== 'undefined') {
+                delete document.documentElement.dataset.ecoMode;
+                delete document.documentElement.dataset.windowHidden;
+            }
+        };
     }, []);
+
+    useTauriEvent<{ enabled?: boolean }>('eco-mode-changed', (payload) => {
+        if (typeof document !== 'undefined') {
+            document.documentElement.dataset.ecoMode = payload?.enabled ? 'true' : 'false';
+        }
+    });
+
+    useTauriEvent<{ visible?: boolean; minimized?: boolean }>('asm-window-visibility', (payload) => {
+        if (typeof document !== 'undefined') {
+            const hidden = payload?.visible === false || payload?.minimized === true;
+            document.documentElement.dataset.windowHidden = hidden ? 'true' : 'false';
+        }
+    });
 
     return (
         <div className={cn("flex flex-col h-screen overflow-hidden bg-[var(--bg-primary)] text-[var(--text-primary)] transition-colors duration-150", isASE ? "theme-ase" : "theme-asa")}>

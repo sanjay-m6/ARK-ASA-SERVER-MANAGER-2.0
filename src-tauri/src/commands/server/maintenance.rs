@@ -10,7 +10,14 @@ pub(crate) fn reserve(id: i64, ase: bool) -> Result<ServerUpdateGuard, String> {
     if id <= 0 || crate::commands::backup::is_restoring(id, ase) {
         return Err(format!("Server #{id} is unavailable or being restored."));
     }
-    ServerUpdateGuard::try_acquire(if ase { -id } else { id })
+    let key = if ase { -id } else { id };
+    if let Some((active, source)) = crate::services::lifecycle_coordinator::active_operation_detail(key) {
+        return Err(format!(
+            "Server #{id} already has an active {} operation (source: {source}).",
+            active.as_str()
+        ));
+    }
+    ServerUpdateGuard::try_acquire(key)
         .ok_or_else(|| format!("Server #{id} already has a maintenance or startup operation in progress."))
 }
 
@@ -197,12 +204,26 @@ pub(crate) async fn running(app: &AppHandle, id: i64, ase: bool) -> Result<bool,
     Ok(found.running())
 }
 
-async fn force_kill_verified_roots(pids_to_kill: Vec<u32>) -> Result<(), String> {
+async fn force_kill_verified_roots(pids_to_kill: Vec<u32>, server_id: i64) -> Result<(), String> {
     if pids_to_kill.is_empty() {
         return Ok(());
     }
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         for pid in pids_to_kill {
+            // Re-verify process identity right before termination to prevent PID-reuse kills.
+            if !crate::services::process_manager::is_ark_pid(pid) {
+                crate::services::lifecycle_coordinator::log_event(
+                    "LIFECYCLE",
+                    "WARN",
+                    Some(server_id),
+                    &[
+                        ("operation", "force_kill_skipped"),
+                        ("pid", &pid.to_string()),
+                        ("reason", "pid_not_verified_ark_executable"),
+                    ],
+                );
+                continue;
+            }
             #[cfg(windows)]
             {
                 use crate::platform::CommandNoWindowExt;
@@ -292,11 +313,11 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
         // Terminate only verified root PIDs matched to this server's install folder.
         let remaining = find_matching_server_pids(app, id, false).await?;
         if !remaining.roots.is_empty() {
-            force_kill_verified_roots(remaining.roots).await?;
+            force_kill_verified_roots(remaining.roots, key).await?;
         }
     } else {
         // Kill only verified root PIDs belonging to this ASE server's install folder.
-        force_kill_verified_roots(processes.roots).await?;
+        force_kill_verified_roots(processes.roots, key).await?;
     }
 
     // Wait up to 5s for the OS process tree to disappear.
@@ -328,16 +349,157 @@ pub(crate) async fn force_shutdown(app: &AppHandle, id: i64, ase: bool) -> Resul
 }
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+const SAVE_EVIDENCE_WAIT: Duration = Duration::from_secs(20);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+#[cfg(test)]
 async fn save_before_exit(
     client: &mut crate::services::ark_rcon::ArkRconClient,
 ) -> Result<(), String> {
-    let reply = client.send_command_with_timeout("SaveWorld", SAVE_TIMEOUT).await?;
-    crate::services::rcon::check_reply(&reply)?;
-    // ARK can acknowledge the request before it finishes flushing the world.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    let _ = save_before_exit_with_evidence(client, None, 0, "shutdown").await?;
     Ok(())
+}
+
+async fn save_before_exit_with_evidence(
+    client: &mut crate::services::ark_rcon::ArkRconClient,
+    install_path: Option<&Path>,
+    key: i64,
+    source: &str,
+) -> Result<crate::services::lifecycle_coordinator::SaveEvidenceOutcome, String> {
+    use crate::services::lifecycle_coordinator::{
+        capture_save_baseline, observe_save_evidence, set_save_state, SaveEvidenceOutcome,
+        SaveFlightGuard, SaveState,
+    };
+
+    let _save_flight = if key != 0 {
+        Some(SaveFlightGuard::try_begin(key, source)?)
+    } else {
+        None
+    };
+    let baseline = install_path.map(capture_save_baseline);
+
+    if key != 0 {
+        set_save_state(key, SaveState::SaveInProgress, source, "sending SaveWorld");
+    }
+
+    let reply = match client.send_command_with_timeout("SaveWorld", SAVE_TIMEOUT).await {
+        Ok(r) => r,
+        Err(e) => {
+            if key != 0 {
+                set_save_state(key, SaveState::SaveFailed, source, &e);
+            }
+            return Err(e);
+        }
+    };
+    if let Err(e) = crate::services::rcon::check_reply(&reply) {
+        if key != 0 {
+            set_save_state(key, SaveState::SaveFailed, source, &e);
+        }
+        return Err(e);
+    }
+
+    let outcome = if let Some(ref base) = baseline {
+        observe_save_evidence(base, SAVE_EVIDENCE_WAIT, Duration::from_millis(500), 2).await
+    } else {
+        // Without a server install path (e.g. unit test), never fabricate disk confirmation.
+        SaveEvidenceOutcome::CompletionUnknown {
+            reason: "SaveWorld acknowledged over RCON without disk baseline to verify flush.".to_string(),
+        }
+    };
+
+    if key != 0 {
+        match &outcome {
+            SaveEvidenceOutcome::Completed {
+                file_changed,
+                log_confirmed,
+                files_modified,
+            } => {
+                set_save_state(
+                    key,
+                    SaveState::SaveCompleted,
+                    source,
+                    &format!("file_changed={file_changed} log_confirmed={log_confirmed} files_modified={files_modified}"),
+                );
+            }
+            SaveEvidenceOutcome::CompletionUnknown { reason } => {
+                set_save_state(key, SaveState::SaveCompletionUnknown, source, reason);
+            }
+            SaveEvidenceOutcome::TimedOut { reason, .. } => {
+                set_save_state(key, SaveState::SaveTimedOut, source, reason);
+            }
+        }
+    }
+
+    Ok(outcome)
+}
+
+/// Runs a coordinated `SaveWorld` RCON command with save-flight deduplication and
+/// disk/log evidence checking for online servers (used by Routines and Discord backups).
+/// Returns `Ok(outcome)` when RCON succeeded, or `Err` when SaveWorld failed or conflicted.
+pub(crate) async fn save_server_world_coordinated(
+    app: &AppHandle,
+    id: i64,
+    ase: bool,
+    source: &str,
+) -> Result<crate::services::lifecycle_coordinator::SaveEvidenceOutcome, String> {
+    use crate::services::lifecycle_coordinator::{
+        capture_save_baseline, observe_save_evidence, server_key, set_save_state,
+        SaveEvidenceOutcome, SaveFlightGuard, SaveState,
+    };
+
+    let key = server_key(id, ase);
+    let _save_flight = SaveFlightGuard::try_begin(key, source)?;
+    let (install_path, _) = target(&app.state::<AppState>(), id, ase)?;
+    let baseline = capture_save_baseline(Path::new(&install_path));
+    set_save_state(key, SaveState::SaveInProgress, source, "sending SaveWorld");
+
+    let rcon_res = if ase {
+        let state = app.state::<AppState>();
+        crate::ase::commands::rcon::send_ase_rcon_internal(id, "SaveWorld", &state).await
+    } else if let Some(rcon) = app.try_state::<crate::commands::rcon::RconState>() {
+        rcon.inner()
+            .0
+            .send_command(id, "SaveWorld")
+            .await
+            .map(|r| r.message)
+    } else {
+        Err("RCON unavailable".to_string())
+    };
+
+    let reply = match rcon_res {
+        Ok(r) => r,
+        Err(e) => {
+            set_save_state(key, SaveState::SaveFailed, source, &e);
+            return Err(e);
+        }
+    };
+    if let Err(e) = crate::services::rcon::check_reply(&reply) {
+        set_save_state(key, SaveState::SaveFailed, source, &e);
+        return Err(e);
+    }
+
+    let outcome = observe_save_evidence(&baseline, SAVE_EVIDENCE_WAIT, Duration::from_millis(500), 2).await;
+    match &outcome {
+        SaveEvidenceOutcome::Completed {
+            file_changed,
+            log_confirmed,
+            files_modified,
+        } => {
+            set_save_state(
+                key,
+                SaveState::SaveCompleted,
+                source,
+                &format!("file_changed={file_changed} log_confirmed={log_confirmed} files_modified={files_modified}"),
+            );
+        }
+        SaveEvidenceOutcome::CompletionUnknown { reason } => {
+            set_save_state(key, SaveState::SaveCompletionUnknown, source, reason);
+        }
+        SaveEvidenceOutcome::TimedOut { reason, .. } => {
+            set_save_state(key, SaveState::SaveTimedOut, source, reason);
+        }
+    }
+    Ok(outcome)
 }
 
 async fn send_exit_and_verify<F, Fut>(
@@ -450,18 +612,60 @@ pub(crate) async fn shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool
     }
     state.process_manager.set_pending_stop_reason(key, StopReason::UserAction);
 
+    let install_path_for_save = target(&state, id, ase).ok().map(|(p, _)| std::path::PathBuf::from(p));
+    let shutdown_op_id = crate::services::lifecycle_coordinator::next_operation_id();
+    crate::services::lifecycle_coordinator::log_event(
+        "SERVER",
+        "INFO",
+        Some(key),
+        &[
+            ("op_id", &shutdown_op_id.to_string()),
+            ("operation", "shutdown"),
+            ("state", "requested"),
+        ],
+    );
+
     log::info!("[Stop] Saving world for server {key}");
-    if let Err(e) = save_before_exit(&mut client).await {
-        // Only clear stop marks if the server is confirmed still running.
-        if matches!(running(app, id, ase).await, Ok(true)) {
-            if let Some(guardian) = app.try_state::<GuardianState>() {
-                guardian.0.lock().await.clear_stopping(key).await;
-            }
-            state.process_manager.clear_pending_stop_reason(key);
+    match save_before_exit_with_evidence(
+        &mut client,
+        install_path_for_save.as_deref(),
+        key,
+        "graceful_shutdown",
+    )
+    .await
+    {
+        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::Completed { .. }) => {}
+        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { reason }) => {
+            // Do not fabricate confirmed save success; log uncertainty accurately.
+            // DoExit itself also triggers ARK's internal save-on-exit flush, so keep going
+            // without silently force-killing.
+            log::warn!(
+                "[Stop] SaveWorld evidence unknown for server {key}: {reason}. Proceeding with graceful DoExit (never force-killing)."
+            );
         }
-        return Err(format!(
-            "SaveWorld failed for server #{id}. {e}. No exit command was sent."
-        ));
+        Ok(crate::services::lifecycle_coordinator::SaveEvidenceOutcome::TimedOut { reason, .. }) => {
+            if matches!(running(app, id, ase).await, Ok(true)) {
+                if let Some(guardian) = app.try_state::<GuardianState>() {
+                    guardian.0.lock().await.clear_stopping(key).await;
+                }
+                state.process_manager.clear_pending_stop_reason(key);
+            }
+            return Err(format!(
+                "SaveWorld did not stabilize for server #{id}. {reason}. No exit command was sent to protect world progress."
+            ));
+        }
+        Err(e) => {
+            // Only clear stop marks if the server is confirmed still running.
+            if matches!(running(app, id, ase).await, Ok(true)) {
+                if let Some(guardian) = app.try_state::<GuardianState>() {
+                    guardian.0.lock().await.clear_stopping(key).await;
+                }
+                state.process_manager.clear_pending_stop_reason(key);
+            }
+            return Err(format!(
+                "SaveWorld failed for server #{id}. {e}. No exit command was sent."
+            ));
+        }
     }
     let current = find_matching_server_pids(app, id, ase).await?;
     if !current.running() {
@@ -482,12 +686,34 @@ pub(crate) async fn shutdown(app: &AppHandle, id: i64, ase: bool) -> Result<bool
     let result = send_exit_and_verify(&mut client, id, EXIT_TIMEOUT, || running(app, id, ase)).await;
     match &result {
         Ok(()) => {
+            crate::services::lifecycle_coordinator::log_event(
+                "SERVER",
+                "INFO",
+                Some(key),
+                &[
+                    ("op_id", &shutdown_op_id.to_string()),
+                    ("operation", "shutdown"),
+                    ("state", "completed"),
+                    ("result", "ok"),
+                ],
+            );
             if let Some(guardian) = app.try_state::<GuardianState>() {
                 // Keep stopping_servers sticky until the next fresh launch; just stop heartbeat tracking.
                 guardian.0.lock().await.unregister_server(key).await;
             }
         }
-        Err(_) => {
+        Err(err) => {
+            crate::services::lifecycle_coordinator::log_event(
+                "SERVER",
+                "WARN",
+                Some(key),
+                &[
+                    ("op_id", &shutdown_op_id.to_string()),
+                    ("operation", "shutdown"),
+                    ("state", "failed"),
+                    ("reason", err),
+                ],
+            );
             // Only clear stop marks when the process is confirmed still alive.
             // If it already exited or is mid-teardown, keep the mark so it never triggers a false crash.
             if matches!(running(app, id, ase).await, Ok(true)) {

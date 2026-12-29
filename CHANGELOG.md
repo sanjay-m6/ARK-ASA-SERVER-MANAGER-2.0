@@ -5,6 +5,31 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.4] — 2026-12-29 (Hotfix — Stability, Process Isolation & Save Integrity)
+
+### Critical Fixes
+- **Removed Recursive Descendant Working-Set Trimming & 5s Eco Mode Eviction Loop (`commands/system.rs`, `lib.rs`, `AppLayout.tsx`)**:
+  - Deleted `trim_process_tree_working_set()` and all `CreateToolhelp32Snapshot`, `OpenProcess`, `PROCESS_SET_QUOTA`, and `SetProcessWorkingSetSize` usages from the memory optimizer, structurally isolating `ArkAscendedServer.exe`, `ShooterGameServer.exe`, `SteamCMD.exe`, and all external processes from manager memory optimization.
+  - Removed the 5-second recurring Eco Mode eviction loop (and its rapid-toggle duplicate-worker race), the unconditional 3-minute `AppLayout` `optimizeMemory()` interval, and all 4 `lib.rs` trim call sites (tray close, `ExitRequested`, and every minimized `WindowEvent::Resized` event).
+  - Replaced `optimize_memory` with PID-less manager-only cache cleanup (`cleanup_app_resources_only()` + `asm-eco-cache-trim` event) and converted Eco Mode to idempotent, generation-tracked resource/animation management with persisted DB restore (`get_eco_mode_state`, `restore_runtime_ui_policies_from_db`, `"eco-mode-changed"`).
+- **Per-Server Lifecycle Coordination & World-Save Evidence (`services/lifecycle_coordinator.rs`, `commands/server/maintenance.rs`, `commands/server.rs`, `ase/commands/server.rs`, `services/routines.rs`, `services/discord/{commands,components}.rs`)**:
+  - Added signed-engine-keyed `OperationGuard`, `SaveFlightGuard` (deduplicating concurrent `SaveWorld` commands), and `observe_save_evidence()` (checking `SavedArks` delta + stabilization and `ShooterGame.log` completion lines without fabricating `SaveCompleted` from RCON acknowledgement alone).
+  - Wrapped ASA/ASE stop, force-stop, and restart flows under one `OperationGuard` with atomic `set_phase()` transitions (`Restarting → BackingUp → Starting`) and re-verified `is_ark_pid(pid)` immediately prior to force termination.
+  - Stopped `routines.rs` (`SaveWorld`, `WipeWorld`) and Discord `/backup` + backup button from silently ignoring `SaveWorld` errors.
+- **Process Identity Validation & Guardian Reliability (`services/process_manager.rs`, `services/guardian.rs`, `ase/services/launcher.rs`)**:
+  - Added `ProcessProbeStatus` (`Running`, `ConfirmedExited`, `QueryUnavailable`, `IdentityMismatch`) and `ServerProcess.start_time` tracking so transient query errors never trigger false exits/crashes and PID reuse is detected.
+  - Fixed Guardian cross-engine loop-prevention bug where ASA `#1` could disable ASE `#1`; blocked Guardian recovery during active stop, update, backup, restore, or coordinator lifecycle operations; replaced silent `try_lock()` contention fallbacks; added overlap guards for ASE MOTD tasks; and reused persistent `sysinfo::System` instances inside monitor and watchdog loops.
+- **Window/Tray Concurrency & Resource Tuning (`lib.rs`, `startup.rs`, `tauri.conf.json`, `db/mod.rs`, `Dashboard.tsx`, `ASEDashboard.tsx`, `BottomBar.tsx`, `AdvancedPage.tsx`, `system_analyzer.rs`)**:
+  - Removed synchronous `state.db.lock()` calls from `CloseRequested` / `ExitRequested` via lock-free cached `RuntimeUiPolicy`; guarded Ultra-Low RAM Tray Mode on `tray_by_id("main-tray").is_some()` and added `MAIN_WINDOW_CREATING` race protection; released `state.db.lock()` before process scans in `spawn_process_recovery_task`.
+  - Removed `--js-flags=--max-old-space-size=128` across `startup.rs` and `tauri.conf.json` (preserving exact `splash`/`main` parity) and restored SQLite `PRAGMA temp_store = DEFAULT` while keeping `cache_size = -2000`, `WAL`, `synchronous = NORMAL`, and `busy_timeout = 5000`.
+  - Fixed `Dashboard.tsx` re-running version checks on every `[servers]` update, paused telemetry polling while hidden/minimized with immediate restore refresh, synced persisted Eco Mode state in `AdvancedPage.tsx`, and preserved lazy-loaded locales (`1,512.12 kB` main bundle) and compressed icons.
+
+### Tests & Documentation
+- Added Rust regression tests in `lifecycle_coordinator.rs`, `commands/system.rs`, `services/guardian.rs`, `maintenance/shutdown_tests.rs`, and `startup.rs` (`192 passed; 0 failed; 1 ignored`), plus Vitest regressions in `src/stores/__tests__/ecoModeAndLifecycle.test.ts` (`19 files / 103 tests passed`).
+- Added forensic & validation docs under `docs/hotfix/v5.2.4/`.
+
+---
+
 ## [5.2.3] — 2026-12-29
 
 ### Bug Fixes & Stability

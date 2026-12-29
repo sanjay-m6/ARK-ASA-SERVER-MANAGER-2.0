@@ -493,8 +493,26 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
             Ok(())
         }
         RoutineStep::SaveWorld => {
-            rcon(app, server_id, server_type, "SaveWorld").await;
-            cancellable_sleep(10, cancel).await
+            if !is_running(app, server_id, server_type) {
+                return Err("Cannot save world: server is offline.".into());
+            }
+            let outcome = crate::commands::server::maintenance::save_server_world_coordinated(
+                app,
+                server_id,
+                is_ase_type(server_type),
+                "routine_save_world",
+            )
+            .await?;
+            match outcome {
+                crate::services::lifecycle_coordinator::SaveEvidenceOutcome::Completed { .. } => Ok(()),
+                crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { reason } => {
+                    log::warn!("📋 [Routine] SaveWorld completion unverified for server {}: {}", server_id, reason);
+                    Ok(())
+                }
+                crate::services::lifecycle_coordinator::SaveEvidenceOutcome::TimedOut { reason, .. } => {
+                    Err(format!("SaveWorld did not stabilize: {reason}"))
+                }
+            }
         }
         RoutineStep::DestroyWildDinos => {
             rcon(app, server_id, server_type, "DestroyWildDinos").await;
@@ -503,9 +521,14 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
         RoutineStep::Stop => stop(app, server_id, server_type, cancel).await,
         RoutineStep::Start => start_server(app, server_id, server_type).await,
         RoutineStep::Restart => {
-            stop(app, server_id, server_type, cancel).await?;
-            cancellable_sleep(5, cancel).await?;
-            start_server(app, server_id, server_type).await
+            // Delegate to the unified guarded restart command so stop → backup → start
+            // stays protected by a single per-server OperationGuard.
+            let state = app.state::<AppState>();
+            if is_ase_type(server_type) {
+                crate::ase::commands::server::restart_ase_server(app.clone(), server_id, None, state).await
+            } else {
+                crate::commands::server::restart_server(state, server_id, None).await
+            }
         }
         RoutineStep::Backup => {
             if is_ase_type(server_type) {
@@ -553,11 +576,19 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
         }
         RoutineStep::WipeWorld { archive_first, wipe_cluster } => {
             let is_ase = is_ase_type(server_type);
-            // 1. Ensure server is saved and cleanly stopped before deleting world save files
+            // 1. Ensure server is saved with checked RCON + evidence and cleanly stopped before deleting world save files
             if is_running(app, server_id, server_type) {
                 broadcast(app, server_id, server_type, "Seasonal World Wipe starting! Saving and shutting down...").await;
-                rcon(app, server_id, server_type, "SaveWorld").await;
-                cancellable_sleep(5, cancel).await?;
+                if let Err(e) = crate::commands::server::maintenance::save_server_world_coordinated(
+                    app,
+                    server_id,
+                    is_ase,
+                    "routine_wipe_world",
+                )
+                .await
+                {
+                    return Err(format!("Wipe aborted: SaveWorld failed before shutdown ({e})."));
+                }
                 stop(app, server_id, server_type, cancel).await?;
                 if is_running(app, server_id, server_type) {
                     return Err("Wipe aborted: server is still running after stop attempt.".into());

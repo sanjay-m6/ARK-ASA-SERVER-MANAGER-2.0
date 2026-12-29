@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Resource-based Eco Mode / hidden window: suspend decorative animations in manager UI only */
+html[data-eco-mode="true"] *,
+html[data-window-hidden="true"] * {
+  animation-play-state: paused !important;
+  transition-duration: 0.01ms !important;
+}
+
 /* Canonical Graphite Neutral Ramp + Engine Accents (unslop design tokens) */
 :root,
 html[data-theme="aurora-dark"],

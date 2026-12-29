@@ -61,7 +61,6 @@ pub fn get_system_specs(install_path: &Path) -> SystemHardwareSpecs {
             .with_cpu(CpuRefreshKind::everything())
             .with_memory(MemoryRefreshKind::everything()),
     );
-    sys.refresh_cpu_list(CpuRefreshKind::everything());
     sys.refresh_memory();
 
     // OS info
