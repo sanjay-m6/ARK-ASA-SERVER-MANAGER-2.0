@@ -355,68 +355,24 @@ pub fn is_eco_mode_active() -> bool {
     ECO_MODE_ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Trims working sets of the Rust host process and all descendant processes
-/// (including embedded `msedgewebview2.exe` processes) on Windows.
+/// Execute a working-set operation on the manager's own process only.
+/// Never enumerate or open descendant processes: ARK dedicated servers,
+/// SteamCMD, and mod/backup helpers may all be launched by this application.
+#[cfg(windows)]
+fn trim_manager_working_set_with(mut trim: impl FnMut(windows_sys::Win32::Foundation::HANDLE)) {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    trim(unsafe { GetCurrentProcess() });
+}
+
+/// Historical name retained for existing callers. This must not trim the
+/// process tree: restore the host-only policy used before v5.2.3.
 pub fn trim_process_tree_working_set() {
     #[cfg(windows)]
     {
-        use std::collections::{HashMap, HashSet};
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-            TH32CS_SNAPPROCESS,
-        };
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentProcess, OpenProcess, SetProcessWorkingSetSize,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-        };
-
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return;
-            }
-            let mut children_by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    children_by_parent
-                        .entry(entry.th32ParentProcessID)
-                        .or_default()
-                        .push(entry.th32ProcessID);
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-            CloseHandle(snapshot);
-
-            let root_pid = std::process::id();
-            let mut stack = vec![root_pid];
-            let mut seen = HashSet::new();
-            seen.insert(root_pid);
-            while let Some(pid) = stack.pop() {
-                if let Some(kids) = children_by_parent.get(&pid) {
-                    for &kid in kids {
-                        if seen.insert(kid) {
-                            let h = OpenProcess(
-                                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
-                                0,
-                                kid,
-                            );
-                            if !h.is_null() {
-                                let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
-                                CloseHandle(h);
-                            }
-                            stack.push(kid);
-                        }
-                    }
-                }
-            }
-        }
+        use windows_sys::Win32::System::Threading::SetProcessWorkingSetSize;
+        trim_manager_working_set_with(|process| unsafe {
+            let _ = SetProcessWorkingSetSize(process, usize::MAX, usize::MAX);
+        });
     }
 }
 
@@ -893,6 +849,18 @@ pub async fn get_platform_info() -> Result<PlatformInfoResponse, String> {
 #[cfg(test)]
 mod tests {
     use super::is_newer_semver;
+
+    #[cfg(windows)]
+    #[test]
+    fn memory_trim_targets_only_the_manager_process() {
+        use windows_sys::Win32::System::Threading::GetProcessId;
+        let mut touched = Vec::new();
+        // Record the actual process ID without changing any working sets.
+        super::trim_manager_working_set_with(|handle| {
+            touched.push(unsafe { GetProcessId(handle) });
+        });
+        assert_eq!(touched, vec![std::process::id()]);
+    }
 
     #[test]
     fn semver_comparison_avoids_downgrade_false_positives() {
