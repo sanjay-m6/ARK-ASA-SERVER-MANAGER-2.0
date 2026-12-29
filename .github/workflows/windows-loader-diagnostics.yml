@@ -1,4 +1,4 @@
-name: Verify Windows manifest fix
+name: Prepare disposable Windows smoke-test installer
 on:
   push:
     branches: [dot/windows-test-loader-fix]
@@ -6,70 +6,52 @@ on:
 permissions:
   contents: read
 env:
-  CARGO_TERM_COLOR: never
   CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: never
+  NODE_OPTIONS: "--max-old-space-size=4096"
 jobs:
-  verify:
+  build-test-installer:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 83c12bbb169e3ebbf0a5f2e42863764b585924d6
+          ref: d34ea745fac6f769e856137fae5b775d5ce094bb
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Verify tests start and test manifest is non-elevated
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build unsigned test-only NSIS package
         shell: pwsh
-        working-directory: src-tauri
         run: |
-          New-Item -ItemType Directory -Force -Path manifest-verification | Out-Null
-          cargo test --locked --lib --no-run --message-format=json > manifest-verification/build.jsonl
+          # Only a disposable smoke-test artifact, never a release or auto-update.
+          $env:NODE_OPTIONS = '--max-old-space-size=4096'
+          npm run tauri -- build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $records = Get-Content manifest-verification/build.jsonl | ForEach-Object { ConvertFrom-Json -InputObject $_ -ErrorAction SilentlyContinue }
-          $test = $records | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.target.name -eq 'ark_server_manager_lib' -and $_.executable } | Select-Object -Last 1
-          if (-not $test -or -not (Test-Path $test.executable)) { throw 'No Rust library test executable' }
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+          if (-not $installer) { throw 'NSIS installer missing' }
+          $installer | Get-FileHash -Algorithm SHA256 | Format-List
+          $exe = (Resolve-Path 'src-tauri/target/release/asa-server-manager.exe').Path
           $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $mt) { throw 'Windows SDK mt.exe not available' }
-          "MT_EXE=$($mt.FullName)" >> $env:GITHUB_ENV
-          & $mt.FullName "-inputresource:$($test.executable);#1" "-out:manifest-verification/test.manifest"
+          & $mt.FullName "-inputresource:$exe;#1" "-out:smoke-test.manifest"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          [xml]$manifest = Get-Content manifest-verification/test.manifest -Raw
-          $cc = $manifest.SelectSingleNode("//*[local-name()='dependentAssembly']/*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0']")
-          if (-not $cc) { throw 'Test executable lacks Common Controls v6' }
-          $uac = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
-          if ($uac -and $uac.level -ne 'asInvoker') { throw 'Tests unexpectedly require elevation' }
-          Get-Content manifest-verification/test.manifest
-          cargo test --locked --lib 2>&1 | Tee-Object manifest-verification/test.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Select-String -Path manifest-verification/test.log -Pattern 'running [1-9][0-9]* tests' -Quiet)) { throw 'No executed tests found' }
-      - name: Build production binary and verify release manifest
-        shell: pwsh
-        working-directory: src-tauri
-        run: |
-          cargo build --locked --release --bin asa-server-manager
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = (Resolve-Path 'target/release/asa-server-manager.exe').Path
-          & $env:MT_EXE "-inputresource:$exe;#1" "-out:manifest-verification/release.manifest"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          [xml]$manifest = Get-Content manifest-verification/release.manifest -Raw
+          [xml]$manifest = Get-Content smoke-test.manifest -Raw
           $cc = $manifest.SelectSingleNode("//*[local-name()='dependentAssembly']/*[local-name()='assemblyIdentity' and @name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0']")
           $uac = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
-          if (-not $cc -or -not $uac -or $uac.level -ne 'requireAdministrator') { throw 'Release manifest missing Common Controls v6 or expected elevation' }
-          foreach ($setting in 'dpiAwareness', 'longPathAware', 'supportedOS') {
-            if (-not $manifest.SelectSingleNode("//*[local-name()='$setting']")) { throw "Release manifest missing $setting" }
-          }
-          Get-Content manifest-verification/release.manifest
-      - name: Preserve manifest verification evidence
-        if: always()
+          if (-not $cc -or -not $uac -or $uac.level -ne 'requireAdministrator') { throw 'Unexpected production manifest' }
+      - name: Upload unsigned smoke-only installer
         uses: actions/upload-artifact@v4
         with:
-          name: windows-manifest-verification
-          path: src-tauri/manifest-verification/
+          name: ark-windows-smoke-only-not-for-release
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            smoke-test.manifest
+          if-no-files-found: error
           retention-days: 3
