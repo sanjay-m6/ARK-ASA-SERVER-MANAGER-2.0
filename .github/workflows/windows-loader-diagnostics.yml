@@ -1,0 +1,94 @@
+name: Windows Rust loader investigation
+on:
+  push:
+    branches: [dot/windows-test-loader-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: 2
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  compare:
+    name: Compare ${{ matrix.label }} (Windows Rust 1.100.1)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: v5.2.0-last-green
+            ref: 7cd48666cb4b0a1b9753c8db4242627e5a4151c4
+          - label: v5.2.1-first-failure
+            ref: c738e1f13a0c36f00ba1e9ed25ed1e839fc6b422
+          - label: v5.2.3-current
+            ref: 055b20fe3ae4569f4a72f8f32e400519033952f5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - name: Record toolchain and build test executable without cache
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          rustc -Vv
+          cargo -V
+          Write-Host "Runner image: $env:ImageOS $env:ImageVersion"
+          New-Item -ItemType Directory -Force -Path loader-diagnostics | Out-Null
+          cargo test --locked --lib --no-run --message-format=json > loader-diagnostics/build.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $records = Get-Content loader-diagnostics/build.jsonl | ForEach-Object { ConvertFrom-Json -InputObject $_ -ErrorAction SilentlyContinue }
+          $test = $records | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.target.name -eq 'ark_server_manager_lib' -and $_.executable } | Select-Object -Last 1
+          if (-not $test -or -not (Test-Path $test.executable)) { throw 'Could not locate the Rust library test executable' }
+          $exe = $test.executable
+          "TEST_EXE=$exe" >> $env:GITHUB_ENV
+          Write-Host "Test executable: $exe"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if ($dumpbin) {
+            & $dumpbin.FullName /imports $exe | Tee-Object loader-diagnostics/imports.txt
+            & $dumpbin.FullName /dependents $exe | Tee-Object loader-diagnostics/dependents.txt
+          } else { Write-Warning 'dumpbin not found' }
+      - name: Actually execute backend library tests and diagnose load failures
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          cargo test --locked --lib 2>&1 | Tee-Object loader-diagnostics/test.log
+          $testExit = $LASTEXITCODE
+          if ($testExit -eq 0) {
+            if (-not (Select-String -Path loader-diagnostics/test.log -Pattern 'running [1-9][0-9]* tests' -Quiet)) { throw 'No executed tests found' }
+            exit 0
+          }
+          $debuggerRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64'
+          $gflags = Join-Path $debuggerRoot 'gflags.exe'
+          $cdb = Join-Path $debuggerRoot 'cdb.exe'
+          if ((Test-Path $gflags) -and (Test-Path $cdb) -and (Test-Path $env:TEST_EXE)) {
+            $image = Split-Path $env:TEST_EXE -Leaf
+            $log = Join-Path (Get-Location) 'loader-diagnostics\loader-snaps.txt'
+            try {
+              & $gflags /i $image +sls
+              $p = Start-Process -FilePath $cdb -ArgumentList @('-logo', ('"' + $log + '"'), '-c', '"g;q"', ('"' + $env:TEST_EXE + '"'), '--list') -PassThru -NoNewWindow
+              Wait-Process -Id $p.Id -Timeout 120 -ErrorAction SilentlyContinue
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+              if (Test-Path $log) { Get-Content $log | Select-String -Pattern 'ERROR|ENTRYPOINT|failed|not found|unable' | Select-Object -Last 80 }
+            } finally { & $gflags /i $image -sls }
+          } else { Write-Warning 'Windows debugger package unavailable; inspect PE import artifacts.' }
+          exit $testExit
+      - name: Preserve loader diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loader-${{ matrix.label }}
+          path: src-tauri/loader-diagnostics/
+          if-no-files-found: warn
+          retention-days: 3
