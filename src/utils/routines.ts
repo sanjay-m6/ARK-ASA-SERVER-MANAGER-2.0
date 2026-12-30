@@ -6,7 +6,7 @@ export type RoutineStep =
     | { type: 'countdown'; minutes: number[]; message: string }
     | { type: 'wait'; minutes: number }
     | { type: 'rcon'; command: string }
-    | { type: 'saveWorld' }
+    | { type: 'saveWorld'; skipIfOffline?: boolean }
     | { type: 'stop' }
     | { type: 'start' }
     | { type: 'restart' }

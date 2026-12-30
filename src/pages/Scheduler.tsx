@@ -625,21 +625,21 @@ export default function Scheduler() {
 
     const executionSteps = [
         {
-            id: 'step-shutdown-checkbox',
+            id: 'step-backup-checkbox',
             index: 1,
+            checked: Boolean(settings.advancedBackup),
+            onChange: (checked: boolean) => setSettings({ ...settings, advancedBackup: checked }),
+            title: t('scheduler.backupServer', 'Backup server'),
+            desc: t('scheduler.backupServerDesc', 'Create a verified backup (runs before shutdown when online, or directly offline)'),
+        },
+        {
+            id: 'step-shutdown-checkbox',
+            index: 2,
             checked: Boolean(settings.advancedShutdown),
             onChange: (checked: boolean) => setSettings({ ...settings, advancedShutdown: checked }),
             title: t('scheduler.stopServer'),
             desc: t('scheduler.stopServerDesc'),
             destructive: true,
-        },
-        {
-            id: 'step-backup-checkbox',
-            index: 2,
-            checked: Boolean(settings.advancedBackup),
-            onChange: (checked: boolean) => setSettings({ ...settings, advancedBackup: checked }),
-            title: t('scheduler.backupServer', 'Backup server'),
-            desc: t('scheduler.backupServerDesc', 'Create an automated backup of server files'),
         },
         {
             id: 'step-update-checkbox',
@@ -678,7 +678,7 @@ export default function Scheduler() {
             onClick: applyDailyMaintenancePreset,
             icon: Shield,
             title: t('scheduler.ui.recipeDaily', 'Daily 03:00 pipeline'),
-            desc: t('scheduler.ui.recipeDailyDesc', 'SaveWorld → Stop → Backup → SteamCMD update → Dino wipe'),
+            desc: t('scheduler.ui.recipeDailyDesc', 'SaveWorld → Backup → Stop → SteamCMD update → Dino wipe'),
         },
         {
             onClick: applyHourlyDinoWipeTask,

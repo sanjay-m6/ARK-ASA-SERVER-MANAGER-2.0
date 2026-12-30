@@ -10823,8 +10823,8 @@
       "basicSettingsDesc": "Configure simple, automated recurring restart timelines.",
       "chain": {
         "advancedBackup": {
-          "desc": "Creates an automated backup of server files before updating.",
-          "label": "2. Server Backup"
+          "desc": "Creates a verified backup before shutdown (or directly when offline).",
+          "label": "1. Server Backup"
         },
         "advancedDinoWipe": {
           "desc": "Cleans up wild dinosaur populations 3 minutes after bootup for performance.",
@@ -10836,7 +10836,7 @@
         },
         "advancedShutdown": {
           "desc": "Performs standard SaveWorld, warns players, and stops process gracefully.",
-          "label": "1. Graceful Shutdown"
+          "label": "2. Graceful Shutdown"
         },
         "advancedUpdate": {
           "desc": "Safely launches SteamCMD block, fetches game files, and checks mods.",

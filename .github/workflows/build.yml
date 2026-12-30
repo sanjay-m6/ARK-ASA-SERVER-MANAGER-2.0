@@ -111,23 +111,28 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.4
+            ### ✨ What's New & Fixed in v5.2.5
 
-            #### 🐛 Critical Bug Fixes
-            - **Fixed Server Freezing & Paging Stalls (`v5.2.3` Regression)**: Completely removed recursive descendant working-set trimming (`trim_process_tree_working_set`, `CreateToolhelp32Snapshot`, `OpenProcess`, `PROCESS_SET_QUOTA`, and `SetProcessWorkingSetSize`), the 5-second Eco Mode eviction loop (and its rapid-toggle worker accumulation race), the unconditional 3-minute `AppLayout` memory trim interval, and all 4 `lib.rs` trim hooks (tray close, `ExitRequested`, and every minimized resize event). Live `ArkAscendedServer.exe`, `ShooterGameServer.exe`, and `SteamCMD.exe` processes are now structurally isolated from manager memory optimization.
-            - **Safe Eco Mode & Tray Lifecycle**: Converted Eco Mode into idempotent, generation-tracked resource management that pauses decorative UI animations and hidden telemetry polling without touching external processes; restored persisted `eco_mode_enabled` state on startup (`get_eco_mode_state`); removed synchronous SQLite locks from `CloseRequested`/`ExitRequested` using lock-free cached policies; guarded Ultra-Low RAM Tray Mode on an active tray icon; added a `MAIN_WINDOW_CREATING` race guard; and released `state.db` locks before startup process recovery scans.
-            - **World Save & Discord/Routine Safety**: Stopped Routines (`SaveWorld`, `WipeWorld`) and Discord `/backup` + backup button from ignoring `SaveWorld` failures; stopped fabricating save success from RCON acknowledgement alone; and re-verified `is_ark_pid(pid)` immediately prior to force termination to protect against PID reuse.
-            - **Guardian False Crash & Cross-Engine Fixes**: Fixed the loop-prevention bug where ASA `#1` could disable ASE `#1`; blocked Guardian auto-restart during active stops, updates, backups, restores, and coordinator operations; replaced silent `try_lock()` contention fallbacks; prevented overlapping ASE MOTD broadcasts; and distinguished unreadable process queries (`QueryUnavailable` → `"unknown"`) from confirmed exits.
-            - **SQLite, WebView2 & Dashboard Stability**: Restored SQLite `PRAGMA temp_store = DEFAULT` (keeping `cache_size = -2000`, `WAL`, and `synchronous = NORMAL`), removed the aggressive `--js-flags=--max-old-space-size=128` heap cap across `splash` and `main` (exact parity preserved), fixed `Dashboard` re-fetching version checks on every server-list refresh, and paused hidden telemetry polling with immediate restore refresh.
+            #### 🐛 Critical Bug Fixes (Scheduler & Automated Backups)
+            - **Removed Backend Offline Backup Rejections (`commands/backup.rs`, `services/scheduler.rs`)**: Removed `"Server is offline. Automated backup skipped."` from `create_backup()` and `"Scheduled backup skipped because server is offline"` from `dispatch_profile_task()`. Scheduled backups, maintenance routines, Advanced Loop backups, pre-update backups, pre-wipe backups, and standalone backups now all work while servers are offline without starting the server or requiring RCON/`SaveWorld`, while keeping `backup_type = "auto"` accurate.
+            - **Fixed Maintenance Execution Ordering (`services/scheduler.rs`, `RoutinesPanel.tsx`)**: `scheduled_maintenance()` now runs `build_maintenance_plan()` so running servers execute **Warning → SaveWorld → Backup → Stop → Update → Start → DinoWipe** (leaving the server online if backup fails before Stop), while already-offline servers skip warnings, `SaveWorld`, and redundant Stop. Backup-only tasks never stop or start the server.
+            - **Generated Maintenance Template & Legacy Routine Compatibility (`services/routines.rs`, `utils/routines.ts`, `RoutinesPanel.tsx`)**: Added optional `skip_if_offline` on `RoutineStep::SaveWorld` (`skipIfOffline: true` on generated maintenance templates so offline maintenance proceeds straight to offline backup). Legacy `{"type":"saveWorld"}` steps remain strict and existing saved `Stop → Backup` routines keep working with zero recreation, reordering, or DB migration.
+            - **Aligned ASA & ASE Advanced Loop UI (`Scheduler.tsx`, `ASEScheduler.tsx`, `en.json`)**: Reordered UI steps and daily pipeline labels to **1. Server Backup → 2. Graceful Shutdown** while preserving all stored option keys (`advancedBackup`, `advancedShutdown`, `advancedUpdate`, `advancedRestart`) and keeping periodic interval backups online-only at the policy layer (quiet `debug` skip, no failure alerts).
 
-            #### 🚀 New Reliability Features
-            - **Per-Server Lifecycle & Save Evidence Coordinator (`lifecycle_coordinator.rs`)**: Added signed-engine-keyed (`+id` ASA / `-id` ASE) `OperationGuard` and `SaveFlightGuard` deduplicating `SaveWorld`, blocking conflicting stop/restart/update/backup/restore/Guardian operations atomically, and collecting real `SavedArks` / `ShooterGame.log` stabilization evidence with honest `Completed`, `CompletionUnknown`, `TimedOut`, and `Failed` states.
-            - **Process Identity Validation & Redacted Diagnostics**: Tracked `start_time` on managed processes to detect PID reuse, reused persistent `sysinfo::System` instances inside monitor/watchdog loops, and added redacted structured lifecycle diagnostics (`[SERVER]`, `[GUARDIAN]`, `[MEMORY]`, `[LIFECYCLE]`).
-            - **Preserved Safe RAM Savings**: Kept `v5.2.3`'s lazy-loaded non-English locales (`1,512.12 kB` main JS bundle / `457.64 kB` gzip), compressed `ASA`/`ASE` icons, targeted `sysinfo` refreshes, and WebView-only Ultra-Low RAM Tray Mode.
+            #### 🛡️ Reliability & Data Safety Improvements
+            - **Restore Overlap & Partial-Failure Archive Preservation**: Added `safety::is_restoring()` guards before signed-key `BackupLockGuard` acquisition for both ASA and ASE. If database registration fails after `BackupService::create_at()` verifies the `.zip` archive, the archive is preserved on disk and an explicit partial-failure error naming the preserved path is returned.
+            - **Offline-Aware Logs & Notifications**: Added structured `[Backup]`, `[Scheduler]`, `[Maintenance]`, and `[Routine]` online/offline logs and clearer offline backup completion notifications.
+            - **All `v5.2.4` Memory Isolation Fixes Preserved**: Confirmed zero recursive working-set trimming or `SetProcessWorkingSetSize` / `EmptyWorkingSet` code usages anywhere in the codebase.
 
-            > **Upgrade Recommendation:** If you are on `v5.2.3`, updating to `v5.2.4` is strongly recommended to eliminate manager-induced server working-set eviction. If testing canary builds, always keep regular server backups.
+            > **No Recreation Needed:** Existing scheduled tasks, cron expressions, task IDs, custom routines, and `Stop → Backup` routines continue working automatically after updating to `v5.2.5`.
 
             ### 🛠️ Previous Releases
+            <details>
+            <summary>v5.2.4 — Stability, Process Isolation & Save Integrity</summary>
+
+            - **🐛 Critical Fixes**: Removed `v5.2.3`'s recursive descendant working-set trimming, 5s Eco Mode loop, 3m `AppLayout` trim, and 4 `lib.rs` trim hooks; converted Eco Mode to safe idempotent UI/cache management; fixed Guardian cross-engine interference (`+id` ASA / `-id` ASE) and false crash detection; removed synchronous SQLite locks from window close/exit; restored `PRAGMA temp_store = DEFAULT` and removed the 128 MB WebView2 JS heap cap.
+            - **🚀 Features**: Added per-server `lifecycle_coordinator.rs` (`OperationGuard`, `SaveFlightGuard`, real `SavedArks`/`ShooterGame.log` save evidence), process `start_time` PID-reuse checks, and redacted lifecycle diagnostics while keeping lazy-loaded locales and compressed icons.
+            </details>
             <details>
             <summary>v5.2.3 — `crossplay` Schema, Forglar Mod IDs, Shutdown Crash Fix, `Fix CMD`, Cluster IDs & RAM Reduction</summary>
 
@@ -139,13 +144,6 @@ jobs:
 
             - **🐛 Bug Fixes**: Unified graceful shutdown (`SaveWorld` → `DoExit`/`Quit` → verified-PID exit) across ASA/ASE views and services; fixed `cancel_installation` `jobId` handling and protected cleanup; registered explicit Windows AUMID + `tauri-winrt-notification` logo; removed duplicate `"Server Online"` log-watcher notification.
             - **🚀 Features**: Added **Backup & Shutdown** with inline warning banners and first-class sky `• Backing up... (0m Xs)` status badges synced across TopBar, Sidebar, BottomBar, and TitleBar.
-            </details>
-            <details>
-            <summary>v5.2.1 — Hotfix Discord/RCON/Startup, WPS Splash, Scheduler /unslop & Bottom Bar Support</summary>
-
-            - **🐛 Bug Fixes**: Bounded Discord DB blocking concurrency and `dispatch_sem`, fixed `CLUSTER COMMAND CENTER` dashboard refresh (`NULL` message IDs, HTTP `429`, 25-option cap), per-server RCON `connect_locks` & raised timeouts, WebView2 `additionalBrowserArgs` startup crash & 20s splash stall, and portaled Scheduler overlays.
-            - **🚀 Features**: WPS-style `520×300` native startup splash screen, safe verified-PID Force Stop, and bottom bar **Support** modal shortcut.
-            - **🎨 UI Polish**: Unified ASA/ASE `Scheduler` and `RoutinesPanel` onto Graphite tokens (`/unslop`).
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*

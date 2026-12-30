@@ -1178,32 +1178,159 @@ async fn restart_profile(app:&AppHandle,id:i64,ase:bool)->Result<(),String>{
     else {crate::commands::server::restart_server(state,id,None).await}
 }
 
-async fn scheduled_maintenance(app:&AppHandle,id:i64,ase:bool,shutdown:bool,backup:bool,update:bool,restart:bool,dino_wipe:bool)->Result<(),String>{
-    if shutdown || update || restart {
-        if maintenance::running(app,id,ase).await? {
-            broadcast(app,id,ase,"SERVER MAINTENANCE STARTING NOW!").await?;
-            sleep(Duration::from_secs(3)).await;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaintenanceStep {
+    BroadcastWarning,
+    SaveWorld,
+    Backup,
+    Stop,
+    Update,
+    Start,
+    DinoWipe { wait_for_rcon: bool },
+}
+
+/// Builds an explicit, deterministic maintenance execution plan so backup runs
+/// BEFORE shutdown on running servers and offline servers skip online-only steps.
+pub(crate) fn build_maintenance_plan(
+    initially_online: bool,
+    shutdown: bool,
+    backup: bool,
+    update: bool,
+    restart: bool,
+    dino_wipe: bool,
+) -> Vec<MaintenanceStep> {
+    let mut plan = Vec::new();
+    let needs_stop = shutdown || update || restart;
+
+    if initially_online {
+        if needs_stop {
+            plan.push(MaintenanceStep::BroadcastWarning);
         }
-        stop_profile(app,id,ase).await?;
-    } else if backup || dino_wipe {
-        checked_rcon(app,id,ase,"SaveWorld").await?;
-    }
-    if backup {backup_profile(app,id,ase).await?;}
-    // The explicit backup task never overrides the profile's required update policy.
-    if update {update_profile(app,id,ase).await?;}
-    if restart {start_profile(app,id,ase).await?;}
-    if dino_wipe && (restart || !(shutdown || update)) {
+        if backup || needs_stop || dino_wipe {
+            plan.push(MaintenanceStep::SaveWorld);
+        }
+        if backup {
+            // Take the recovery point while online after SaveWorld, BEFORE Stop.
+            // If backup fails, the server stays online and dependent Stop/Update are aborted.
+            plan.push(MaintenanceStep::Backup);
+        }
+        if needs_stop {
+            plan.push(MaintenanceStep::Stop);
+        }
+        if update {
+            plan.push(MaintenanceStep::Update);
+        }
         if restart {
-            let mut ready=false;
-            for _ in 0..10 {
-                sleep(Duration::from_secs(20)).await;
-                if checked_rcon(app,id,ase,"ListPlayers").await.is_ok() { ready=true; break; }
-            }
-            if !ready {return Err("RCON never became ready. Dino wipe skipped".into());}
+            plan.push(MaintenanceStep::Start);
         }
-        checked_rcon(app,id,ase,"SaveWorld").await?;
-        checked_rcon(app,id,ase,"DestroyWildDinos").await?;
+        if dino_wipe && (restart || !(shutdown || update)) {
+            plan.push(MaintenanceStep::DinoWipe {
+                wait_for_rcon: restart,
+            });
+        }
+    } else {
+        // Offline server: skip warnings, SaveWorld, and redundant shutdown.
+        if backup {
+            plan.push(MaintenanceStep::Backup);
+        }
+        if update {
+            plan.push(MaintenanceStep::Update);
+        }
+        if restart {
+            plan.push(MaintenanceStep::Start);
+        }
+        if dino_wipe && restart {
+            plan.push(MaintenanceStep::DinoWipe {
+                wait_for_rcon: true,
+            });
+        }
     }
+
+    plan
+}
+
+async fn run_coordinated_save(app: &AppHandle, id: i64, ase: bool, source: &str) -> Result<(), String> {
+    let outcome = maintenance::save_server_world_coordinated(app, id, ase, source).await?;
+    match outcome {
+        crate::services::lifecycle_coordinator::SaveEvidenceOutcome::Completed { .. } => Ok(()),
+        crate::services::lifecycle_coordinator::SaveEvidenceOutcome::CompletionUnknown { reason } => {
+            log::warn!(
+                "[Maintenance] server_id={} engine={} source={} step=save_world state=completion_unknown reason={}",
+                id,
+                if ase { "ASE" } else { "ASA" },
+                source,
+                reason
+            );
+            Ok(())
+        }
+        crate::services::lifecycle_coordinator::SaveEvidenceOutcome::TimedOut { reason, .. } => {
+            Err(format!("SaveWorld did not stabilize: {reason}"))
+        }
+    }
+}
+
+async fn scheduled_maintenance(app:&AppHandle,id:i64,ase:bool,shutdown:bool,backup:bool,update:bool,restart:bool,dino_wipe:bool)->Result<(),String>{
+    let initially_online = maintenance::running(app, id, ase).await?;
+    let engine = if ase { "ASE" } else { "ASA" };
+    let state_label = if initially_online { "running" } else { "offline" };
+    let plan = build_maintenance_plan(initially_online, shutdown, backup, update, restart, dino_wipe);
+    log::info!(
+        "[Scheduler] server_id={} engine={} trigger=maintenance initial_state={} steps={}",
+        id,
+        engine,
+        state_label,
+        plan.len()
+    );
+
+    for step in plan {
+        match step {
+            MaintenanceStep::BroadcastWarning => {
+                broadcast(app, id, ase, "SERVER MAINTENANCE STARTING NOW!").await?;
+                sleep(Duration::from_secs(3)).await;
+            }
+            MaintenanceStep::SaveWorld => {
+                run_coordinated_save(app, id, ase, "scheduled_maintenance").await?;
+                log::info!("[Maintenance] server_id={} engine={} step=save_world result=completed", id, engine);
+            }
+            MaintenanceStep::Backup => {
+                backup_profile(app, id, ase).await?;
+                log::info!("[Maintenance] server_id={} engine={} step=backup mode={} result=verified", id, engine, state_label);
+            }
+            MaintenanceStep::Stop => {
+                stop_profile(app, id, ase).await?;
+                log::info!("[Maintenance] server_id={} engine={} step=shutdown result=completed", id, engine);
+            }
+            MaintenanceStep::Update => {
+                // Preserves the profile's mandatory pre-update backup rules inside maintenance::patch.
+                update_profile(app, id, ase).await?;
+                log::info!("[Maintenance] server_id={} engine={} step=update result=completed", id, engine);
+            }
+            MaintenanceStep::Start => {
+                start_profile(app, id, ase).await?;
+                log::info!("[Maintenance] server_id={} engine={} step=start result=completed", id, engine);
+            }
+            MaintenanceStep::DinoWipe { wait_for_rcon } => {
+                if wait_for_rcon {
+                    let mut ready = false;
+                    for _ in 0..10 {
+                        sleep(Duration::from_secs(20)).await;
+                        if checked_rcon(app, id, ase, "ListPlayers").await.is_ok() {
+                            ready = true;
+                            break;
+                        }
+                    }
+                    if !ready {
+                        return Err("RCON never became ready. Dino wipe skipped".into());
+                    }
+                }
+                checked_rcon(app, id, ase, "SaveWorld").await?;
+                checked_rcon(app, id, ase, "DestroyWildDinos").await?;
+                log::info!("[Maintenance] server_id={} engine={} step=dino_wipe result=completed", id, engine);
+            }
+        }
+    }
+
+    log::info!("[Scheduler] server_id={} engine={} trigger=maintenance result=completed", id, engine);
     Ok(())
 }
 
@@ -1245,10 +1372,126 @@ async fn dispatch_profile_task(app:&AppHandle,task:&ScheduledTask,ase:bool)->Res
             checked_rcon(app,id,ase,"DestroyWildDinos").await
         },
         "backup"|"Backup"=>{
-            if !maintenance::running(app,id,ase).await? {return Err("Scheduled backup skipped because server is offline".into());}
-            backup_profile(app,id,ase).await
+            // Revalidate live status: unknown query errors bubble up safely instead of guessing offline.
+            let is_online = maintenance::running(app, id, ase).await?;
+            if is_online {
+                run_coordinated_save(app, id, ase, "scheduled_backup").await?;
+            } else {
+                log::info!(
+                    "[Backup] server_id={} engine={} trigger=scheduled state=offline rcon_required=false save_world_required=false",
+                    id,
+                    if ase { "ASE" } else { "ASA" }
+                );
+            }
+            backup_profile(app, id, ase).await
         },
         _=>Err("Unknown scheduled task".into())
+    }
+}
+
+#[cfg(test)]
+mod maintenance_plan_tests {
+    use super::{build_maintenance_plan, MaintenanceStep};
+
+    #[test]
+    fn maintenance_plan_runs_backup_before_stop_online_and_skips_online_steps_offline() {
+        use MaintenanceStep::*;
+        // Full maintenance while running: Backup runs AFTER SaveWorld and BEFORE Stop.
+        assert_eq!(
+            build_maintenance_plan(true, true, true, true, true, true),
+            vec![
+                BroadcastWarning,
+                SaveWorld,
+                Backup,
+                Stop,
+                Update,
+                Start,
+                DinoWipe { wait_for_rcon: true }
+            ]
+        );
+        // Full maintenance while offline: skips warning, SaveWorld, and redundant Stop.
+        assert_eq!(
+            build_maintenance_plan(false, true, true, true, true, true),
+            vec![Backup, Update, Start, DinoWipe { wait_for_rcon: true }]
+        );
+        // Backup-only online: SaveWorld + Backup, never stops or starts.
+        assert_eq!(
+            build_maintenance_plan(true, false, true, false, false, false),
+            vec![SaveWorld, Backup]
+        );
+        // Backup-only offline: pure offline Backup, zero RCON / SaveWorld / Stop / Start.
+        assert_eq!(
+            build_maintenance_plan(false, false, true, false, false, false),
+            vec![Backup]
+        );
+        // Update-only offline: runs Update without redundant Stop or Start.
+        assert_eq!(
+            build_maintenance_plan(false, false, false, true, false, false),
+            vec![Update]
+        );
+        // Shutdown-only offline: safe no-op.
+        assert_eq!(
+            build_maintenance_plan(false, true, false, false, false, false),
+            vec![]
+        );
+        // Dino wipe only offline: never starts an offline server just to wipe dinos.
+        assert_eq!(
+            build_maintenance_plan(false, false, false, false, false, true),
+            vec![]
+        );
+        // Dino wipe only online: saves and wipes without stopping.
+        assert_eq!(
+            build_maintenance_plan(true, false, false, false, false, true),
+            vec![SaveWorld, DinoWipe { wait_for_rcon: false }]
+        );
+    }
+
+    #[test]
+    fn maintenance_plan_matrix_invariants_hold_for_all_64_combinations() {
+        use MaintenanceStep::*;
+        for online in [false, true] {
+            for shutdown in [false, true] {
+                for backup in [false, true] {
+                    for update in [false, true] {
+                        for restart in [false, true] {
+                            for dino_wipe in [false, true] {
+                                let plan = build_maintenance_plan(
+                                    online, shutdown, backup, update, restart, dino_wipe,
+                                );
+                                // Backup is always executed iff requested, and NEVER after Stop.
+                                let backup_pos = plan.iter().position(|s| *s == Backup);
+                                let stop_pos = plan.iter().position(|s| *s == Stop);
+                                assert_eq!(backup_pos.is_some(), backup);
+                                if let (Some(bp), Some(sp)) = (backup_pos, stop_pos) {
+                                    assert!(bp < sp, "backup must precede stop when both run");
+                                }
+                                // Offline servers never issue warnings, SaveWorld, or redundant Stop.
+                                if !online {
+                                    assert!(!plan.contains(&BroadcastWarning));
+                                    assert!(!plan.contains(&SaveWorld));
+                                    assert!(!plan.contains(&Stop));
+                                }
+                                // Update always executes iff requested, and Start iff restart.
+                                assert_eq!(plan.contains(&Update), update);
+                                assert_eq!(plan.contains(&Start), restart);
+                                // Restart always occurs after Update and Stop.
+                                if let (Some(up), Some(st)) = (
+                                    plan.iter().position(|s| *s == Update),
+                                    plan.iter().position(|s| *s == Start),
+                                ) {
+                                    assert!(up < st);
+                                }
+                                // Backup-only never stops or starts.
+                                if backup && !shutdown && !update && !restart && !dino_wipe {
+                                    assert!(!plan.contains(&Stop));
+                                    assert!(!plan.contains(&Start));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1326,7 +1569,10 @@ impl SchedulerService {
             let is_online = is_running || matches!(db_status.as_deref().map(|s| s.to_lowercase()).as_deref(), Some("running" | "online" | "starting"));
 
             if !is_online {
-                // Server is offline, skip periodic auto backup
+                // Policy-layer decision only: periodic interval backup skips offline servers
+                // without emitting failure alerts. Explicit scheduled, routine, and maintenance
+                // backups remain fully supported offline via the shared backup engine.
+                log::debug!("⏭️ [BackupPolicy] Periodic online-only policy skipped offline server {}.", server_id);
                 continue;
             }
 

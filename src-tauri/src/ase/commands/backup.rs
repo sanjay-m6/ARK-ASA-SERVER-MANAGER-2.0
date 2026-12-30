@@ -7,21 +7,35 @@ use std::path::Path;
 use tauri::State;
 
 pub(crate) async fn create_archive(server_id:i64,state:&State<'_,AppState>,kind:BackupType,options:BackupOptions)->Result<Backup,String>{
+    if safety::is_restoring(server_id, true) {
+        return Err("Cannot create backup while an ASE backup restore is in progress for this server.".into());
+    }
     let _guard=BackupLockGuard::try_acquire(-server_id).ok_or("ASE backup or restore in progress")?;
     let p={
         let db=state.db.lock().map_err(err)?;
         let conn=db.get_connection().map_err(err)?;
         safety::profile(&conn,server_id,true)?
     };
+    let is_online = matches!(
+        p.status.to_ascii_lowercase().as_str(),
+        "running" | "online" | "starting"
+    );
+    let mode_label = if is_online { "online" } else { "offline" };
+    log::info!(
+        "[Backup] server_id={} engine=ASE type={} state={} rcon_required=false save_world_required=false result=started",
+        server_id,
+        kind.to_string(),
+        mode_label
+    );
     let qty=crate::ase::commands::config::read_ase_config(server_id,state.clone()).await.ok().map(|c|c.backup_quantity).unwrap_or(0);
     let mut b=tokio::task::spawn_blocking(move||BackupService::create_at(&p.roots,&p.backup_dir,server_id,kind,&options)).await.map_err(err)??;
-    {
+    let db_res: Result<i64, String> = (|| {
         let db=state.db.lock().map_err(err)?;
         let conn=db.get_connection().map_err(err)?;
         b.is_protected=matches!(b.backup_type,BackupType::PreWipe);
         conn.execute("INSERT INTO ase_backups(server_id,path,size_bytes,created_at,hash,backup_type,is_protected) VALUES(?,?,?,?,?,?,?)",
             rusqlite::params![server_id,b.file_path.to_string_lossy(),b.size,b.created_at,b.hash,b.backup_type.to_string(),b.is_protected]).map_err(err)?;
-        b.id=conn.last_insert_rowid();
+        let inserted = conn.last_insert_rowid();
         if qty>0 {
             let ids={
                 let mut stmt=conn.prepare("SELECT id FROM ase_backups WHERE server_id=?1 AND is_protected=0 ORDER BY created_at DESC,id DESC LIMIT -1 OFFSET ?2").map_err(err)?;
@@ -29,14 +43,44 @@ pub(crate) async fn create_archive(server_id:i64,state:&State<'_,AppState>,kind:
                 rows
             };
             for id in ids {
-                if id!=b.id {delete_record(&conn,id)?;}
+                if id!=inserted {delete_record(&conn,id)?;}
             }
         }
-    }
+        Ok(inserted)
+    })();
+    b.id = match db_res {
+        Ok(id) => id,
+        Err(e) => {
+            let preserved = b.file_path.display().to_string();
+            log::error!(
+                "[Backup] server_id={} engine=ASE state={} archive=verified db_registration=failed path={} error={}",
+                server_id,
+                mode_label,
+                preserved,
+                e
+            );
+            return Err(format!(
+                "ASE backup archive was created and verified at '{preserved}', but database registration failed: {e}. The archive has been preserved."
+            ));
+        }
+    };
+    log::info!(
+        "[Backup] server_id={} engine=ASE backup_id={} type={} state={} result=verified size_bytes={}",
+        server_id,
+        b.id,
+        b.backup_type.to_string(),
+        mode_label,
+        b.size
+    );
     crate::services::notifications::NotificationService::dispatch(
         &state.app_handle,
         crate::services::notifications::NotificationDispatch {
-            title:&format!("Backup completed — {}",p.name), message:&format!("ASE archive verified ({} bytes)",b.size),
+            title:&format!("Backup completed — {}",p.name),
+            message:&if is_online {
+                format!("ASE archive verified ({} bytes)", b.size)
+            } else {
+                format!("ASE archive completed while offline and verified ({} bytes)", b.size)
+            },
             category:"backup",severity:"success",source:"ASE",server_id:Some(server_id),server_name:Some(p.name),
             action_route:Some("/ase/backups".into()),force_os_notification:false,
         },

@@ -262,4 +262,67 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn offline_auto_backup_extracts_intact_and_missing_source_preserves_prior_archive() {
+        let root = std::env::temp_dir().join(format!("ark_offline_auto_test_{}", rand::random::<u64>()));
+        let server_dir = root.join("server");
+        let saved_arks = server_dir.join("ShooterGame/Saved/SavedArks");
+        let cfg_dir = server_dir.join("ShooterGame/Saved/Config/WindowsServer");
+        let backup_dir = root.join("backups");
+        let extract_dir = root.join("extracted");
+
+        std::fs::create_dir_all(&saved_arks).unwrap();
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let world_bytes = b"persisted-offline-world-state-v525";
+        let cfg_bytes = b"[ServerSettings]\nSessionName=OfflineFixture\n";
+        std::fs::write(saved_arks.join("TheIsland_WP.ark"), world_bytes).unwrap();
+        std::fs::write(saved_arks.join("12345.arkprofile"), b"player-profile").unwrap();
+        std::fs::write(saved_arks.join("tribe1.arktribe"), b"tribe-data").unwrap();
+        std::fs::write(cfg_dir.join("GameUserSettings.ini"), cfg_bytes).unwrap();
+
+        let opts = BackupOptions {
+            include_saves: true,
+            include_configs: true,
+            include_mods: false,
+            include_cluster: false,
+            compression_level: 6,
+        };
+        let first = BackupService::create_backup(&server_dir, &backup_dir, 7, BackupType::Auto, &opts)
+            .expect("offline auto backup must succeed");
+        assert!(first.verified);
+        assert!(matches!(first.backup_type, BackupType::Auto));
+
+        // Extract archive and confirm exact payload integrity
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&first.file_path).unwrap()).unwrap();
+        archive.extract(&extract_dir).unwrap();
+        assert_eq!(
+            std::fs::read(extract_dir.join("SavedArks/TheIsland_WP.ark")).unwrap(),
+            world_bytes
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("Config/GameUserSettings.ini")).unwrap(),
+            cfg_bytes
+        );
+        assert_eq!(
+            std::fs::read(saved_arks.join("TheIsland_WP.ark")).unwrap(),
+            world_bytes,
+            "original source save must remain untouched"
+        );
+
+        // Missing source directory must fail cleanly without leaving .partial files or removing prior valid archive
+        let broken_server = root.join("missing_server");
+        let err = BackupService::create_backup(&broken_server, &backup_dir, 7, BackupType::Auto, &opts)
+            .unwrap_err();
+        assert!(err.contains("Missing or unreadable"), "unexpected error: {err}");
+        assert!(first.file_path.exists(), "previous valid backup must survive failed backup attempt");
+        let leftovers: Vec<_> = std::fs::read_dir(&backup_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "partial"))
+            .collect();
+        assert!(leftovers.is_empty(), "failed backup must clean up .partial temp artifacts");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

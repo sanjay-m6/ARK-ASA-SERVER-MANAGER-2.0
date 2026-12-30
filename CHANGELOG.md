@@ -5,6 +5,28 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.5] — 2026-12-30 (Hotfix — Scheduler & Automated Backup Reliability)
+
+### Critical Fixes
+- **Removed Backend Offline Backup Rejections (`commands/backup.rs`, `services/scheduler.rs`)**:
+  - Removed the `backup_type == "auto"` offline rejection (`"Server is offline. Automated backup skipped."`) from `create_backup()` and the `"Scheduled backup skipped because server is offline"` rejection from `dispatch_profile_task()`.
+  - Explicit scheduled backups, maintenance routines, Advanced Loop backups, pre-update backups, pre-wipe backups, and standalone offline backups now work while servers are offline without starting the server or requiring RCON/`SaveWorld`, while preserving `backup_type = "auto"`.
+  - Kept `process_backup_policies()` online-only strictly at the periodic policy layer (`log::debug!` skip, no failure notification, no DB schema change).
+- **Fixed Maintenance Execution Ordering & Offline Preparation (`services/scheduler.rs`, `services/routines.rs`, `RoutinesPanel.tsx`, `Scheduler.tsx`, `ASEScheduler.tsx`, `en.json`)**:
+  - Added `MaintenanceStep` and `build_maintenance_plan()` in `scheduled_maintenance()` so running servers execute `BroadcastWarning → SaveWorld → Backup → Stop → Update → Start → DinoWipe` (leaving the server online if backup fails before `Stop`), while already-offline servers skip warnings, `SaveWorld`, and redundant `Stop` (and backup-only tasks never stop or start the server).
+  - Updated `RoutineStep::SaveWorld` with optional `skip_if_offline` (`#[serde(default, skip_serializing_if = "std::ops::Not::not")]`). Legacy `{"type":"saveWorld"}` steps remain strict and existing `Stop → Backup` routines keep working without reordering or recreation; generated maintenance templates emit `{ type: 'saveWorld', skipIfOffline: true }`, optional `backup`, `stop`, optional `updateServer`, `start`.
+  - Reordered ASA `executionSteps`, ASE `chainSteps`, daily pipeline descriptions, and `en.json` labels to display `1. Server Backup → 2. Graceful Shutdown` while keeping stored option names (`advancedBackup`, `advancedShutdown`, `advancedUpdate`, `advancedRestart`) unchanged.
+- **Hardened Restore Overlap & DB Registration Failure Safety (`commands/backup.rs`, `ase/commands/backup.rs`)**:
+  - Added `safety::is_restoring()` checks before `BackupLockGuard` acquisition for both ASA and ASE.
+  - Wrapped backup DB registration + retention so a database failure preserves the verified `.zip` archive on disk and returns an explicit partial-failure error naming the preserved path.
+  - Added structured `[Backup]`, `[Scheduler]`, `[Maintenance]`, and `[Routine]` online/offline logs and offline-aware completion notification messages.
+
+### Tests & Documentation
+- Added Rust tests in `services/scheduler.rs` (`maintenance_plan_tests`, including all 64 state/flag combinations), `services/routines.rs` (`legacy_saveworld_and_skip_if_offline_flag_both_round_trip`), and `services/backup_service.rs` (`offline_auto_backup_extracts_intact_and_missing_source_preserves_prior_archive`), plus Vitest tests in `src/utils/__tests__/maintenanceOrdering.test.ts` (`20 files / 105 tests passed`).
+- Added forensic & validation docs under `docs/hotfix/v5.2.5/`.
+
+---
+
 ## [5.2.4] — 2026-12-29 (Hotfix — Stability, Process Isolation & Save Integrity)
 
 ### Critical Fixes

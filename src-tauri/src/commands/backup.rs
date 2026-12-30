@@ -68,6 +68,9 @@ pub async fn create_backup(
     options: Option<BackupOptions>,
 ) -> Result<Backup, String> {
     // 1. Concurrency Guard: Prevent overlapping/duplicate backups for the same server
+    if safety::is_restoring(server_id, false) {
+        return Err("Cannot create backup while a backup restore is in progress for this server.".to_string());
+    }
     let _lock_guard = match BackupLockGuard::try_acquire(server_id) {
         Some(guard) => guard,
         None => {
@@ -76,29 +79,37 @@ pub async fn create_backup(
         }
     };
 
-    println!(
-        "💾 Creating {} backup for server {}",
-        backup_type, server_id
-    );
+    // Determine online/offline context for accurate logging and notifications.
+    // All backup types (manual, auto, scheduled, pre-update, pre-restart, pre-wipe)
+    // are supported both online and offline — never reject offline backups in the shared engine.
+    let is_running = state.process_manager.is_running(server_id);
+    let db_status = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.get_connection().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT status FROM servers WHERE id = ?1",
+            [server_id],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+    };
+    let is_online = is_running
+        || matches!(
+            db_status.as_deref().map(|s| s.to_lowercase()).as_deref(),
+            Some("running" | "online" | "starting")
+        );
+    let mode_label = if is_online { "online" } else { "offline" };
 
-    // For automated backups, skip if server is offline
-    if backup_type.to_lowercase() == "auto" {
-        let is_running = state.process_manager.is_running(server_id);
-        let db_status = {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let conn = db.get_connection().map_err(|e| e.to_string())?;
-            conn.query_row(
-                "SELECT status FROM servers WHERE id = ?1",
-                [server_id],
-                |row| row.get::<_, String>(0),
-            ).ok()
-        };
-        let is_online = is_running || matches!(db_status.as_deref().map(|s| s.to_lowercase()).as_deref(), Some("running" | "online" | "starting"));
-        if !is_online {
-            println!("  ⏭️ Auto backup skipped for server {}: Server is offline", server_id);
-            return Err("Server is offline. Automated backup skipped.".to_string());
-        }
-    }
+    println!(
+        "💾 Creating {} {} backup for server {}",
+        mode_label, backup_type, server_id
+    );
+    log::info!(
+        "[Backup] server_id={} type={} state={} rcon_required=false save_world_required=false result=started",
+        server_id,
+        backup_type,
+        mode_label
+    );
 
     let profile = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -163,8 +174,9 @@ pub async fn create_backup(
         }
     };
 
-    // Save backup to database & enforce retention policies immediately
-    {
+    // Save backup to database & enforce retention policies immediately.
+    // If registration fails, preserve the verified archive on disk and report partial failure.
+    let db_insert_res: Result<i64, String> = (|| {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection().map_err(|e| e.to_string())?;
 
@@ -183,20 +195,46 @@ pub async fn create_backup(
                 backup.verified,
                 backup.created_at,
                 backup.hash,
-                matches!(backup.backup_type,BackupType::PreWipe),
+                matches!(backup.backup_type, BackupType::PreWipe),
             ],
         )
         .map_err(|e| e.to_string())?;
 
-        backup.id = conn.last_insert_rowid();
+        let inserted_id = conn.last_insert_rowid();
 
         // Automatically enforce retention policies (Max Count, Expired Days, Disk Quota) per server
         if let Err(err) = enforce_retention_policy_conn(&conn, server_id) {
             log::error!("⚠️ Retention policy enforcement failed after backup for server {}: {}", server_id, err);
         }
-    }
+        Ok(inserted_id)
+    })();
 
-    println!("  ✅ Backup created: ID {}", backup.id);
+    backup.id = match db_insert_res {
+        Ok(id) => id,
+        Err(e) => {
+            let preserved = backup.file_path.display().to_string();
+            log::error!(
+                "[Backup] server_id={} state={} archive=verified db_registration=failed path={} error={}",
+                server_id,
+                mode_label,
+                preserved,
+                e
+            );
+            return Err(format!(
+                "Backup archive was created and verified at '{preserved}', but database registration failed: {e}. The archive has been preserved."
+            ));
+        }
+    };
+
+    log::info!(
+        "[Backup] server_id={} backup_id={} type={} state={} result=verified size_bytes={}",
+        server_id,
+        backup.id,
+        backup.backup_type.to_string(),
+        mode_label,
+        backup.size
+    );
+    println!("  ✅ {} backup created: ID {}", mode_label, backup.id);
 
     // Trigger asynchronous encrypted cloud sync when server policy + global config allow
     crate::services::cloud_backup::CloudBackupService::maybe_auto_sync_after_backup(
@@ -223,7 +261,11 @@ pub async fn create_backup(
             &app_handle,
             crate::services::notifications::NotificationDispatch {
                 title: &format!("Backup Completed — {}", name_clone),
-                message: &format!("{} backup created ({})", backup_type_str, size_str),
+                message: &if is_online {
+                    format!("{} backup for {} completed ({})", backup_type_str, name_clone, size_str)
+                } else {
+                    format!("{} backup for {} completed while the server was offline ({})", backup_type_str, name_clone, size_str)
+                },
                 category: "backup",
                 severity: "success",
                 source: "ASA",

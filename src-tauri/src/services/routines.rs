@@ -23,7 +23,13 @@ pub enum RoutineStep {
     Countdown { minutes: Vec<u32>, message: String },
     Wait { minutes: u32 },
     Rcon { command: String },
-    SaveWorld,
+    SaveWorld {
+        /// Optional flag set by generated maintenance templates so an already-offline
+        /// server skips SaveWorld cleanly and proceeds to offline backup/update steps.
+        /// Defaults to `false` so standalone/custom SaveWorld steps remain strict.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skip_if_offline: bool,
+    },
     /// Graceful stop (SaveWorld + DoExit, INI files protected from ARK's shutdown overwrite)
     Stop,
     Start,
@@ -45,7 +51,7 @@ impl RoutineStep {
             RoutineStep::Countdown { .. } => "countdown".into(),
             RoutineStep::Wait { minutes } => format!("wait {}m", minutes),
             RoutineStep::Rcon { command } => format!("rcon {}", command),
-            RoutineStep::SaveWorld => "saveWorld".into(),
+            RoutineStep::SaveWorld { .. } => "saveWorld".into(),
             RoutineStep::Stop => "stop".into(),
             RoutineStep::Start => "start".into(),
             RoutineStep::Restart => "restart".into(),
@@ -492,8 +498,16 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
             rcon(app, server_id, server_type, command).await;
             Ok(())
         }
-        RoutineStep::SaveWorld => {
+        RoutineStep::SaveWorld { skip_if_offline } => {
             if !is_running(app, server_id, server_type) {
+                if *skip_if_offline {
+                    log::info!(
+                        "[Routine] server_id={} type={} step=save_world state=offline result=skipped_by_maintenance_flag",
+                        server_id,
+                        server_type
+                    );
+                    return Ok(());
+                }
                 return Err("Cannot save world: server is offline.".into());
             }
             let outcome = crate::commands::server::maintenance::save_server_world_coordinated(
@@ -531,6 +545,13 @@ async fn run_step(app: &AppHandle, server_id: i64, server_type: &str, step: &Rou
             }
         }
         RoutineStep::Backup => {
+            let online = is_running(app, server_id, server_type);
+            log::info!(
+                "[Routine] server_id={} type={} step=backup state={} rcon_required=false",
+                server_id,
+                server_type,
+                if online { "online" } else { "offline" }
+            );
             if is_ase_type(server_type) {
                 crate::ase::commands::backup::create_ase_backup(server_id, app.state::<AppState>())
                     .await
@@ -755,5 +776,26 @@ mod tests {
         let mut failures = Vec::new();
         wipe_directory_entries(&missing, &mut failures);
         assert_eq!(failures.len(), 1);
+    }
+
+    #[test]
+    fn legacy_saveworld_and_skip_if_offline_flag_both_round_trip() {
+        // Legacy unit-style JSON without skipIfOffline continues to parse strictly (false).
+        let legacy: RoutineStep = serde_json::from_str(r#"{"type":"saveWorld"}"#).unwrap();
+        assert!(matches!(legacy, RoutineStep::SaveWorld { skip_if_offline: false }));
+        assert_eq!(serde_json::to_string(&legacy).unwrap(), r#"{"type":"saveWorld"}"#);
+
+        // Generated maintenance SaveWorld carries skipIfOffline: true.
+        let maint: RoutineStep =
+            serde_json::from_str(r#"{"type":"saveWorld","skipIfOffline":true}"#).unwrap();
+        assert!(matches!(maint, RoutineStep::SaveWorld { skip_if_offline: true }));
+
+        // Legacy Stop -> Backup routine sequence remains fully deserializable without reordering.
+        let legacy_seq: Vec<RoutineStep> = serde_json::from_str(
+            r#"[{"type":"saveWorld"},{"type":"stop"},{"type":"backup"},{"type":"updateServer"},{"type":"start"}]"#,
+        )
+        .unwrap();
+        assert!(matches!(legacy_seq[1], RoutineStep::Stop));
+        assert!(matches!(legacy_seq[2], RoutineStep::Backup));
     }
 }

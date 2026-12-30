@@ -284,8 +284,8 @@ export default function ASEScheduler() {
     ];
 
     const chainSteps = [
-        { key: 'advancedShutdown', label: '1. Graceful shutdown', desc: 'Saves world, warns players, and stops the process', destructive: true },
-        { key: 'advancedBackup', label: '2. Server backup', desc: 'Creates a backup of server files before updating' },
+        { key: 'advancedBackup', label: '1. Server backup', desc: 'Creates a verified backup before shutdown (or directly when offline)' },
+        { key: 'advancedShutdown', label: '2. Graceful shutdown', desc: 'Saves world, warns players, and stops the process', destructive: true },
         { key: 'advancedUpdate', label: '3. SteamCMD update', desc: 'Fetches game files and checks installed mods' },
         { key: 'advancedRestart', label: '4. Auto-restart', desc: 'Starts the server under watchdog monitoring' },
         { key: 'advancedDinoWipe', label: '5. Post-boot dino wipe', desc: 'Clears wild dinosaurs 3 minutes after startup' },
@@ -422,7 +422,7 @@ export default function ASEScheduler() {
                             <span>{t('ase.scheduler.dailyPipeline', 'Daily 03:00 pipeline')}</span>
                         </div>
                         <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                            {t('ase.scheduler.dailyPipelineDesc', 'SaveWorld → Stop → Backup → SteamCMD update → Dino wipe')}
+                            {t('ase.scheduler.dailyPipelineDesc', 'SaveWorld → Backup → Stop → SteamCMD update → Dino wipe')}
                         </p>
                     </button>
 

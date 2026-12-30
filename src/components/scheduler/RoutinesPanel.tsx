@@ -853,8 +853,9 @@ function TemplateWizard({ serverId, serverType = 'ASA', onCancel, onCreate }: { 
             if (!days.length) return t('routines.validation.days', 'Pick at least one day');
             return [base(t('routines.templates.maintenanceName', { time: closeTime, defaultValue: 'Maintenance ({{time}})' }), weeklyAt(days, closeTime, lead), [
                 ...countdown(t('routines.templates.maintenanceMessage', 'Maintenance in {minutes} minute(s). The server will return shortly')),
-                { type: 'saveWorld' }, { type: 'stop' },
+                { type: 'saveWorld', skipIfOffline: true },
                 ...(withBackup ? [{ type: 'backup' } as RoutineStep] : []),
+                { type: 'stop' },
                 ...(withUpdate ? [{ type: 'updateServer' } as RoutineStep] : []),
                 { type: 'start' },
             ])];
