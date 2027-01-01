@@ -78,7 +78,7 @@ fn ensure_windows_reg_value(reg_path: &str, value_name: &str, value: &str) {
 }
 
 #[cfg(windows)]
-fn ensure_windows_toast_icon_path(app_handle: &AppHandle) -> Option<std::path::PathBuf> {
+pub(crate) fn ensure_windows_toast_icon_path(app_handle: &AppHandle) -> Option<std::path::PathBuf> {
     let base_dir = app_handle.path().app_data_dir().ok()?;
     let icon_path = base_dir.join("notifications").join("app-icon.png");
     if let Err(e) = write_toast_icon_if_changed(&icon_path, WINDOWS_TOAST_ICON_PNG) {
@@ -617,12 +617,15 @@ impl NotificationService {
             || (prefs.native_os_enabled && allow_quiet && (!prefs.tray_only || backgrounded));
 
         if should_send_os {
-            Self::show_native_os_toast(
+            let custom = req.category == "update" && req.source == "app-updater"
+                && super::app_updater::show_update_toast(app_handle,
+                    &super::app_updater::get_app_update_state(app_handle.clone()), prefs.sound_enabled);
+            if !custom { Self::show_native_os_toast(
                 app_handle,
                 &record.title,
                 &record.message,
                 prefs.sound_enabled,
-            );
+            ); }
         }
 
         Some(record)

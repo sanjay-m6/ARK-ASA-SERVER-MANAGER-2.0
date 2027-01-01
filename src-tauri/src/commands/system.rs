@@ -853,98 +853,27 @@ pub fn is_newer_semver(candidate: &str, current: &str) -> bool {
     }
 }
 
+// Compatibility endpoints use the same process-owned updater.
 #[tauri::command]
 pub async fn check_app_update(app: tauri::AppHandle) -> Result<AppUpdateInfo, String> {
     let current_version = app.package_info().version.to_string();
-
-    let client = reqwest::Client::builder()
-        .user_agent("ARK-ASA-Server-Manager-Updater")
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let url = "https://api.github.com/repos/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/latest";
-    let resp = client.get(url).send().await;
-
-    match resp {
-        Ok(res) if res.status().is_success() => {
-            let json: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
-
-            let tag_name = json["tag_name"]
-                .as_str()
-                .unwrap_or("")
-                .trim_start_matches(['v', 'V'])
-                .to_string();
-
-            let release_notes = json["body"].as_str().unwrap_or("No release notes available.").to_string();
-            let release_date = json["published_at"].as_str().unwrap_or("").to_string();
-            let html_url = json["html_url"].as_str().map(|s| s.to_string());
-
-            let update_available = is_newer_semver(&tag_name, &current_version);
-            let latest_version = if tag_name.is_empty() {
-                current_version.clone()
-            } else {
-                tag_name
-            };
-
-            Ok(AppUpdateInfo {
-                current_version,
-                latest_version,
-                update_available,
-                release_notes,
-                release_date,
-                download_url: html_url,
-            })
-        }
-        _ => {
-            Ok(AppUpdateInfo {
-                current_version: current_version.clone(),
-                latest_version: current_version,
-                update_available: false,
-                release_notes: "Application is up to date.".to_string(),
-                release_date: "".to_string(),
-                download_url: None,
-            })
-        }
-    }
+    let snap = crate::services::app_updater::check_manager_update(app).await?;
+    Ok(AppUpdateInfo {
+        latest_version: snap.version.clone().unwrap_or_else(|| current_version.clone()),
+        current_version,
+        update_available: snap.version.is_some(),
+        release_notes: snap.body,
+        release_date: String::new(),
+        download_url: Some("https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases".into()),
+    })
 }
-
 #[tauri::command]
 pub async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
-
-    let updater = app
-        .updater()
-        .map_err(|e| format!("In-app updater unavailable: {}", e))?;
-
-    let update_opt = updater
-        .check()
-        .await
-        .map_err(|e| format!("Failed to check updater feed: {}", e))?;
-
-    let Some(update) = update_opt else {
-        let url = "https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases/latest";
-        use tauri_plugin_opener::OpenerExt;
-        let _ = app.opener().open_url(url, None::<&str>);
-        return Err("No signed in-app update package found for this platform; opened the GitHub release page.".to_string());
-    };
-
-    let mut downloaded = 0usize;
-    update
-        .download_and_install(
-            move |chunk_length, content_length| {
-                downloaded += chunk_length;
-                println!("downloaded {downloaded} from {content_length:?}");
-            },
-            || {
-                println!("download finished");
-            },
-        )
-        .await
-        .map_err(|e| format!("Failed to download/install update: {}", e))?;
-
-    app.restart();
+    let snap = crate::services::app_updater::get_app_update_state(app.clone());
+    let version = snap.version.ok_or("Check for updates first")?;
+    crate::services::app_updater::install_manager_update(app, version).await?;
+    Ok(())
 }
-
 #[derive(serde::Serialize)]
 pub struct PlatformInfoResponse {
     pub os: &'static str,

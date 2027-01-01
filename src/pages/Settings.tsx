@@ -15,7 +15,7 @@ import AppearanceSettings from '../components/settings/AppearanceSettings';
 import LanguageSettings from '../components/settings/LanguageSettings';
 import WebPanelSettings from '../components/settings/WebPanelSettings';
 import NotificationSettings from '../components/settings/NotificationSettings';
-import { manualCheckForUpdates } from '../components/UpdateChecker';
+import { manualCheckForUpdates, syncUpdatePreferences, AppUpdateCard, useAppUpdateStore, activeUpdate } from '../components/UpdateChecker';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
 import { useGameStore } from '../stores/gameStore';
@@ -35,6 +35,7 @@ import {
 } from '../utils/updateHistory';
 
 export default function Settings() {
+    const updateSnapshot = useAppUpdateStore(s => s.snapshot);
     const [curseforgeApiKey, setCurseforgeApiKey] = useState('');
     const [steamApiKey, setSteamApiKey] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -67,7 +68,10 @@ export default function Settings() {
     // User Config Folder state
     const [userConfigFolder, setUserConfigFolder] = useState('');
     const [customSteamcmdPath, setCustomSteamcmdPath] = useState('');
+    // Track committed settings separately from the editable field.
+    const [savedSteamcmdPath, setSavedSteamcmdPath] = useState<{ value: string } | null>(null);
     const [resolvedSteamcmdPath, setResolvedSteamcmdPath] = useState('');
+    const [steamcmdResolutionFailed, setSteamcmdResolutionFailed] = useState(false);
     const [isScrolled, setIsScrolled] = useState(false);
     const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
     const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -81,10 +85,20 @@ export default function Settings() {
     }, []);
 
     useEffect(() => {
+        if (savedSteamcmdPath === null) return;
+        let cancelled = false;
+        setResolvedSteamcmdPath('');
+        setSteamcmdResolutionFailed(false);
+        // The backend reads the persisted override, not the current form text.
         invoke<string>('get_steamcmd_dir')
-            .then(setResolvedSteamcmdPath)
-            .catch(() => { });
-    }, [customSteamcmdPath]);
+            .then(path => {
+                if (!cancelled) setResolvedSteamcmdPath(path);
+            })
+            .catch(() => {
+                if (!cancelled) setSteamcmdResolutionFailed(true);
+            });
+        return () => { cancelled = true; };
+    }, [savedSteamcmdPath]);
 
     const [searchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup' | 'notifications' | 'web_panel'>(() => {
@@ -240,7 +254,8 @@ export default function Settings() {
             setWindowsStartupShortcut(winShortcut === 'true');
             setSilentHeadlessStartup(headless === 'true');
             if (ucf) setUserConfigFolder(ucf);
-            if (csp) setCustomSteamcmdPath(csp);
+            setCustomSteamcmdPath(csp ?? '');
+            setSavedSteamcmdPath({ value: csp ?? '' });
 
             // Load update settings
             setUpdateSettingsState(getUpdateSettings());
@@ -382,7 +397,7 @@ export default function Settings() {
         setUpdateSettingsState(prev => prev ? { ...prev, autoUpdate: newValue } : { ...getUpdateSettings(), autoUpdate: newValue });
 
         // Notify UpdateChecker to restart interval
-        window.dispatchEvent(new Event('update-settings-changed'));
+        void syncUpdatePreferences().catch(e => toast.error(String(e)));
 
         toast.success(newValue
             ? t('settings.updatesTab.autoEnabled', 'Automatic updates enabled')
@@ -390,18 +405,9 @@ export default function Settings() {
         );
     };
 
-    const handleUpdateChannelChange = (channel: 'release' | 'beta' | 'nightly') => {
-        setUpdateSettings({ updateChannel: channel });
-        setUpdateSettingsState(prev => prev ? { ...prev, updateChannel: channel } : { ...getUpdateSettings(), updateChannel: channel });
-
-        // Notify UpdateChecker to restart interval
-        window.dispatchEvent(new Event('update-settings-changed'));
-
-        toast.success(t('settings.updatesTab.channelChanged', 'Update channel switched to {{channel}}', { channel }));
-    };
-
     const handleClearSkipped = () => {
         clearSkippedVersions();
+        void syncUpdatePreferences().catch(e => toast.error(String(e)));
         setUpdateSettingsState(getUpdateSettings());
         toast.success(t('settings.updatesTab.skippedCleared', 'Skipped versions cleared'));
     };
@@ -412,7 +418,7 @@ export default function Settings() {
         setUpdateHistoryState([]);
         setUpdateCheckResult(null);
         // Notify UpdateChecker to restart its interval with fresh settings
-        window.dispatchEvent(new Event('update-settings-changed'));
+        void syncUpdatePreferences().then(() => manualCheckForUpdates()).catch(e => toast.error(String(e)));
         toast.success(t('settings.updatesTab.cacheReset', 'Update cache cleared. The updater will re-check on next cycle.'));
     };
 
@@ -524,8 +530,10 @@ export default function Settings() {
                 setSetting('windows_startup_shortcut', windowsStartupShortcut ? 'true' : 'false'),
                 setSetting('silent_headless_startup', silentHeadlessStartup ? 'true' : 'false'),
                 setSetting('user_config_folder', userConfigFolder),
-                setSetting('custom_steamcmd_path', customSteamcmdPath),
             ]);
+            // Refresh the resolved location only after the override is persisted.
+            await setSetting('custom_steamcmd_path', customSteamcmdPath);
+            setSavedSteamcmdPath({ value: customSteamcmdPath });
 
             // Sync OS startup configuration
             try {
@@ -834,6 +842,16 @@ export default function Settings() {
                                     {t('settings.customSteamcmdPath.invalidWarning', 'Warning: Path contains non-ASCII characters. SteamCMD will fail to run here.')}
                                 </p>
                             )}
+                            {savedSteamcmdPath !== null && customSteamcmdPath !== savedSteamcmdPath.value && (
+                                <p className="mt-2.5 text-xs text-amber-500">
+                                    {t('settings.customSteamcmdPath.pending', 'The selected folder is not active until the settings are saved.')}
+                                </p>
+                            )}
+                            {steamcmdResolutionFailed && (
+                                <p className="mt-2.5 text-xs text-red-400">
+                                    {t('settings.customSteamcmdPath.resolveFailed', 'Could not resolve the saved SteamCMD location.')}
+                                </p>
+                            )}
                             {resolvedSteamcmdPath && (
                                 <div className="mt-3 p-3 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2 text-[var(--text-secondary)]">
@@ -843,7 +861,7 @@ export default function Settings() {
                                             {resolvedSteamcmdPath}
                                         </code>
                                     </div>
-                                    {resolvedSteamcmdPath.includes('ARKServerManager') && !customSteamcmdPath && (
+                                    {resolvedSteamcmdPath.includes('ARKServerManager') && !savedSteamcmdPath?.value && (
                                         <span className="text-[11px] text-[#e5933a] font-medium bg-[#e5933a]/15 px-2.5 py-0.5 rounded-full border border-[#e5933a]/30 flex items-center gap-1.5">
                                             {t('settings.integrations.autoFallback', 'Auto-fallback active')}
                                         </span>
@@ -1397,10 +1415,10 @@ export default function Settings() {
                                     </div>
                                     <div>
                                         <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {t('settings.updatesTab.autoUpdate', 'Automatic background updates')}
+                                            Automatic update checks
                                         </h3>
                                         <p className="text-xs text-[var(--text-secondary)]">
-                                            {t('settings.updatesTab.autoUpdateDesc', 'Download and prepare updates in the background.')}
+                                            Check daily and notify you. Download and install only when you choose.
                                         </p>
                                     </div>
                                 </div>
@@ -1423,53 +1441,11 @@ export default function Settings() {
                             </div>
                         </div>
 
-                        {/* Update Channel Selector */}
                         <div className="border-t border-[var(--border)] pt-5 mt-5">
-                            <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
-                                {t('settings.updatesTab.updateChannel', 'Update channel')}
-                            </h3>
-                            <p className="text-xs text-[var(--text-secondary)] mb-4">
-                                {t('settings.updatesTab.channelDesc', 'Select which update stream you receive. Beta and Nightly builds get changes earlier.')}
-                            </p>
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                {[
-                                    { id: 'release', name: t('settings.updatesTab.releaseChannel', 'Stable release'), desc: t('settings.updatesTab.releaseDesc', 'Recommended for production servers. Tested and verified.'), color: 'sky' },
-                                    { id: 'beta', name: t('settings.updatesTab.betaChannel', 'Beta build'), desc: t('settings.updatesTab.betaDesc', 'Pre-release builds for early testing of upcoming updates.'), color: 'amber' },
-                                    { id: 'nightly', name: t('settings.updatesTab.nightlyChannel', 'Nightly build'), desc: t('settings.updatesTab.nightlyDesc', 'Automated daily builds for testing experimental changes.'), color: 'rose' },
-                                ].map((channel) => {
-                                    const isSelected = (updateSettings?.updateChannel || 'release') === channel.id;
-                                    return (
-                                        <button
-                                            key={channel.id}
-                                            type="button"
-                                            onClick={() => handleUpdateChannelChange(channel.id as any)}
-                                            className={cn(
-                                                "p-4 rounded-lg border text-left transition-colors flex flex-col justify-between h-full cursor-pointer",
-                                                isSelected
-                                                    ? channel.id === 'release' ? 'bg-sky-500/10 border-sky-500/40 text-[var(--text-primary)]'
-                                                        : channel.id === 'beta' ? 'bg-amber-500/10 border-amber-500/40 text-[var(--text-primary)]'
-                                                            : 'bg-red-500/10 border-red-500/40 text-[var(--text-primary)]'
-                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                                            )}
-                                        >
-                                            <div>
-                                                <div className="flex items-center justify-between mb-1.5">
-                                                    <span className="font-semibold text-xs text-[var(--text-primary)]">{channel.name}</span>
-                                                    {isSelected && (
-                                                        <span className={cn(
-                                                            "w-2 h-2 rounded-full",
-                                                            channel.id === 'release' ? "bg-sky-400" :
-                                                                channel.id === 'beta' ? "bg-amber-400" : "bg-red-400"
-                                                        )} />
-                                                    )}
-                                                </div>
-                                                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{channel.desc}</p>
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                            <p className="text-sm font-semibold text-[var(--text-primary)]">Stable release channel</p>
+                            <p className="text-xs text-[var(--text-secondary)]">Only signed stable releases are offered by the configured feed.</p>
                         </div>
+                        {activeUpdate(updateSnapshot) && <div className="border-t border-[var(--border)] pt-5 mt-5"><AppUpdateCard /></div>}
                     </div>
 
                     {/* Update History */}

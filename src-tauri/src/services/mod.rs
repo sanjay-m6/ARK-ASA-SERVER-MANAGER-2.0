@@ -1,4 +1,5 @@
 pub mod advanced_config;
+pub mod app_updater;
 pub mod anti_cheat;
 pub mod api_key_manager;
 pub mod ark_rcon;
@@ -108,6 +109,37 @@ fn fallback_steamcmd_dir_for_target(target: &std::path::Path) -> PathBuf {
     }
 }
 
+/// Interpret the persisted override as a directory first. A bare `steamcmd`
+/// name is commonly a directory (even before installation creates it); only
+/// an actual file, or an explicit missing .exe/.sh path, denotes an executable.
+fn custom_steamcmd_dir(custom_path: &str) -> Option<PathBuf> {
+    let trimmed = custom_path.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_dir() {
+        return Some(path);
+    }
+    let explicit_executable = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| {
+            name.eq_ignore_ascii_case("steamcmd.exe")
+                || name.eq_ignore_ascii_case("steamcmd.sh")
+        })
+        .unwrap_or(false);
+    if path.is_file() || explicit_executable {
+        return Some(
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from(".")),
+        );
+    }
+    Some(path)
+}
+
 /// Target-aware SteamCMD path resolver.
 /// Preserves existing bootstrapped SteamCMD installs unless free space is critically low,
 /// preventing surprise mid-update relocations that would spawn unbootstrapped binaries.
@@ -117,26 +149,7 @@ pub fn resolve_steamcmd_dir_for_target(
     target_install_path: Option<&std::path::Path>,
 ) -> Result<PathBuf, String> {
     if let Ok(Some(custom_path)) = db.get_setting("custom_steamcmd_path") {
-        // Strip surrounding quotes/whitespace that can slip in from manual entry.
-        let trimmed = custom_path.trim().trim_matches('"').trim();
-        if !trimmed.is_empty() {
-            let mut p = PathBuf::from(trimmed);
-            // The setting is meant to be a folder. If the user pointed it directly
-            // at steamcmd.exe (or any file), use its parent directory instead.
-            let is_exe = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| {
-                    n.eq_ignore_ascii_case("steamcmd.exe")
-                        || n.eq_ignore_ascii_case("steamcmd.sh")
-                        || n.eq_ignore_ascii_case("steamcmd")
-                })
-                .unwrap_or(false);
-            if is_exe || p.is_file() {
-                if let Some(parent) = p.parent() {
-                    p = parent.to_path_buf();
-                }
-            }
+        if let Some(p) = custom_steamcmd_dir(&custom_path) {
             if has_non_ascii_chars(&p.to_string_lossy()) {
                 let safe_fallback = if cfg!(target_os = "windows") {
                     PathBuf::from("C:\\ARKServerManager\\steamcmd")
@@ -217,6 +230,84 @@ pub fn resolve_steamcmd_dir_from_state_for_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // These fixtures never touch a real SteamCMD installation.
+    struct PathFixture(PathBuf);
+
+    impl PathFixture {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "asm-custom-steamcmd-{}",
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for PathFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn custom_path_preserves_missing_and_existing_steamcmd_folders() {
+        let fixture = PathFixture::new();
+        for relative in ["SteamCMD", "steam/SteamCMD", "with spaces/steamcmd"] {
+            let folder = fixture.0.join(relative);
+            let raw = format!("  \"{}\"  ", folder.display());
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder.clone()));
+            assert!(!folder.exists(), "resolving must not create directories");
+            std::fs::create_dir_all(&folder).unwrap();
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder.clone()));
+            // A correctly provisioned path stays pinned when the binary exists.
+            std::fs::write(folder.join("steamcmd.exe"), b"fixture").unwrap();
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder.clone()));
+            // A parent installation does not override the explicit folder.
+            std::fs::write(folder.parent().unwrap().join("steamcmd.exe"), b"fixture").unwrap();
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder));
+        }
+    }
+
+    #[test]
+    fn custom_path_preserves_direct_executable_compatibility() {
+        let fixture = PathFixture::new();
+        let directory = fixture.0.join("install");
+        std::fs::create_dir(&directory).unwrap();
+        for binary in ["steamcmd.exe", "steamcmd.sh", "steamcmd"] {
+            let file = directory.join(binary);
+            std::fs::write(&file, b"fixture").unwrap();
+            assert_eq!(
+                custom_steamcmd_dir(&file.to_string_lossy()),
+                Some(directory.clone())
+            );
+        }
+        let missing_exe = directory.join("missing").join("STEAMCMD.EXE");
+        assert_eq!(
+            custom_steamcmd_dir(&missing_exe.to_string_lossy()),
+            Some(directory.join("missing"))
+        );
+        let directory_named_like_exe = fixture.0.join("steamcmd.exe");
+        std::fs::create_dir(&directory_named_like_exe).unwrap();
+        assert_eq!(
+            custom_steamcmd_dir(&directory_named_like_exe.to_string_lossy()),
+            Some(directory_named_like_exe)
+        );
+        assert_eq!(custom_steamcmd_dir("  \"\"  "), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn custom_path_regression_issue_53_mixed_separators() {
+        let fixture = PathFixture::new();
+        for folder in [fixture.0.join("SteamCMD"), fixture.0.join("Steam").join("SteamCMD")] {
+            let raw = folder.to_string_lossy().replace('\\', "/");
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder.clone()));
+            std::fs::create_dir_all(&folder).unwrap();
+            assert_eq!(custom_steamcmd_dir(&raw), Some(folder));
+        }
+    }
 
     #[test]
     fn test_choose_steamcmd_dir_preserves_existing_install_unless_critical() {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, Fragment } from 'react';
+import { useEffect, useState, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { getVersion } from '@tauri-apps/api/app';
@@ -11,8 +11,7 @@ import { useInstallStore } from '../../stores/installStore';
 import { useGameStore } from '../../stores/gameStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { usePublicIP } from '../../hooks/usePublicIP';
-import { UpdateInfo, manualCheckForUpdates } from '../UpdateChecker';
-import { useTauriEvent } from '../../hooks/useTauriEvent';
+import { AppUpdateCard, activeUpdate, useAppUpdateStore, manualCheckForUpdates } from '../UpdateChecker';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Menu, Transition } from '@headlessui/react';
 import { supportedLanguages } from '../../i18n';
@@ -48,10 +47,11 @@ export default function TopBar() {
     const markAllRead = useNotificationStore((s) => s.markAllRead);
     const clearAllNotifications = useNotificationStore((s) => s.clearAll);
     const [appVersion, setAppVersion] = useState<string>('');
-    const [updateAvailable, setUpdateAvailable] = useState<UpdateInfo | null>(null);
+    const updateSnapshot = useAppUpdateStore(s => s.snapshot);
+    const updateAvailable = activeUpdate(updateSnapshot);
     const [isChecking, setIsChecking] = useState(false);
     const [isOverviewOpen, setIsOverviewOpen] = useState(false);
-    const unreadNotifs = notifications.filter((n) => !n.isRead).length;
+    const unreadNotifs = notifications.filter((n) => !n.isRead && n.source !== 'app-updater').length;
     const totalUnreadCount = unreadNotifs + (updateAvailable ? 1 : 0);
 
     const currentLang = supportedLanguages.find(
@@ -78,22 +78,11 @@ export default function TopBar() {
         getVersion().then(setAppVersion).catch(() => setAppVersion(''));
     }, []);
 
-    useTauriEvent<UpdateInfo>(
-        'update-found',
-        useCallback((payload) => {
-            setUpdateAvailable(payload);
-        }, [])
-    );
-
     const handleCopyIp = () => {
         if (publicIp) {
             navigator.clipboard.writeText(publicIp);
             toast.success(t('dashboard.copiedToClipboard', { address: publicIp, defaultValue: 'Copied {{address}} to clipboard' }));
         }
-    };
-
-    const handleUpdateClick = () => {
-        window.dispatchEvent(new Event('show-update-banner'));
     };
 
     const handleManualCheck = async () => {
@@ -572,42 +561,9 @@ export default function TopBar() {
                                         </div>
                                     </div>
                                     <div className="max-h-80 overflow-y-auto theme-scrollbar">
-                                        {updateAvailable && (
-                                            <Menu.Item>
-                                                {({ active }) => (
-                                                    <div
-                                                        className={cn(
-                                                            'p-3.5 border-b border-[var(--border)] transition-colors cursor-pointer',
-                                                            active && 'bg-[var(--surface-hover)]'
-                                                        )}
-                                                        onClick={handleUpdateClick}
-                                                    >
-                                                        <div className="flex items-start gap-3">
-                                                            <div className={cn('p-2 rounded-[8px] border shrink-0', engineTokens.accentSoftBg, engineTokens.accentBorder, engineTokens.accentText)}>
-                                                                <Bell className="w-4 h-4" strokeWidth={1.5} />
-                                                            </div>
-                                                            <div className="flex-1 min-w-0">
-                                                                <h4 className="font-medium text-[var(--text-primary)] text-xs leading-tight">
-                                                                    {t('topBar.newVersionAvailable', { defaultValue: 'Version {{version}} available', version: updateAvailable.version })}
-                                                                </h4>
-                                                                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-1 mb-2.5">
-                                                                    {updateAvailable.body || t('topBar.newUpdateBody', 'Download and install the latest application release')}
-                                                                </p>
-                                                                <button
-                                                                    type="button"
-                                                                    className={cn('w-full h-7 text-xs rounded-[6px] cursor-pointer transition-colors', engineTokens.primaryButton)}
-                                                                >
-                                                                    {t('topBar.reviewAndUpdate', 'Review update')}
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </Menu.Item>
-                                        )}
-
-                                        {notifications.length > 0 ? (
-                                            notifications.slice(0, 25).map((item) => {
+                                        {updateAvailable && <AppUpdateCard compact />}
+                                        {notifications.some(n => n.source !== 'app-updater') ? (
+                                            notifications.filter(n => n.source !== 'app-updater').slice(0, 25).map((item) => {
                                                 const CategoryIcon =
                                                     item.category === 'crash'
                                                         ? AlertTriangle
