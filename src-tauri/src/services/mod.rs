@@ -1,4 +1,5 @@
 pub mod advanced_config;
+pub mod app_updater;
 pub mod anti_cheat;
 pub mod api_key_manager;
 pub mod ark_rcon;
