@@ -5,6 +5,20 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.7] — 2027-01-01 (Application Update Experience & SteamCMD Fix)
+
+### Added
+- Application update card inside the notification tray with live byte/percentage progress, signature verification status, and explicit download/install actions.
+- Native Windows update notifications with progress and version-specific actions; system tray Application updates entry. The updater runs independently of the manager WebView, including Ultra-Low RAM tray mode.
+
+### Fixed
+- Centralized the updater into a single process-owned operation; manual and scheduled checks, dialogs, notification card and native actions share one version-bound state. Network failures are reported rather than confused with being up to date.
+- Platform-neutral GitHub release fallback; automatic background checks no longer silently install; verified release packages require explicit installation.
+- SteamCMD custom path resolution (#53) now preserves selected directories named SteamCMD, including nested and not-yet-created folders. Settings displays the active saved location only after persistence.
+
+### Preserved
+- Signed update verification, existing ASA/ASE server and backup data, and pre-shutdown backup stabilization from v5.2.6. Existing SteamCMD installations are not moved or deleted.
+
 ## [5.2.6] — 2027-01-01 (Hotfix — Live Backup Stabilization)
 
 ### Fixed
