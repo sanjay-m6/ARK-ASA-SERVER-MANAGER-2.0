@@ -111,7 +111,15 @@ jobs:
             - **Linux Desktop**: Download the `.AppImage` or `.deb` package below (`chmod +x *.AppImage` to run).
             - **Linux Headless / CLI**: Run `curl -fsSL https://raw.githubusercontent.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/main/scripts/install.sh | bash`
 
-            ### ✨ What's New & Fixed in v5.2.5
+            ### ✨ What's New & Fixed in v5.2.6
+
+            #### 🛡️ Live Backup Stabilization (Issue #52)
+            - When an online save file changes while a scheduled backup is streaming, the backup engine discards its incomplete archive, waits for the source to stabilize, then retries from scratch (up to three total attempts).
+            - Source metadata and archive integrity checks remain mandatory. A persistently changing file or fatal I/O error still fails safely; the pre-shutdown maintenance sequence does not proceed to stop/update after a failed backup.
+            - Existing verified archives and offline backup support are preserved. No changes to worlds, saved routines, or database schema are required.
+            - Added disposable-file regression tests for successful retry, repeated mutation, stabilization timeout, and terminal errors. Live dedicated-server retesting remains encouraged.
+
+            ### Previous Release — v5.2.5
 
             #### 🐛 Critical Bug Fixes (Scheduler & Automated Backups)
             - **Removed Backend Offline Backup Rejections (`commands/backup.rs`, `services/scheduler.rs`)**: Removed `"Server is offline. Automated backup skipped."` from `create_backup()` and `"Scheduled backup skipped because server is offline"` from `dispatch_profile_task()`. Scheduled backups, maintenance routines, Advanced Loop backups, pre-update backups, pre-wipe backups, and standalone backups now all work while servers are offline without starting the server or requiring RCON/`SaveWorld`, while keeping `backup_type = "auto"` accurate.
