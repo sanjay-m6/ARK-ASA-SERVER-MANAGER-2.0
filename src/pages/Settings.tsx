@@ -67,7 +67,10 @@ export default function Settings() {
     // User Config Folder state
     const [userConfigFolder, setUserConfigFolder] = useState('');
     const [customSteamcmdPath, setCustomSteamcmdPath] = useState('');
+    // Track committed settings separately from the editable field.
+    const [savedSteamcmdPath, setSavedSteamcmdPath] = useState<{ value: string } | null>(null);
     const [resolvedSteamcmdPath, setResolvedSteamcmdPath] = useState('');
+    const [steamcmdResolutionFailed, setSteamcmdResolutionFailed] = useState(false);
     const [isScrolled, setIsScrolled] = useState(false);
     const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
     const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -81,10 +84,20 @@ export default function Settings() {
     }, []);
 
     useEffect(() => {
+        if (savedSteamcmdPath === null) return;
+        let cancelled = false;
+        setResolvedSteamcmdPath('');
+        setSteamcmdResolutionFailed(false);
+        // The backend reads the persisted override, not the current form text.
         invoke<string>('get_steamcmd_dir')
-            .then(setResolvedSteamcmdPath)
-            .catch(() => { });
-    }, [customSteamcmdPath]);
+            .then(path => {
+                if (!cancelled) setResolvedSteamcmdPath(path);
+            })
+            .catch(() => {
+                if (!cancelled) setSteamcmdResolutionFailed(true);
+            });
+        return () => { cancelled = true; };
+    }, [savedSteamcmdPath]);
 
     const [searchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState<'api' | 'appearance' | 'firewall' | 'updates' | 'language' | 'startup' | 'notifications' | 'web_panel'>(() => {
@@ -240,7 +253,8 @@ export default function Settings() {
             setWindowsStartupShortcut(winShortcut === 'true');
             setSilentHeadlessStartup(headless === 'true');
             if (ucf) setUserConfigFolder(ucf);
-            if (csp) setCustomSteamcmdPath(csp);
+            setCustomSteamcmdPath(csp ?? '');
+            setSavedSteamcmdPath({ value: csp ?? '' });
 
             // Load update settings
             setUpdateSettingsState(getUpdateSettings());
@@ -524,8 +538,10 @@ export default function Settings() {
                 setSetting('windows_startup_shortcut', windowsStartupShortcut ? 'true' : 'false'),
                 setSetting('silent_headless_startup', silentHeadlessStartup ? 'true' : 'false'),
                 setSetting('user_config_folder', userConfigFolder),
-                setSetting('custom_steamcmd_path', customSteamcmdPath),
             ]);
+            // Refresh the resolved location only after the override is persisted.
+            await setSetting('custom_steamcmd_path', customSteamcmdPath);
+            setSavedSteamcmdPath({ value: customSteamcmdPath });
 
             // Sync OS startup configuration
             try {
@@ -834,6 +850,16 @@ export default function Settings() {
                                     {t('settings.customSteamcmdPath.invalidWarning', 'Warning: Path contains non-ASCII characters. SteamCMD will fail to run here.')}
                                 </p>
                             )}
+                            {savedSteamcmdPath !== null && customSteamcmdPath !== savedSteamcmdPath.value && (
+                                <p className="mt-2.5 text-xs text-amber-500">
+                                    {t('settings.customSteamcmdPath.pending', 'The selected folder is not active until the settings are saved.')}
+                                </p>
+                            )}
+                            {steamcmdResolutionFailed && (
+                                <p className="mt-2.5 text-xs text-red-400">
+                                    {t('settings.customSteamcmdPath.resolveFailed', 'Could not resolve the saved SteamCMD location.')}
+                                </p>
+                            )}
                             {resolvedSteamcmdPath && (
                                 <div className="mt-3 p-3 bg-[var(--bg-deep)] rounded-lg border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2 text-[var(--text-secondary)]">
@@ -843,7 +869,7 @@ export default function Settings() {
                                             {resolvedSteamcmdPath}
                                         </code>
                                     </div>
-                                    {resolvedSteamcmdPath.includes('ARKServerManager') && !customSteamcmdPath && (
+                                    {resolvedSteamcmdPath.includes('ARKServerManager') && !savedSteamcmdPath?.value && (
                                         <span className="text-[11px] text-[#e5933a] font-medium bg-[#e5933a]/15 px-2.5 py-0.5 rounded-full border border-[#e5933a]/30 flex items-center gap-1.5">
                                             {t('settings.integrations.autoFallback', 'Auto-fallback active')}
                                         </span>
