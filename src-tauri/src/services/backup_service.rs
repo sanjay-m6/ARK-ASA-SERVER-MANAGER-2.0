@@ -118,19 +118,129 @@ pub(crate) fn options(flags: [bool;4]) -> BackupOptions {
     BackupOptions {include_saves:flags[0],include_configs:flags[1],include_mods:flags[2],include_cluster:flags[3],compression_level:6}
 }
 
+// Only a changing source is retryable. I/O errors, unsafe paths, failed
+// verification and cleanup failures are terminal; they must never be hidden.
+#[derive(Debug)]
+enum BackupAttemptError {
+    SourceChanged { path: PathBuf, name: String },
+    Fatal(String),
+}
+
+impl From<String> for BackupAttemptError {
+    fn from(value: String) -> Self { Self::Fatal(value) }
+}
+impl From<&str> for BackupAttemptError {
+    fn from(value: &str) -> Self { Self::Fatal(value.to_owned()) }
+}
+impl std::fmt::Display for BackupAttemptError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SourceChanged { name, .. } => write!(f, "File changed during backup: {name}. Retry after saving."),
+            Self::Fatal(message) => f.write_str(message),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+}
+
+fn source_stamp(metadata: &fs::Metadata) -> std::io::Result<SourceStamp> {
+    Ok(SourceStamp { len: metadata.len(), modified: metadata.modified()? })
+}
+
+// Require three unchanged one-second intervals, with at most twelve seconds
+// of waiting. A disappeared/replaced file resets the observation window.
+fn source_quiet(
+    mut sample: impl FnMut() -> Option<SourceStamp>,
+    mut pause: impl FnMut(),
+    max_intervals: usize,
+    stable_intervals: usize,
+) -> bool {
+    let mut previous = sample();
+    let mut unchanged = 0;
+    for _ in 0..max_intervals {
+        pause();
+        let current = sample();
+        if current.is_some() && current == previous {
+            unchanged += 1;
+            if unchanged >= stable_intervals { return true; }
+        } else {
+            unchanged = 0;
+        }
+        previous = current;
+    }
+    false
+}
+
+fn wait_for_source_quiet(path: &Path) -> bool {
+    source_quiet(
+        || fs::symlink_metadata(path).ok()
+            .filter(|m| m.is_file() && !m.file_type().is_symlink())
+            .and_then(|m| source_stamp(&m).ok()),
+        || std::thread::sleep(std::time::Duration::from_secs(1)),
+        12,
+        3,
+    )
+}
+
+const MAX_BACKUP_ATTEMPTS: usize = 3;
+
+// The caller holds its per-server backup lock for the whole operation.
+// Every retry starts a fresh archive; no partial data is ever reused.
+fn retry_source_changes<T>(
+    server_id: i64,
+    mut attempt: impl FnMut() -> Result<T, BackupAttemptError>,
+    mut wait_until_quiet: impl FnMut(&Path) -> bool,
+) -> Result<T, String> {
+    for number in 1..=MAX_BACKUP_ATTEMPTS {
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(BackupAttemptError::SourceChanged { path, name }) => {
+                if number == MAX_BACKUP_ATTEMPTS {
+                    return Err(format!("File changed during backup: {name}. Source remained unstable after {number} attempts; retry after saving or back up while stopped."));
+                }
+                log::warn!("[Backup] server_id={server_id} attempt={number}/{MAX_BACKUP_ATTEMPTS} result=source_changed; waiting for stabilization before retry");
+                if !wait_until_quiet(&path) {
+                    return Err(format!("File changed during backup: {name}. Source did not stabilize within the bounded wait; retry after saving or back up while stopped."));
+                }
+            }
+            Err(BackupAttemptError::Fatal(message)) => return Err(message),
+        }
+    }
+    unreachable!("bounded backup attempt loop always returns")
+}
+
 impl BackupService {
     pub fn create_backup(server_path:&Path, backup_dir:&Path, id:i64, kind:BackupType, opts:&BackupOptions) -> Result<Backup,String> {
         Self::create_at(&Roots::local(server_path,false),backup_dir,id,kind,opts)
     }
 
     pub(crate) fn create_at(roots:&Roots, dir:&Path, id:i64, kind:BackupType, opts:&BackupOptions) -> Result<Backup,String> {
+        retry_source_changes(
+            id,
+            || Self::create_attempt(roots, dir, id, kind.clone(), opts, |_| {}),
+            wait_for_source_quiet,
+        )
+    }
+
+    fn create_attempt(
+        roots: &Roots,
+        dir: &Path,
+        id: i64,
+        kind: BackupType,
+        opts: &BackupOptions,
+        mut after_stream: impl FnMut(&Path),
+    ) -> Result<Backup, BackupAttemptError> {
         let requested = [opts.include_saves, opts.include_configs, opts.include_mods, opts.include_cluster];
         if !requested.contains(&true) { return Err("No backup categories selected".into()); }
         fs::create_dir_all(dir).map_err(err)?;
         let path = dir.join(format!("backup_{}_{}_{:016x}.zip",id,chrono::Utc::now().format("%Y%m%d_%H%M%S"),rand::random::<u64>()));
         let partial = path.with_extension("partial");
         let file = File::create_new(&partial).map_err(err)?;
-        let result = (|| {
+        let result = (|| -> Result<Backup, BackupAttemptError> {
             let mut zip = ZipWriter::new(file);
             let opt = SimpleFileOptions::default().compression_method(if opts.compression_level==0 {
                 CompressionMethod::Stored
@@ -142,20 +252,35 @@ impl BackupService {
                 let root=&roots.0[index];
                 let real=root.canonicalize().map_err(|e|format!("Missing or unreadable {cat}: {e}"))?;
                 if dir.canonicalize().map_err(err)?.starts_with(&real) || !sources.insert(real) {
-                    return Err(format!("Overlapping backup source or destination for {cat}"));
+                    return Err(format!("Overlapping backup source or destination for {cat}").into());
                 }
                 let paths = inventory(root)?;
-                if paths.is_empty() {return Err(format!("Empty required backup category: {cat}"));}
+                if paths.is_empty() {return Err(format!("Empty required backup category: {cat}").into());}
                 for entry in paths {
                     let rel=entry.strip_prefix(root).map_err(err)?.to_str().ok_or("Invalid file name")?.replace('\\',"/");
                     check_relative(&rel)?;
                     let name=format!("{cat}/{rel}");
                     zip.start_file(&name,opt).map_err(err)?;
                     let mut input=File::open(&entry).map_err(err)?;
-                    let before=input.metadata().map_err(err)?;
-                    let fp=stream(&mut input,&mut zip)?;
-                    if before.len()!=fp.size || before.modified().ok()!=input.metadata().map_err(err)?.modified().ok() {
-                        return Err(format!("File changed during backup: {name}. Retry after saving."));
+                    let before = source_stamp(&input.metadata().map_err(err)?).map_err(err)?;
+                    let fp = stream(&mut input, &mut zip)?;
+                    // Test hook is a no-op in production. Recheck the handle
+                    // AND live path: a writer may replace the file atomically.
+                    after_stream(&entry);
+                    let changed = || BackupAttemptError::SourceChanged {
+                        path: entry.clone(),
+                        name: name.clone(),
+                    };
+                    let after = source_stamp(&input.metadata().map_err(err)?).map_err(err)?;
+                    let current = match fs::symlink_metadata(&entry) {
+                        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() =>
+                            source_stamp(&metadata).map_err(err)?,
+                        Ok(_) => return Err("Backup source became a link or unsupported file".into()),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(changed()),
+                        Err(e) => return Err(err(e).into()),
+                    };
+                    if before.len != fp.size || before != after || before != current {
+                        return Err(changed());
                     }
                     files.insert(name,fp);
                 }
@@ -171,7 +296,15 @@ impl BackupService {
                 verified:true,label:None,notes:None,is_protected:false,status:"completed".into(),
                 hash:Some(fp.sha256),created_at:chrono::Utc::now().to_rfc3339()})
         })();
-        if result.is_err() { let _=fs::remove_file(partial); }
+        if let Err(ref failure) = result {
+            if let Err(cleanup) = fs::remove_file(&partial) {
+                if cleanup.kind() != std::io::ErrorKind::NotFound {
+                    return Err(BackupAttemptError::Fatal(format!(
+                        "{failure} Failed to remove incomplete backup: {cleanup}"
+                    )));
+                }
+            }
+        }
         result
     }
 
@@ -231,6 +364,159 @@ impl BackupService {
 mod tests {
     use super::BackupService;
     use crate::models::{BackupOptions, BackupType};
+
+    use super::{retry_source_changes, source_quiet, BackupAttemptError, Roots, SourceStamp, MAX_BACKUP_ATTEMPTS};
+
+    struct BackupFixture {
+        root: std::path::PathBuf,
+        roots: Roots,
+        backups: std::path::PathBuf,
+        world: std::path::PathBuf,
+        options: BackupOptions,
+    }
+
+    impl BackupFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("asm_live_backup_{}", rand::random::<u64>()));
+            let saves = root.join("SavedArks").join("TheIsland_WP");
+            std::fs::create_dir_all(&saves).unwrap();
+            let world = saves.join("TheIsland_WP.ark");
+            std::fs::write(&world, b"initial world").unwrap();
+            let roots = Roots(super::CATEGORIES.map(|cat| root.join(cat)));
+            let backups = root.join("backups");
+            let options = BackupOptions {
+                include_saves: true,
+                include_configs: false,
+                include_mods: false,
+                include_cluster: false,
+                compression_level: 0,
+            };
+            Self { root, roots, backups, world, options }
+        }
+
+        fn archive_count(&self) -> usize {
+            std::fs::read_dir(&self.backups).unwrap().count()
+        }
+
+        fn assert_no_partial(&self) {
+            assert!(std::fs::read_dir(&self.backups).unwrap().all(|entry| {
+                entry.unwrap().path().extension().is_some_and(|ext| ext == "zip")
+            }), "retry must discard every incomplete archive");
+        }
+    }
+
+    impl Drop for BackupFixture {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); }
+    }
+
+    #[test]
+    fn live_backup_retries_changed_world_and_only_publishes_verified_archive() {
+        let f = BackupFixture::new();
+        let mut attempts = 0;
+        let final_world = b"complete new world bytes after SaveWorld";
+        let mut waits = 0;
+        let backup = retry_source_changes(
+            52,
+            || {
+                attempts += 1;
+                BackupService::create_attempt(&f.roots, &f.backups, 52, BackupType::Auto, &f.options, |path| {
+                    if attempts == 1 {
+                        assert_eq!(path, f.world.as_path());
+                        std::fs::write(path, final_world).unwrap();
+                    }
+                })
+            },
+            |path| {
+                waits += 1;
+                assert_eq!(path, f.world.as_path());
+                assert_eq!(f.archive_count(), 0, "failed attempt must not publish or leave a partial");
+                true
+            },
+        ).unwrap();
+        assert_eq!((attempts, waits), (2, 1));
+        assert_eq!(f.archive_count(), 1);
+        f.assert_no_partial();
+        assert!(backup.verified && BackupService::verify_backup(&backup.file_path).unwrap());
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&backup.file_path).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name("SavedArks/TheIsland_WP/TheIsland_WP.ark").unwrap(), &mut bytes).unwrap();
+        assert_eq!(bytes, final_world);
+        assert_eq!(std::fs::read(&f.world).unwrap(), final_world);
+    }
+
+    #[test]
+    fn live_backup_continuous_changes_fail_closed_and_keep_prior_backup() {
+        let f = BackupFixture::new();
+        let prior = BackupService::create_at(&f.roots, &f.backups, 52, BackupType::Auto, &f.options).unwrap();
+        let mut attempts = 0;
+        let failure = retry_source_changes(
+            52,
+            || {
+                attempts += 1;
+                BackupService::create_attempt(&f.roots, &f.backups, 52, BackupType::Auto, &f.options, |path| {
+                    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+                    std::io::Write::write_all(&mut file, b"changed").unwrap();
+                })
+            },
+            |_| {
+                f.assert_no_partial();
+                assert_eq!(f.archive_count(), 1);
+                true
+            },
+        ).unwrap_err();
+        assert!(failure.contains("Source remained unstable"), "{failure}");
+        assert_eq!(attempts, MAX_BACKUP_ATTEMPTS);
+        f.assert_no_partial();
+        assert_eq!(f.archive_count(), 1);
+        assert!(BackupService::verify_backup(&prior.file_path).unwrap());
+    }
+
+    #[test]
+    fn backup_fatal_io_failure_is_not_retried_and_leaves_no_partial() {
+        let f = BackupFixture::new();
+        std::fs::remove_dir_all(&f.roots.0[0]).unwrap();
+        let mut attempts = 0;
+        let error = retry_source_changes(
+            52,
+            || {
+                attempts += 1;
+                BackupService::create_attempt(&f.roots, &f.backups, 52, BackupType::Auto, &f.options, |_| {})
+            },
+            |_| panic!("terminal failures must not wait or retry"),
+        ).unwrap_err();
+        assert!(error.contains("Missing or unreadable"));
+        assert_eq!(attempts, 1);
+        f.assert_no_partial();
+        assert_eq!(f.archive_count(), 0);
+    }
+
+    #[test]
+    fn backup_stabilization_timeout_does_not_start_second_archive() {
+        let mut attempts = 0;
+        let error = retry_source_changes(
+            52,
+            || {
+                attempts += 1;
+                Err::<(), _>(BackupAttemptError::SourceChanged {
+                    path: "world.ark".into(), name: "SavedArks/world.ark".into(),
+                })
+            },
+            |_| false,
+        ).unwrap_err();
+        assert!(error.contains("did not stabilize"));
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn backup_quiet_window_resets_after_change_or_disappearance() {
+        let stamp = |len| Some(SourceStamp { len, modified: std::time::UNIX_EPOCH });
+        let mut transient = [stamp(1), stamp(1), None, stamp(2), stamp(2), stamp(2), stamp(2)].into_iter();
+        let mut intervals = 0;
+        assert!(source_quiet(|| transient.next().flatten(), || intervals += 1, 8, 3));
+        assert_eq!(intervals, 6);
+        let mut len = 0;
+        assert!(!source_quiet(|| {len += 1; stamp(len)}, || {}, 12, 3));
+    }
 
     #[test]
     fn streaming_backup_create_verify_and_list_roundtrip() {

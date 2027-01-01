@@ -5,6 +5,17 @@ All notable changes to the ARK ASA Server Manager are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.6] — 2027-01-01 (Hotfix — Live Backup Stabilization)
+
+### Fixed
+- **Pre-shutdown live backup collision (issue #52):** when the archive detects that a source save file changed during streaming, discard the incomplete archive, wait for three unchanged one-second intervals (maximum twelve seconds), and retry from scratch up to three total attempts.
+- Check the live source path and open file metadata after streaming, including replacement/disappearance. A changing source never produces a completed archive.
+- Keep verification, partial cleanup, prior backups, retention, ASA/ASE locking, and existing scheduled/maintenance ordering intact. Fatal errors are not retried; persistent mutation or a stabilization timeout still fails closed before the next maintenance step.
+- No existing schedule, database, save, or backup migration is required.
+
+### Regression coverage
+- Deterministic disposable-file fixtures cover a transient change followed by verified recovery, persistent mutation, fatal source errors, bounded stabilization timeout, and reset of the quiet window.
+
 ## [5.2.5] — 2026-12-30 (Hotfix — Scheduler & Automated Backup Reliability)
 
 ### Critical Fixes
