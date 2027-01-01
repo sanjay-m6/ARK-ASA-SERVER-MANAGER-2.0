@@ -15,7 +15,7 @@ import AppearanceSettings from '../components/settings/AppearanceSettings';
 import LanguageSettings from '../components/settings/LanguageSettings';
 import WebPanelSettings from '../components/settings/WebPanelSettings';
 import NotificationSettings from '../components/settings/NotificationSettings';
-import { manualCheckForUpdates } from '../components/UpdateChecker';
+import { manualCheckForUpdates, syncUpdatePreferences, AppUpdateCard, useAppUpdateStore, activeUpdate } from '../components/UpdateChecker';
 import { cn } from '../utils/helpers';
 import { useServerStore } from '../stores/serverStore';
 import { useGameStore } from '../stores/gameStore';
@@ -35,6 +35,7 @@ import {
 } from '../utils/updateHistory';
 
 export default function Settings() {
+    const updateSnapshot = useAppUpdateStore(s => s.snapshot);
     const [curseforgeApiKey, setCurseforgeApiKey] = useState('');
     const [steamApiKey, setSteamApiKey] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -396,7 +397,7 @@ export default function Settings() {
         setUpdateSettingsState(prev => prev ? { ...prev, autoUpdate: newValue } : { ...getUpdateSettings(), autoUpdate: newValue });
 
         // Notify UpdateChecker to restart interval
-        window.dispatchEvent(new Event('update-settings-changed'));
+        void syncUpdatePreferences().catch(e => toast.error(String(e)));
 
         toast.success(newValue
             ? t('settings.updatesTab.autoEnabled', 'Automatic updates enabled')
@@ -404,18 +405,9 @@ export default function Settings() {
         );
     };
 
-    const handleUpdateChannelChange = (channel: 'release' | 'beta' | 'nightly') => {
-        setUpdateSettings({ updateChannel: channel });
-        setUpdateSettingsState(prev => prev ? { ...prev, updateChannel: channel } : { ...getUpdateSettings(), updateChannel: channel });
-
-        // Notify UpdateChecker to restart interval
-        window.dispatchEvent(new Event('update-settings-changed'));
-
-        toast.success(t('settings.updatesTab.channelChanged', 'Update channel switched to {{channel}}', { channel }));
-    };
-
     const handleClearSkipped = () => {
         clearSkippedVersions();
+        void syncUpdatePreferences().catch(e => toast.error(String(e)));
         setUpdateSettingsState(getUpdateSettings());
         toast.success(t('settings.updatesTab.skippedCleared', 'Skipped versions cleared'));
     };
@@ -426,7 +418,7 @@ export default function Settings() {
         setUpdateHistoryState([]);
         setUpdateCheckResult(null);
         // Notify UpdateChecker to restart its interval with fresh settings
-        window.dispatchEvent(new Event('update-settings-changed'));
+        void syncUpdatePreferences().then(() => manualCheckForUpdates()).catch(e => toast.error(String(e)));
         toast.success(t('settings.updatesTab.cacheReset', 'Update cache cleared. The updater will re-check on next cycle.'));
     };
 
@@ -1423,10 +1415,10 @@ export default function Settings() {
                                     </div>
                                     <div>
                                         <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {t('settings.updatesTab.autoUpdate', 'Automatic background updates')}
+                                            Automatic update checks
                                         </h3>
                                         <p className="text-xs text-[var(--text-secondary)]">
-                                            {t('settings.updatesTab.autoUpdateDesc', 'Download and prepare updates in the background.')}
+                                            Check daily and notify you. Download and install only when you choose.
                                         </p>
                                     </div>
                                 </div>
@@ -1449,53 +1441,11 @@ export default function Settings() {
                             </div>
                         </div>
 
-                        {/* Update Channel Selector */}
                         <div className="border-t border-[var(--border)] pt-5 mt-5">
-                            <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
-                                {t('settings.updatesTab.updateChannel', 'Update channel')}
-                            </h3>
-                            <p className="text-xs text-[var(--text-secondary)] mb-4">
-                                {t('settings.updatesTab.channelDesc', 'Select which update stream you receive. Beta and Nightly builds get changes earlier.')}
-                            </p>
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                {[
-                                    { id: 'release', name: t('settings.updatesTab.releaseChannel', 'Stable release'), desc: t('settings.updatesTab.releaseDesc', 'Recommended for production servers. Tested and verified.'), color: 'sky' },
-                                    { id: 'beta', name: t('settings.updatesTab.betaChannel', 'Beta build'), desc: t('settings.updatesTab.betaDesc', 'Pre-release builds for early testing of upcoming updates.'), color: 'amber' },
-                                    { id: 'nightly', name: t('settings.updatesTab.nightlyChannel', 'Nightly build'), desc: t('settings.updatesTab.nightlyDesc', 'Automated daily builds for testing experimental changes.'), color: 'rose' },
-                                ].map((channel) => {
-                                    const isSelected = (updateSettings?.updateChannel || 'release') === channel.id;
-                                    return (
-                                        <button
-                                            key={channel.id}
-                                            type="button"
-                                            onClick={() => handleUpdateChannelChange(channel.id as any)}
-                                            className={cn(
-                                                "p-4 rounded-lg border text-left transition-colors flex flex-col justify-between h-full cursor-pointer",
-                                                isSelected
-                                                    ? channel.id === 'release' ? 'bg-sky-500/10 border-sky-500/40 text-[var(--text-primary)]'
-                                                        : channel.id === 'beta' ? 'bg-amber-500/10 border-amber-500/40 text-[var(--text-primary)]'
-                                                            : 'bg-red-500/10 border-red-500/40 text-[var(--text-primary)]'
-                                                    : 'bg-[var(--bg-deep)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-hover)]'
-                                            )}
-                                        >
-                                            <div>
-                                                <div className="flex items-center justify-between mb-1.5">
-                                                    <span className="font-semibold text-xs text-[var(--text-primary)]">{channel.name}</span>
-                                                    {isSelected && (
-                                                        <span className={cn(
-                                                            "w-2 h-2 rounded-full",
-                                                            channel.id === 'release' ? "bg-sky-400" :
-                                                                channel.id === 'beta' ? "bg-amber-400" : "bg-red-400"
-                                                        )} />
-                                                    )}
-                                                </div>
-                                                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{channel.desc}</p>
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                            <p className="text-sm font-semibold text-[var(--text-primary)]">Stable release channel</p>
+                            <p className="text-xs text-[var(--text-secondary)]">Only signed stable releases are offered by the configured feed.</p>
                         </div>
+                        {activeUpdate(updateSnapshot) && <div className="border-t border-[var(--border)] pt-5 mt-5"><AppUpdateCard /></div>}
                     </div>
 
                     {/* Update History */}
