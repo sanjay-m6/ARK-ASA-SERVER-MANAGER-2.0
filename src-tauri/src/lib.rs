@@ -171,6 +171,10 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
             return false;
         }
     };
+    let update_i = match MenuItem::with_id(&app_handle, "app_updates", "Application updates", true, None::<&str>) {
+        Ok(item) => item,
+        Err(e) => { eprintln!("Failed to create tray update item: {}", e); return false; }
+    };
     let summary_i = match MenuItem::with_id(&app_handle, "daily_summary", "Send Daily Summary Now", true, None::<&str>) {
         Ok(item) => item,
         Err(e) => {
@@ -187,8 +191,8 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
         }
     };
     let menu = match &separator_i {
-        Some(sep) => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &summary_i, sep, &quit_i]),
-        None => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &summary_i, &quit_i]),
+        Some(sep) => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &update_i, &summary_i, sep, &quit_i]),
+        None => Menu::with_items(&app_handle, &[&show_i, &notifs_i, &update_i, &summary_i, &quit_i]),
     };
     let menu = match menu {
         Ok(m) => m,
@@ -219,6 +223,7 @@ fn setup_system_tray(app: &mut tauri::App) -> bool {
                 show_main_window_and_focus(app);
                 let _ = app.emit("navigate-to", "/settings?tab=notifications");
             }
+            "app_updates" => services::app_updater::open_view(app),
             "daily_summary" => {
                 let h = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -602,6 +607,7 @@ fn show_startup_error_dialog(title: &str, body: &str) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(safe_mode: bool) -> tauri::Result<()> {
     tauri::Builder::default()
+        .manage(services::app_updater::AppUpdater::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
@@ -832,6 +838,13 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             commands::notifications::delete_reminder,
             commands::system::get_system_info,
             commands::system::get_install_system_specs,
+            services::app_updater::get_app_update_state,
+            services::app_updater::configure_app_update,
+            services::app_updater::take_app_update_open_request,
+            services::app_updater::check_manager_update,
+            services::app_updater::download_manager_update,
+            services::app_updater::install_manager_update,
+            services::app_updater::skip_manager_update,
             commands::system::check_app_update,
             commands::system::install_app_update,
             commands::system::select_folder,
@@ -1542,6 +1555,7 @@ pub(crate) fn spawn_background_services(app_handle_root: tauri::AppHandle, safe_
     });
 
     if !safe_mode {
+        services::app_updater::start_background(app_handle_root.clone());
         if let Some(state) = app_handle_root.try_state::<AppState>() {
             state.scheduler.start();
             let ac = state.anti_cheat.clone();
