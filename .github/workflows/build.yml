@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+  # One-shot v5.2.6 release: only the explicitly named main merge, after its
+  # normal CI succeeds. The existing tag and manual release paths are unchanged.
+  workflow_run:
+    workflows: ["CI / Automated Verification"]
+    types: [completed]
+    branches: [main]
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,7 +18,61 @@ env:
   CARGO_BUILD_JOBS: 2
 
 jobs:
+  prepare-hotfix:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_commit.message, 'release: v5.2.6 live backup stabilization')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Validate exact CI-verified release candidate
+        env:
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
+          test "$(node -p "require('./src-tauri/tauri.conf.json').version")" = "5.2.6"
+          test "$(node -p "require('./package.json').version")" = "5.2.6"
+      - name: Prepare a single draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Do not replace a published release or retarget an existing draft.
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp | jq -c '[.[][] | select(.tag_name == "v5.2.6")]')"
+          count="$(jq length <<< "$existing")"
+          if [[ "$count" == 0 ]]; then
+            if git ls-remote --exit-code --tags origin refs/tags/v5.2.6 >/dev/null 2>&1; then
+              echo "Version tag already exists; refusing to repurpose it." >&2
+              exit 1
+            fi
+            notes="$(sed -n '/^## \[5\.2\.6\]/,/^## \[5\.2\.5\]/{ /^## \[5\.2\.5\]/d; p; }' CHANGELOG.md)"
+            test -n "$notes"
+            release_id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name=v5.2.6 -f target_commitish="$VERIFIED_SHA" -f name='ARK Server Manager v5.2.6' -f body="$notes" -F draft=true -F prerelease=false --jq .id)"
+          else
+            test "$count" = 1
+            release_id="$(jq -er --arg sha "$VERIFIED_SHA" '.[0] | select(.draft and .target_commitish == $sha) | .id' <<< "$existing")"
+          fi
+          test -n "$release_id"
+          echo "id=$release_id" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare-hotfix
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'workflow_run' && needs.prepare-hotfix.result == 'success') ||
+      (github.event_name != 'workflow_run' && needs.prepare-hotfix.result == 'skipped'))
     permissions:
       contents: write
     strategy:
@@ -24,6 +84,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Free Disk Space (Windows)
         if: runner.os == 'Windows'
@@ -97,6 +159,8 @@ jobs:
           CARGO_BUILD_JOBS: 2
           NODE_OPTIONS: "--max_old_space_size=4096"
         with:
+          releaseId: ${{ needs.prepare-hotfix.outputs.release_id }}
+          releaseCommitish: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           tagName: ${{ steps.version.outputs.version }}
           releaseName: 'ARK Server Manager ${{ steps.version.outputs.version }}'
           prerelease: false
@@ -155,9 +219,55 @@ jobs:
             </details>
 
             *For full release notes of previous versions, please visit the [Releases Archive](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/releases) or see [CHANGELOG.md](https://github.com/sanjay-m6/ARK-ASA-SERVER-MANAGER-2.0/blob/main/CHANGELOG.md).*
-          releaseDraft: false
+          releaseDraft: ${{ github.event_name == 'workflow_run' }}
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
 
       - name: Verify Release Signatures
         run: node scripts/verify-release-signatures.js
+
+
+  publish-hotfix:
+    needs: [prepare-hotfix, build]
+    if: github.event_name == 'workflow_run' && needs.prepare-hotfix.result == 'success' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Verify uploaded release assets and publish v5.2.6
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare-hotfix.outputs.release_id }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")"
+          jq -e --arg sha "$VERIFIED_SHA" '.draft and (.prerelease | not) and .tag_name == "v5.2.6" and .target_commitish == $sha' <<< "$release" > /dev/null
+          for asset in \
+            ARK.Server.Manager_5.2.6_x64-setup.exe \
+            ARK.Server.Manager_5.2.6_x64-setup.exe.sig \
+            ARK.Server.Manager_5.2.6_x64_en-US.msi \
+            ARK.Server.Manager_5.2.6_x64_en-US.msi.sig \
+            ARK.Server.Manager_5.2.6_amd64.AppImage \
+            ARK.Server.Manager_5.2.6_amd64.AppImage.sig \
+            ARK.Server.Manager_5.2.6_amd64.deb \
+            ARK.Server.Manager-5.2.6-1.x86_64.rpm \
+            latest.json; do
+            jq -e --arg name "$asset" '.assets | any(.name == $name and .size > 0 and .state == "uploaded")' <<< "$release" > /dev/null
+          done
+          manifest_id="$(jq -er '.assets[] | select(.name == "latest.json") | .id' <<< "$release")"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$manifest_id" > latest.json
+          jq -e '
+            .version == "5.2.6" and
+            (.platforms["windows-x86_64"] | (.signature | type == "string" and length > 0) and (.url | endswith("/ARK.Server.Manager_5.2.6_x64-setup.exe"))) and
+            (.platforms["linux-x86_64"] | (.signature | type == "string" and length > 0) and (.url | endswith("/ARK.Server.Manager_5.2.6_amd64.AppImage")))
+          ' latest.json > /dev/null
+          # The tag may be created at draft publication. Never repurpose a
+          # concurrently created tag pointing at a different commit.
+          if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v5.2.6" 2>ref-error.txt)"; then
+            jq -e --arg sha "$VERIFIED_SHA" '.object.type == "commit" and .object.sha == $sha' <<< "$existing_ref" > /dev/null
+          elif ! grep -q 'HTTP 404' ref-error.txt; then
+            cat ref-error.txt >&2
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true --jq '{tag_name, draft, prerelease, html_url}'
